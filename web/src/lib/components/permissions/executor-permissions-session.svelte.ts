@@ -292,9 +292,7 @@ export class ExecutorPermissionsSession {
 	): ExecutorPermissionsSaveOutcome {
 		if (!this.#isCurrentWrite(executorId, generation, controller))
 			return { kind: 'blocked', reason: 'stale' };
-		const executor = this.#remoteExecutor(executorId);
-		const row = this.#records[executorId];
-		if (!executor || !row || this.#isReplaced(row, executor))
+		if (!this.#executorStillCurrent(executorId))
 			return { kind: 'blocked', reason: 'stale' };
 		if (!this.#authStillCurrent(authToken)) {
 			this.#invalidateAuth(executorId, true);
@@ -327,9 +325,7 @@ export class ExecutorPermissionsSession {
 	): Promise<ExecutorPermissionsSaveOutcome> {
 		if (!this.#isCurrentWrite(executorId, generation, controller))
 			return { kind: 'blocked', reason: 'stale' };
-		const executor = this.#remoteExecutor(executorId);
-		const row = this.#records[executorId];
-		if (!executor || !row || this.#isReplaced(row, executor))
+		if (!this.#executorStillCurrent(executorId))
 			return { kind: 'blocked', reason: 'stale' };
 		if (!this.#authStillCurrent(authToken)) {
 			this.#invalidateAuth(executorId, true);
@@ -390,11 +386,7 @@ export class ExecutorPermissionsSession {
 				this.#createRow(executor);
 				continue;
 			}
-			if (
-				executor.instanceId !== null &&
-				row.instanceId !== null &&
-				executor.instanceId !== row.instanceId
-			) {
+			if (this.#isReplaced(row, executor)) {
 				this.#replaceRow(executor);
 				continue;
 			}
@@ -426,23 +418,7 @@ export class ExecutorPermissionsSession {
 	#replaceRow(executor: ExecutorSnapshot): void {
 		this.#cancelLoad(executor.id, 'superseded');
 		this.#cancelWrite(executor.id);
-		this.#records = {
-			...this.#records,
-			[executor.id]: {
-				generation: this.#allocateGeneration(),
-				instanceId: executor.instanceId,
-				authToken: null,
-				status: 'loading',
-				snapshot: null,
-				loadError: null,
-				saveError: null,
-				saving: false,
-				conflict: null,
-				uncertain: false,
-				stale: false,
-			},
-		};
-		void this.#startLoad(executor.id);
+		this.#createRow(executor);
 	}
 
 	#removeRow(executorId: string): void {

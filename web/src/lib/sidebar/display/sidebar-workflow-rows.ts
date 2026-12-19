@@ -386,7 +386,11 @@ function allBandRows(
 	return rows;
 }
 
-function finalizeRows(rows: SidebarVirtualRow[], input: SidebarWorkflowInput): SidebarRowModel {
+function finalizeRows(
+	rows: SidebarVirtualRow[],
+	input: SidebarWorkflowInput,
+	dataModel: SidebarWorkflowData,
+): SidebarRowModel {
 	const visibleChatIds: string[] = [];
 	const actionableChatIds: string[] = [];
 	for (const row of rows) {
@@ -394,8 +398,9 @@ function finalizeRows(rows: SidebarVirtualRow[], input: SidebarWorkflowInput): S
 		visibleChatIds.push(row.chat.id);
 		if (!row.contextOnly) actionableChatIds.push(row.chat.id);
 	}
-	const roster = new Set(input.allChats.map((chat) => chat.id));
-	const matchingChatIds = input.chats.matchingChatIds.filter((id) => roster.has(id));
+	const matchingChatIds = input.chats.matchingChatIds.filter((id) =>
+		dataModel.forest.branches.has(id),
+	);
 	return { rows, visibleChatIds, matchingChatIds, actionableChatIds };
 }
 
@@ -425,5 +430,5 @@ export function buildSidebarWorkflowRows(input: SidebarWorkflowInput): SidebarWo
 			: bandMode
 				? allBandRows(input, dataModel, units)
 				: allRecentRows(input, dataModel, units);
-	return { ...finalizeRows(rows, input), selectedAncestorKeys };
+	return { ...finalizeRows(rows, input, dataModel), selectedAncestorKeys };
 }

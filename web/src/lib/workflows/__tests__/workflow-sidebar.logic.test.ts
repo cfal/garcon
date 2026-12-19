@@ -70,6 +70,15 @@ function createStore(read: WorkflowSidebarRead): WorkflowSidebar {
 	return store;
 }
 
+function startedSidebar() {
+	const { read, calls } = controlledRead();
+	const store = createStore(read);
+	store.setOwner('owner-a');
+	store.setVisible(true);
+	store.setConnected(true);
+	return { read, calls, store };
+}
+
 afterEach(() => {
 	for (const store of stores) store.dispose();
 	stores.length = 0;
@@ -132,11 +141,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('treats repeated owner, visibility and connection state as a no-op', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -150,11 +155,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('keeps healthy online invalidation and foreground loading fresh until covered', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		expect(store.loading).toBe(true);
 		expect(store.stale).toBe(false);
 		calls[0].deferred.resolve(sidebarResponse(1));
@@ -217,11 +218,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('clears state and ignores late data when the owner changes', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		expect(read).toHaveBeenCalledTimes(1);
 
 		store.setOwner('owner-b');
@@ -249,11 +246,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('clears authority immediately on confirmed logout and ignores late data', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(5, ['run-a']));
 		await flushMicrotasks();
 		expect(store.snapshot?.revision).toBe(5);
@@ -285,11 +278,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('ignores duplicate, older and malformed invalidation hints', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(5));
 		await flushMicrotasks();
 
@@ -315,11 +304,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('coalesces mid-read invalidations into one trailing request', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -349,11 +334,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('does not trail when the in-flight response already covers the invalidation', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -369,11 +350,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('stops without a trailing loop when the server revision does not advance', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(5));
 		await flushMicrotasks();
 
@@ -399,11 +376,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('defers invalidations while hidden and forces a snapshot on reveal', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -436,11 +409,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('schedules a trailing read when the foreground returns during an in-flight read', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -465,11 +434,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('retains same-owner data stale through disconnect and resets the revision baseline on reconnect', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		const initial = sidebarResponse(10, ['run-a']);
 		calls[0].deferred.resolve(initial);
 		await flushMicrotasks();
@@ -505,11 +470,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('accepts lower revisions after reconnect and trails a newer hint received during the read', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(10));
 		await flushMicrotasks();
 
@@ -535,11 +496,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('aborts an in-flight read on disconnect and ignores its late resolution after reconnect', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -570,11 +527,7 @@ describe('WorkflowSidebar', () => {
 
 	it('keeps the last good snapshot stale after a failed read and retries with bounded backoff', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		const initial = sidebarResponse(5);
 		calls[0].deferred.resolve(initial);
 		await flushMicrotasks();
@@ -625,11 +578,7 @@ describe('WorkflowSidebar', () => {
 
 	it('keeps a pending retry timer when an invalidation arrives', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -655,11 +604,7 @@ describe('WorkflowSidebar', () => {
 
 	it('retains failure state without a snapshot and recovers on explicit retry', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.reject(new Error('offline'));
 		await flushMicrotasks();
 		expect(store.snapshot).toBeNull();
@@ -681,11 +626,7 @@ describe('WorkflowSidebar', () => {
 	});
 
 	it('remembers retry and foreground state while hidden or disconnected', async () => {
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -715,11 +656,7 @@ describe('WorkflowSidebar', () => {
 
 	it('cancels a pending retry while hidden and refreshes immediately on reveal', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.reject(new Error('offline'));
 		await flushMicrotasks();
 		expect(read).toHaveBeenCalledTimes(1);
@@ -741,11 +678,7 @@ describe('WorkflowSidebar', () => {
 
 	it('cancels pending retry timers and in-flight reads when the owner changes', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.reject(new Error('offline'));
 		await flushMicrotasks();
 
@@ -763,11 +696,7 @@ describe('WorkflowSidebar', () => {
 
 	it('cancels reads and timers on dispose and ignores late resolutions', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.resolve(sidebarResponse(1));
 		await flushMicrotasks();
 
@@ -795,11 +724,7 @@ describe('WorkflowSidebar', () => {
 
 	it('cancels a scheduled retry timer on dispose', async () => {
 		vi.useFakeTimers();
-		const { read, calls } = controlledRead();
-		const store = createStore(read);
-		store.setOwner('owner-a');
-		store.setVisible(true);
-		store.setConnected(true);
+		const { read, calls, store } = startedSidebar();
 		calls[0].deferred.reject(new Error('offline'));
 		await flushMicrotasks();
 

@@ -75,65 +75,32 @@ export interface PermissionsSettingsSessionOptions {
 	readonly settings: PermissionsSettingsRemoteSettings;
 }
 
-interface PendingBase {
-	readonly operation: PermissionsSettingsOperation;
-	readonly token: string | null;
-	settled: boolean;
-	resolve(): void;
-	reject(failure: PermissionsSettingsOperationError): void;
-}
+type WorkspaceMutation = { readonly base: WorkspaceScriptPolicySnapshot } & (
+	| { readonly kind: 'scripts-enabled'; readonly enabled: boolean }
+	| { readonly kind: 'local-reads'; readonly allowWorkspaceReads: boolean }
+	| { readonly kind: 'workspace-defaults'; readonly scriptDefaults: ScriptProfileRules }
+	| { readonly kind: 'cli-defaults'; readonly cliDefaults: CliDefaults }
+);
 
-interface FeatureMutation extends PendingBase {
-	readonly kind: 'feature';
-	readonly patch: PermissionsSettingsFeaturePatch;
-	readonly base: AgentCommandsFeatureSettings;
-}
-
-interface ScriptsEnabledMutation extends PendingBase {
-	readonly kind: 'scripts-enabled';
-	readonly enabled: boolean;
-	readonly base: WorkspaceScriptPolicySnapshot;
-}
-
-interface LocalReadsMutation extends PendingBase {
-	readonly kind: 'local-reads';
-	readonly allowWorkspaceReads: boolean;
-	readonly base: WorkspaceScriptPolicySnapshot;
-}
-
-interface WorkspaceDefaultsMutation extends PendingBase {
-	readonly kind: 'workspace-defaults';
-	readonly scriptDefaults: ScriptProfileRules;
-	readonly base: WorkspaceScriptPolicySnapshot;
-}
-
-interface ProfileMutation extends PendingBase {
+interface ProfileMutation {
 	readonly kind: 'profile';
 	readonly change: ScriptPermissionProfileChange;
 	readonly base: WorkspaceScriptPolicySnapshot;
 }
 
-interface CliDefaultsMutation extends PendingBase {
-	readonly kind: 'cli-defaults';
-	readonly cliDefaults: CliDefaults;
-	readonly base: WorkspaceScriptPolicySnapshot;
+interface FeatureMutation {
+	readonly kind: 'feature';
+	readonly patch: PermissionsSettingsFeaturePatch;
+	readonly base: AgentCommandsFeatureSettings;
 }
 
-type Mutation =
-	| FeatureMutation
-	| ScriptsEnabledMutation
-	| LocalReadsMutation
-	| WorkspaceDefaultsMutation
-	| ProfileMutation
-	| CliDefaultsMutation;
+type MutationInput = FeatureMutation | WorkspaceMutation | ProfileMutation;
 
-type MutationInput =
-	| Omit<FeatureMutation, 'token' | 'settled' | 'resolve' | 'reject'>
-	| Omit<ScriptsEnabledMutation, 'token' | 'settled' | 'resolve' | 'reject'>
-	| Omit<LocalReadsMutation, 'token' | 'settled' | 'resolve' | 'reject'>
-	| Omit<WorkspaceDefaultsMutation, 'token' | 'settled' | 'resolve' | 'reject'>
-	| Omit<ProfileMutation, 'token' | 'settled' | 'resolve' | 'reject'>
-	| Omit<CliDefaultsMutation, 'token' | 'settled' | 'resolve' | 'reject'>;
+type Mutation = MutationInput & {
+	settled: boolean;
+	resolve(): void;
+	reject(failure: PermissionsSettingsOperationError): void;
+};
 
 const AUTH_ERROR_CODES = new Set(['AUTH_SESSION_INVALID', 'AUTH_STORAGE_UNAVAILABLE']);
 
@@ -273,7 +240,7 @@ export class PermissionsSettingsSession {
 			this.#settle(
 				entry,
 				this.#operationError(
-					{ kind: 'disposed', operation: entry.operation, status: null, code: null },
+					{ kind: 'disposed', operation: entry.kind, status: null, code: null },
 					null,
 				),
 			);
@@ -339,20 +306,15 @@ export class PermissionsSettingsSession {
 			if (typeof value === 'boolean') cleanPatch[key] = value;
 		}
 		if (Object.keys(cleanPatch).length === 0) return Promise.resolve();
-		return this.#enqueue({ kind: 'feature', operation: 'feature', patch: cleanPatch, base });
+		return this.#enqueue({ kind: 'feature', patch: cleanPatch, base });
 	}
 
 	setScriptEnabled(enabled: boolean, base: WorkspaceScriptPolicySnapshot): Promise<void> {
-		return this.#enqueue({ kind: 'scripts-enabled', operation: 'scripts-enabled', enabled, base });
+		return this.#enqueue({ kind: 'scripts-enabled', enabled, base });
 	}
 
 	setLocalReads(allowWorkspaceReads: boolean, base: WorkspaceScriptPolicySnapshot): Promise<void> {
-		return this.#enqueue({
-			kind: 'local-reads',
-			operation: 'local-reads',
-			allowWorkspaceReads,
-			base,
-		});
+		return this.#enqueue({ kind: 'local-reads', allowWorkspaceReads, base });
 	}
 
 	applyWorkspaceDefaults(
@@ -361,7 +323,6 @@ export class PermissionsSettingsSession {
 	): Promise<void> {
 		return this.#enqueue({
 			kind: 'workspace-defaults',
-			operation: 'workspace-defaults',
 			scriptDefaults: { ...scriptDefaults },
 			base,
 		});
@@ -371,13 +332,12 @@ export class PermissionsSettingsSession {
 		change: ScriptPermissionProfileChange,
 		base: WorkspaceScriptPolicySnapshot,
 	): Promise<void> {
-		return this.#enqueue({ kind: 'profile', operation: 'profile', change, base });
+		return this.#enqueue({ kind: 'profile', change, base });
 	}
 
 	saveCliDefaults(cliDefaults: CliDefaults, base: WorkspaceScriptPolicySnapshot): Promise<void> {
 		return this.#enqueue({
 			kind: 'cli-defaults',
-			operation: 'cli-defaults',
 			cliDefaults: cloneCliDefaults(cliDefaults),
 			base,
 		});
@@ -387,7 +347,7 @@ export class PermissionsSettingsSession {
 		if (this.#disposed) {
 			return Promise.reject(
 				this.#operationError(
-					{ kind: 'disposed', operation: input.operation, status: null, code: null },
+					{ kind: 'disposed', operation: input.kind, status: null, code: null },
 					null,
 				),
 			);
@@ -397,24 +357,17 @@ export class PermissionsSettingsSession {
 		}
 		const token = getAuthToken();
 		if (token !== this.#authToken) {
-			this.#invalidateAuth(null, input.operation);
+			this.#invalidateAuth(null, input.kind);
 			return Promise.reject(
 				this.#operationError(
-					{ kind: 'auth-invalidated', operation: input.operation, status: null, code: null },
+					{ kind: 'auth-invalidated', operation: input.kind, status: null, code: null },
 					null,
 				),
 			);
 		}
 		this.#error = null;
 		return new Promise<void>((resolve, reject) => {
-			const entry = {
-				...input,
-				token,
-				settled: false,
-				resolve,
-				reject,
-			} as Mutation;
-			this.#queue.push(entry);
+			this.#queue.push({ ...input, settled: false, resolve, reject });
 			this.#saving = true;
 			void this.#pump();
 		});
@@ -443,7 +396,7 @@ export class PermissionsSettingsSession {
 			if (token !== this.#authToken) {
 				this.#invalidateAuth(null);
 				failure = this.#operationError(
-					{ kind: 'auth-invalidated', operation: entry.operation, status: null, code: null },
+					{ kind: 'auth-invalidated', operation: entry.kind, status: null, code: null },
 					null,
 				);
 			} else {
@@ -457,7 +410,7 @@ export class PermissionsSettingsSession {
 					: this.#operationError(
 							{
 								kind: 'save-failed',
-								operation: entry.operation,
+								operation: entry.kind,
 								status: statusOf(error),
 								code: codeOf(error),
 							},
@@ -469,7 +422,7 @@ export class PermissionsSettingsSession {
 				if (!failure.conflict && !failure.error) {
 					this.#error = {
 						kind: 'save-failed',
-						operation: entry.operation,
+						operation: entry.kind,
 						status: null,
 						code: null,
 					};
@@ -510,11 +463,7 @@ export class PermissionsSettingsSession {
 			await this.#dispatchFeature(entry, signal, generation, token);
 			return;
 		}
-		if (entry.kind === 'profile') {
-			await this.#dispatchProfile(entry, signal, generation, token);
-			return;
-		}
-		await this.#dispatchWorkspace(entry, signal, generation, token);
+		await this.#dispatchPolicy(entry, signal, generation, token);
 	}
 
 	async #dispatchFeature(
@@ -566,9 +515,8 @@ export class PermissionsSettingsSession {
 		}
 	}
 
-	async #dispatchWorkspace(
-		entry:
-			ScriptsEnabledMutation | LocalReadsMutation | WorkspaceDefaultsMutation | CliDefaultsMutation,
+	async #dispatchPolicy(
+		entry: WorkspaceMutation | ProfileMutation,
 		signal: AbortSignal,
 		generation: number,
 		token: string | null,
@@ -576,14 +524,41 @@ export class PermissionsSettingsSession {
 		const current = this.#snapshot;
 		if (!current) {
 			throw this.#operationError(
-				{ kind: 'save-failed', operation: entry.operation, status: null, code: null },
+				{ kind: 'save-failed', operation: entry.kind, status: null, code: null },
 				null,
 			);
 		}
-		if (!this.#workspaceDraftIsCurrent(entry, current)) {
-			throw this.#conflictFailure(entry.operation, 'policy-changed');
+		let put: () => Promise<WorkspaceScriptPolicySnapshot>;
+		if (entry.kind === 'profile') {
+			if (!this.#profileDraftIsCurrent(entry.change, entry.base, current)) {
+				throw this.#conflictFailure(entry.kind, 'policy-changed');
+			}
+			const request = { policyRevision: current.policyRevision, change: entry.change };
+			put = () => setScriptPermissionProfile(request, signal);
+		} else {
+			if (!this.#workspaceDraftIsCurrent(entry, current)) {
+				throw this.#conflictFailure(entry.kind, 'policy-changed');
+			}
+			const request = this.#workspaceRequest(entry, current);
+			put = () => setWorkspaceScriptPermissions(request, signal);
 		}
-		const request: SetWorkspaceScriptPermissionsRequest = {
+		let saved: WorkspaceScriptPolicySnapshot;
+		try {
+			saved = await put();
+		} catch (error) {
+			await this.#throwMutationFailure(error, entry.kind, signal, generation, token);
+			return;
+		}
+		this.#ensureCurrent(entry, generation, token);
+		this.#publishSnapshot(saved);
+		await this.#refreshSettingsAfterWrite(entry.kind, generation, token);
+	}
+
+	#workspaceRequest(
+		entry: WorkspaceMutation,
+		current: WorkspaceScriptPolicySnapshot,
+	): SetWorkspaceScriptPermissionsRequest {
+		return {
 			policyRevision: current.policyRevision,
 			scriptsEnabled: entry.kind === 'scripts-enabled' ? entry.enabled : current.scriptsEnabled,
 			scriptDefaults:
@@ -596,55 +571,10 @@ export class PermissionsSettingsSession {
 				entry.kind === 'cli-defaults' ? cloneCliDefaults(entry.cliDefaults) : current.cliDefaults,
 			...(entry.kind === 'cli-defaults' ? {} : { configureScriptPolicy: true }),
 		};
-		let saved: WorkspaceScriptPolicySnapshot;
-		try {
-			saved = await setWorkspaceScriptPermissions(request, signal);
-		} catch (error) {
-			await this.#throwMutationFailure(error, entry.operation, signal, generation, token);
-			return;
-		}
-		this.#ensureCurrent(entry, generation, token);
-		this.#publishSnapshot(saved);
-		await this.#refreshSettingsAfterWrite(entry.operation, generation, token);
-	}
-
-	async #dispatchProfile(
-		entry: ProfileMutation,
-		signal: AbortSignal,
-		generation: number,
-		token: string | null,
-	): Promise<void> {
-		const current = this.#snapshot;
-		if (!current) {
-			throw this.#operationError(
-				{ kind: 'save-failed', operation: 'profile', status: null, code: null },
-				null,
-			);
-		}
-		if (!this.#profileDraftIsCurrent(entry.change, entry.base, current)) {
-			throw this.#conflictFailure('profile', 'policy-changed');
-		}
-		let saved: WorkspaceScriptPolicySnapshot;
-		try {
-			saved = await setScriptPermissionProfile(
-				{
-					policyRevision: current.policyRevision,
-					change: entry.change,
-				},
-				signal,
-			);
-		} catch (error) {
-			await this.#throwMutationFailure(error, 'profile', signal, generation, token);
-			return;
-		}
-		this.#ensureCurrent(entry, generation, token);
-		this.#publishSnapshot(saved);
-		await this.#refreshSettingsAfterWrite('profile', generation, token);
 	}
 
 	#workspaceDraftIsCurrent(
-		entry:
-			ScriptsEnabledMutation | LocalReadsMutation | WorkspaceDefaultsMutation | CliDefaultsMutation,
+		entry: WorkspaceMutation,
 		current: WorkspaceScriptPolicySnapshot,
 	): boolean {
 		if (entry.kind === 'cli-defaults') {
@@ -812,23 +742,23 @@ export class PermissionsSettingsSession {
 		}
 	}
 
-	#ensureCurrent(entry: Mutation, generation: number, token: string | null): void {
+	#ensureCurrent(entry: MutationInput, generation: number, token: string | null): void {
 		if (this.#disposed) {
 			throw this.#operationError(
-				{ kind: 'disposed', operation: entry.operation, status: null, code: null },
+				{ kind: 'disposed', operation: entry.kind, status: null, code: null },
 				null,
 			);
 		}
 		if (getAuthToken() !== token) {
 			this.#invalidateAuth(null);
 			throw this.#operationError(
-				{ kind: 'auth-invalidated', operation: entry.operation, status: null, code: null },
+				{ kind: 'auth-invalidated', operation: entry.kind, status: null, code: null },
 				null,
 			);
 		}
 		if (this.#generation !== generation) {
 			throw this.#operationError(
-				{ kind: 'auth-invalidated', operation: entry.operation, status: null, code: null },
+				{ kind: 'auth-invalidated', operation: entry.kind, status: null, code: null },
 				null,
 			);
 		}
@@ -869,7 +799,7 @@ export class PermissionsSettingsSession {
 		this.#conflict = null;
 		this.#error = {
 			kind: 'auth-invalidated',
-			operation: pending[0]?.operation ?? operation ?? 'load',
+			operation: pending[0]?.kind ?? operation ?? 'load',
 			status: null,
 			code,
 		};
@@ -877,7 +807,7 @@ export class PermissionsSettingsSession {
 			this.#settle(
 				entry,
 				this.#operationError(
-					{ kind: 'auth-invalidated', operation: entry.operation, status: null, code },
+					{ kind: 'auth-invalidated', operation: entry.kind, status: null, code },
 					null,
 				),
 			);
@@ -922,7 +852,7 @@ export class PermissionsSettingsSession {
 				entry,
 				this.#operationError(null, {
 					kind: conflict.kind,
-					operation: entry.operation,
+					operation: entry.kind,
 				}),
 			);
 		}

@@ -335,29 +335,28 @@ impl FrozenConversationDrafts {
             _ => return,
         };
         let destination_ordinal = self.drafts.len() as u64 + 1;
-        if let LedgerRowData::Notice {
-            message,
-            detail: LedgerNoticeDetail::Other(detail),
-        } = &mut data
-        {
-            self.correlations.remap_script_notice(
-                row.view_id.as_str(),
-                row.ordinal,
-                detail,
+        match &mut data {
+            LedgerRowData::AgentSwitch { .. } => self.correlations.start_segment(),
+            LedgerRowData::Notice {
                 message,
-                &self.target_view_id,
-                destination_ordinal,
-            );
+                detail: LedgerNoticeDetail::Other(detail),
+            } => {
+                self.correlations.remap_script_notice(
+                    row.view_id.as_str(),
+                    row.ordinal,
+                    detail,
+                    message,
+                    &self.target_view_id,
+                    destination_ordinal,
+                );
+            }
+            _ => {}
         }
-        let starts_segment = matches!(&data, LedgerRowData::AgentSwitch { .. });
         self.drafts.push(LedgerRowDraft {
             at: row.at.clone(),
             provider_meta: None,
             data,
         });
-        if starts_segment {
-            self.correlations.start_segment();
-        }
     }
 
     pub fn into_drafts(self) -> Vec<LedgerRowDraft> {
@@ -493,18 +492,17 @@ mod tests {
     use crate::contracts::{
         LedgerNoticeDetail, LedgerRowData, RunOrigin, RunOutcome, transcript_view_id,
     };
+    use crate::tests::{
+        agent_switch_detail, draft_detail, draft_message, script_request, script_result,
+        watch_control, watch_result_detail,
+    };
 
     #[test]
     fn frozen_drafts_preserve_script_invocation_ids_and_redacted_projection() {
         let view = transcript_view_id("41a9eae5-d032-4acd-97d9-411408afc8ae").unwrap();
         let invocation = "11111111-1111-4111-8111-111111111111";
         let rows = [
-            json!({
-                "type": "script-request",
-                "invocationId": invocation,
-                "source": {"code": "return 1"},
-                "kind": "ordinary",
-            }),
+            script_request(Some(invocation)),
             json!({
                 "type": "script-outcome",
                 "invocationId": invocation,
@@ -515,16 +513,13 @@ mod tests {
                 "effectCount": 0,
                 "executorId": "remote-1",
             }),
-            json!({
-                "type": "script-update",
-                "invocationId": invocation,
-                "requestViewId": view.as_str(),
-                "requestOrdinal": 1,
-                "updateId": "child:0",
-                "kind": "child",
-                "status": "ok",
-                "count": 1,
-            }),
+            script_result(
+                "script-update",
+                Some(invocation),
+                view.as_str(),
+                json!(1),
+                false,
+            ),
         ]
         .into_iter()
         .enumerate()
@@ -569,73 +564,6 @@ mod tests {
         )
     }
 
-    fn draft_detail(draft: &LedgerRowDraft) -> &Value {
-        let LedgerRowData::Notice {
-            detail: LedgerNoticeDetail::Other(detail),
-            ..
-        } = &draft.data
-        else {
-            panic!("expected a notice draft");
-        };
-        detail.as_value()
-    }
-
-    fn draft_message(draft: &LedgerRowDraft) -> &str {
-        let LedgerRowData::Notice { message, .. } = &draft.data else {
-            panic!("expected a notice draft");
-        };
-        message
-    }
-
-    fn watch_control(view: &str, ordinal: u64, members: &[(&str, Option<&str>)]) -> String {
-        use garcon_contract::script::{ScriptObject, ScriptReturn, ScriptValue};
-        use garcon_contract::script_result::{ScriptPersistStatus, ScriptResultEnvelope};
-        let turns = members
-            .iter()
-            .enumerate()
-            .map(|(index, (status, archive_status))| {
-                let mut fields = ScriptObject::from([
-                    (
-                        "chat_id".into(),
-                        ScriptValue::String("1796000000000001".into()),
-                    ),
-                    (
-                        "turn_id".into(),
-                        ScriptValue::String(format!("synthetic-turn-{index}")),
-                    ),
-                    ("status".into(), ScriptValue::String((*status).into())),
-                    ("best_effort".into(), ScriptValue::Bool(false)),
-                    (
-                        "text".into(),
-                        ScriptValue::String("synthetic-private-watch-return".into()),
-                    ),
-                ]);
-                if let Some(archive_status) = archive_status {
-                    fields.insert(
-                        "archive_status".into(),
-                        ScriptValue::String((*archive_status).into()),
-                    );
-                }
-                ScriptValue::Object(fields)
-            })
-            .collect();
-        let object = ScriptObject::from([
-            (
-                "watch_id".into(),
-                ScriptValue::String("33333333-3333-4333-8333-333333333333".into()),
-            ),
-            ("turns".into(), ScriptValue::Array(turns)),
-        ]);
-        ScriptResultEnvelope::success(
-            view.into(),
-            ordinal,
-            ScriptReturn::Value(ScriptValue::Object(object)),
-            ScriptPersistStatus::Unchanged,
-        )
-        .to_control_input()
-        .unwrap()
-    }
-
     fn watch_notice(
         view: &TranscriptViewId,
         ordinal: u64,
@@ -648,15 +576,7 @@ mod tests {
             LedgerRowData::Notice {
                 message,
                 detail: LedgerNoticeDetail::Other(
-                    json!({
-                        "type": "script-outcome",
-                        "requestViewId": view.as_str(),
-                        "requestOrdinal": request_ordinal,
-                        "status": "ok",
-                        "effectCount": 0,
-                        "title": "Garcon Script watch",
-                    })
-                    .into(),
+                    watch_result_detail(view.as_str(), request_ordinal).into(),
                 ),
             },
         )
@@ -681,14 +601,7 @@ mod tests {
             view,
             ordinal,
             LedgerRowData::AgentSwitch {
-                detail: crate::contracts::LedgerAgentSwitchDetail {
-                    from_executor_id: None,
-                    to_executor_id: None,
-                    from_agent_id: "claude".into(),
-                    to_agent_id: "codex".into(),
-                    from_model: None,
-                    to_model: None,
-                },
+                detail: agent_switch_detail(),
             },
         )
     }
@@ -706,43 +619,29 @@ mod tests {
         };
         let rows = vec![
             script_row(&view, 1, dropped()),
-            script_notice(
-                &view,
-                2,
-                json!({
-                    "type": "script-request",
-                    "invocationId": invocation,
-                    "source": {"code": "return 1"},
-                    "kind": "ordinary",
-                }),
-            ),
+            script_notice(&view, 2, script_request(Some(invocation))),
             script_row(&view, 3, dropped()),
             script_notice(
                 &view,
                 4,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": invocation,
-                    "requestViewId": view.as_str(),
-                    "requestOrdinal": 2,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(invocation),
+                    view.as_str(),
+                    json!(2),
+                    false,
+                ),
             ),
             script_notice(
                 &view,
                 5,
-                json!({
-                    "type": "script-update",
-                    "invocationId": invocation,
-                    "requestViewId": view.as_str(),
-                    "requestOrdinal": 2,
-                    "updateId": "child:0",
-                    "kind": "child",
-                    "status": "ok",
-                    "count": 1,
-                }),
+                script_result(
+                    "script-update",
+                    Some(invocation),
+                    view.as_str(),
+                    json!(2),
+                    false,
+                ),
             ),
             script_notice(&view, 6, json!({"type": "script-request"})),
             script_row(&view, 7, dropped()),
@@ -761,28 +660,24 @@ mod tests {
             script_notice(
                 &view,
                 9,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": invocation,
-                    "requestViewId": view.as_str(),
-                    "requestOrdinal": 9,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(invocation),
+                    view.as_str(),
+                    json!(9),
+                    false,
+                ),
             ),
             script_notice(
                 &view,
                 10,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": other,
-                    "requestViewId": view.as_str(),
-                    "requestOrdinal": 2,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(other),
+                    view.as_str(),
+                    json!(2),
+                    false,
+                ),
             ),
         ];
         let drafts = frozen_conversation_drafts(&rows, &target);
@@ -821,61 +716,24 @@ mod tests {
         let target = transcript_view_id("52b9eae5-d032-4acd-97d9-411408afc8ae").unwrap();
         let invocation = "11111111-1111-4111-8111-111111111111";
         let other = "22222222-2222-4222-8222-222222222222";
-        let request = |invocation_id: &str| {
-            json!({
-                "type": "script-request",
-                "invocationId": invocation_id,
-                "source": {"code": "return 1"},
-                "kind": "ordinary",
-            })
+        let outcome = |id, ordinal: u64, native| {
+            script_result("script-outcome", id, view.as_str(), json!(ordinal), native)
         };
-        let outcome = |invocation_id: Option<&str>, ordinal: u64, native: bool| {
-            let mut detail = json!({
-                "type": "script-outcome",
-                "requestViewId": view.as_str(),
-                "requestOrdinal": ordinal,
-                "status": "ok",
-                "returnKind": "value",
-                "effectCount": 0,
-            });
-            if let Some(id) = invocation_id {
-                detail["invocationId"] = json!(id);
-            }
-            if native {
-                detail["nativeResultInput"] = json!(true);
-            }
-            detail
-        };
-        let update = |invocation_id: Option<&str>, ordinal: u64, native: bool| {
-            let mut detail = json!({
-                "type": "script-update",
-                "requestViewId": view.as_str(),
-                "requestOrdinal": ordinal,
-                "updateId": "child:0",
-                "kind": "child",
-                "status": "ok",
-                "count": 1,
-            });
-            if let Some(id) = invocation_id {
-                detail["invocationId"] = json!(id);
-            }
-            if native {
-                detail["nativeResultInput"] = json!(true);
-            }
-            detail
+        let update = |id, ordinal: u64, native| {
+            script_result("script-update", id, view.as_str(), json!(ordinal), native)
         };
         let rows = vec![
-            script_notice(&view, 1, request(invocation)),
+            script_notice(&view, 1, script_request(Some(invocation))),
             agent_switch_row(&view, 2),
             script_notice(&view, 3, outcome(Some(invocation), 1, false)),
             script_notice(&view, 4, update(Some(invocation), 1, false)),
             script_notice(&view, 5, json!({"type": "script-request"})),
             script_notice(&view, 6, outcome(None, 5, true)),
             script_notice(&view, 7, update(None, 5, true)),
-            script_notice(&view, 8, request(invocation)),
+            script_notice(&view, 8, script_request(Some(invocation))),
             script_notice(&view, 9, outcome(Some(invocation), 8, true)),
             script_notice(&view, 10, update(Some(invocation), 8, true)),
-            script_notice(&view, 11, request(other)),
+            script_notice(&view, 11, script_request(Some(other))),
             script_notice(&view, 12, outcome(Some(other), 11, false)),
             script_notice(&view, 13, update(Some(other), 11, false)),
             script_notice(&view, 14, outcome(None, 5, false)),
@@ -918,16 +776,7 @@ mod tests {
         let invocation_a = "11111111-1111-4111-8111-111111111111";
         let invocation_b = "22222222-2222-4222-8222-222222222222";
         let rows = vec![
-            script_notice(
-                &view_a,
-                1,
-                json!({
-                    "type": "script-request",
-                    "invocationId": invocation_a,
-                    "source": {"code": "return 1"},
-                    "kind": "ordinary",
-                }),
-            ),
+            script_notice(&view_a, 1, script_request(Some(invocation_a))),
             script_notice(
                 &view_b,
                 1,
@@ -941,55 +790,46 @@ mod tests {
             script_notice(
                 &view_a,
                 2,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": invocation_b,
-                    "requestViewId": view_b.as_str(),
-                    "requestOrdinal": 1,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(invocation_b),
+                    view_b.as_str(),
+                    json!(1),
+                    false,
+                ),
             ),
             script_notice(
                 &view_b,
                 2,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": invocation_a,
-                    "requestViewId": view_a.as_str(),
-                    "requestOrdinal": 1,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(invocation_a),
+                    view_a.as_str(),
+                    json!(1),
+                    false,
+                ),
             ),
             script_notice(
                 &view_a,
                 3,
-                json!({
-                    "type": "script-outcome",
-                    "invocationId": invocation_a,
-                    "requestViewId": view_a.as_str(),
-                    "requestOrdinal": 1,
-                    "status": "ok",
-                    "returnKind": "value",
-                    "effectCount": 0,
-                }),
+                script_result(
+                    "script-outcome",
+                    Some(invocation_a),
+                    view_a.as_str(),
+                    json!(1),
+                    false,
+                ),
             ),
             script_notice(
                 &view_b,
                 3,
-                json!({
-                    "type": "script-update",
-                    "invocationId": invocation_b,
-                    "requestViewId": view_b.as_str(),
-                    "requestOrdinal": 1,
-                    "updateId": "child:0",
-                    "kind": "child",
-                    "status": "ok",
-                    "count": 1,
-                }),
+                script_result(
+                    "script-update",
+                    Some(invocation_b),
+                    view_b.as_str(),
+                    json!(1),
+                    false,
+                ),
             ),
         ];
         let drafts = frozen_conversation_drafts(&rows, &target);
