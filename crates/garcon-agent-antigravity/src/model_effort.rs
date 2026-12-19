@@ -184,6 +184,26 @@ mod tests {
     }
 
     #[test]
+    fn selects_helium_high_by_default_and_preserves_all_four_listed_levels() {
+        use ThinkingMode::*;
+
+        let variants = [
+            (Low, "gemini-helium-low"),
+            (Medium, "gemini-helium-medium"),
+            (High, "gemini-helium-high"),
+            (Xhigh, "gemini-helium-xhigh"),
+        ];
+        let listed = variants.map(|(_, model)| model);
+        let id = |model, mode| model_target(model, mode).listed_model_id(&listed);
+        assert_eq!(id("gemini-helium", None), "gemini-helium-high");
+        for (level, model) in variants {
+            assert_eq!(id("gemini-helium", level), model);
+            assert_eq!(id(model, None), model);
+        }
+        assert_eq!(id("gemini-helium-low", Xhigh), "gemini-helium-xhigh");
+    }
+
+    #[test]
     fn clamps_to_offered_levels() {
         use ThinkingMode::*;
         let carbon = [Low, Medium, High];
