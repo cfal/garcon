@@ -154,7 +154,7 @@ impl AcpClient {
         options: AcpRequestOptions,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
         self.transport
-            .request("session/load", Some(load_params(params, None)), options)
+            .request("session/load", Some(load_params(params)), options)
     }
 
     pub fn load_session_with_meta(
@@ -164,18 +164,17 @@ impl AcpClient {
         options: AcpRequestOptions,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
         self.bind_session(params.session_id);
-        self.transport.request(
-            "session/load",
-            Some(load_params(params, Some(meta))),
-            options,
-        )
+        let mut normalized = load_params(params);
+        normalized["_meta"] = Value::Object(meta.clone());
+        self.transport
+            .request("session/load", Some(normalized), options)
     }
 
     pub fn resume_session(
         &self,
         params: &AcpLoadSessionParams<'_>,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
-        self.request("session/resume", load_params(params, None))
+        self.request("session/resume", load_params(params))
     }
 
     pub fn provider_request(
@@ -198,7 +197,7 @@ impl AcpClient {
         meta: Option<&Value>,
         on_sent: SentCallback,
     ) -> impl Future<Output = ExecutorResult<Value>> + use<> {
-        let mut normalized = load_params(params, None);
+        let mut normalized = load_params(params);
         if let Some(meta) = meta {
             normalized["_meta"] = meta.clone();
         }
@@ -356,16 +355,12 @@ impl AcpClient {
     }
 }
 
-fn load_params(params: &AcpLoadSessionParams<'_>, meta: Option<&Map<String, Value>>) -> Value {
-    let mut load = json!({
+fn load_params(params: &AcpLoadSessionParams<'_>) -> Value {
+    json!({
         "cwd": params.cwd,
         "mcpServers": params.mcp_servers.unwrap_or_default(),
         "sessionId": params.session_id,
-    });
-    if let (Value::Object(fields), Some(meta)) = (&mut load, meta) {
-        fields.insert("_meta".to_owned(), Value::Object(meta.clone()));
-    }
-    load
+    })
 }
 
 #[cfg(test)]

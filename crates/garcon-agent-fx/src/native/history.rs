@@ -55,6 +55,15 @@ impl FxHistoryCursor {
             .then_some(cursor)
     }
 
+    fn optional(value: Option<&Value>) -> Result<Option<Self>, FxHistoryProblem> {
+        match value {
+            None | Some(Value::Null) => Ok(None),
+            Some(value) => Self::parse(value)
+                .map(Some)
+                .ok_or(FxHistoryProblem::Malformed("cursor")),
+        }
+    }
+
     pub(crate) fn to_value(self) -> Value {
         json!({
             "offset": self.offset,
@@ -103,7 +112,7 @@ pub enum FxHistoryProblem {
 }
 
 impl FxHistoryProblem {
-    fn describe(&self) -> (&str, &'static str, bool) {
+    fn describe(&self) -> (&'static str, &'static str, bool) {
         match self {
             Self::Unsupported(_) => (
                 "Vercel fx cannot page this session's history in a form Garcon can verify.",
@@ -153,41 +162,23 @@ impl From<FxHistoryProblem> for Box<dyn Error> {
     fn from(problem: FxHistoryProblem) -> Self {
         let (message, reason, retryable) = problem.describe();
         let mut details = history_reason(reason);
-        match &problem {
-            FxHistoryProblem::Busy => {
-                return AgentIntegrationError::new(
-                    AgentIntegrationErrorCode::SESSION_BUSY,
-                    message,
-                    retryable,
-                    Some(details),
-                )
-                .into();
+        let code = if problem == FxHistoryProblem::Busy {
+            AgentIntegrationErrorCode::SESSION_BUSY
+        } else {
+            AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE
+        };
+        match problem {
+            FxHistoryProblem::Refused(detail) | FxHistoryProblem::Interrupted(detail)
+                if !detail.is_empty() =>
+            {
+                details.insert("nativeHistoryDetail".to_owned(), Value::String(detail));
             }
-            FxHistoryProblem::Refused(detail) | FxHistoryProblem::Interrupted(detail) => {
-                if !detail.is_empty() {
-                    details.insert(
-                        "nativeHistoryDetail".to_owned(),
-                        Value::String(detail.clone()),
-                    );
-                }
+            FxHistoryProblem::Damaged(stage) | FxHistoryProblem::Limit(stage) => {
+                details.insert("nativeHistoryStage".to_owned(), Value::from(stage));
             }
-            FxHistoryProblem::Damaged(where_) | FxHistoryProblem::Limit(where_) => {
-                details.insert(
-                    "nativeHistoryStage".to_owned(),
-                    Value::String((*where_).to_owned()),
-                );
-            }
-            FxHistoryProblem::Unsupported(_)
-            | FxHistoryProblem::Missing
-            | FxHistoryProblem::Malformed(_) => {}
+            _ => {}
         }
-        AgentIntegrationError::new(
-            AgentIntegrationErrorCode::TRANSCRIPT_UNAVAILABLE,
-            message,
-            retryable,
-            Some(details),
-        )
-        .into()
+        AgentIntegrationError::new(code, message, retryable, Some(details)).into()
     }
 }
 
@@ -231,7 +222,18 @@ fn page_refusal(rpc: &AcpRpcError) -> FxHistoryProblem {
     } else if message == "Invalid history request" {
         FxHistoryProblem::Unsupported("cursor")
     } else {
-        FxHistoryProblem::Interrupted(clip(message).to_owned())
+        FxHistoryProblem::Interrupted(clip(message))
+    }
+}
+
+fn optional_object<'a>(
+    value: Option<&'a Value>,
+    field: &'static str,
+) -> Result<Option<&'a Map<String, Value>>, FxHistoryProblem> {
+    match value {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::Object(fields)) => Ok(Some(fields)),
+        Some(_) => Err(FxHistoryProblem::Malformed(field)),
     }
 }
 
@@ -279,32 +281,20 @@ pub(crate) fn decode_newest_page(
         } else if index > split
             && let Some((call, title)) = rename(&params, session_id)?
         {
-            retitle(&mut updates, &call, &title);
+            retitle(&mut updates, call, title);
         }
     }
-    let meta = match load_result {
-        Value::Object(fields) => match fields.get("_meta") {
-            None | Some(Value::Null) => None,
-            Some(Value::Object(meta)) => match meta.get("fx") {
-                None | Some(Value::Null) => None,
-                Some(Value::Object(fx)) => Some(fx),
-                Some(_) => return Err(FxHistoryProblem::Malformed("meta-fx")),
-            },
-            Some(_) => return Err(FxHistoryProblem::Malformed("meta")),
-        },
-        _ => return Err(FxHistoryProblem::Malformed("load-result")),
-    };
-    let damaged = match meta.and_then(|fields| fields.get("historyDamaged")) {
-        None | Some(Value::Bool(false)) => false,
-        Some(Value::Bool(true)) => true,
+    let result = load_result
+        .as_object()
+        .ok_or(FxHistoryProblem::Malformed("load-result"))?;
+    let meta = optional_object(result.get("_meta"), "meta")?;
+    let fx = optional_object(meta.and_then(|fields| fields.get("fx")), "meta-fx")?;
+    let damaged = match fx.and_then(|fields| fields.get("historyDamaged")) {
+        None => false,
+        Some(Value::Bool(flag)) => *flag,
         Some(_) => return Err(FxHistoryProblem::Malformed("damaged-flag")),
     };
-    let cursor = match meta.and_then(|fields| fields.get("historyCursor")) {
-        None | Some(Value::Null) => None,
-        Some(value) => {
-            Some(FxHistoryCursor::parse(value).ok_or(FxHistoryProblem::Malformed("cursor"))?)
-        }
-    };
+    let cursor = FxHistoryCursor::optional(fx.and_then(|fields| fields.get("historyCursor")))?;
     if updates.is_empty() && cursor.is_some() {
         return Err(FxHistoryProblem::Malformed("empty-page"));
     }
@@ -339,12 +329,7 @@ pub(crate) fn decode_older_page(
         _ => return Err(FxHistoryProblem::Malformed("continues-flag")),
     };
     let updates = decode_updates(fields.remove("updates"), session_id, "updates")?;
-    let cursor = match fields.remove("cursor") {
-        None | Some(Value::Null) => None,
-        Some(value) => {
-            Some(FxHistoryCursor::parse(&value).ok_or(FxHistoryProblem::Malformed("cursor"))?)
-        }
-    };
+    let cursor = FxHistoryCursor::optional(fields.get("cursor"))?;
     if cursor.is_some_and(|next| !above.opens_older_page(next)) {
         return Err(FxHistoryProblem::Malformed("cursor-progress"));
     }
@@ -440,10 +425,10 @@ fn validated_update(item: Value, session_id: &str) -> Result<Map<String, Value>,
         .ok_or(FxHistoryProblem::Malformed("update"))
 }
 
-fn rename(
-    params: &Map<String, Value>,
+fn rename<'a>(
+    params: &'a Map<String, Value>,
     session_id: &str,
-) -> Result<Option<(String, String)>, FxHistoryProblem> {
+) -> Result<Option<(&'a str, &'a str)>, FxHistoryProblem> {
     if params.get("sessionId").and_then(Value::as_str) != Some(session_id) {
         return Ok(None);
     }
@@ -459,7 +444,7 @@ fn rename(
         update.get("toolCallId").and_then(Value::as_str),
         update.get("title").and_then(Value::as_str),
     ) {
-        (Some(call), Some(title)) => Ok(Some((call.to_owned(), title.to_owned()))),
+        (Some(call), Some(title)) => Ok(Some((call, title))),
         _ => Err(FxHistoryProblem::Malformed("rename")),
     }
 }

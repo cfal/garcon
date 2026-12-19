@@ -87,16 +87,9 @@ pub(crate) fn source_location(binding: &FxNativeBinding) -> AgentTranscriptSourc
     }
 }
 
-#[derive(Clone, Copy, Debug, Default)]
 pub(crate) struct FxNativeSessionCodec;
 
 impl FxNativeSessionCodec {
-    pub(crate) fn is_opaque(reference: &AgentNativeSessionRef) -> bool {
-        reference.owner_id == FX_AGENT_ID
-            && reference.schema_version == SCHEMA_VERSION
-            && reference.value.get(SESSION_ID).is_some()
-    }
-
     pub(crate) fn reference(
         binding: &FxNativeBinding,
     ) -> Result<AgentNativeSessionRef, FxBindingProblem> {
@@ -106,53 +99,33 @@ impl FxNativeSessionCodec {
         Ok(AgentNativeSessionRef {
             owner_id: FX_AGENT_ID.to_owned(),
             schema_version: SCHEMA_VERSION,
-            value: Opaque::from_value(json_object(
-                SESSION_ID,
-                Value::String(binding.session_id.clone()),
-            )),
+            value: Opaque::from_value(serde_json::json!({ (SESSION_ID): binding.session_id })),
         })
     }
 
     pub(crate) fn decode(
         reference: Option<&AgentNativeSessionRef>,
     ) -> Result<FxNativeBinding, FxBindingProblem> {
-        let Some(reference) = reference else {
-            return Err(FxBindingProblem::Absent);
-        };
-        let fields = match reference.value.as_value() {
-            Value::Object(fields) => fields,
-            _ => return Err(FxBindingProblem::Foreign),
-        };
+        let reference = reference.ok_or(FxBindingProblem::Absent)?;
         if reference.owner_id != FX_AGENT_ID || reference.schema_version != SCHEMA_VERSION {
             return Err(FxBindingProblem::Foreign);
         }
-        if Self::is_opaque(reference) {
+        let fields = reference
+            .value
+            .as_value()
+            .as_object()
+            .ok_or(FxBindingProblem::Foreign)?;
+        let session_id = if let Some(value) = fields.get(SESSION_ID) {
             if fields.len() != 1 {
                 return Err(FxBindingProblem::Foreign);
             }
-            return Ok(FxNativeBinding {
-                session_id: validated_root_id(&fields[SESSION_ID])?.to_owned(),
-            });
-        }
-        if let Some(agent_session_id) = fields.get("agentSessionId") {
-            let Some(path) = fields.get("path") else {
-                return Err(FxBindingProblem::Foreign);
-            };
-            let session_id = validated_root_id(agent_session_id)?;
-            let marker = create_fx_native_path(session_id);
-            let only_live = fields.keys().all(|key| LIVE_KEYS.contains(&key.as_str()));
-            let valid_endpoint = matches!(
-                fields.get("modelEndpointId"),
-                None | Some(Value::Null) | Some(Value::String(_))
-            );
-            if !only_live || !valid_endpoint || path.as_str() != marker.as_deref() {
-                return Err(FxBindingProblem::Foreign);
-            }
-            return Ok(FxNativeBinding {
-                session_id: session_id.to_owned(),
-            });
-        }
-        Err(FxBindingProblem::Foreign)
+            validated_root_id(value)?
+        } else {
+            live_session_id(fields)?
+        };
+        Ok(FxNativeBinding {
+            session_id: session_id.to_owned(),
+        })
     }
 
     pub(crate) fn resolve(
@@ -183,8 +156,24 @@ fn validated_root_id(value: &Value) -> Result<&str, FxBindingProblem> {
         .ok_or(FxBindingProblem::InvalidSessionId)
 }
 
-fn json_object(key: &str, value: Value) -> Value {
-    Value::Object(Map::from_iter([(key.to_owned(), value)]))
+fn live_session_id(fields: &Map<String, Value>) -> Result<&str, FxBindingProblem> {
+    let id = fields
+        .get("agentSessionId")
+        .ok_or(FxBindingProblem::Foreign)?;
+    let path = fields.get("path").ok_or(FxBindingProblem::Foreign)?;
+    let session_id = validated_root_id(id)?;
+    let only_live = fields.keys().all(|key| LIVE_KEYS.contains(&key.as_str()));
+    let valid_endpoint = matches!(
+        fields.get("modelEndpointId"),
+        None | Some(Value::Null) | Some(Value::String(_))
+    );
+    if !only_live
+        || !valid_endpoint
+        || path.as_str() != create_fx_native_path(session_id).as_deref()
+    {
+        return Err(FxBindingProblem::Foreign);
+    }
+    Ok(session_id)
 }
 
 #[cfg(test)]
@@ -270,7 +259,10 @@ mod tests {
         assert_eq!(encoded.owner_id, FX_AGENT_ID);
         assert_eq!(encoded.schema_version, 1);
         assert_eq!(encoded.value.as_value(), &json!({"sessionId": ROOT}));
-        assert!(FxNativeSessionCodec::is_opaque(&encoded));
+        assert_eq!(
+            encoded.value.get(SESSION_ID).and_then(Value::as_str),
+            Some(ROOT)
+        );
         let wire = serde_json::to_string(&encoded).unwrap();
         let restored: AgentNativeSessionRef = garcon_js::json::from_str(&wire).unwrap();
         assert_eq!(
@@ -292,7 +284,7 @@ mod tests {
     fn accepts_the_live_binding_the_shared_acp_runtime_writes_and_no_other_path() {
         let binding = FxNativeSessionCodec::decode(Some(&live(ROOT))).unwrap();
         assert_eq!(binding.session_id, ROOT);
-        assert!(!FxNativeSessionCodec::is_opaque(&live(ROOT)));
+        assert!(live(ROOT).value.get(SESSION_ID).is_none());
         for value in [
             json!({"path": "!fx:other-session", "agentSessionId": ROOT}),
             json!({"path": "/real/file.jsonl", "agentSessionId": ROOT}),
