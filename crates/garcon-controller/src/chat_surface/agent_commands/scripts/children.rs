@@ -200,83 +200,81 @@ impl ChildReplies {
             self.usage
                 .suppressed(ScriptUsageKind::from_legacy(origin.legacy), reason)
         };
-        let current = || !signal.is_cancelled() && disclosure() && self.scope.is_current(&origin);
-        if !current() {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return;
-        }
-        let Ok(Some(pin)) = self
-            .scope
-            .store
-            .probe_existing_pinned(&origin.ledger_key)
-            .await
-        else {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return;
-        };
-        if !current() {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return;
-        }
-        let (output, watch) = match reply {
-            Reply::Fixed(output) => (output.map(|reply| *reply), None),
-            Reply::Watch(render) => match render() {
-                Some((content, update, _)) => {
-                    (Some(ReplyContent::Update { content, update }), Some(render))
+        let append = || {
+            let (output, watch) = match reply {
+                Reply::Fixed(output) => (output.map(|reply| *reply), None),
+                Reply::Watch(render) => match render() {
+                    Some((content, update, _)) => {
+                        (Some(ReplyContent::Update { content, update }), Some(render))
+                    }
+                    None => (None, None),
+                },
+            };
+            let Some(output) = output else {
+                return Ok(None);
+            };
+            let content = match output {
+                ReplyContent::Notice(notice) => {
+                    let (title, summary, detail, content) = *notice;
+                    if self
+                        .ledger
+                        .append_notice(
+                            chat,
+                            &origin.view_id,
+                            TranscriptNoticeInput {
+                                title: Some(title),
+                                content: &summary,
+                                detail: Some(&detail),
+                                at: None,
+                            },
+                        )
+                        .is_err()
+                    {
+                        return Ok(None);
+                    }
+                    content
                 }
-                None => (None, None),
-            },
-        };
-        let Some(output) = output else {
-            suppress(ScriptFollowUpSuppression::Unavailable);
-            return;
-        };
-        let content = match output {
-            ReplyContent::Notice(notice) => {
-                let (title, summary, detail, content) = *notice;
-                if self
-                    .ledger
-                    .append_notice(
-                        chat,
-                        &origin.view_id,
-                        TranscriptNoticeInput {
-                            title: Some(title),
-                            content: &summary,
-                            detail: Some(&detail),
-                            at: None,
-                        },
-                    )
-                    .is_err()
-                {
-                    suppress(ScriptFollowUpSuppression::Unavailable);
-                    return;
+                ReplyContent::Update { content, update } => {
+                    let stored = ScriptUpdateStored {
+                        invocation_id: Some(invocation_id),
+                        request_view_id: origin.view_id.to_string(),
+                        request_ordinal,
+                        update_id: update.update_id,
+                        kind: update.kind,
+                        status: update.status,
+                        count: update.count,
+                        code: update.code,
+                        native_result_input: false,
+                    };
+                    if self
+                        .ledger
+                        .append_script_update(chat, &origin.view_id, &stored)
+                        .is_err()
+                    {
+                        return Ok(None);
+                    }
+                    content
                 }
-                content
+            };
+            Ok(Some((content, watch)))
+        };
+        let current = || !self.stop.is_cancelled() && disclosure();
+        let published = tokio::select! {
+            biased;
+            () = self.stop.cancelled() => Ok(None),
+            result = self.scope.publish(&origin, &signal, current, append) => result,
+        };
+        let (content, watch) = match published {
+            Ok(Some(Some(reply))) => reply,
+            Ok(Some(None)) => {
+                suppress(ScriptFollowUpSuppression::Unavailable);
+                return;
             }
-            ReplyContent::Update { content, update } => {
-                let stored = ScriptUpdateStored {
-                    invocation_id: Some(invocation_id),
-                    request_view_id: origin.view_id.to_string(),
-                    request_ordinal,
-                    update_id: update.update_id,
-                    kind: update.kind,
-                    status: update.status,
-                    count: update.count,
-                    code: update.code,
-                    native_result_input: false,
-                };
-                if self
-                    .ledger
-                    .append_script_update(chat, &origin.view_id, &stored)
-                    .is_err()
-                {
-                    suppress(ScriptFollowUpSuppression::Unavailable);
-                    return;
-                }
-                content
+            Ok(None) | Err(_) => {
+                suppress(ScriptFollowUpSuppression::Stale);
+                return;
             }
         };
-        drop(pin);
         if !origin.reply_chain.reserve_follow_up() {
             suppress(ScriptFollowUpSuppression::Limit);
             return;

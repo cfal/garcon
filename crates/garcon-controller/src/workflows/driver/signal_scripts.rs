@@ -52,17 +52,27 @@ impl WorkflowDriver {
         intake: &mut Intake,
         occurrence: ManagedSignalScript,
     ) {
-        let matching = occurrence.turn == watched.turn;
-        if matching {
-            self.deps.managed.start_signal_script(&occurrence);
-        }
+        let (key, activity) = if occurrence.turn == watched.turn {
+            self.deps.managed.start_signal_script(&occurrence)
+        } else {
+            (None, None)
+        };
         let result = self
             .evaluate_signal_script(watched, recorded, intake, &occurrence)
             .await;
+        drop(activity);
         if let Some((status, code)) = result.into_terminal() {
             self.deps
                 .managed
-                .record_signal_script(&occurrence, status, code);
+                .record_signal_script(
+                    &occurrence,
+                    key,
+                    status,
+                    code,
+                    &watched.live.cancelling,
+                    &self.cancel,
+                )
+                .await;
         }
     }
 

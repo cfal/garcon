@@ -403,36 +403,32 @@ impl Ports {
                     .suppressed(ScriptUsageKind::Legacy, reason);
             }
         };
-        let Some(pin) = self
+        let published = self
             .scope
-            .store
-            .probe_existing_pinned(&origin.ledger_key)
+            .publish(
+                origin,
+                signal,
+                || proof.as_ref().is_none_or(|proof| proof()),
+                || {
+                    self.ledger.append_notice(
+                        chat,
+                        &origin.view_id,
+                        TranscriptNoticeInput {
+                            title: Some(title),
+                            content: &summary,
+                            detail: Some(&detail),
+                            at: Some(&invocation.at),
+                        },
+                    )?;
+                    Ok(())
+                },
+            )
             .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?
-        else {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return Ok(());
-        };
-        if signal.is_cancelled()
-            || !self.scope.is_current(origin)
-            || proof.as_ref().is_some_and(|proof| !proof())
-        {
+            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        if published.is_none() {
             suppress(ScriptFollowUpSuppression::Stale);
             return Ok(());
         }
-        self.ledger
-            .append_notice(
-                chat,
-                &origin.view_id,
-                TranscriptNoticeInput {
-                    title: Some(title),
-                    content: &summary,
-                    detail: Some(&detail),
-                    at: Some(&invocation.at),
-                },
-            )
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        drop(pin);
         if !expects_reply {
             return Ok(());
         }
