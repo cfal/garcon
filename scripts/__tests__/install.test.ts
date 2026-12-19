@@ -131,12 +131,12 @@ supported('leaves cached bundles alone when there is no current selection', asyn
 supported('keeps a running bundle until the first switch after it exits', async () => {
   const running = await activate('stable');
   const program = join(root, 'versions', running, 'bin/garcon-executor');
-  await copyFile('/bin/cat', program);
-  const child = Bun.spawn([program], { stdin: 'pipe', stdout: 'pipe' });
+  await copyFile(process.execPath, program);
+  const child = Bun.spawn([program, '-e', 'process.stdout.write("ready"); await Bun.stdin.text()'], {
+    stdin: 'pipe', stdout: 'pipe',
+  });
   try {
-    child.stdin.write('ready');
-    await child.stdin.flush();
-    expect((await child.stdout.getReader().read()).value?.length).toBe(5);
+    expect(new TextDecoder().decode((await child.stdout.getReader().read()).value)).toBe('ready');
     await activate('canary');
     await activate('canary', 'b');
     expect(await installed()).toHaveLength(3);
