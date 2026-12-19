@@ -41,19 +41,21 @@ impl TransportInner {
     }
 
     fn strict_json(&self) -> bool {
-        self.state
-            .borrow()
-            .pending
-            .iter()
-            .any(|(_, request)| request.strict_json_rpc)
+        self.strict_frames.get()
+            || self
+                .state
+                .borrow()
+                .pending
+                .iter()
+                .any(|(_, request)| request.strict_json_rpc)
     }
 
     fn handle_stdout_line(&self, line: &str, strict: bool) -> ExecutorResult<()> {
-        let message = match Opaque::parse(line) {
-            Ok(json) => AcpJsonRpcMessage::new(json),
+        let message = match AcpJsonRpcMessage::parse(line) {
+            Ok(message) => message,
             Err(error) => {
                 let diagnostic = format!("ACP transport received invalid JSON: {error}");
-                if strict || self.strict_frames.get() {
+                if strict {
                     return Err(plain_error(diagnostic));
                 }
                 self.emit_stderr(&diagnostic);
@@ -64,9 +66,6 @@ impl TransportInner {
             return Err(plain_error(
                 "ACP transport received an invalid JSON-RPC message",
             ));
-        }
-        if self.strict_frames.get() {
-            validate_json_rpc_frame(&message)?;
         }
         if let Some(id) = message.read_id()? {
             let error = message.get("error");
@@ -281,12 +280,14 @@ async fn read_lines(
                 .pending
                 .iter()
                 .find_map(|(_, request)| request.pause_stdout.clone());
-            if let Some(mut paused) = pause {
+            if pause.is_some() || inner.strict_frames.get() {
                 drop(inner);
                 steps
                     .get_or_insert_with(|| EventLoopSteps::new("acp-replay"))
                     .next()
                     .await;
+            }
+            if let Some(mut paused) = pause {
                 let _ = paused.wait_for(|paused| !*paused).await;
             }
         }

@@ -74,7 +74,7 @@ impl AgentNativeSessionAccess for FxNativeSessions {
 }
 
 #[cfg(test)]
-mod fixtures {
+pub(super) mod fixtures {
     use super::history::FxHistoryPage;
     use super::*;
     use crate::{config::FX_AGENT_ID, policy::create_fx_native_path};
@@ -120,7 +120,7 @@ mod fixtures {
             .unwrap()
     }
 
-    pub(super) fn chat(
+    pub(crate) fn chat(
         native_session: Option<AgentNativeSessionRef>,
         agent_session_id: Option<&str>,
     ) -> AgentChatReference {
@@ -258,20 +258,8 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn release_detaches_runtime_ownership_without_deleting_native_history() {
+    async fn release_rejects_a_mismatched_binding() {
         let sessions = sessions();
-        for reason in [
-            AgentNativeSessionReleaseReason::Deleted,
-            AgentNativeSessionReleaseReason::Transferred,
-        ] {
-            sessions
-                .release(AgentNativeSessionReleaseRequest {
-                    request: request(session_chat(Some(live(SESSION)))),
-                    reason,
-                })
-                .await
-                .unwrap();
-        }
         let mut mismatched = session_chat(None);
         mismatched.native_session = Some(live("different-session"));
         let error = sessions

@@ -1587,16 +1587,27 @@ setInterval(() => {}, 10000);
         );
     }
 
+    pub(super) async fn strict_frames_reject_invalid_utf8_inside_a_string() {
+        let frame = b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":\"bad\xfftext\"}\n";
+        assert_eq!(
+            strict_frame_error(frame, MAX_OUTPUT_LINE_BYTES).await,
+            "ACP transport received invalid UTF-8"
+        );
+    }
+
     pub(super) async fn strict_frames_fail_closed_on_non_rpc_envelopes() {
         for frame in [
             &b"[]\n"[..],
             &b"{\"id\":1,\"result\":null}\n"[..],
             &b"{\"jsonrpc\":\"2.0\"}\n"[..],
+            &b"{\"jsonrpc\":\"2.0\",\"method\":\"\"}\n"[..],
+            &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":null,\"params\":{}}\n"[..],
+            &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":9007199254740992,\"message\":\"failure\"}}\n"[..],
             &b"{\"jsonrpc\":\"2.0\",\"id\":1,\"error\":{\"code\":\"bad\",\"message\":\"failure\"}}\n"[..],
         ] {
             assert_eq!(
                 strict_frame_error(frame, MAX_OUTPUT_LINE_BYTES).await,
-                "ACP transport received a non-JSON-RPC frame",
+                "ACP transport received an invalid JSON-RPC message",
                 "{}",
                 String::from_utf8_lossy(frame)
             );
@@ -1776,6 +1787,7 @@ local_tests! {
     paused:
         strict_frames_accept_valid_notifications_results_and_errors,
         strict_frames_fail_closed_on_invalid_json,
+        strict_frames_reject_invalid_utf8_inside_a_string,
         strict_frames_fail_closed_on_non_rpc_envelopes,
         strict_frames_keep_the_oversize_line_failure_closed,
         resolves_requests_and_clears_their_timeout,

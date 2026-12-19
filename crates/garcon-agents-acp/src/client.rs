@@ -161,9 +161,14 @@ impl AcpClient {
         &self,
         params: &AcpLoadSessionParams<'_>,
         meta: &Map<String, Value>,
+        options: AcpRequestOptions,
     ) -> impl Future<Output = ExecutorResult<AcpSessionLoadResult>> + use<> {
         self.bind_session(params.session_id);
-        self.request("session/load", load_params(params, Some(meta)))
+        self.transport.request(
+            "session/load",
+            Some(load_params(params, Some(meta))),
+            options,
+        )
     }
 
     pub fn resume_session(

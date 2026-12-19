@@ -197,8 +197,9 @@ mod tests {
     };
 
     use garcon_agents_acp::{
+        agent_runtime::AcpSessionRelease,
         testing::{FakeAcpControl, FakeAcpProcess},
-        transport::{AcpTransport, AcpTransportOptions},
+        transport::{AcpSignal, AcpTransport, AcpTransportOptions},
     };
     use garcon_agents_common::execution::producer_adapter::AgentProducerAdapter;
     use garcon_base::subscription::Subscription;
@@ -211,6 +212,10 @@ mod tests {
             AgentConfigurationValidation, AgentExecution, AgentExecutionHandle,
             AgentExecutionStartRequest, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
             AgentSessionConfigurationUpdates,
+        },
+        native_history::{
+            AgentHistoryImportRequest, AgentNativeSessionReleaseReason,
+            AgentNativeSessionReleaseRequest,
         },
         producer::{
             AgentPermissionRespondRequest, AgentPermissions, AgentProducerBindRequest,
@@ -551,6 +556,47 @@ mod tests {
                         row,
                         ChatMessage::Error(error) if error.content == message
                     )));
+                    fixture.runtime.shutdown().await.unwrap();
+                }
+            }))
+            .await
+            .unwrap();
+    }
+
+    #[tokio::test]
+    async fn native_release_terminates_and_detaches_the_idle_session() {
+        LocalSet::new()
+            .run_until(timeout(Duration::from_secs(10), async {
+                for reason in [
+                    AgentNativeSessionReleaseReason::Deleted,
+                    AgentNativeSessionReleaseReason::Transferred,
+                ] {
+                    let fixture = producer_fixture("auto").await;
+                    let prompt = prompt_request(&fixture.peer);
+                    peer_response(&fixture.peer, &prompt, json!({"stopReason":"end_turn"}));
+                    run_outcome(&fixture).await;
+                    assert!(fixture.peer.kills().is_empty());
+                    let sessions = native::create_native_sessions(fixture.runtime.clone());
+                    let signal = tokio_util::sync::CancellationToken::new();
+                    sessions
+                        .release(AgentNativeSessionReleaseRequest {
+                            request: AgentHistoryImportRequest {
+                                chat: native::fixtures::chat(None, Some("native-1")),
+                                signal: signal.clone(),
+                            },
+                            reason,
+                        })
+                        .await
+                        .unwrap();
+                    assert_eq!(fixture.peer.kills(), [AcpSignal::Sigterm]);
+                    assert_eq!(
+                        fixture
+                            .runtime
+                            .release_idle_session("synthetic-chat", "native-1", &signal)
+                            .await
+                            .unwrap(),
+                        AcpSessionRelease::NotHeld
+                    );
                     fixture.runtime.shutdown().await.unwrap();
                 }
             }))

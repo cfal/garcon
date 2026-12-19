@@ -1,15 +1,15 @@
-use std::{error::Error, path::PathBuf};
+use std::{
+    fs::File,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 
 use garcon_agents_acp::shutdown::AcpShutdown;
-
 use garcon_agents_common::shared::private_temp_dir::PrivateTempDir;
 use garcon_interface::{host::AgentScopedStorage, resources::ExecutorResult};
 use serde_json::{Value, json};
-use tokio::{
-    fs,
-    io::{AsyncReadExt, AsyncWriteExt},
-    task::spawn_blocking,
-};
+use tokio::task::spawn_blocking;
 
 use crate::cli::clip;
 
@@ -25,7 +25,7 @@ struct FxSpooledPage {
 }
 
 pub(crate) struct FxHistorySpool {
-    directory: PrivateTempDir,
+    directory: Arc<PrivateTempDir>,
     pages: Vec<FxSpooledPage>,
     bytes: usize,
 }
@@ -41,7 +41,7 @@ impl FxHistorySpool {
             .await
             .map_err(|error| spool_failure("create", error))?;
         Ok(Self {
-            directory,
+            directory: Arc::new(directory),
             pages: Vec::new(),
             bytes: 0,
         })
@@ -59,39 +59,28 @@ impl FxHistorySpool {
             return Err(FxHistoryProblem::Limit("page-updates").into());
         }
         let continues = page.continues;
-        let encoded = spawn_blocking(move || {
-            let stored = json!({"updates": page.updates, "continues": continues});
-            garcon_js::json::to_string(&stored)
-        })
-        .await
-        .map_err(|error| spool_failure("encode", error))?
-        .map_err(|error| spool_failure("encode", error))?;
-        let bytes = encoded.len();
-        if bytes > MAX_PAGE_BYTES {
-            return Err(FxHistoryProblem::Limit("page-bytes").into());
-        }
-        self.bytes = self
-            .bytes
-            .checked_add(bytes)
-            .filter(|total| *total <= MAX_HISTORY_BYTES)
-            .ok_or(FxHistoryProblem::Limit("bytes"))?;
-        let path = self
-            .directory
-            .path()
-            .join(format!("page-{:08}.json", self.page_count()));
-        let mut file = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&path)
-            .await
-            .map_err(|error| spool_failure("write", error))?;
-        file.write_all(encoded.as_bytes())
-            .await
-            .map_err(|error| spool_failure("write", error))?;
-        file.flush()
-            .await
-            .map_err(|error| spool_failure("write", error))?;
-        drop(file);
+        let index = self.page_count();
+        let remaining = MAX_HISTORY_BYTES - self.bytes;
+        let (path, bytes) = self
+            .page_io(move |directory| {
+                let stored = json!({"updates": page.updates, "continues": continues});
+                let encoded = garcon_js::json::to_string(&stored)
+                    .map_err(|error| spool_failure("encode", error))?;
+                let bytes = encoded.len();
+                if bytes > MAX_PAGE_BYTES {
+                    return Err(FxHistoryProblem::Limit("page-bytes"));
+                }
+                if bytes > remaining {
+                    return Err(FxHistoryProblem::Limit("bytes"));
+                }
+                let path = directory.join(format!("page-{index:08}.json"));
+                File::create_new(&path)
+                    .and_then(|mut file| file.write_all(encoded.as_bytes()))
+                    .map_err(|error| spool_failure("write", error))?;
+                Ok((path, bytes))
+            })
+            .await?;
+        self.bytes += bytes;
         self.pages.push(FxSpooledPage { path, continues });
         Ok(())
     }
@@ -103,51 +92,57 @@ impl FxHistorySpool {
         let Some(page) = self.pages.pop() else {
             return Ok(None);
         };
-        let file = fs::File::open(&page.path)
-            .await
-            .map_err(|error| spool_failure("read", error))?;
-        let mut file = file.take(MAX_PAGE_BYTES as u64 + 1);
-        let mut bytes = Vec::new();
-        file.read_to_end(&mut bytes)
-            .await
-            .map_err(|error| spool_failure("read", error))?;
-        if bytes.len() > MAX_PAGE_BYTES {
-            return Err(FxHistoryProblem::Limit("page-bytes").into());
-        }
         let session_id = session_id.to_owned();
-        let expected_continues = page.continues;
-        let decoded = spawn_blocking(move || {
+        self.page_io(move |_| {
+            let mut bytes = Vec::new();
+            File::open(&page.path)
+                .and_then(|file| file.take(MAX_PAGE_BYTES as u64 + 1).read_to_end(&mut bytes))
+                .map_err(|error| spool_failure("read", error))?;
+            if bytes.len() > MAX_PAGE_BYTES {
+                return Err(FxHistoryProblem::Limit("page-bytes"));
+            }
             let value: Value = garcon_js::json::from_slice(&bytes)
                 .map_err(|_| FxHistoryProblem::Malformed("spool-json"))?;
-            let page = decode_spooled_page(value, &session_id)?;
-            (page.continues == expected_continues)
-                .then_some(page)
-                .ok_or(FxHistoryProblem::Malformed("spool-continuation"))
+            let decoded = decode_spooled_page(value, &session_id)?;
+            if decoded.continues != page.continues {
+                return Err(FxHistoryProblem::Malformed("spool-continuation"));
+            }
+            Ok(Some(decoded))
         })
         .await
-        .map_err(|error| spool_failure("read", error))?;
-        Ok(Some(decoded?))
+    }
+
+    async fn page_io<T: Send + 'static>(
+        &self,
+        operation: impl FnOnce(&Path) -> Result<T, FxHistoryProblem> + Send + 'static,
+    ) -> ExecutorResult<T> {
+        let directory = Arc::clone(&self.directory);
+        spawn_blocking(move || operation(directory.path()))
+            .await
+            .map_err(|error| spool_failure("worker", error))?
+            .map_err(Into::into)
     }
 
     pub(crate) async fn close(self) -> ExecutorResult<()> {
-        self.directory
+        Arc::try_unwrap(self.directory)
+            .map_err(|_| spool_failure("remove", "page operation still running"))?
             .cleanup()
             .await
-            .map_err(|error| spool_failure("remove", error))
+            .map_err(|error| spool_failure("remove", error).into())
     }
 }
 
-fn spool_failure(operation: &'static str, error: impl std::fmt::Display) -> Box<dyn Error> {
+fn spool_failure(operation: &'static str, error: impl std::fmt::Display) -> FxHistoryProblem {
     FxHistoryProblem::Interrupted(format!(
         "history spool {operation}: {}",
         clip(&error.to_string())
     ))
-    .into()
 }
 
 #[cfg(test)]
 mod tests {
     use serde_json::Map;
+    use tokio::fs;
 
     use super::*;
     use crate::native::fixtures::{self, Storage, page};
@@ -215,6 +210,39 @@ mod tests {
         fs::write(&stored.path, b"{}").await.unwrap();
         let error = spool.read_oldest("session").await.unwrap_err();
         assert_eq!(history_reason_of(error.as_ref()), Some("invalid-page"));
+    }
+
+    #[tokio::test]
+    async fn dropped_page_io_holds_the_directory_until_the_worker_returns() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let shutdown = AcpShutdown::default();
+        let spool = FxHistorySpool::create(&storage, &shutdown).await.unwrap();
+        let operation = spool.directory.path().to_owned();
+        let cleanup = shutdown.admit().unwrap().task_tracker().clone();
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (finish, release) = tokio::sync::oneshot::channel();
+        let (completed, wrote) = tokio::sync::oneshot::channel();
+        let mut pending = Box::pin(spool.page_io(move |directory| {
+            started.send(()).unwrap();
+            release.blocking_recv().unwrap();
+            completed
+                .send(std::fs::write(directory.join("page"), b"contents"))
+                .unwrap();
+            Ok(())
+        }));
+        assert!(futures::poll!(&mut pending).is_pending());
+        running.await.unwrap();
+        drop(pending);
+        drop(spool);
+        cleanup.close();
+        assert!(futures::poll!(Box::pin(cleanup.wait())).is_pending());
+        finish.send(()).unwrap();
+        wrote.await.unwrap().unwrap();
+        tokio::time::timeout(std::time::Duration::from_secs(5), cleanup.wait())
+            .await
+            .unwrap();
+        assert!(!operation.exists());
     }
 
     #[tokio::test]

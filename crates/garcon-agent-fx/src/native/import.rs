@@ -72,8 +72,8 @@ async fn prepare(
     let Some(binding) = binding else {
         return Err(binding_failure(FxBindingProblem::Absent));
     };
-    let mut spool =
-        FxHistorySpool::create(context.storage.as_ref(), &context.runtime.shutdown_scope()).await?;
+    let shutdown = context.runtime.shutdown_scope();
+    let mut spool = FxHistorySpool::create(context.storage.as_ref(), &shutdown).await?;
     let read = async {
         context
             .runtime
@@ -102,6 +102,7 @@ async fn prepare(
         replay: FxHistoryReplay::new(&binding.session_id),
         session_id: binding.session_id,
         signal: request.signal,
+        shutdown: shutdown.signal(),
         timestamp: to_iso_string(SystemClock.now_ms())?,
         steps: EventLoopSteps::new("fx-history-replay"),
     })
@@ -122,25 +123,32 @@ struct FxReplay {
     replay: FxHistoryReplay,
     session_id: String,
     signal: CancellationToken,
+    shutdown: CancellationToken,
     timestamp: String,
     steps: EventLoopSteps,
 }
 
 impl FxReplay {
+    fn check_open(&self) -> ExecutorResult<()> {
+        check_signal(Some(&self.signal))?;
+        check_signal(Some(&self.shutdown))
+    }
+
     async fn advance(&mut self) -> ExecutorResult<Option<Vec<AgentImportedTranscriptRow>>> {
         loop {
-            check_signal(Some(&self.signal))?;
+            self.check_open()?;
             let Some(spool) = self.spool.as_mut() else {
                 return Ok(None);
             };
             let Some(page) = spool.read_oldest(&self.session_id).await? else {
                 let rows = imported_rows(self.replay.finish(&self.timestamp)?);
                 self.close_spool().await?;
+                self.check_open()?;
                 return Ok((!rows.is_empty()).then_some(rows));
             };
             let mut rows = Vec::new();
             for update in page.updates {
-                check_signal(Some(&self.signal))?;
+                self.check_open()?;
                 rows.extend(imported_rows(self.replay.push(&update, &self.timestamp)?));
                 self.steps.next().await;
             }
@@ -148,6 +156,7 @@ impl FxReplay {
                 self.replay.expect_continuation();
             }
             if !rows.is_empty() {
+                self.check_open()?;
                 return Ok(Some(rows));
             }
         }
@@ -192,6 +201,7 @@ mod tests {
             replay: FxHistoryReplay::new("synthetic-session"),
             session_id: "synthetic-session".to_owned(),
             signal: CancellationToken::new(),
+            shutdown: CancellationToken::new(),
             timestamp: "2026-01-02T03:04:05.006Z".to_owned(),
             steps: EventLoopSteps::new("fx-history-replay-test"),
         }
@@ -264,6 +274,40 @@ mod tests {
         assert!(rows.is_empty());
         assert!(
             fs::read_dir(operation)
+                .await
+                .unwrap()
+                .next_entry()
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn shutdown_aborts_an_active_replay_before_it_publishes_another_batch() {
+        let root = tempfile::tempdir().unwrap();
+        let storage = Storage(root.path().to_string_lossy().into_owned());
+        let shutdown = garcon_agents_acp::shutdown::AcpShutdown::default();
+        let mut spool = FxHistorySpool::create(&storage, &shutdown).await.unwrap();
+        for id in ["newest", "older", "oldest"] {
+            spool
+                .append(page(vec![update("user_message_chunk", id, id)], false))
+                .await
+                .unwrap();
+        }
+        let stream = replay_stream(FxReplay {
+            shutdown: shutdown.signal(),
+            ..replay(spool)
+        });
+        tokio::pin!(stream);
+        assert!(!stream.try_next().await.unwrap().unwrap().is_empty());
+        shutdown.signal().cancel();
+        let error = stream.try_next().await.unwrap_err();
+        assert!(garcon_interface::diagnostics::is_abort_error(
+            error.as_ref()
+        ));
+        assert!(
+            fs::read_dir(root.path().join("fx-history-spool"))
                 .await
                 .unwrap()
                 .next_entry()

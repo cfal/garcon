@@ -1,16 +1,19 @@
-use std::{cell::RefCell, rc::Rc};
+use std::{
+    cell::{Cell, RefCell},
+    rc::Rc,
+};
 
 use garcon_agents_acp::{
     client::{AcpClient, AcpClientOptions, AcpLoadSessionParams},
-    protocol::garcon_initialize_params,
-    transport::{AcpSpawnSpec, AcpTransport, AcpTransportOptions},
+    protocol::{AcpJsonRpcMessage, garcon_initialize_params},
+    transport::{AcpRequestOptions, AcpSpawnSpec, AcpTransport, AcpTransportOptions},
 };
 use garcon_agents_common::{
     execution::provider_proxy::launch_proxy, shared::shared_probe::wait_unless_aborted,
 };
-use garcon_interface::resources::ExecutorResult;
+use garcon_interface::{diagnostics::is_abort_error, resources::ExecutorResult};
 use garcon_js::{is_safe_integer, json::as_number};
-use serde_json::{Map, Value, json};
+use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
@@ -90,6 +93,7 @@ impl FxHistoryReader {
         let closed = wait_unless_aborted(self.client.close_confirmed(), Some(signal)).await;
         match (result, closed) {
             (Err(error), _) => Err(error),
+            (Ok(()), Err(error)) if is_abort_error(error.as_ref()) => Err(error),
             (Ok(()), Err(error)) => Err(FxHistoryProblem::Interrupted(error.to_string()).into()),
             (Ok(()), Ok(())) => Ok(()),
         }
@@ -108,11 +112,12 @@ impl FxHistoryReader {
             let notifications = Rc::clone(&notifications);
             move |message| {
                 if message.method() == Some("session/update") {
-                    notifications.borrow_mut().push(message.params())?;
+                    notifications.borrow_mut().push(message)?;
                 }
                 Ok(())
             }
         });
+        let subscription = Cell::new(Some(subscription));
         let loaded = wait_unless_aborted(
             self.client.load_session_with_meta(
                 &AcpLoadSessionParams {
@@ -121,18 +126,32 @@ impl FxHistoryReader {
                     session_id,
                 },
                 &history_pages_meta(),
+                AcpRequestOptions {
+                    on_reply: Some(Rc::new(move |_| {
+                        drop(subscription.take());
+                        Ok(())
+                    })),
+                    ..Default::default()
+                },
             ),
             Some(signal),
         )
         .await
         .map_err(load_problem);
-        drop(subscription);
         let captured = notifications.take();
         if let Some(problem) = captured.problem {
             return Err(problem.into());
         }
         let loaded = loaded?;
-        let newest = decode_newest_page(captured.updates, &loaded, session_id)
+        let updates = captured
+            .updates
+            .into_iter()
+            .map(|message| match message.into_params() {
+                Some(Value::Object(params)) => Ok(params),
+                _ => Err(FxHistoryProblem::Malformed("update")),
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        let newest = decode_newest_page(updates, &loaded, session_id)
             .map_err(Into::<Box<dyn std::error::Error>>::into)?;
         if newest.damaged {
             return Err(FxHistoryProblem::Damaged("newest-page").into());
@@ -200,35 +219,31 @@ impl Drop for FxHistoryReader {
 
 #[derive(Default)]
 struct NewestCapture {
-    updates: Vec<Map<String, Value>>,
+    updates: Vec<AcpJsonRpcMessage>,
     bytes: usize,
     problem: Option<FxHistoryProblem>,
 }
 
 impl NewestCapture {
-    fn push(&mut self, params: &Value) -> ExecutorResult<()> {
+    fn push(&mut self, message: &AcpJsonRpcMessage) -> ExecutorResult<()> {
         if let Some(problem) = &self.problem {
             return Err(problem.clone().into());
         }
         if self.updates.len() >= MAX_NEWEST_NOTIFICATIONS {
             return Err(self.fail(FxHistoryProblem::Limit("newest-notifications")));
         }
-        let bytes = match garcon_js::json::to_string(params) {
-            Ok(encoded) => encoded.len(),
-            Err(_) => return Err(self.fail(FxHistoryProblem::Malformed("update-json"))),
-        };
+        if !message.params().is_object() {
+            return Err(self.fail(FxHistoryProblem::Malformed("update")));
+        }
         let Some(total) = self
             .bytes
-            .checked_add(bytes)
+            .checked_add(message.frame_bytes())
             .filter(|total| *total <= MAX_PAGE_BYTES)
         else {
             return Err(self.fail(FxHistoryProblem::Limit("page-bytes")));
         };
         self.bytes = total;
-        let Some(params) = params.as_object().cloned() else {
-            return Err(self.fail(FxHistoryProblem::Malformed("update")));
-        };
-        self.updates.push(params);
+        self.updates.push(message.clone());
         Ok(())
     }
 
@@ -241,9 +256,9 @@ impl NewestCapture {
 
 #[cfg(test)]
 mod tests {
-    use garcon_agents_acp::testing::{FakeAcpControl, FakeAcpProcess};
+    use garcon_agents_acp::testing::{Deferred, FakeAcpControl, FakeAcpProcess};
     use garcon_interface::errors::AgentIntegrationError;
-    use serde_json::Value;
+    use serde_json::{Map, Value};
     use tokio::{
         fs,
         sync::mpsc::{UnboundedReceiver, unbounded_channel},
@@ -393,6 +408,67 @@ mod tests {
             .await
             .unwrap();
         (root, sentinel, spool)
+    }
+
+    #[tokio::test]
+    async fn capture_ends_at_the_load_reply_even_with_another_update_in_the_same_chunk() {
+        LocalSet::new()
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, _sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        notify(&control, update("before", "kept"));
+                        notify(&control, marker());
+                        let reply = json!({"jsonrpc":"2.0","id": request["id"],"result":{}});
+                        let after =
+                            json!({"jsonrpc":"2.0","method":"session/update","params":marker()});
+                        control.write_stdout(format!("{reply}\n{after}\n").as_bytes());
+                    }
+                );
+                result.unwrap();
+                let page = spool.read_oldest(SESSION).await.unwrap().unwrap();
+                assert_eq!(page.updates, [update("before", "kept")]);
+                spool.close().await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn cancellation_while_confirming_reader_exit_remains_an_abort() {
+        LocalSet::new()
+            .run_until(async {
+                let (reader, control, mut received) = initialized_reader().await;
+                let (_root, _sentinel, mut spool) = spool_with_sentinel().await;
+                let signal = CancellationToken::new();
+                let exited = Deferred::new();
+                control.exit_after_kill(&exited);
+                let (result, ()) = tokio::join!(
+                    reader.read_and_close(SESSION, PROJECT, &mut spool, &signal),
+                    async {
+                        let request = frame(&mut received).await;
+                        notify(&control, marker());
+                        control.write_stdout_line(
+                            &json!({"jsonrpc":"2.0","id":request["id"],"result":{}}),
+                        );
+                        tokio::time::timeout(std::time::Duration::from_secs(2), async {
+                            while control.kills().is_empty() {
+                                tokio::task::yield_now().await;
+                            }
+                        })
+                        .await
+                        .unwrap();
+                        signal.cancel();
+                    }
+                );
+                exited.resolve(());
+                assert!(is_abort_error(result.unwrap_err().as_ref()));
+                spool.close().await.unwrap();
+            })
+            .await;
     }
 
     #[tokio::test]
