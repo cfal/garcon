@@ -201,7 +201,16 @@ impl Bindings {
                     if let syn::Type::Path(path) = &*item.ty
                         && let Some(last) = path.path.segments.last()
                     {
-                        links.push((identifier(&last.ident), identifier(&item.ident)));
+                        let name = identifier(&last.ident);
+                        if path.qself.is_none()
+                            && path.path.leading_colon.is_none()
+                            && path.path.segments.len() == 2
+                            && path.path.segments[0].ident == "super"
+                            && parent_locks.contains(&name)
+                        {
+                            links.push(("KeyedLock".to_owned(), identifier(&item.ident)));
+                        }
+                        links.push((name, identifier(&item.ident)));
                     }
                 }
                 _ => {}
@@ -216,10 +225,12 @@ impl Bindings {
             if let [parent, name] = path.as_slice()
                 && parent == "super"
             {
-                for lock in &parent_locks {
-                    if name == "*" || name == lock {
+                if name == "*" {
+                    for lock in &parent_locks {
                         links.push(("KeyedLock".to_owned(), lock.clone()));
                     }
+                } else if parent_locks.contains(name) {
+                    links.push(("KeyedLock".to_owned(), alias.clone()));
                 }
             }
         }
@@ -655,7 +666,8 @@ fn discovers_aliased_locks_in_new_siblings_and_nested_modules() {
     std::fs::create_dir_all(dir.join("sibling/inner")).unwrap();
     std::fs::write(
         root.join(COORDINATOR),
-        "use crate::KeyedLock as Gate; #[cfg(test)] mod tests; mod sibling; mod qualified; mod unrelated;",
+        "use crate::KeyedLock as Gate; #[cfg(test)] mod tests; mod sibling; mod qualified;
+         mod aliased; mod unrelated; mod renamed; mod renamed_bare;",
     )
     .unwrap();
     std::fs::write(
@@ -664,8 +676,28 @@ fn discovers_aliased_locks_in_new_siblings_and_nested_modules() {
     )
     .unwrap();
     std::fs::write(
+        dir.join("aliased.rs"),
+        "type Local = super::Gate; fn make() { Local::new(); }",
+    )
+    .unwrap();
+    std::fs::write(
         dir.join("unrelated.rs"),
-        "struct Gate; impl Gate { fn new() -> Self { Self } } fn make() { Gate::new(); }",
+        "type ParentGate = super::Gate;
+         struct Gate; impl Gate { fn new() -> Self { Self } }
+         type Other = crate::other::Gate;
+         fn make() { Gate::new(); Other::new(); }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("renamed.rs"),
+        "use super::Gate as Local; fn make() { Local::new(); }",
+    )
+    .unwrap();
+    std::fs::write(
+        dir.join("renamed_bare.rs"),
+        "use super::Gate as Local;
+         struct Gate; impl Gate { fn new() -> Self { Self } }
+         fn make() { Gate::new(); }",
     )
     .unwrap();
     std::fs::write(
@@ -686,7 +718,10 @@ fn discovers_aliased_locks_in_new_siblings_and_nested_modules() {
         owners,
         [
             (root.join(COORDINATOR), 0),
+            (dir.join("renamed_bare.rs"), 0),
+            (dir.join("renamed.rs"), 1),
             (dir.join("unrelated.rs"), 0),
+            (dir.join("aliased.rs"), 1),
             (dir.join("qualified.rs"), 1),
             (dir.join("sibling.rs"), 1),
             (dir.join("sibling/inner/nested.rs"), 2)
