@@ -58,7 +58,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       });
       expect(revoked.cliPermissions).toEqual({ mode: 'off' });
       expect(await executor()).toEqual(revoked);
-    }, { executionBackend });
+    }, { executionBackend, windowsFinalTeardown: 'windows-ipc-forced' });
   }, 90_000);
 
   test(`CLI reaches the endpoint of its own role and keeps the delegated grant (${executionBackend})`, async () => {
