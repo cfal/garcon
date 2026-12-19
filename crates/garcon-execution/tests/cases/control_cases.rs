@@ -164,6 +164,7 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
         })?,
         recently_dispatched: list(&value["recentlyDispatched"], |entry| {
             Ok(RecentlyDispatchedQueueEntry {
+                steer_outcome: None,
                 handoff_message_id: None,
                 entry_id: typed(&entry["entryId"])?,
                 revision: typed(&entry["revision"])?,
@@ -335,6 +336,7 @@ fn transition_recordings() {
             "consumeQueueSteer" => serialized(consume_queue_steer(
                 &state,
                 &typed::<String>(input)?,
+                None,
                 &context,
             )),
             "requeueAndPause" => serialized(requeue_and_pause(

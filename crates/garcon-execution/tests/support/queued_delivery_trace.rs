@@ -148,6 +148,13 @@ impl AgentTurnRunnerPort for Fake {
                 reason: garcon_interface::services::AgentSteerRejectionReason::TurnNotSteerable,
                 message: "not steerable".into(),
             }
+        } else if self.spec["unknownAfterAdmission"] == true {
+            AgentSteerResult::Failed {
+                outcome: garcon_interface::services::AgentSteerFailureOutcome::Unknown,
+                message: "no receipt".into(),
+            }
+        } else if self.spec["submitted"] == true {
+            AgentSteerResult::Submitted
         } else {
             AgentSteerResult::Accepted
         })
@@ -256,6 +263,7 @@ async fn run_pass(fake: &Fake, delivery: &Rc<QueuedSteerDelivery>) {
 fn snapshot(control: StoredChatExecutionControlState) -> Value {
     json!({
         "entries": control.entries.into_iter().map(|entry| json!([entry.content, entry.kind, entry.status, entry.images])).collect::<Vec<_>>(),
+        "outcomes": control.recently_dispatched.iter().map(|entry| entry.steer_outcome).collect::<Vec<_>>(),
         "dispatched": control.recently_dispatched.into_iter().map(|entry| entry.entry_id).collect::<Vec<_>>(),
         "pause": control.pause.map(|pause| serialized(pause.kind)["kind"].clone()),
     })
@@ -506,9 +514,24 @@ async fn does_not_offer_steers_again_to_a_turn_that_refused_one_before_recording
 }
 
 #[tokio::test]
-async fn consumes_a_steer_that_was_recorded_but_not_delivered() {
-    let trace = trace(&json!({"entries":2,"rejectAfterAdmission":true})).await;
-    assert_eq!(trace["after"]["dispatched"], json!(["steer-1", "steer-2"]));
+async fn consumes_recorded_steers_once_and_reports_each_delivery_outcome() {
+    for (mode, outcome) in [
+        ("rejectAfterAdmission", "not-sent"),
+        ("unknownAfterAdmission", "unknown"),
+        ("submitted", "submitted"),
+        ("accepted", "confirmed"),
+    ] {
+        let trace = trace(&json!({"entries":2, (mode):true})).await;
+        assert_eq!(trace["after"]["dispatched"], json!(["steer-1", "steer-2"]));
+        assert_eq!(trace["after"]["outcomes"], json!([outcome, outcome]));
+        assert_eq!(
+            effect_names(&trace)
+                .iter()
+                .filter(|name| **name == "provider")
+                .count(),
+            2
+        );
+    }
 }
 
 #[tokio::test]

@@ -228,7 +228,7 @@ impl AcceptedInputControls for ChatExecutionControlOperations {
         chat: &str,
         entry_id: &str,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        ChatExecutionControlOperations::consume_steer(self, chat, entry_id).await
+        ChatExecutionControlOperations::consume_steer(self, chat, entry_id, None).await
     }
     async fn release_steer(
         &self,

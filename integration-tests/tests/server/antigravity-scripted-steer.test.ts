@@ -304,7 +304,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       } finally {
         await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
       }
-      await fixture.client.waitForEvent(
+      const consumed = await fixture.client.waitForEvent(
         (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
           && event.chatId === chatId && event.control.queue.entries.length === 0,
         'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
@@ -314,7 +314,10 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
-      expect(queued).toMatchObject({ delivery: 'queued' });
+      if (queued.delivery !== 'queued') throw new Error('Expected pending guidance.');
+      expect(consumed.control.queue.recentlyDispatched).toMatchObject([
+        { entryId: queued.entryId, steerOutcome: 'confirmed' },
+      ]);
       expect(queueWhilePending).toEqual([[steer, 'steer']]);
       expect(usersWhilePending).toEqual([prompt]);
       const transcript = (await fixture.client.getMessages(chatId)).messages;

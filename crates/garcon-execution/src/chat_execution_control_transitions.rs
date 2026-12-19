@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use garcon_contract::chat_command_contracts::QueueEntryPlacement;
 use garcon_contract::queue_state::{
-    AutomaticQueuePauseKind, QueueEntryKind, QueuePause, QueuePauseKind,
+    AutomaticQueuePauseKind, PendingSteerOutcome, QueueEntryKind, QueuePause, QueuePauseKind,
     RecentlyDispatchedQueueEntry,
 };
 use garcon_contract::ws_requests::AgentCommandImage;
@@ -754,10 +754,12 @@ fn record_dispatch(
     next: &mut StoredChatExecutionControlState,
     entry: &StoredQueueEntry,
     now: &str,
+    steer_outcome: Option<PendingSteerOutcome>,
 ) {
     next.recently_dispatched
         .retain(|old| old.entry_id != entry.id);
     next.recently_dispatched.push(RecentlyDispatchedQueueEntry {
+        steer_outcome,
         handoff_message_id: entry.handoff_message_id(),
         entry_id: entry.id.clone(),
         revision: entry.revision,
@@ -791,7 +793,7 @@ pub fn dequeue_next_turn(
         return accepted(next, None, false);
     }
     let entry = next.entries.remove(0);
-    record_dispatch(&mut next, &entry, context.now);
+    record_dispatch(&mut next, &entry, context.now, None);
     bump(&mut next, context.now);
     accepted(next, Some(DequeuedTurnInput::User { entry }), true)
 }
@@ -908,6 +910,7 @@ pub fn release_queue_steer(
 pub fn consume_queue_steer(
     current: &StoredChatExecutionControlState,
     entry_id: &str,
+    outcome: Option<PendingSteerOutcome>,
     context: &TransitionContext<'_>,
 ) -> ControlTransition<()> {
     let mut next = clone_stored_chat_execution_control(current);
@@ -918,7 +921,7 @@ pub fn consume_queue_steer(
         return rejected(current, in_flight(entry_id));
     }
     let entry = next.entries.remove(index);
-    record_dispatch(&mut next, &entry, context.now);
+    record_dispatch(&mut next, &entry, context.now, outcome);
     clear_idle_pause(&mut next);
     bump(&mut next, context.now);
     accepted(next, (), true)
