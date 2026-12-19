@@ -71,6 +71,7 @@ pub struct SettingsStore {
     options: SettingsStoreOptions,
     pending: RefCell<Option<PendingDurability>>,
     active_writes: Cell<usize>,
+    pub(super) cli_defaults_leases: Rc<()>,
     listeners: ListenerSet<ChangeListener>,
 }
 
@@ -145,6 +146,7 @@ impl SettingsStore {
             options,
             pending: RefCell::new(None),
             active_writes: Cell::new(0),
+            cli_defaults_leases: Rc::new(()),
             listeners: ListenerSet::default(),
         });
         if migrated {
@@ -189,6 +191,7 @@ impl SettingsStore {
             .run_exclusive(&self.write_lock, WRITE_LOCK, || async {
                 let (settings, migrated) = read(&self.file_path).await?;
                 let settings = Rc::new(settings);
+                self.check_cli_defaults_change(&settings)?;
                 self.replace_settings(Rc::clone(&settings));
                 self.pending.replace(None);
                 if migrated {
@@ -299,6 +302,7 @@ impl SettingsStore {
         notifications: Vec<SettingsChange>,
     ) -> StoreResult<()> {
         let previous = self.snapshot();
+        self.check_cli_defaults_change(&candidate)?;
         let _executors = retain(
             self.options.retain_executor_references.as_ref(),
             &generation_references(&candidate, "executorId"),

@@ -587,6 +587,8 @@ impl WorkspaceScriptPolicySnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SetExecutorScriptPermissionsRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reviewed_cli_defaults: Option<CliDefaults>,
     pub policy_revision: String,
     pub script_limits: ExecutorScriptLimits,
     pub cli_permissions: CliPermissions,

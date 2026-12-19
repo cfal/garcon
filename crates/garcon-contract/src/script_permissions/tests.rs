@@ -433,3 +433,40 @@ fn denial_cause_follows_precedence_and_canonical_key_order() {
         None
     );
 }
+
+#[test]
+fn executor_cli_review_is_optional_on_the_wire_and_preserves_exact_defaults() {
+    let mut body = json!({
+        "policyRevision": "revision",
+        "scriptLimits": ExecutorScriptLimits::default(),
+        "cliPermissions": {"mode": "global"},
+        "allowExecutorManagement": false
+    });
+    let request: SetExecutorScriptPermissionsRequest = from_value(body.clone()).unwrap();
+    assert_eq!(request.reviewed_cli_defaults, None);
+    assert_eq!(to_value(request).unwrap(), body);
+    let defaults = CliDefaults {
+        rules: [(CliPermissionKey::Control, CliPermissionValue::Deny)].into(),
+        scope: CliTargetScope::AllExecutors,
+    };
+    body["reviewedCliDefaults"] = to_value(&defaults).unwrap();
+    let request: SetExecutorScriptPermissionsRequest = from_value(body.clone()).unwrap();
+    assert_eq!(request.reviewed_cli_defaults, Some(defaults));
+    assert_eq!(to_value(request).unwrap(), body);
+}
+
+#[test]
+fn custom_cli_inherits_only_missing_or_global_rules() {
+    let mut rules: std::collections::BTreeMap<_, _> = CliPermissionKey::ALL
+        .into_iter()
+        .map(|key| (key, CliRuleOverride::Deny))
+        .collect();
+    let custom = |rules: &std::collections::BTreeMap<CliPermissionKey, CliRuleOverride>| {
+        from_value::<CliPermissions>(json!({"mode":"custom","rules":rules})).unwrap()
+    };
+    assert!(!custom(&rules).inherits_defaults());
+    rules.insert(CliPermissionKey::Execution, CliRuleOverride::Global);
+    assert!(custom(&rules).inherits_defaults());
+    rules.remove(&CliPermissionKey::Execution);
+    assert!(custom(&rules).inherits_defaults());
+}

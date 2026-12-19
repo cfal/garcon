@@ -445,6 +445,7 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                     .set_script_policy(
                         live.id.clone(),
                         SetExecutorScriptPermissionsRequest {
+                            reviewed_cli_defaults: Some(granted.clone()),
                             policy_revision: executor.script_policy_revision,
                             script_limits: executor.script_limits,
                             cli_permissions: global,
@@ -551,7 +552,7 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                         .require(&live.id)
                         .unwrap()
                         .script_policy_revision,
-                    executor.script_policy_revision
+                    executor.policy_revision
                 );
                 live.dispose().await;
             }

@@ -314,6 +314,13 @@ conflict refreshes the row once, shows the updated policy, and requires
 before saving again. Row state is fenced against executor replacement and
 deletion.
 
+When a CLI edit depends on workspace defaults, the editor sends the rules
+and scope it used for the review. If another session changed those defaults,
+review the refreshed policy and confirm any wider access before saving again.
+Switching CLI access off and changing only workspace reads remain independent
+of the defaults. Global and inherited Custom rules continue to follow future
+changes to **Remote CLI defaults**.
+
 ### CLI access modes
 
 | Mode | Effective CLI access |
@@ -409,7 +416,14 @@ Dedicated GET and PUT policy routes are available at the following paths.
   forwarding.
 - `GET` and `PUT /api/v1/script-permissions/executors/:executorId` read and
   update one remote executor's script limits, CLI permissions, and management
-  switch. The Local ID is rejected with HTTP 400.
+  switch. For a CLI policy change that keeps access enabled or turns it on,
+  include `reviewedCliDefaults` if either the old or new policy inherits
+  defaults. The value has the same shape as `cliDefaults` on the workspace
+  policy. The controller compares the scope and every rule, treating an
+  omitted rule as Deny. A missing or outdated required value returns HTTP 409
+  `SCRIPT_POLICY_CHANGED`. A successful PUT returns the executor policy and
+  effective access at the time of the write. Later workspace changes still
+  apply to inherited rules. The Local ID is rejected with HTTP 400.
 - `GET /api/v1/chats/script-permissions?chatId=...` and PUT on the same path
   read and update a chat policy. PUT requires `chatId`, `transcriptViewId`,
   `agentOwnershipEpoch`, `policyRevision`, and `scriptPermissions`. A null view

@@ -146,14 +146,18 @@ export interface WorkspaceScriptPolicySnapshot extends WorkspaceScriptPolicyFiel
 	resolvedScriptDefaults: Record<ScriptPermissionKey, ScriptPermissionValue>;
 }
 
-export interface SetExecutorScriptPermissionsRequest {
+interface ExecutorScriptPolicy {
 	policyRevision: string;
 	scriptLimits: ExecutorScriptLimits;
 	cliPermissions: CliPermissions;
 	allowExecutorManagement: boolean;
 }
 
-export interface ExecutorScriptPolicySnapshot extends SetExecutorScriptPermissionsRequest {
+export interface SetExecutorScriptPermissionsRequest extends ExecutorScriptPolicy {
+	reviewedCliDefaults?: CliDefaults;
+}
+
+export interface ExecutorScriptPolicySnapshot extends ExecutorScriptPolicy {
 	executorId: string;
 	effectiveCliPermissions: EffectiveCliPermissions;
 }

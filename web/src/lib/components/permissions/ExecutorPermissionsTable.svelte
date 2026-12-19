@@ -62,6 +62,10 @@
 	);
 	const dirty = $derived(localPending !== null || Object.values(remoteDirty).some(Boolean));
 
+	$effect.pre(() => {
+		session.observeCliDefaults(snapshot.cliDefaults);
+	});
+
 	$effect(() => {
 		onDirty?.(dirty);
 	});

@@ -394,14 +394,141 @@ describe('ExecutorPermissionsTable', () => {
 		expect(labMode.value).toBe('full');
 	});
 
-	it('renders effective CLI rules and scope from current workspace defaults', async () => {
+	it.each([
+		['GET', 'before'],
+		['GET', 'after'],
+		['reads-only PUT', 'before'],
+		['reads-only PUT', 'after'],
+		['reads-only PUT', 'failed refresh'],
+	])(
+		'revalidates overlapping %s (%s)',
+		async (operation, order) => {
+			const refresh = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
+			const pending = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
+			const older = executorPolicy(remoteId, { cliPermissions: { mode: 'global' } });
+			const read = vi.fn<ExecutorPermissionsTransport['read']>()
+				.mockImplementationOnce(async () => operation === 'GET' ? pending.promise : older)
+				.mockReturnValueOnce(refresh.promise);
+			const { rerender, write, session } = setup({
+				read,
+				write: async () => pending.promise,
+			});
+			const row = rowFor(remoteId);
+			const ui = within(row);
+			if (operation === 'reads-only PUT') {
+				await fireEvent.click(await ui.findByRole('switch', {
+					name: 'Script workspace reads for Worker',
+				}));
+				await fireEvent.click(ui.getByRole('button', { name: 'Save Worker' }));
+				await fireEvent.click(ui.getByRole('button', { name: 'Save and widen access' }));
+				expect(write).toHaveBeenCalledOnce();
+			}
+			await rerender({
+				snapshot: workspaceSnapshot({
+					policyRevision: 'workspace-2',
+					cliDefaults: {
+						scope: 'all-executors',
+						rules: order === 'before' ? { transcripts: 'allow' } : {},
+					},
+				}),
+			});
+			const confirmed = {
+				...effectiveCli({ transcripts: 'allow' }),
+				scope: 'all-executors' as const,
+			};
+			const reply = {
+				...older,
+				effectiveCliPermissions: order === 'before' ? older.effectiveCliPermissions : confirmed,
+				scriptLimits: { allowWorkspaceReads: operation === 'reads-only PUT' },
+			};
+			pending.resolve(reply);
+			await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+			expect(session.row(remoteId)?.status).toBe('loading');
+			expect(session.row(remoteId)?.snapshot).toBeNull();
+			const current = { ...reply, effectiveCliPermissions: confirmed };
+			if (order === 'failed refresh') {
+				refresh.reject(new Error('Refresh failed'));
+				expect(await ui.findByText('Refresh failed')).toBeTruthy();
+				expect(session.row(remoteId)?.snapshot).toBeNull();
+				read.mockResolvedValueOnce(current);
+				await fireEvent.click(ui.getByRole('button', { name: 'Reload policy' }));
+			} else {
+				refresh.resolve(current);
+			}
+			await waitFor(() => expect(session.row(remoteId)?.snapshot).toBe(current));
+			expect(write).toHaveBeenCalledTimes(operation === 'GET' ? 0 : 1);
+			expect(read).toHaveBeenCalledTimes(order === 'failed refresh' ? 3 : 2);
+			await fireEvent.click(await ui.findByRole('button', { name: 'Edit CLI rules for Worker' }));
+			expect(ui.getByText('All executors')).toBeTruthy();
+			const chats = await expandRuleGroup(row, 'Chats', 3);
+			expect(within(ruleGroup(chats, 'Transcripts, search and exports')).getByText('Allow')).toBeTruthy();
+		},
+	);
+
+	it('keeps a draft and stops automatic reads if defaults change again during revalidation', async () => {
+		const base = executorPolicy(remoteId, { cliPermissions: { mode: 'custom' } });
+		const pending = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
+		const refresh = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
+		const read = vi.fn<ExecutorPermissionsTransport['read']>()
+			.mockResolvedValueOnce(base)
+			.mockReturnValueOnce(pending.promise)
+			.mockReturnValueOnce(refresh.promise)
+			.mockResolvedValueOnce(base);
+		const { rerender, session, write } = setup({ read });
+		const ui = within(rowFor(remoteId));
+		const reads = { name: 'Script workspace reads for Worker' };
+		await fireEvent.click(await ui.findByRole('switch', reads));
+		const reload = session.reload(remoteId);
+		await rerender({
+			snapshot: workspaceSnapshot({
+				policyRevision: 'workspace-2',
+				cliDefaults: { scope: 'this-executor', rules: { transcripts: 'allow' } },
+			}),
+		});
+		pending.resolve(base);
+		await waitFor(() => expect(read).toHaveBeenCalledTimes(3));
+		await rerender({
+			snapshot: workspaceSnapshot({
+				policyRevision: 'workspace-3',
+				cliDefaults: { scope: 'this-executor', rules: { execution: 'allow' } },
+			}),
+		});
+		refresh.resolve(base);
+		await reload;
+		expect(read).toHaveBeenCalledTimes(3);
+		expect(session.row(remoteId)?.status).toBe('unavailable');
+		expect(session.row(remoteId)?.snapshot).toBeNull();
+		await fireEvent.click(await ui.findByRole('button', { name: 'Reload policy' }));
+		expect((await ui.findByRole('switch', reads)).getAttribute('aria-checked')).toBe('true');
+		expect(ui.getByRole('button', { name: 'Save Worker' })).toBeTruthy();
+		expect(write).not.toHaveBeenCalled();
+	});
+
+	it('labels selected Custom inheritance with confirmed access only for inherited rules', async () => {
+		setup({
+			read: async (id) => executorPolicy(id, {
+				cliPermissions: { mode: 'custom', rules: { chat_metadata: 'allow' } },
+				effectiveCliPermissions: effectiveCli({ transcripts: 'allow', chat_metadata: 'allow' }),
+			}),
+		});
+		const row = rowFor(remoteId);
+		await fireEvent.click(await within(row).findByRole('button', { name: 'Edit CLI rules for Worker' }));
+		const chats = await expandRuleGroup(row, 'Chats', 3);
+		expect(radio(chats, 'Transcripts, search and exports', 'Global (Allow)').checked).toBe(true);
+		expect(radio(chats, 'Chat metadata', 'Global (Deny)').checked).toBe(false);
+	});
+
+	it('renders confirmed CLI rules and scope until workspace defaults change', async () => {
 		const workspace = workspaceSnapshot({
-			cliDefaults: { scope: 'all-executors', rules: { transcripts: 'allow' } },
+			cliDefaults: { scope: 'all-executors', rules: {} },
 		});
 		const { rerender, session, onSaveLocal, onDirty } = setup({
 			workspace,
 			read: vi.fn<ExecutorPermissionsTransport['read']>(async (executorId) =>
-				executorPolicy(executorId, { cliPermissions: { mode: 'global' } }),
+				executorPolicy(executorId, {
+					cliPermissions: { mode: 'global' },
+					effectiveCliPermissions: { ...effectiveCli({ transcripts: 'allow' }), scope: 'all-executors' },
+				}),
 			),
 		});
 		const row = rowFor(remoteId);
@@ -466,6 +593,13 @@ describe('ExecutorPermissionsTable', () => {
 	it('allows an independent reads-only save while workspace defaults are unresolved', async () => {
 		const { rerender, write } = setup({
 			read: async (id) => executorPolicy(id, { cliPermissions: { mode: 'global' } }),
+			write: async (id, request) => ({
+				...savedPolicy(id, request),
+				effectiveCliPermissions: {
+					...effectiveCli({ transcripts: 'allow' }),
+					scope: 'all-executors',
+				},
+			}),
 		});
 		const ui = within(rowFor(remoteId));
 		await fireEvent.click(await ui.findByRole('switch', { name: 'Script workspace reads for Worker' }));
@@ -473,10 +607,16 @@ describe('ExecutorPermissionsTable', () => {
 		await fireEvent.click(ui.getByRole('button', { name: 'Save Worker' }));
 		await fireEvent.click(ui.getByRole('button', { name: 'Save and widen access' }));
 		await waitFor(() => expect(write).toHaveBeenCalledOnce());
+		expect(write.mock.calls[0][1]).not.toHaveProperty('reviewedCliDefaults');
 		expect(write.mock.calls[0][1]).toMatchObject({
 			cliPermissions: { mode: 'global' },
 			scriptLimits: { allowWorkspaceReads: true },
 		});
+		await fireEvent.click(ui.getByRole('button', { name: 'Edit CLI rules for Worker' }));
+		expect(ui.getByText('All executors')).toBeTruthy();
+		const chats = await expandRuleGroup(rowFor(remoteId), 'Chats', 3);
+		const transcripts = ruleGroup(chats, 'Transcripts, search and exports');
+		expect(within(transcripts).getByText('Allow')).toBeTruthy();
 	});
 
 	it('edits Custom rules with scope, bulk patches, changed-only filtering and undo', async () => {
@@ -485,6 +625,7 @@ describe('ExecutorPermissionsTable', () => {
 		});
 		const base = executorPolicy(remoteId, {
 			scriptLimits: { allowWorkspaceReads: true },
+			effectiveCliPermissions: effectiveCli({ chat_metadata: 'allow', transcripts: 'allow' }),
 			cliPermissions: {
 				mode: 'custom',
 				scope: 'this-executor',
@@ -548,6 +689,7 @@ describe('ExecutorPermissionsTable', () => {
 			remoteId,
 			{
 				policyRevision: 'executor-1',
+				reviewedCliDefaults: workspace.cliDefaults,
 				scriptLimits: { allowWorkspaceReads: true },
 				cliPermissions: {
 					mode: 'custom',
@@ -691,19 +833,20 @@ describe('ExecutorPermissionsTable', () => {
 		);
 	});
 
-	it('saves narrowing changes without confirmation and keeps scripts independent', async () => {
+	it.each(['full', 'global'] as const)('revokes %s access while defaults are unresolved', async (modeBefore) => {
 		const base = executorPolicy(remoteId, {
 			scriptLimits: { allowWorkspaceReads: true },
-			cliPermissions: { mode: 'full' },
+			cliPermissions: { mode: modeBefore },
 			allowExecutorManagement: true,
 		});
 		const write = vi.fn<ExecutorPermissionsTransport['write']>(
 			async (executorId, request) => savedPolicy(executorId, request),
 		);
-		setup({
+		const { rerender } = setup({
 			read: vi.fn<ExecutorPermissionsTransport['read']>(async (executorId) => ({ ...base, executorId })),
 			write,
 		});
+		await rerender({ cliDefaultsBlock: 'Review workspace settings' });
 		const row = rowFor(remoteId);
 		const mode = await waitFor(() =>
 			within(row).getByRole<HTMLSelectElement>('combobox', { name: 'CLI access for Worker' }),
@@ -810,7 +953,9 @@ describe('ExecutorPermissionsTable', () => {
 		await fireEvent.change(mode, { target: { value: 'off' } });
 		await fireEvent.click(ui.getByRole('switch', { name: 'Script workspace reads for Worker' }));
 		await fireEvent.click(ui.getByRole('button', { name: 'Save Worker' }));
-		await fireEvent.click(await ui.findByRole('button', { name: 'Accept updated policy' }));
+		const accept = await ui.findByRole<HTMLButtonElement>('button', { name: 'Accept updated policy' });
+		await waitFor(() => expect(accept.disabled).toBe(false));
+		await fireEvent.click(accept);
 		expect(write).toHaveBeenCalledOnce();
 		expect(write.mock.calls[0][1].cliPermissions).toEqual({ mode: 'off' });
 		await fireEvent.click(ui.getByRole('button', { name: 'Save Worker' }));
@@ -876,7 +1021,7 @@ describe('ExecutorPermissionsTable', () => {
 				});
 				await fireEvent.change(choice, { target: { value: 'draft' } });
 			}
-			expect(accept.disabled).toBe(false);
+			await waitFor(() => expect(accept.disabled).toBe(false));
 			await fireEvent.click(accept);
 			expect(write).toHaveBeenCalledOnce();
 			await fireEvent.click(ui.getByRole('button', { name: 'Save Worker' }));

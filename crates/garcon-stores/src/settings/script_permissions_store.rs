@@ -16,6 +16,31 @@ use super::{SettingsChange, SettingsStore, store::Mutation, types::ProjectSettin
 use crate::error::{StoreError, StoreResult};
 
 impl SettingsStore {
+    pub(crate) fn retain_cli_defaults(
+        &self,
+        reviewed: Option<&CliDefaults>,
+    ) -> StoreResult<(CliDefaults, Rc<()>)> {
+        let current = self
+            .settled_confirmed_snapshot()
+            .ok_or_else(script_policy_changed)?;
+        let defaults = policy(&current).cli_defaults;
+        if reviewed.is_some_and(|reviewed| !defaults.equivalent(reviewed)) {
+            return Err(script_policy_changed());
+        }
+        Ok((defaults, self.cli_defaults_leases.clone()))
+    }
+
+    pub(super) fn check_cli_defaults_change(&self, next: &ProjectSettings) -> StoreResult<()> {
+        if Rc::strong_count(&self.cli_defaults_leases) > 1
+            && !policy(&self.snapshot())
+                .cli_defaults
+                .equivalent(&policy(next).cli_defaults)
+        {
+            return Err(script_policy_changed());
+        }
+        Ok(())
+    }
+
     pub fn cli_defaults(&self) -> Option<CliDefaults> {
         self.confirmed_snapshot()
             .map(|settings| policy(&settings).cli_defaults)

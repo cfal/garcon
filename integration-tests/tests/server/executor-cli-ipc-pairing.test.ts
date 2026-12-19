@@ -1,11 +1,66 @@
 import { expect, test } from 'bun:test';
 import { parseTicketWriteResult } from '../../../contract/ticket-records.js';
-import type { ExecutorScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ExecutorScriptPolicySnapshot, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { runCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { backendsForTrace } from '../../support/execution-backend.js';
+import { workspacePolicyRequest } from '../../support/garcon-script.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
+  test(`inherited CLI grants require the reviewed workspace defaults (${executionBackend})`, async () => {
+    await withIntegrationFixture('cli-reviewed-defaults', async ({ client }) => {
+      const workspaceRoute = '/api/v1/script-permissions/workspace';
+      const executorRoute = `/api/v1/script-permissions/executors/${client.executorId}`;
+      const workspace = () => client.get<WorkspaceScriptPolicySnapshot>(workspaceRoute);
+      const executor = () => client.get<ExecutorScriptPolicySnapshot>(executorRoute);
+      const reviewed = await workspace();
+      const initial = await executor();
+      expect(initial.cliPermissions).toEqual({ mode: 'off' });
+      const grant = {
+        policyRevision: initial.policyRevision,
+        scriptLimits: initial.scriptLimits,
+        allowExecutorManagement: initial.allowExecutorManagement,
+        cliPermissions: { mode: 'global' },
+      } as const;
+      const otherEditor = await workspace();
+      await client.put(workspaceRoute, {
+        ...workspacePolicyRequest(otherEditor),
+        cliDefaults: { rules: { read_tickets: 'allow' }, scope: 'all-executors' },
+      });
+      expect(await executor()).toEqual(initial);
+      const stale = { ...grant, reviewedCliDefaults: reviewed.cliDefaults };
+      const custom = { mode: 'custom', scope: 'this-executor', rules: { transcripts: 'deny' } } as const;
+      for (const request of [grant, stale, { ...stale, cliPermissions: custom }]) {
+        expect(await rejectionOf(client.put(executorRoute, request)))
+          .toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } });
+        expect(await executor()).toEqual(initial);
+      }
+
+      const refreshed = await workspace();
+      const granted = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, {
+        ...grant, reviewedCliDefaults: refreshed.cliDefaults,
+      });
+      expect(granted.effectiveCliPermissions).toMatchObject({ rules: { read_tickets: 'allow' }, scope: 'all-executors' });
+      await client.put(workspaceRoute, { ...workspacePolicyRequest(refreshed), cliDefaults: reviewed.cliDefaults });
+      const current = await executor();
+      expect(current.cliPermissions).toEqual(grant.cliPermissions);
+      expect(current.effectiveCliPermissions.rules.read_tickets).toBe('deny');
+
+      const edit = {
+        ...grant, policyRevision: current.policyRevision,
+        scriptLimits: { allowWorkspaceReads: !current.scriptLimits.allowWorkspaceReads },
+      };
+      const edited = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, edit);
+      expect(edited.scriptLimits).toEqual(edit.scriptLimits);
+      const revoked = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, {
+        ...edit, policyRevision: edited.policyRevision, cliPermissions: { mode: 'off' },
+      });
+      expect(revoked.cliPermissions).toEqual({ mode: 'off' });
+      expect(await executor()).toEqual(revoked);
+    }, { executionBackend });
+  }, 90_000);
+
   test(`CLI reaches the endpoint of its own role and keeps the delegated grant (${executionBackend})`, async () => {
     await withIntegrationFixture('cli-local-endpoint-pairing', async fixture => {
       const { client } = fixture;

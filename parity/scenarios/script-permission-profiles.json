@@ -1302,7 +1302,14 @@
               "execution": "deny"
             }
           },
-          "allowExecutorManagement": true
+          "allowExecutorManagement": true,
+          "reviewedCliDefaults": {
+            "rules": {
+              "read_tickets": "allow",
+              "transcripts": "allow"
+            },
+            "scope": "all-executors"
+          }
         }
       }
     },
@@ -1332,7 +1339,14 @@
               "execution": "deny"
             }
           },
-          "allowExecutorManagement": true
+          "allowExecutorManagement": true,
+          "reviewedCliDefaults": {
+            "rules": {
+              "read_tickets": "allow",
+              "transcripts": "allow"
+            },
+            "scope": "all-executors"
+          }
         }
       }
     },

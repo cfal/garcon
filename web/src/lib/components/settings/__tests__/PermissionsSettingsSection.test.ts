@@ -186,6 +186,41 @@ beforeEach(() => {
 });
 
 describe('PermissionsSettingsSection', () => {
+	it('refreshes inherited grants and requires new consent after defaults drift during save', async () => {
+		const reviewed = { scope: 'this-executor', rules: {} } as const;
+		serverSnapshot = workspaceSnapshot({ cliDefaults: reviewed });
+		const pending = Promise.withResolvers<ExecutorScriptPolicySnapshot>();
+		vi.mocked(setExecutorScriptPermissions).mockReturnValueOnce(pending.promise);
+		renderSection();
+		const mode = await screen.findByRole<HTMLSelectElement>('combobox', {
+			name: 'CLI access for Worker',
+		});
+		await fireEvent.change(mode, { target: { value: 'global' } });
+		const save = () => fireEvent.click(screen.getByRole('button', { name: 'Save Worker' }));
+		await save();
+		expect(vi.mocked(setExecutorScriptPermissions).mock.calls[0][1].reviewedCliDefaults).toEqual(reviewed);
+		serverSnapshot = workspaceSnapshot({
+			policyRevision: '11',
+			cliDefaults: { scope: 'all-executors', rules: { execution: 'allow' } },
+		});
+		pending.reject(new ApiError(409, 'Defaults changed', 'SCRIPT_POLICY_CHANGED'));
+		const accept = await screen.findByRole<HTMLButtonElement>('button', {
+			name: 'Accept updated policy',
+		});
+		await waitFor(() => expect(accept.disabled).toBe(false));
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(2);
+		expect(getExecutorScriptPolicy).toHaveBeenCalledTimes(2);
+		await fireEvent.click(accept);
+		expect(mode.value).toBe('global');
+		await save();
+		expect(screen.getByText('Allows Start and resume through garcon-cli.')).toBeTruthy();
+		expect(setExecutorScriptPermissions).toHaveBeenCalledOnce();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save and widen access' }));
+		expect(vi.mocked(setExecutorScriptPermissions).mock.calls[1][1].reviewedCliDefaults).toEqual(
+			serverSnapshot.cliDefaults,
+		);
+	});
+
 	it('loads the workspace once and reports blocked hosts separately from unknown policies', async () => {
 		serverSnapshot = workspaceSnapshot({
 			localScriptLimits: { allowWorkspaceReads: false },

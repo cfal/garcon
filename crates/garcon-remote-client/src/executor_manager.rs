@@ -33,6 +33,7 @@ use garcon_contract::{
     },
     project_resolution::ProjectResolution,
     script::{ScriptStepReply, ScriptStepRequest},
+    script_permissions::{ExecutorScriptPolicySnapshot, SetExecutorScriptPermissionsRequest},
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -840,12 +841,21 @@ impl ExecutorManager {
     pub fn set_script_policy(
         self: &Rc<Self>,
         id: String,
-        request: garcon_contract::script_permissions::SetExecutorScriptPermissionsRequest,
+        request: SetExecutorScriptPermissionsRequest,
         assert_current: AssertExecutorAuthority,
-    ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
-        self.mutate(Some(assert_current), move |manager, _| async move {
-            Ok(manager.config.set_script_policy(id, request).await?)
-        })
+    ) -> impl Future<Output = ExecutionOperationResult<ExecutorScriptPolicySnapshot>> + use<> {
+        let operation = self.mutate(Some(assert_current.clone()), move |manager, _| async move {
+            let settings = manager.cli_settings.borrow().clone();
+            Ok(manager
+                .config
+                .set_script_policy(id, request, settings)
+                .await?)
+        });
+        async move {
+            let snapshot = operation.await?;
+            assert_current()?;
+            Ok(snapshot)
+        }
     }
 
     fn mutate<

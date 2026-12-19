@@ -260,10 +260,11 @@ export function cliPermissionGroups(
 ): PermissionEditorGroup<CliPermissionKey, CliRuleOverride>[] {
 	const effectiveRules = cliEffectiveRules(mode, rules, defaults);
 	return permissionEditorGroups<CliPermissionKey, CliRuleOverride>(cliGroups, (id) => {
-		const inherited = defaults.rules[id] ?? 'deny';
 		const choice = rules?.[id] ?? 'global';
+		const effective = savedEffective?.rules[id] ?? effectiveRules[id];
+		const inherited = choice === 'global' ? effective : (defaults.rules[id] ?? 'deny');
 		return {
-			effective: label(savedEffective?.rules[id] ?? effectiveRules[id]),
+			effective: label(effective),
 			selection:
 				mode === 'custom'
 					? {

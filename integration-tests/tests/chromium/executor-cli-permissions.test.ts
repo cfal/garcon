@@ -212,7 +212,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       phase('following workspace CLI defaults in Global mode');
       await cliModeSelect(workerRow, WORKER_LABEL).selectOption('global');
       const globalWrite = await saveRow(workerRow, WORKER_LABEL, workerEndpoint, false);
-      expect(globalWrite.body).toMatchObject({ cliPermissions: { mode: 'global' } });
+      expect(globalWrite.body).toMatchObject({
+        cliPermissions: { mode: 'global' }, reviewedCliDefaults: savedWorkspace.cliDefaults,
+      });
       expect(await client.get<ExecutorScriptPolicySnapshot>(workerEndpoint)).toMatchObject({
         cliPermissions: { mode: 'global' },
         effectiveCliPermissions: { scope: 'all-executors', allowsManagement: false, rules: GLOBAL_RULES },
@@ -221,7 +223,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       phase('granting Full without management, then management independently');
       await cliModeSelect(workerRow, WORKER_LABEL).selectOption('full');
       const fullWrite = await saveRow(workerRow, WORKER_LABEL, workerEndpoint, true);
-      expect(fullWrite.body).toMatchObject({ cliPermissions: { mode: 'full' }, allowExecutorManagement: false });
+      expect(fullWrite.body).toMatchObject({
+        cliPermissions: { mode: 'full' }, allowExecutorManagement: false, reviewedCliDefaults: savedWorkspace.cliDefaults,
+      });
       expect(await client.get<ExecutorScriptPolicySnapshot>(workerEndpoint)).toMatchObject({
         cliPermissions: { mode: 'full' },
         allowExecutorManagement: false,

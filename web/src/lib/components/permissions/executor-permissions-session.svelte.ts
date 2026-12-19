@@ -7,11 +7,13 @@ import { canDispatchAuthenticated, getAuthToken } from '$lib/auth/session';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { errorMessage } from '$lib/utils/error-message.js';
 import { isRemoteExecutorId, type ExecutorSnapshot } from '$shared/executors';
-import type {
-	CliPermissions,
-	ExecutorScriptLimits,
-	ExecutorScriptPolicySnapshot,
-	SetExecutorScriptPermissionsRequest,
+import {
+	CLI_PERMISSION_KEYS,
+	type CliDefaults,
+	type CliPermissions,
+	type ExecutorScriptLimits,
+	type ExecutorScriptPolicySnapshot,
+	type SetExecutorScriptPermissionsRequest,
 } from '$shared/script-permissions';
 
 const MAX_REMOTE_READS = 4;
@@ -38,7 +40,8 @@ export interface ExecutorPermissionsDraft {
 	allowExecutorManagement: boolean;
 }
 
-export type ExecutorPermissionsChanges = Partial<ExecutorPermissionsDraft>;
+export type ExecutorPermissionsChanges = Partial<ExecutorPermissionsDraft> &
+	Pick<SetExecutorScriptPermissionsRequest, 'reviewedCliDefaults'>;
 
 export interface ExecutorPermissionsConflict {
 	readonly base: ExecutorScriptPolicySnapshot;
@@ -54,6 +57,7 @@ export interface ExecutorPermissionsRow {
 	readonly status: ExecutorPermissionsLoadStatus;
 	readonly loading: boolean;
 	readonly saving: boolean;
+	readonly defaultsChanged: boolean;
 	readonly snapshot: ExecutorScriptPolicySnapshot | null;
 	readonly loadError: string | null;
 	readonly saveError: string | null;
@@ -77,6 +81,7 @@ export type ExecutorPermissionsSaveOutcome =
 
 export interface ExecutorPermissionsSessionOptions {
 	executors: ExecutorPermissionsExecutors;
+	refreshWorkspace?: () => Promise<void>;
 	transport?: ExecutorPermissionsTransport;
 	auth?: ExecutorPermissionsAuth;
 }
@@ -84,8 +89,8 @@ export interface ExecutorPermissionsSessionOptions {
 type LoadStaleReason = 'superseded' | 'auth' | 'executor';
 
 type LoadResult =
-	| { kind: 'loaded'; snapshot: ExecutorScriptPolicySnapshot }
-	| { kind: 'failed'; error: string }
+	| { kind: 'loaded'; dispatchedAt: number; snapshot: ExecutorScriptPolicySnapshot }
+	| { kind: 'failed'; error: string | null }
 	| { kind: 'stale'; reason: LoadStaleReason };
 
 interface InternalRowState {
@@ -93,6 +98,7 @@ interface InternalRowState {
 	instanceId: string | null;
 	authToken: string | null;
 	status: ExecutorPermissionsLoadStatus;
+	snapshotDispatchedAt: number;
 	snapshot: ExecutorScriptPolicySnapshot | null;
 	loadError: string | null;
 	saveError: string | null;
@@ -103,6 +109,7 @@ interface InternalRowState {
 }
 
 interface LoadQueueEntry {
+	purpose: 'load' | 'revalidate';
 	executorId: string;
 	generation: number;
 	resolve: (result: LoadResult) => void;
@@ -159,6 +166,7 @@ function isDefiniteRejection(error: unknown): boolean {
 export class ExecutorPermissionsSession {
 	readonly #options: {
 		executors: ExecutorPermissionsExecutors;
+		refreshWorkspace: ExecutorPermissionsSessionOptions['refreshWorkspace'];
 		transport: ExecutorPermissionsTransport;
 		auth: ExecutorPermissionsAuth;
 	};
@@ -166,6 +174,8 @@ export class ExecutorPermissionsSession {
 	#disposed = $state(false);
 	#stopExecutors: (() => void) | null = null;
 	#nextGeneration = 0;
+	#defaultsChangedAt = $state(0);
+	#defaults: CliDefaults | undefined;
 	#pumping = false;
 	#queue: LoadQueueEntry[] = [];
 	readonly #loadEntries = new Map<
@@ -185,11 +195,37 @@ export class ExecutorPermissionsSession {
 	constructor(options: ExecutorPermissionsSessionOptions) {
 		this.#options = {
 			executors: options.executors,
+			refreshWorkspace: options.refreshWorkspace,
 			transport: options.transport ?? defaultTransport,
 			auth: options.auth ?? defaultAuth,
 		};
 		this.#stopExecutors = this.#options.executors.onChanged(() => this.#reconcile());
 		this.#reconcile();
+	}
+
+	observeCliDefaults(defaults: CliDefaults): void {
+		const previous = this.#defaults;
+		this.#defaults = defaults;
+		if (
+			previous &&
+			(previous.scope !== defaults.scope ||
+				CLI_PERMISSION_KEYS.some((key) => previous.rules[key] !== defaults.rules[key]))
+		) {
+			this.#defaultsChangedAt = this.#allocateGeneration();
+		}
+	}
+
+	#needsRevalidation(snapshot: ExecutorScriptPolicySnapshot, dispatchedAt: number): boolean {
+		const defaults = this.#defaults;
+		if (!defaults || dispatchedAt >= this.#defaultsChangedAt) return false;
+		const { cliPermissions: policy, effectiveCliPermissions: effective } = snapshot;
+		if (policy.mode !== 'global' && policy.mode !== 'custom') return false;
+		if (policy.mode === 'global' && effective.scope !== defaults.scope) return true;
+		return CLI_PERMISSION_KEYS.some(
+			(key) =>
+				(policy.rules?.[key] ?? 'global') === 'global' &&
+				effective.rules[key] !== (defaults.rules[key] ?? 'deny'),
+		);
 	}
 
 	row(executorId: string): ExecutorPermissionsRow | undefined {
@@ -234,13 +270,22 @@ export class ExecutorPermissionsSession {
 			allowExecutorManagement:
 				changes.allowExecutorManagement ?? base.allowExecutorManagement,
 		};
+		if (changes.reviewedCliDefaults) request.reviewedCliDefaults = changes.reviewedCliDefaults;
 		const generation = row.generation;
 		const controller = new AbortController();
 		this.#writes.set(executorId, { generation, controller });
 		this.#patch(executorId, { saving: true, saveError: null });
 		try {
+			const dispatchedAt = this.#allocateGeneration();
 			const saved = await this.#options.transport.write(executorId, request, controller.signal);
-			return this.#acceptSaved(executorId, generation, authToken, controller, saved);
+			return this.#acceptSaved(
+				executorId,
+				generation,
+				authToken,
+				controller,
+				saved,
+				dispatchedAt,
+			);
 		} catch (error) {
 			return this.#handleWriteFailure(
 				executorId,
@@ -289,6 +334,7 @@ export class ExecutorPermissionsSession {
 		authToken: string | null,
 		controller: AbortController,
 		saved: ExecutorScriptPolicySnapshot,
+		dispatchedAt: number,
 	): ExecutorPermissionsSaveOutcome {
 		if (!this.#isCurrentWrite(executorId, generation, controller))
 			return { kind: 'blocked', reason: 'stale' };
@@ -302,8 +348,14 @@ export class ExecutorPermissionsSession {
 			this.#patch(executorId, { saving: false, uncertain: true, saveError: null });
 			return { kind: 'uncertain', error: null };
 		}
+		if (this.#needsRevalidation(saved, dispatchedAt)) {
+			this.#patch(executorId, { saving: false, snapshot: null });
+			void this.#startLoad(executorId, 'revalidate');
+			return { kind: 'saved', snapshot: saved };
+		}
 		this.#patch(executorId, {
 			snapshot: saved,
+			snapshotDispatchedAt: dispatchedAt,
 			status: 'ready',
 			loadError: null,
 			saveError: null,
@@ -341,7 +393,10 @@ export class ExecutorPermissionsSession {
 			});
 			if (this.#writes.get(executorId)?.controller === controller)
 				this.#writes.delete(executorId);
-			const result = await this.#startLoad(executorId);
+			const [result] = await Promise.all([
+				this.#startLoad(executorId),
+				this.#options.refreshWorkspace?.(),
+			]);
 			const currentRow = this.#records[executorId];
 			const current = currentRow?.conflict?.current ?? null;
 			const refreshError = current
@@ -404,6 +459,7 @@ export class ExecutorPermissionsSession {
 				authToken: null,
 				status: 'loading',
 				snapshot: null,
+				snapshotDispatchedAt: 0,
 				loadError: null,
 				saveError: null,
 				saving: false,
@@ -429,7 +485,10 @@ export class ExecutorPermissionsSession {
 		this.#records = next;
 	}
 
-	#startLoad(executorId: string): Promise<LoadResult> {
+	#startLoad(
+		executorId: string,
+		purpose: LoadQueueEntry['purpose'] = 'load',
+	): Promise<LoadResult> {
 		if (this.#disposed) return Promise.resolve({ kind: 'stale', reason: 'superseded' });
 		const row = this.#records[executorId];
 		if (!row) return Promise.resolve({ kind: 'stale', reason: 'executor' });
@@ -443,7 +502,7 @@ export class ExecutorPermissionsSession {
 		});
 		const promise = new Promise<LoadResult>((resolve) => {
 			this.#loadEntries.set(executorId, { generation, resolve });
-			this.#queue.push({ executorId, generation, resolve });
+			this.#queue.push({ executorId, generation, resolve, purpose });
 		});
 		this.#pump();
 		return promise;
@@ -500,6 +559,7 @@ export class ExecutorPermissionsSession {
 	): Promise<void> {
 		let result: LoadResult;
 		try {
+			const dispatchedAt = this.#allocateGeneration();
 			const snapshot = await this.#options.transport.read(
 				entry.executorId,
 				controller.signal,
@@ -513,15 +573,20 @@ export class ExecutorPermissionsSession {
 			} else if (snapshot.executorId !== entry.executorId) {
 				result = { kind: 'failed', error: 'Invalid executor permission snapshot' };
 			} else {
-				result = { kind: 'loaded', snapshot };
+				result = { kind: 'loaded', snapshot, dispatchedAt };
 			}
 		} catch (error) {
 			if (!this.#isCurrentLoad(entry) || controller.signal.aborted)
 				result = { kind: 'stale', reason: 'superseded' };
 			else result = { kind: 'failed', error: errorMessage(error) };
-		} finally {
-			this.#activeReads.delete(key);
 		}
+		if (result.kind === 'loaded' && this.#needsRevalidation(result.snapshot, result.dispatchedAt)) {
+			if (entry.purpose === 'load') {
+				return this.#runRead({ ...entry, purpose: 'revalidate' }, controller, authToken, key);
+			}
+			result = { kind: 'failed', error: null };
+		}
+		this.#activeReads.delete(key);
 		this.#finishLoad(entry, result, authToken);
 		entry.resolve(result);
 		this.#pump();
@@ -567,6 +632,7 @@ export class ExecutorPermissionsSession {
 		const snapshot = result.snapshot;
 		const patch: Partial<InternalRowState> = {
 			snapshot,
+			snapshotDispatchedAt: result.dispatchedAt,
 			status: 'ready',
 			loadError: null,
 			saveError: null,
@@ -689,7 +755,8 @@ export class ExecutorPermissionsSession {
 	#rowFor(executor: ExecutorSnapshot): ExecutorPermissionsRow {
 		const record = this.#records[executor.id];
 		const status = record?.status ?? 'unavailable';
-		const snapshot = record?.snapshot ?? null;
+		const defaultsChanged = !!record && record.snapshotDispatchedAt < this.#defaultsChangedAt;
+		const snapshot = defaultsChanged && status !== 'ready' ? null : (record?.snapshot ?? null);
 		const saving = record?.saving ?? false;
 		const conflict = record?.conflict ?? null;
 		const uncertain = record?.uncertain ?? false;
@@ -702,6 +769,7 @@ export class ExecutorPermissionsSession {
 			loading: status === 'loading',
 			saving,
 			snapshot,
+			defaultsChanged,
 			loadError: record?.loadError ?? null,
 			saveError: record?.saveError ?? null,
 			conflict,

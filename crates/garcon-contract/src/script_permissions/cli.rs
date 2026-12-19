@@ -85,6 +85,19 @@ pub struct CliDefaults {
     pub scope: CliTargetScope,
 }
 
+impl CliDefaults {
+    fn rule(&self, key: CliPermissionKey) -> CliPermissionValue {
+        self.rules.get(&key).copied().unwrap_or_default()
+    }
+
+    pub fn equivalent(&self, other: &Self) -> bool {
+        self.scope == other.scope
+            && CliPermissionKey::ALL
+                .into_iter()
+                .all(|key| self.rule(key) == other.rule(key))
+    }
+}
+
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "CliPermissionsInput")]
 pub struct CliPermissions {
@@ -141,6 +154,19 @@ impl CliPermissions {
         self.mode
     }
 
+    pub fn inherits_defaults(&self) -> bool {
+        match self.mode {
+            CliPermissionMode::Global => true,
+            CliPermissionMode::Custom => CliPermissionKey::ALL.into_iter().any(|key| {
+                matches!(
+                    self.rules.as_ref().and_then(|rules| rules.get(&key)),
+                    None | Some(CliRuleOverride::Global)
+                )
+            }),
+            CliPermissionMode::Full | CliPermissionMode::Off => false,
+        }
+    }
+
     pub const fn from_legacy(allow_controller_cli: bool) -> Self {
         let mode = if allow_controller_cli {
             CliPermissionMode::Full
@@ -158,7 +184,7 @@ impl CliPermissions {
         let rules = CliPermissionKey::ALL
             .into_iter()
             .map(|key| {
-                let global = || defaults.rules.get(&key).copied().unwrap_or_default();
+                let global = || defaults.rule(key);
                 let value = match self.mode {
                     CliPermissionMode::Global => global(),
                     CliPermissionMode::Full => CliPermissionValue::Allow,

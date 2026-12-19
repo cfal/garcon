@@ -48,7 +48,10 @@
 	const remoteSettings = getRemoteSettings();
 	const executors = getExecutors();
 	const workspaceSession = new PermissionsSettingsSession({ settings: remoteSettings });
-	const executorSession = new ExecutorPermissionsSession({ executors });
+	const executorSession = new ExecutorPermissionsSession({
+		executors,
+		refreshWorkspace: () => workspaceSession.refresh(),
+	});
 	const id = $props.id();
 
 	let mounted = $state(false);
@@ -670,7 +673,9 @@
 					? conflictKindText(workspaceSession.conflict.kind)
 					: workspaceSession.loading
 						? m.settings_permissions_section_loading()
-						: null}
+						: topError?.kind === 'load-failed'
+							? errorKindText(topError.kind)
+							: null}
 				onSaveLocal={handleSaveLocal}
 				onDirty={onExecutorsDirty}
 			/>

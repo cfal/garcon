@@ -995,6 +995,78 @@ async fn chat_policy_revision_binds_local_workspace_and_chat_generations() {
 }
 
 #[tokio::test]
+async fn executor_reply_keeps_the_effective_policy_at_commit() {
+    use garcon_contract::script_permissions::{
+        CliPermissionKey, CliPermissionValue, CliTargetScope,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(OFFLINE_EXECUTOR).await;
+            f.executors.set_cli_permission_settings(f.settings.clone());
+            let service = f.service();
+            let initial = service.executor(OFFLINE_EXECUTOR).unwrap();
+            let mut reviewed = f.settings.cli_defaults().unwrap();
+            reviewed
+                .rules
+                .insert(CliPermissionKey::Control, CliPermissionValue::Deny);
+            let mut request = SetExecutorScriptPermissionsRequest {
+                policy_revision: initial.policy_revision,
+                script_limits: initial.script_limits,
+                cli_permissions: serde_json::from_value(serde_json::json!({"mode":"global"}))
+                    .unwrap(),
+                allow_executor_management: false,
+                reviewed_cli_defaults: Some(reviewed.clone()),
+            };
+            reviewed.scope = CliTargetScope::AllExecutors;
+            let mut stale = request.clone();
+            stale.reviewed_cli_defaults = Some(reviewed);
+            assert_error(
+                service
+                    .set_executor(OFFLINE_EXECUTOR.into(), stale)
+                    .await
+                    .unwrap_err(),
+                ErrorCode::SCRIPT_POLICY_CHANGED,
+                409,
+            );
+            let changed = Rc::new(tokio::sync::Notify::new());
+            let _subscription = f.executors.on_changed(Rc::new({
+                let changed = changed.clone();
+                move || changed.notify_one()
+            }));
+            let mut response = service.set_executor(OFFLINE_EXECUTOR.into(), request.clone());
+            assert!(futures::poll!(&mut response).is_pending());
+            changed.notified().await;
+            let committed = service.executor(OFFLINE_EXECUTOR).unwrap();
+            assert_ne!(committed.policy_revision, request.policy_revision);
+            let mut change = workspace_save(f.settings.script_policy().unwrap(), true);
+            change
+                .cli_defaults
+                .rules
+                .insert(CliPermissionKey::Control, CliPermissionValue::Allow);
+            f.settings.set_script_policy(change).await.unwrap();
+            assert!(
+                service
+                    .executor(OFFLINE_EXECUTOR)
+                    .unwrap()
+                    .effective_cli_permissions
+                    .allows(CliPermissionKey::Control)
+            );
+            request.policy_revision = committed.policy_revision.clone();
+            request.cli_permissions = Default::default();
+            request.reviewed_cli_defaults = None;
+            let revoked = service
+                .set_executor(OFFLINE_EXECUTOR.into(), request)
+                .await
+                .unwrap();
+            assert_ne!(revoked.policy_revision, committed.policy_revision);
+            assert_eq!(response.await.unwrap(), committed);
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn chat_policy_revision_tracks_remote_executor_policy_without_worker_instance() {
     LocalSet::new()
         .run_until(async {
@@ -1069,6 +1141,7 @@ async fn chat_policy_revision_tracks_remote_executor_policy_without_worker_insta
                 .set_script_policy(
                     OFFLINE_EXECUTOR.to_string(),
                     SetExecutorScriptPermissionsRequest {
+                        reviewed_cli_defaults: None,
                         policy_revision: config.script_policy_revision.clone(),
                         script_limits: ExecutorScriptLimits {
                             allow_workspace_reads: true,
@@ -1076,16 +1149,14 @@ async fn chat_policy_revision_tracks_remote_executor_policy_without_worker_insta
                         cli_permissions: Default::default(),
                         allow_executor_management: false,
                     },
+                    None,
                 )
                 .await
                 .unwrap();
-            assert_ne!(
-                updated.script_policy_revision,
-                config.script_policy_revision
-            );
+            assert_ne!(updated.policy_revision, config.script_policy_revision);
             let changed = f.snapshot(&service).await;
             let changed_segments = revision_segments(&changed);
-            assert_eq!(changed_segments[2], updated.script_policy_revision);
+            assert_eq!(changed_segments[2], updated.policy_revision);
             assert_ne!(changed.policy_revision, after.policy_revision);
             assert_eq!(changed_segments[0], segments[0]);
             assert_eq!(changed_segments[1], segments[1]);
@@ -1096,7 +1167,7 @@ async fn chat_policy_revision_tracks_remote_executor_policy_without_worker_insta
                 409,
             );
             let saved = service.set_chat(chat_save(&changed)).await.unwrap();
-            assert_eq!(revision_segments(&saved)[2], updated.script_policy_revision);
+            assert_eq!(revision_segments(&saved)[2], updated.policy_revision);
             drop(held);
             service.close();
             f.close().await;
@@ -1144,6 +1215,7 @@ async fn chat_policy_revision_tracks_disabled_executor_configuration_and_rejects
                 .set_script_policy(
                     OFFLINE_EXECUTOR.to_string(),
                     SetExecutorScriptPermissionsRequest {
+                        reviewed_cli_defaults: None,
                         policy_revision: disabled.script_policy_revision.clone(),
                         script_limits: ExecutorScriptLimits {
                             allow_workspace_reads: true,
@@ -1151,19 +1223,17 @@ async fn chat_policy_revision_tracks_disabled_executor_configuration_and_rejects
                         cli_permissions: Default::default(),
                         allow_executor_management: false,
                     },
+                    None,
                 )
                 .await
                 .unwrap();
-            assert_ne!(
-                updated.script_policy_revision,
-                disabled.script_policy_revision
-            );
+            assert_ne!(updated.policy_revision, disabled.script_policy_revision);
             let after = f.snapshot(&service).await;
             let after_segments = revision_segments(&after);
             assert_eq!(after_segments.len(), 4);
             assert_eq!(
                 after_segments[2],
-                format!("disabled-{}", updated.script_policy_revision)
+                format!("disabled-{}", updated.policy_revision)
             );
             assert_ne!(after.policy_revision, before.policy_revision);
             assert_eq!(after_segments[0], before_segments[0]);
@@ -1188,7 +1258,7 @@ async fn chat_policy_revision_tracks_disabled_executor_configuration_and_rejects
             assert_eq!(saved_segments.len(), 4);
             assert_eq!(
                 saved_segments[2],
-                format!("disabled-{}", updated.script_policy_revision)
+                format!("disabled-{}", updated.policy_revision)
             );
             service.close();
             f.close().await;
@@ -1224,6 +1294,7 @@ async fn enabling_disabled_executor_changes_chat_revision_and_keeps_instance_rec
                 .set_script_policy(
                     OFFLINE_EXECUTOR.to_string(),
                     SetExecutorScriptPermissionsRequest {
+                        reviewed_cli_defaults: None,
                         policy_revision: initial.script_policy_revision.clone(),
                         script_limits: ExecutorScriptLimits {
                             allow_workspace_reads: true,
@@ -1231,10 +1302,17 @@ async fn enabling_disabled_executor_changes_chat_revision_and_keeps_instance_rec
                         cli_permissions: Default::default(),
                         allow_executor_management: false,
                     },
+                    None,
                 )
                 .await
                 .unwrap();
-            assert!(reads_on.enabled);
+            assert!(
+                f.executors
+                    .config
+                    .require(OFFLINE_EXECUTOR)
+                    .unwrap()
+                    .enabled
+            );
             assert!(reads_on.script_limits.allow_workspace_reads);
 
             let disabled = f
@@ -1249,16 +1327,13 @@ async fn enabling_disabled_executor_changes_chat_revision_and_keeps_instance_rec
                 .unwrap();
             assert!(!disabled.enabled);
             assert!(disabled.script_limits.allow_workspace_reads);
-            assert_eq!(
-                disabled.script_policy_revision,
-                reads_on.script_policy_revision
-            );
+            assert_eq!(disabled.script_policy_revision, reads_on.policy_revision);
             let disabled_snapshot = f.snapshot(&service).await;
             let disabled_segments = revision_segments(&disabled_snapshot);
             assert_eq!(disabled_segments.len(), 4);
             assert_eq!(
                 disabled_segments[2],
-                format!("disabled-{}", reads_on.script_policy_revision)
+                format!("disabled-{}", reads_on.policy_revision)
             );
             let disabled_read = &disabled_snapshot.effective[&ScriptPermissionKey::ReadChat];
             assert_eq!(disabled_read.value, ScriptPermissionValue::Deny);
@@ -1286,16 +1361,13 @@ async fn enabling_disabled_executor_changes_chat_revision_and_keeps_instance_rec
                 .unwrap();
             assert!(enabled.enabled);
             assert!(enabled.script_limits.allow_workspace_reads);
-            assert_eq!(
-                enabled.script_policy_revision,
-                reads_on.script_policy_revision
-            );
+            assert_eq!(enabled.script_policy_revision, reads_on.policy_revision);
             let enabled_snapshot = f.snapshot(&service).await;
             let enabled_segments = revision_segments(&enabled_snapshot);
             assert_eq!(enabled_segments.len(), 4);
             assert_eq!(enabled_segments[0], disabled_segments[0]);
             assert_eq!(enabled_segments[1], disabled_segments[1]);
-            assert_eq!(enabled_segments[2], reads_on.script_policy_revision);
+            assert_eq!(enabled_segments[2], reads_on.policy_revision);
             assert_eq!(enabled_segments[3], disabled_segments[3]);
             assert_ne!(
                 enabled_snapshot.policy_revision,
@@ -1333,7 +1405,7 @@ async fn enabling_disabled_executor_changes_chat_revision_and_keeps_instance_rec
             let saved = service.set_chat(fresh).await.unwrap();
             let saved_segments = revision_segments(&saved);
             assert_eq!(saved_segments.len(), 4);
-            assert_eq!(saved_segments[2], reads_on.script_policy_revision);
+            assert_eq!(saved_segments[2], reads_on.policy_revision);
             assert_eq!(
                 saved_segments[3],
                 f.chats.script_policy(&f.id).unwrap().revision.to_string()

@@ -103,10 +103,21 @@
 				? (snapshot.cliPermissions.scope ?? 'this-executor')
 				: 'this-executor'),
 	);
+	const savedEffective = $derived(
+		snapshot && row.defaultsChanged && inheritsDefaults(snapshot.cliPermissions)
+			? undefined
+			: snapshot?.effectiveCliPermissions,
+	);
+	const cliChanged = $derived(
+		draft !== null && !sameCliPermissions(draft.base.cliPermissions, draftPermissions(draft)),
+	);
 	const groups = $derived(
-		draftMode === 'custom'
-			? cliPermissionGroups('custom', draftRules, workspace.cliDefaults)
-			: cliPermissionGroups(draftMode, undefined, workspace.cliDefaults),
+		cliPermissionGroups(
+			draftMode,
+			draftMode === 'custom' ? draftRules : undefined,
+			workspace.cliDefaults,
+			cliChanged ? undefined : savedEffective,
+		),
 	);
 	const baselineGroups = $derived(
 		cliPermissionGroups(
@@ -131,18 +142,21 @@
 		reviewNeeded && draft && reviewPolicy ? planMerge(draft, reviewPolicy) : null,
 	);
 	const canAcceptReview = $derived(
-		!merge?.unresolved &&
+		!submitting &&
+			!merge?.unresolved &&
 			(row.conflict !== null
 				? row.conflict.current !== null && row.status === 'ready' && !row.loading
 				: snapshot !== null && row.status === 'ready' && !row.loading),
 	);
-	const saveBlock = $derived.by(() => {
-		if (!cliDefaultsBlock || !draft || draft.mode === 'off') return null;
-		const before = draft.base.cliPermissions;
-		const after = draftPermissions(draft);
-		if (sameCliPermissions(before, after)) return null;
-		return inheritsDefaults(before) || inheritsDefaults(after) ? cliDefaultsBlock : null;
-	});
+	const reviewedCliDefaults = $derived(
+		draft &&
+			cliChanged &&
+			draft.mode !== 'off' &&
+			(inheritsDefaults(draft.base.cliPermissions) || inheritsDefaults(draftPermissions(draft)))
+			? workspace.cliDefaults
+			: undefined,
+	);
+	const saveBlock = $derived(reviewedCliDefaults ? cliDefaultsBlock : null);
 	const widening = $derived.by(() => {
 		if (!draft || saveBlock) return null;
 		return cliAccessWidening(
@@ -191,11 +205,12 @@
 				: m.settings_permissions_table_off(),
 			mode: cliPermissionModeLabel(policy.cliPermissions.mode),
 			scope: cliScopeLabel(
-				cliEffectiveScope(
-					policy.cliPermissions.mode,
-					policy.cliPermissions.mode === 'custom' ? policy.cliPermissions.scope : undefined,
-					workspace.cliDefaults,
-				),
+				savedEffective?.scope ??
+					cliEffectiveScope(
+						policy.cliPermissions.mode,
+						policy.cliPermissions.mode === 'custom' ? policy.cliPermissions.scope : undefined,
+						workspace.cliDefaults,
+					),
 			),
 			management:
 				policy.cliPermissions.mode === 'off'
@@ -450,6 +465,7 @@
 		const nextCli = draftPermissions(current);
 		if (!sameCliPermissions(nextCli, current.base.cliPermissions)) {
 			changes.cliPermissions = nextCli;
+			if (reviewedCliDefaults) changes.reviewedCliDefaults = reviewedCliDefaults;
 		}
 		return changes;
 	}
@@ -852,7 +868,8 @@
 						<dt>{m.cli_permissions_execution_scope()}</dt>
 						<dd>
 							{cliScopeLabel(
-								cliEffectiveScope(draftMode, undefined, workspace.cliDefaults),
+								(cliChanged ? undefined : savedEffective?.scope) ??
+									cliEffectiveScope(draftMode, undefined, workspace.cliDefaults),
 							)}
 						</dd>
 					</dl>

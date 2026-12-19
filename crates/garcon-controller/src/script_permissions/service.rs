@@ -411,16 +411,7 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
             .cli_defaults()
             .ok_or_else(unavailable)?;
         let config = self.authority.executors.config.require(id)?;
-        Ok(ExecutorScriptPolicySnapshot {
-            executor_id: id.into(),
-            script_limits: config.script_limits,
-            effective_cli_permissions: config
-                .cli_permissions
-                .resolve(&defaults, config.allow_executor_management),
-            cli_permissions: config.cli_permissions,
-            allow_executor_management: config.allow_executor_management,
-            policy_revision: config.script_policy_revision,
-        })
+        Ok(config.into_script_policy(&defaults))
     }
 
     async fn set_executor(
@@ -430,9 +421,8 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
     ) -> ExecutorResult<ExecutorScriptPolicySnapshot> {
         self.authority
             .executors
-            .set_script_policy(id.clone(), request, Rc::new(|| Ok(())))
-            .await?;
-        self.executor(&id)
+            .set_script_policy(id, request, Rc::new(|| Ok(())))
+            .await
     }
 
     async fn chat(
