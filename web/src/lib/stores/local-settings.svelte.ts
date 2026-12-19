@@ -34,11 +34,7 @@ import {
 	LOCAL_STORAGE_KEYS,
 	setLocalStorageItem,
 } from '$lib/utils/local-persistence';
-import {
-	DEFAULT_CHAT_LIST_DOCK,
-	normalizeChatListDock,
-	type ChatListDock,
-} from '$lib/layout/desktop-layout.js';
+import { normalizeChatListDock, type ChatListDock } from '$lib/layout/desktop-layout.js';
 import {
 	normalizeMobileNavigationExtras,
 	withMobileNavigationExtra,
@@ -183,7 +179,6 @@ export interface LocalSettingsSnapshot
 	terminalAppearance: boolean;
 	overlayBackdropEffects: boolean;
 	highlightActiveWindow: boolean;
-	collapseDelegatedChatsByDefault: boolean;
 	autoExpandTools: boolean;
 	combineToolUseMessages: boolean;
 	alwaysExpandCliMessages: boolean;
@@ -203,9 +198,6 @@ export interface LocalSettingsSnapshot
 	imageCacheSizeMiB: ImageCacheSizeMiB;
 	inlineMermaidThumbnailSize: InlineMermaidThumbnailSize;
 	workspaceWindowTitlebarHeightDeltaPx: number;
-	fullscreenCoversSidebar: boolean;
-	chatListAutohide: boolean;
-	chatListDock: ChatListDock;
 	mobileNavigationExtras: MobileNavigationExtra[];
 	sidebarVisible: boolean;
 	sidebarWidth: number;
@@ -243,7 +235,6 @@ const DEFAULTS: LocalSettingsSnapshot = {
 	...TYPOGRAPHY_DEFAULTS,
 	overlayBackdropEffects: true,
 	highlightActiveWindow: true,
-	collapseDelegatedChatsByDefault: false,
 	autoExpandTools: false,
 	combineToolUseMessages: true,
 	alwaysExpandCliMessages: false,
@@ -264,9 +255,6 @@ const DEFAULTS: LocalSettingsSnapshot = {
 	imageCacheSizeMiB: 64,
 	inlineMermaidThumbnailSize: 'medium',
 	workspaceWindowTitlebarHeightDeltaPx: 0,
-	fullscreenCoversSidebar: true,
-	chatListAutohide: false,
-	chatListDock: DEFAULT_CHAT_LIST_DOCK,
 	mobileNavigationExtras: [],
 	sidebarVisible: true,
 	sidebarWidth: 320,

@@ -12,7 +12,10 @@
 	import { DEFAULT_IDLE_DELEGATE_VISIBILITY } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import SidebarDisplayDialog from '../SidebarDisplayDialog.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
-	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		defaultSidebarDisplayPreferences,
+		type SidebarDisplayPreferences,
+	} from '$lib/sidebar/display/sidebar-display-options';
 	import * as api from '$lib/api/chats';
 	import { TYPOGRAPHY_DEFAULTS } from '$lib/theme/typography.js';
 	import SidebarSearchDialogs from '../search/SidebarSearchDialogs.svelte';
@@ -51,7 +54,6 @@
 		sidebarSearch?: SidebarSearchStore;
 		autoLoadSavedSearches?: boolean;
 		reduceMotion?: boolean;
-		collapseDelegatedChatsByDefault?: boolean;
 		sidebarSortMode?: SidebarSortMode;
 		sidebarSearchResultSort?: ChatSearchSort;
 		onQuietRefresh?: () => Promise<void> | void;
@@ -98,6 +100,9 @@
 	untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
 
 	setAppShell({
+		get isMobile() {
+			return isMobile;
+		},
 		onSidebarRecenterRequested() {
 			return () => {};
 		},
@@ -143,6 +148,7 @@
 	} as never);
 	setLocalSettings({
 		...TYPOGRAPHY_DEFAULTS,
+		...defaultSidebarDisplayPreferences(),
 		sidebarWidth: 320,
 		get sidebarNestDelegatedChats() {
 			return sidebarNestDelegatedChats;
@@ -160,6 +166,7 @@
 			return sidebarIdleDelegateVisibility;
 		},
 		setSidebarDisplay(value: SidebarDisplayPreferences) {
+			collapseDelegatedChatsByDefault = value.collapseDelegatedChatsByDefault;
 			sidebarGroupingFields = value.sidebarGroupingFields;
 			sidebarNestDelegatedChats = value.sidebarNestDelegatedChats;
 			sidebarSeparateArchivedBranches = value.sidebarSeparateArchivedBranches;

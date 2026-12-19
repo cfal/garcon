@@ -1,5 +1,8 @@
 <script lang="ts">
-	import type { SidebarDisplayPreferences } from '$lib/sidebar/display/sidebar-display-options';
+	import {
+		defaultSidebarDisplayPreferences,
+		type SidebarDisplayPreferences,
+	} from '$lib/sidebar/display/sidebar-display-options';
 
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
@@ -96,6 +99,7 @@
 	});
 
 	setAppShell({
+		isMobile: true,
 		onSidebarRecenterRequested() {
 			return () => {};
 		},
@@ -130,6 +134,7 @@
 	} as never);
 	setLocalSettings({
 		...TYPOGRAPHY_DEFAULTS,
+		...defaultSidebarDisplayPreferences(),
 		sidebarWidth: 320,
 		setSidebarDisplay: ((value) => {
 			sidebarGroupingFields = value.sidebarGroupingFields;

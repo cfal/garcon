@@ -5,9 +5,12 @@
 	import AppearanceSettingsSection from '../AppearanceSettingsSection.svelte';
 	import { untrack } from 'svelte';
 
-	let { localSettings }: { localSettings: LocalSettingsStore } = $props();
+	let {
+		localSettings,
+		onConfigureSidebar,
+	}: { localSettings: LocalSettingsStore; onConfigureSidebar: () => void } = $props();
 	setLocalSettings(untrack(() => localSettings));
 	setThemeRuntime({ profile: getThemeProfile('phosphor-light') });
 </script>
 
-<AppearanceSettingsSection />
+<AppearanceSettingsSection {onConfigureSidebar} />

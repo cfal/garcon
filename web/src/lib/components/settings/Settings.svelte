@@ -5,7 +5,11 @@
 	import { tick, untrack } from 'svelte';
 	import { Input } from '$lib/components/ui/input';
 	import { Button } from '$lib/components/ui/button';
-	import { searchSettings, settingsSearchEntries } from './settings-search';
+	import {
+		searchSettings,
+		settingsSearchEntries,
+		type SettingsSearchEntry,
+	} from './settings-search';
 	import { getAppShell, getRemoteSettings, getExecutors } from '$lib/context';
 	import { isServerSettingsTab } from '$lib/stores/app-shell.svelte';
 	import Network from '@lucide/svelte/icons/network';
@@ -28,6 +32,8 @@
 	import GitHubRepositoriesSettingsSection from './GitHubRepositoriesSettingsSection.svelte';
 	import NotificationsSettingsSection from './NotificationsSettingsSection.svelte';
 	import ExecutorsSection from '../executors/ExecutorsSection.svelte';
+	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
+	import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
 	import AppearanceSettingsSection from './AppearanceSettingsSection.svelte';
 	import BehaviorSettingsSection from './BehaviorSettingsSection.svelte';
 	import MousePointer from '@lucide/svelte/icons/mouse-pointer';
@@ -39,7 +45,8 @@
 	const remoteSettings = getRemoteSettings();
 	const executors = getExecutors();
 	let searchQuery = $state('');
-	const searchEntries = $derived(settingsSearchEntries());
+	let sidebarSection = $state<SidebarDisplaySection>();
+	const searchEntries = $derived(settingsSearchEntries(appShell.isMobile));
 	const searchResults = $derived(searchSettings(searchEntries, searchQuery));
 	let scrollContainer = $state<HTMLDivElement | null>(null);
 	const tabGroups = $derived([
@@ -91,7 +98,11 @@
 		}
 	}
 
-	async function openSearchResult(tab: string): Promise<void> {
+	async function openSearchResult({ tab, sidebar }: SettingsSearchEntry): Promise<void> {
+		if (sidebar) {
+			sidebarSection = sidebar;
+			return;
+		}
 		handleTabChange(tab);
 		await tick();
 		scrollContainer
@@ -178,7 +189,7 @@
 							<Button
 								variant="ghost"
 								class="h-auto w-full justify-start whitespace-normal text-left"
-								onclick={() => openSearchResult(result.tab)}
+								onclick={() => openSearchResult(result)}
 							>
 								<span
 									><span class="block">{result.label}</span><span
@@ -196,7 +207,7 @@
 					<Tabs.Content value="appearance" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'appearance'}
 							<p class="text-sm text-muted-foreground">{m.settings_scope_local_description()}</p>
-							<AppearanceSettingsSection />
+							<AppearanceSettingsSection onConfigureSidebar={() => (sidebarSection = 'overview')} />
 						{/if}
 					</Tabs.Content>
 
@@ -273,4 +284,10 @@
 			</div>
 		</Tabs.Root>
 	</Dialog.Content>
+	{#if sidebarSection}
+		<SidebarDisplayDialog
+			initialSection={sidebarSection}
+			onClose={() => (sidebarSection = undefined)}
+		/>
+	{/if}
 </Dialog.Root>

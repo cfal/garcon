@@ -3023,8 +3023,8 @@ describe('SidebarVirtualSortableChatList', () => {
 				expect(
 					overlay.querySelector<HTMLElement>('[data-sidebar-tree-incoming="end"]')!.style.height,
 				).toBe('21px');
-				expect(overlay.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.top).toBe(
-					'20px',
+				expect(overlay.querySelector<HTMLElement>('[data-sidebar-tree-arm]')!.style.height).toBe(
+					'21px',
 				);
 				expect(child.querySelector('[data-sidebar-delegation-arrow]')).toBeNull();
 			} else {
