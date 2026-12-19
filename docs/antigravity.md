@@ -139,6 +139,8 @@ For a standalone worker, put the project, location, and container credential pat
 
 `agy models` prints `<id>\t<label>` lines such as `gemini-4-neon-high	Gemini 4 Neon (High)`. Each ID encodes the model family and its thinking level. Like Codex and Claude, Garcon lists one catalog model per family (`gemini-4-neon`, label `Gemini 4 Neon`) and offers the thinking level as the agent's thinking mode: none, low, medium, high, and xhigh. IDs without a level suffix, such as `gemini-pro-orchestrator-neon`, are listed as they are. Discovery runs no session, so it leaves no empty conversation in the user's history.
 
+[Gemini Helium](https://antigravity.google/docs/models/) appears as one model (`gemini-helium`) when `agy models` lists it for the executor's account and sign-in method. Choose `low`, `medium`, `high` (default), or `xhigh` (Google's **Extra**) in the thinking selector.
+
 Before each turn, Garcon sets the family through the ACP `model` config option and the level through `thought_level`, as [t3code](https://github.com/pingdotgg/t3code/blob/797fc4471c1cffa7e78329e5451d072d374ff737/apps/server/src/provider/acp/AntigravityAcpSupport.ts#L271-L351) does. Verified against agy 1.5.25:
 
 - Selecting a family resets `thought_level` to `high`, and each family offers its own levels: Gemini 4 Carbon and the Claude models stop at `high`, and Orchestrator families have no `thought_level` option.
