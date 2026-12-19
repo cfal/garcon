@@ -229,11 +229,21 @@ fn build_compaction_prompt(
 
 #[cfg(test)]
 mod tests {
+    use std::iter::repeat_n;
+
     use garcon_contract::chat_types::parse_chat_messages;
     use garcon_js::utf16;
     use serde_json::{Value, json};
 
     use super::*;
+
+    fn user(content: impl AsRef<str>) -> Value {
+        json!({"type": "user-message", "content": content.as_ref()})
+    }
+
+    fn assistant(content: impl AsRef<str>) -> Value {
+        json!({"type": "assistant-message", "content": content.as_ref()})
+    }
 
     fn large_history(mut rows: Vec<Value>) -> Vec<ChatMessage> {
         for row in &mut rows {
@@ -271,19 +281,15 @@ mod tests {
         for kept in 1..=3 {
             let mut rows = vec![
                 json!({"type":"transcript-notice", "content":"gap", "detail":{"type":"publication-gap"}}),
-                json!({"type":"user-message", "content":"original objective"}),
+                user("original objective"),
             ];
-            for _ in 0..12 {
-                rows.push(json!({"type":"assistant-message", "content":"界".repeat(8_000)}));
-            }
-            rows.push(json!({"type":"user-message", "content":"earlier request"}));
-            rows.push(json!({"type":"assistant-message", "content":"b".repeat(8_000)}));
+            rows.extend(repeat_n(assistant("界".repeat(8_000)), 12));
+            rows.push(user("earlier request"));
+            rows.push(assistant("b".repeat(8_000)));
             for index in 0..kept {
-                rows.push(json!({"type":"user-message", "content":format!("correction {index}")}));
+                rows.push(user(format!("correction {index}")));
             }
-            for _ in 0..28 {
-                rows.push(json!({"type":"assistant-message", "content":"a".repeat(8_000)}));
-            }
+            rows.extend(repeat_n(assistant("a".repeat(8_000)), 28));
             let fitted = fit(rows, 500_000.0);
             let (older, recent) = fitted.prompt.split_once("<recent-context>").unwrap();
             assert!(older.contains("earlier request"));
@@ -304,12 +310,8 @@ mod tests {
         for turns in 1..=2 {
             let mut rows = Vec::new();
             for index in 0..turns {
-                rows.push(json!({"type":"user-message", "content":format!("request {index}")}));
-                for _ in 0..10 {
-                    rows.push(
-                        json!({"type":"assistant-message", "content":"\u{2705},".repeat(3_900)}),
-                    );
-                }
+                rows.push(user(format!("request {index}")));
+                rows.extend(repeat_n(assistant("\u{2705},".repeat(3_900)), 10));
             }
             let fitted = fit(rows, 200_000.0);
             let recent = fitted.recent.prefix();
@@ -323,14 +325,12 @@ mod tests {
 
     #[test]
     fn shrinks_recent_context_or_declines_when_only_the_truncation_marker_fits() {
-        let mut rows = vec![json!({"type":"user-message", "content":"original objective"})];
-        for _ in 0..16 {
-            rows.push(json!({"type":"assistant-message", "content":"界".repeat(8_000)}));
-        }
+        let mut rows = vec![user("original objective")];
+        rows.extend(repeat_n(assistant("界".repeat(8_000)), 16));
         let first_turn = rows.len();
         for index in 0..3 {
-            rows.push(json!({"type":"user-message", "content":format!("request {index}")}));
-            rows.push(json!({"type":"assistant-message", "content":"界".repeat(4_000)}));
+            rows.push(user(format!("request {index}")));
+            rows.push(assistant("界".repeat(4_000)));
         }
         let messages = large_history(rows);
         let recent = create_carryover_transcript(&messages[first_turn..], 0.0, None)
@@ -365,14 +365,14 @@ mod tests {
 
     #[test]
     fn summarizes_a_single_tool_heavy_turn_and_keeps_its_request_and_latest_result() {
-        let mut rows = vec![json!({"type":"user-message","content":"fix the parser"})];
+        let mut rows = vec![user("fix the parser")];
         for index in 0..3_000 {
             rows.push(
                 json!({"type":"bash-tool-use", "toolId":format!("tool-{index}"),
                 "command":format!("command-{index} {}", "x".repeat(140))}),
             );
         }
-        rows.push(json!({"type":"assistant-message","content":"verification failed"}));
+        rows.push(assistant("verification failed"));
         let fitted = fit(rows, 500_000.0);
         assert!(!fitted.prompt.contains("<recent-context>"));
         assert_eq!(fitted.prompt.matches("fix the parser").count(), 1);
@@ -391,10 +391,8 @@ mod tests {
         for turns in 1..=3 {
             let mut rows = Vec::new();
             for index in 0..turns {
-                rows.push(json!({"type":"user-message","content":format!("request {index}")}));
-                for _ in 0..(18 / turns) {
-                    rows.push(json!({"type":"assistant-message","content":"界".repeat(8_000)}));
-                }
+                rows.push(user(format!("request {index}")));
+                rows.extend(repeat_n(assistant("界".repeat(8_000)), 18 / turns));
             }
             let fitted = fit(rows, 200_000.0);
             assert!(fitted.prompt.contains("request 0"));

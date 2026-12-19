@@ -235,6 +235,9 @@ async fn worker_preserves_assessment_and_projects_the_turns_selected_for_the_pro
                     format!("{:x}", Sha256::digest(serde_json::to_vec(&assessment).unwrap())),
                     probe["assessmentSha256"].as_str().unwrap()
                 );
+                let window = probe["window"].as_f64().unwrap();
+                let maximum = probe["maximumEntryBudget"].as_f64();
+                let budget = maximum.map_or(CompactionBudget::Initial, CompactionBudget::ReducedHistory);
                 let fitted = worker
                     .fit_compaction_prompt(
                         Arc::clone(&messages),
@@ -243,28 +246,31 @@ async fn worker_preserves_assessment_and_projects_the_turns_selected_for_the_pro
                             model: destination["model"].as_str().unwrap().into(),
                             prompt: destination["prompt"].as_str().map(str::to_owned),
                         },
-                        probe["window"].as_f64().unwrap(),
-                        probe["maximumEntryBudget"].as_f64().map_or(CompactionBudget::Initial, CompactionBudget::ReducedHistory),
+                        window,
+                        budget,
                         None,
                     )
                     .await
                     .unwrap()
                     .unwrap();
-                let usable = usable_handoff_token_budget(probe["window"].as_f64().unwrap());
+                let usable = usable_handoff_token_budget(window);
                 assert!(estimate_handoff_tokens(&fitted.prompt) as f64 <= usable);
                 assert!(fitted.prompt.contains("Their next instruction is: <Keep> going"));
-                if let Some(maximum) = probe["maximumEntryBudget"].as_f64() {
+                if let Some(maximum) = maximum {
                     assert!(fitted.entry_budget_tokens <= maximum);
                 }
                 if let Some((_, recent)) = fitted.prompt.split_once("<recent-context>\n") {
-                    assert_eq!(recent.strip_suffix("\n</recent-context>").unwrap(), fitted.recent.prefix());
+                    let recent = recent.strip_suffix("\n</recent-context>").unwrap();
+                    assert_eq!(recent, fitted.recent.prefix());
                 } else {
                     assert_eq!(turns, 20);
                 }
                 let summary = probe["summary"].as_str().unwrap();
                 let projection = fitted.recent.with_summary(summary).unwrap();
-                let expected: Vec<_> = messages[..1].iter().chain(&messages[messages.len() - kept * 3..]).cloned().collect();
-                assert_eq!(projection, create_carryover_transcript(&expected, 0.0, Some(summary)).unwrap().unwrap());
+                let retained = &messages[messages.len() - kept * 3..];
+                let expected: Vec<_> = messages[..1].iter().chain(retained).cloned().collect();
+                let context = create_carryover_transcript(&expected, 0.0, Some(summary)).unwrap().unwrap();
+                assert_eq!(projection, context);
             }
             worker.close();
         })

@@ -236,28 +236,14 @@ describe('agent switch compaction', () => {
 
   test('requests a shorter summary with identical evidence when XML escaping exceeds the carryover budget', async () => {
     await withIntegrationFixture('compaction-oversized-summary', async (fixture) => {
-      const source = fixture.directAgents.openAi;
-      const target = fixture.directAgents.anthropic;
       const turns = largeTurns(12);
-      const chatId = await seedDirectHistory(fixture, source, turns);
-      await enableCompaction(fixture, source);
-      const first = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
-      const retry = fixture.fakeProviders.openAi.holdNext({ model: source.provider.model });
-      const destination = fixture.fakeProviders.anthropic.holdNext({ model: target.provider.model });
+      const chatId = await seedDirectHistory(fixture, fixture.directAgents.openAi, turns);
       const prompt = 'resume verification';
-      const handoff = fixture.client.handoffDirectChat({ chatId, content: prompt, agent: target });
-
-      const request = (await first.received).lastUserText;
+      const { request, seeded } = await handoffWithOversizedSummaryRetry(
+        fixture, chatId, prompt, '&'.repeat(42_000),
+      );
       expect(request).toContain('under 8000 characters');
-      expect(first.releaseText(`<summary>${'&'.repeat(42_000)}</summary>`)).toBeTrue();
-      const retried = (await retry.received).lastUserText;
-      expect(retried).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
-      expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
-      expect((await destination.received).lastUserText).toBe(expectedCompactedInput(turns, SUMMARY, prompt));
-      expect(destination.releaseText('verified')).toBeTrue();
-      const accepted = await handoff;
-      await fixture.client.waitForTurnTerminal(chatId, accepted.turnId);
-      assertOneHandoffNotice(await fixture.client.getMessages(chatId), SUMMARY, prompt);
+      expect(seeded).toBe(expectedCompactedInput(turns, SUMMARY, prompt));
     });
   }, 120_000);
 
@@ -413,29 +399,17 @@ describe('agent switch compaction', () => {
       await appendFile(path, `${replies.join('\n')}\n`);
       await client.reloadChat(chatId);
 
-      const compactor = fixture.directAgents.openAi;
-      const agent = fixture.directAgents.anthropic;
-      await enableCompaction(fixture, compactor);
-      const first = fixture.fakeProviders.openAi.holdNext({ model: compactor.provider.model });
-      const retry = fixture.fakeProviders.openAi.holdNext({ model: compactor.provider.model });
-      const target = fixture.fakeProviders.anthropic.holdNext({ model: agent.provider.model });
       const content = 'continue verification';
-      const handoff = client.handoffDirectChat({ chatId, content, agent });
-      const request = (await first.received).lastUserText;
+      const { request, seeded } = await handoffWithOversizedSummaryRetry(
+        fixture, chatId, content, 'x'.repeat(65_537),
+      );
       expect(request).not.toContain('<recent-context>');
       expect(request).toContain('Result 0 ');
       expect(request).toContain('Result 9 ');
-      expect(first.releaseText(`<summary>${'x'.repeat(65_537)}</summary>`)).toBeTrue();
-      expect((await retry.received).lastUserText).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
-      expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
-      const seeded = (await target.received).lastUserText;
       expect(seeded).toContain('<earlier-turns-truncated/>');
       expect(seeded).toContain(original);
       expect(seeded).not.toContain('Result 0 ');
       expect(seeded).toContain('Result 9 ');
-      expect(target.releaseText('verified')).toBeTrue();
-      await client.waitForTurnTerminal(chatId, (await handoff).turnId);
-      assertOneHandoffNotice(await client.getMessages(chatId), SUMMARY, content);
       const reloaded = await client.reloadChat(chatId);
       expect(userContents(reloaded.messages)).toEqual([original, content]);
     }, fakeClaudeOptions({}));
@@ -557,6 +531,35 @@ async function commitPromptlessHandoff(
   expect(response.chat.agentOwnershipEpoch).not.toBe(before.agentOwnershipEpoch);
   expect(response).not.toHaveProperty('turnId');
   return response;
+}
+
+async function handoffWithOversizedSummaryRetry(
+  fixture: IntegrationFixture,
+  chatId: string,
+  content: string,
+  oversizedSummary: string,
+) {
+  const { client, directAgents, fakeProviders } = fixture;
+  const compactor = directAgents.openAi;
+  const agent = directAgents.anthropic;
+  await enableCompaction(fixture, compactor);
+  const first = fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+  const retry = fakeProviders.openAi.holdNext({ model: compactor.provider.model });
+  const target = fakeProviders.anthropic.holdNext({ model: agent.provider.model });
+  const handoff = client.handoffDirectChat({ chatId, content, agent });
+
+  const request = (await first.received).lastUserText;
+  expect(first.releaseText(`<summary>${oversizedSummary}</summary>`)).toBeTrue();
+  const retried = (await retry.received).lastUserText;
+  expect(retried).toBe(request.replace('under 8000 characters', 'under 4000 characters'));
+  expect(retry.releaseText(`<summary>${SUMMARY}</summary>`)).toBeTrue();
+
+  const seeded = (await target.received).lastUserText;
+  expect(target.releaseText('verified')).toBeTrue();
+  const accepted = await handoff;
+  await client.waitForTurnTerminal(chatId, accepted.turnId);
+  assertOneHandoffNotice(await client.getMessages(chatId), SUMMARY, content);
+  return { request, seeded };
 }
 
 async function seedDirectHistory(
