@@ -16,7 +16,7 @@ const MACRO_PATH_REJECTION: &str = "declares a module or a #[path] attribute ins
 const INCLUDE_PATH_REJECTION: &str = "uses include!, which pulls in a file the boundary check \
      does not follow; declare a module for the file instead";
 
-fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
+pub(super) fn declared_paths(attrs: &[syn::Attribute]) -> Vec<Option<String>> {
     fn collect(meta: &syn::Meta, paths: &mut Vec<Option<String>>) {
         match meta {
             syn::Meta::NameValue(pair) if pair.path.is_ident("path") => {

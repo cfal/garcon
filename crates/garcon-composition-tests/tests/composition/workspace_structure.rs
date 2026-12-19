@@ -1,6 +1,7 @@
 mod borrow_sites;
 mod comments;
 mod diagnostics;
+mod execution;
 mod lifecycle;
 mod manifests;
 mod panic_sites;

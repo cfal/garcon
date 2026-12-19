@@ -50,13 +50,17 @@ impl Source {
     }
 
     pub(super) fn production(&self) -> Scope<'_> {
-        let mut scope = Scope::new(true, &self.macro_bodies);
+        self.excluding(test_code)
+    }
+
+    pub(super) fn excluding(&self, skip: fn(&[syn::Attribute]) -> bool) -> Scope<'_> {
+        let mut scope = Scope::new(skip, &self.macro_bodies);
         scope.visit_file(&self.file);
         scope
     }
 
     pub(super) fn whole(&self) -> Scope<'_> {
-        let mut scope = Scope::new(false, &self.macro_bodies);
+        let mut scope = Scope::new(|_| false, &self.macro_bodies);
         scope.visit_file(&self.file);
         scope
     }
@@ -98,7 +102,7 @@ impl Source {
             self.path,
             functions.found.len()
         );
-        let mut scope = Scope::new(true, &self.macro_bodies);
+        let mut scope = Scope::new(test_code, &self.macro_bodies);
         scope.visit_block(functions.found[0]);
         scope
     }
@@ -113,7 +117,7 @@ impl Source {
                 _ => None,
             })
             .unwrap_or_else(|| panic!("{} binds no {name}", self.path));
-        let mut scope = Scope::new(true, &self.macro_bodies);
+        let mut scope = Scope::new(test_code, &self.macro_bodies);
         scope.visit_expr(init);
         scope
     }
@@ -168,22 +172,28 @@ impl Source {
 }
 
 pub(super) struct Scope<'a> {
-    production: bool,
+    skip: fn(&[syn::Attribute]) -> bool,
     macro_bodies: &'a MacroBodies,
-    exprs: Vec<(Position, &'a syn::Expr)>,
+    pub(super) items: Vec<&'a syn::Item>,
+    pub(super) paths: Vec<&'a syn::Path>,
+    pub(super) exprs: Vec<(Position, &'a syn::Expr)>,
     locals: Vec<(Position, &'a syn::Local)>,
     macros: Vec<(Position, &'a syn::Macro)>,
     field_values: Vec<(String, &'a syn::Expr)>,
     idents: Vec<String>,
     impls: Vec<String>,
     modules: Vec<String>,
+    inline_path: std::path::PathBuf,
+    pub(super) external_modules: Vec<(std::path::PathBuf, &'a syn::ItemMod)>,
 }
 
 impl<'a> Scope<'a> {
-    fn new(production: bool, macro_bodies: &'a MacroBodies) -> Self {
+    fn new(skip: fn(&[syn::Attribute]) -> bool, macro_bodies: &'a MacroBodies) -> Self {
         Self {
-            production,
+            skip,
             macro_bodies,
+            items: Vec::new(),
+            paths: Vec::new(),
             exprs: Vec::new(),
             locals: Vec::new(),
             macros: Vec::new(),
@@ -191,11 +201,13 @@ impl<'a> Scope<'a> {
             idents: Vec::new(),
             impls: Vec::new(),
             modules: Vec::new(),
+            inline_path: std::path::PathBuf::new(),
+            external_modules: Vec::new(),
         }
     }
 
     fn skips(&self, attrs: &[syn::Attribute]) -> bool {
-        self.production && test_code(attrs)
+        (self.skip)(attrs)
     }
 
     pub(super) fn positions(&self, pattern: &str) -> Vec<Position> {
@@ -326,7 +338,7 @@ impl<'a> Scope<'a> {
     }
 
     pub(super) fn contains_within(&self, expr: &'a syn::Expr, pattern: &str) -> bool {
-        let mut scope = Scope::new(self.production, self.macro_bodies);
+        let mut scope = Scope::new(self.skip, self.macro_bodies);
         scope.visit_expr(expr);
         scope.contains(pattern)
     }
@@ -344,7 +356,7 @@ impl<'a> Scope<'a> {
     }
 }
 
-fn called_path(expr: &syn::Expr) -> Option<(Vec<String>, bool)> {
+pub(super) fn called_path(expr: &syn::Expr) -> Option<(Vec<String>, bool)> {
     let syn::Expr::Call(call) = expr else {
         return None;
     };
@@ -461,13 +473,25 @@ impl<'a> Visit<'a> for Scope<'a> {
 
     fn visit_item(&mut self, item: &'a syn::Item) {
         if !self.skips(item_attrs(item)) {
+            self.items.push(item);
             syn::visit::visit_item(self, item);
         }
     }
 
+    fn visit_path(&mut self, path: &'a syn::Path) {
+        self.paths.push(path);
+        syn::visit::visit_path(self, path);
+    }
+
     fn visit_item_mod(&mut self, module: &'a syn::ItemMod) {
         self.modules.push(module.ident.to_string());
+        if module.content.is_none() {
+            self.external_modules
+                .push((self.inline_path.clone(), module));
+        }
+        self.inline_path.push(module.ident.to_string());
         syn::visit::visit_item_mod(self, module);
+        self.inline_path.pop();
     }
 
     fn visit_item_impl(&mut self, item: &'a syn::ItemImpl) {

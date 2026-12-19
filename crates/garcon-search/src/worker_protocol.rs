@@ -49,9 +49,15 @@ impl WorkerFailure {
 }
 
 #[derive(Debug)]
+pub struct ChatStateCursor {
+    pub after: String,
+    pub generation: u64,
+}
+
+#[derive(Debug)]
 pub enum IndexerRequest {
     Open(PathBuf),
-    ChatStates,
+    ChatStates(Option<ChatStateCursor>),
     SyncBegin {
         mode: SearchSyncMode,
         chat_id: String,
@@ -87,6 +93,8 @@ pub enum IndexerEvent {
     },
     ChatStates {
         states: Vec<SearchChatState>,
+        generation: u64,
+        more: bool,
     },
     SyncAccepted {
         indexed_through: u64,
@@ -237,8 +245,10 @@ pub(crate) fn valid_indexer_request(request: &IndexerRequest) -> bool {
                 && is_search_error_code(error_code)
         }
         DeleteChat { chat_id } => bounded_identifier(chat_id),
-        ChatStates | SyncCleanup | SyncFinish | Maintenance | StatusSnapshot | Checkpoint
-        | Close => true,
+        ChatStates(cursor) => cursor
+            .as_ref()
+            .is_none_or(|cursor| cursor.generation != 0 && bounded_identifier(&cursor.after)),
+        SyncCleanup | SyncFinish | Maintenance | StatusSnapshot | Checkpoint | Close => true,
     }
 }
 
@@ -319,11 +329,26 @@ fn valid_chat_state(state: &SearchChatState) -> bool {
         }
 }
 
+pub(crate) fn valid_state_page(states: &[SearchChatState], generation: u64, more: bool) -> bool {
+    generation != 0
+        && (!more || !states.is_empty())
+        && states.len() <= MAX_ROWS_PER_FRAME
+        && states
+            .windows(2)
+            .all(|pair| pair[0].chat_id < pair[1].chat_id)
+        && states.iter().all(valid_chat_state)
+}
+
 pub(crate) fn valid_indexer_event(event: &IndexerEvent) -> bool {
     use IndexerEvent::*;
     match event {
-        ChatStates { states } => {
-            states.iter().all(valid_chat_state) && json_bytes_within(states, MAX_FRAME_BYTES)
+        ChatStates {
+            states,
+            generation,
+            more,
+        } => {
+            valid_state_page(states, *generation, *more)
+                && json_bytes_within(states, MAX_FRAME_BYTES)
         }
         SyncAccepted {
             indexed_through,

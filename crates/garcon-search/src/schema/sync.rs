@@ -134,6 +134,40 @@ pub fn list_chat_states(db: &Connection) -> SearchSchemaResult<Vec<SearchChatSta
         .collect::<Result<_, _>>()?)
 }
 
+pub(crate) fn chat_state_page(
+    db: &Connection,
+    after: Option<&str>,
+    limit: usize,
+    mut fits: impl FnMut(&SearchChatState) -> SearchSchemaResult<bool>,
+) -> SearchSchemaResult<(Vec<SearchChatState>, bool)> {
+    let filter = if after.is_some() {
+        "WHERE chat_id > ?2"
+    } else {
+        ""
+    };
+    let mut statement = db.prepare_cached(&format!(
+        "{READ_CHAT_STATE} {filter} ORDER BY chat_id LIMIT ?1"
+    ))?;
+    let sql_limit = i64::try_from(limit).map_err(|_| SearchSchemaError::BatchTooLarge)?;
+    let mut rows = match after {
+        Some(id) => statement.query(params![sql_limit, id])?,
+        None => statement.query([sql_limit])?,
+    };
+    let mut states = Vec::new();
+    while let Some(row) = rows.next()? {
+        let state = decode_chat_state(row)?;
+        if !fits(&state)? {
+            if states.is_empty() {
+                return Err(SearchSchemaError::RowTooLarge);
+            }
+            return Ok((states, true));
+        }
+        states.push(state);
+    }
+    let more = states.len() == limit;
+    Ok((states, more))
+}
+
 pub fn list_state_chat_ids(db: &Connection) -> SearchSchemaResult<Vec<String>> {
     let mut statement =
         db.prepare_cached("SELECT chat_id FROM search_chat_state ORDER BY chat_id")?;

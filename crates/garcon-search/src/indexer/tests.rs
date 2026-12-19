@@ -2,7 +2,11 @@ use std::future::ready;
 
 use garcon_contract::chat_search::ChatSearchSnippetRole;
 
-use crate::{rows::SearchMessageRowInput, schema::SearchSyncMode, worker_protocol::WorkerIdentity};
+use crate::{
+    rows::SearchMessageRowInput,
+    schema::{SearchSyncMode, list_chat_states},
+    worker_protocol::WorkerIdentity,
+};
 
 use super::*;
 
@@ -289,4 +293,74 @@ async fn a_corrupt_delete_reports_before_paying_its_duty() {
     assert!(started.elapsed() < Duration::from_secs(1));
     assert!(index.state.borrow().duty_debt >= debt);
     assert_eq!(index.chunk_count(), 1);
+}
+
+#[test]
+fn state_pages_use_compact_json_bytes_and_resume_after_the_last_emitted_id() {
+    let dir = tempfile::tempdir().unwrap();
+    let db = open_or_create_search_database(&dir.path().join("state.sqlite"))
+        .unwrap()
+        .db;
+    assert_eq!(
+        chat_state_page(&db, None, MAX_FRAME_BYTES).unwrap(),
+        (vec![], false)
+    );
+    for id in ["a\n", "b\"", "c\\"] {
+        db.execute(
+            "INSERT INTO search_chat_state VALUES (?, ?, 'indexed', 1, 1, NULL, 'synthetic')",
+            [id, &"\u{1}".repeat(256)],
+        )
+        .unwrap();
+    }
+    let all = list_chat_states(&db).unwrap();
+    let bytes = serde_json::to_vec(&all[..2]).unwrap().len();
+    let (exact, more) = chat_state_page(&db, None, bytes).unwrap();
+    assert!(more);
+    assert_eq!(exact, all[..2]);
+    let (short, more) = chat_state_page(&db, None, bytes - 1).unwrap();
+    assert!(more);
+    assert_eq!(short, all[..1]);
+    let (rest, more) = chat_state_page(&db, Some(&short[0].chat_id), bytes).unwrap();
+    assert!(!more);
+    assert_eq!(rest, all[1..]);
+    assert!(matches!(
+        chat_state_page(&db, None, 2),
+        Err(SearchSchemaError::RowTooLarge)
+    ));
+}
+
+#[tokio::test(start_paused = true)]
+async fn state_pages_reject_reopen_between_requests_and_during_duty() {
+    let dir = tempfile::tempdir().unwrap();
+    let state = RefCell::new(Indexer::default());
+    let (send, _read) = mpsc::channel(1);
+    let reply = Reply {
+        identity: WorkerIdentity {
+            epoch: 1,
+            request_id: 1,
+        },
+        send,
+    };
+    let open = || IndexerRequest::Open(dir.path().join("index.sqlite"));
+    process(&state, 1, open(), &reply).await.unwrap();
+    state.borrow_mut().duty_debt = Duration::from_secs(5);
+    let mut suspended =
+        std::pin::pin!(process(&state, 2, IndexerRequest::ChatStates(None), &reply));
+    tokio::select! { biased;
+        _ = &mut suspended => panic!("expected a duty wait"),
+        () = ready(()) => {},
+    }
+    process(&state, 3, open(), &reply).await.unwrap();
+    assert_eq!(suspended.await.unwrap_err().code, "INDEXER_UNAVAILABLE");
+    let cursor = crate::worker_protocol::ChatStateCursor {
+        generation: 1,
+        after: "first".into(),
+    };
+    assert_eq!(
+        process(&state, 4, IndexerRequest::ChatStates(Some(cursor)), &reply)
+            .await
+            .unwrap_err()
+            .code,
+        "INDEXER_UNAVAILABLE"
+    );
 }

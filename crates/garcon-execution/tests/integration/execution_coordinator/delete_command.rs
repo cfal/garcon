@@ -21,8 +21,13 @@ use garcon_chats::{
 };
 use garcon_contract::{chat_command_contracts::DeleteChatCommandRequest, error_codes::ErrorCode};
 use garcon_execution::{
+    chat_execution_control_repository::{
+        ChatExecutionControlRepository, ForeignExecutionControl,
+        InMemoryChatExecutionControlRepository,
+    },
     command_ledger::{CommandLedger, InterruptionReason, LedgerAcceptInput},
     command_validation_error::CommandValidationError,
+    control_state::StoredChatExecutionControlState,
     turn_terminal_settlement::{AgentTurnSettlementOutcome, TurnEventMetadata},
     types::ExecutionOperationResult,
 };
@@ -512,4 +517,245 @@ async fn a_referenced_chat_is_refused_before_any_deletion_effect_and_deletes_onc
             assert!(!chats.has_chat(CHAT));
         })
         .await;
+}
+
+pub(super) const DELETE_CONTROL_PANIC: &str = "delete-control-panic";
+
+pub(super) struct FailingDelete(pub(super) Rc<InMemoryChatExecutionControlRepository>);
+
+impl ChatExecutionControlRepository for FailingDelete {
+    fn load(&self, chat: &str) -> StoredChatExecutionControlState {
+        self.0.load(chat)
+    }
+
+    fn save(
+        &self,
+        chat: &str,
+        control: &StoredChatExecutionControlState,
+    ) -> Result<StoredChatExecutionControlState, ForeignExecutionControl> {
+        self.0.save(chat, control)
+    }
+
+    fn delete(&self, chat: &str) {
+        panic!("synthetic control deletion failure for {chat}");
+    }
+}
+
+#[tokio::test]
+async fn failed_settings_cleanup_warns_and_preserves_the_successor() -> ExecutionOperationResult<()>
+{
+    const CHILD: &str = "GARCON_DELETE_CLEANUP_CHILD";
+    match std::env::var(CHILD) {
+        Ok(scenario) => return cleanup_scenario(&scenario).await,
+        Err(std::env::VarError::NotPresent) => {}
+        Err(error) => panic!("{error}"),
+    }
+
+    let file = "Atomic write of project-settings.json failed before rename:";
+    for (scenario, name, order, execution) in [
+        ("name-only", Some(file), None, None),
+        ("both", Some(file), Some(file), None),
+        ("all", Some(file), Some(file), Some("Internal server error")),
+        (
+            "listener",
+            None,
+            Some("panicked: synthetic order listener failure"),
+            None,
+        ),
+    ] {
+        let mut child = tokio::process::Command::new(std::env::current_exe()?);
+        child
+            .args([
+                "--exact",
+                "execution_coordinator::delete_command::failed_settings_cleanup_warns_and_preserves_the_successor",
+                "--nocapture",
+            ])
+            .env(CHILD, scenario)
+            .env("GARCON_LOG_LEVEL", "warn");
+        let output = garcon_cases::child_test::run_passing_child_test(child).await;
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        for (operation, expected) in [
+            ("session name", name),
+            ("order list", order),
+            ("execution state", execution),
+        ] {
+            let warning =
+                format!("[commands:sessions] {operation} cleanup failed for deleted chat {CHAT}: ");
+            let causes: Vec<_> = stderr
+                .lines()
+                .filter_map(|line| line.strip_prefix(&warning))
+                .collect();
+            assert_eq!(
+                causes.len(),
+                usize::from(expected.is_some()),
+                "{scenario}: {warning} in {stderr}"
+            );
+            if let Some(cause) = expected {
+                assert!(causes[0].contains(cause), "{scenario}: {stderr}");
+            }
+        }
+        if scenario == "listener" {
+            let mut reports = stderr.lines().filter_map(|line| {
+                line.strip_prefix("[commands:sessions] post-deletion cleanup panicked ")
+            });
+            let report = reports
+                .next()
+                .unwrap_or_else(|| panic!("missing cleanup panic report in {stderr}"));
+            assert!(reports.next().is_none(), "{stderr}");
+            let fields: Value = garcon_js::json::from_str(report)?;
+            assert_eq!(
+                fields["error"],
+                "execution.deletion.cleanup panicked: synthetic order listener failure"
+            );
+            assert!(
+                fields["location"]
+                    .as_str()
+                    .is_some_and(|location| location.contains("delete_command.rs:")),
+                "{report}"
+            );
+            assert!(
+                fields["backtrace"]
+                    .as_str()
+                    .is_some_and(|trace| !trace.trim().is_empty()),
+                "{report}"
+            );
+        }
+        if scenario == "all" {
+            let report = stderr
+                .lines()
+                .find_map(|line| line.strip_prefix("[queue] chat execution failed "))
+                .unwrap_or_else(|| panic!("missing queue panic report in {stderr}"));
+            let fields: Value = garcon_js::json::from_str(report)?;
+            assert_eq!(
+                fields["error"],
+                format!(
+                    "execution.owned_operation panicked: synthetic control deletion failure for {CHAT}"
+                ),
+                "{stderr}"
+            );
+        }
+    }
+    Ok(())
+}
+
+async fn cleanup_scenario(scenario: &str) -> ExecutionOperationResult<()> {
+    use garcon_chats::store::{ChatRegistry, NewChatRegistryEntry};
+    use garcon_contract::executors::LOCAL_EXECUTOR_ID;
+
+    let mode = match scenario {
+        "all" => DELETE_CONTROL_PANIC,
+        "name-only" | "both" | "listener" => "receipt",
+        other => panic!("unexpected cleanup scenario {other}"),
+    };
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir()?;
+            let (queue, _) = fixture(mode);
+            let commands = commands(root.path(), queue).await;
+            let chats = &commands.support.chats;
+            let mut successor = chats.get_chat(CHAT).unwrap();
+            successor.agent_ownership_epoch = "successor".into();
+            chats.flush().await?;
+            let cleanup = Rc::new(OwnershipFixture {
+                mode: "receipt".into(),
+                ledger: commands.ledger.clone(),
+            });
+            let configured = Rc::new(Cell::new(true));
+            let ownership = AgentOwnershipJournal::open(
+                root.path(),
+                chats.clone(),
+                cleanup.clone(),
+                cleanup.clone(),
+                Rc::new({
+                    let configured = configured.clone();
+                    move |_| configured.get()
+                }),
+                Default::default(),
+            )
+            .await?;
+            let settings = SettingsStore::open(root.path(), Default::default()).await?;
+            let id = CHAT.parse().unwrap();
+            settings.set_session_name(CHAT, "Original").await?;
+            let path = root.path().join("project-settings.json");
+            let saved = root.path().join("saved-settings.json");
+            let listener = if scenario == "listener" {
+                garcon_base::panic_containment::install_panic_hook();
+                settings.toggle_pin(CHAT).await?;
+                assert_eq!(settings.snapshot().pinned_chat_ids, [CHAT]);
+                Some(settings.on_change(Rc::new(|_| panic!("synthetic order listener failure"))))
+            } else {
+                if scenario == "name-only" {
+                    assert!(settings.snapshot().normal_chat_ids.is_empty());
+                } else {
+                    settings.ensure_in_normal(&id).await?;
+                    assert_eq!(settings.snapshot().normal_chat_ids, [CHAT]);
+                }
+                tokio::fs::rename(&path, &saved).await?;
+                tokio::fs::create_dir(&path).await?;
+                None
+            };
+            let original = settings.snapshot();
+
+            let deleted = commands
+                .delete_chat(
+                    serde_json::from_value(json!({"chatId": CHAT}))?,
+                    ownership.clone(),
+                    settings.clone(),
+                    &|_| {},
+                )
+                .await?;
+            assert!(deleted.success);
+            assert_eq!(deleted.chat_id, id);
+            assert!(!chats.has_chat(CHAT));
+            assert!(!ChatRegistry::open(root.path()).await?.has_chat(CHAT));
+            drop(listener);
+            if scenario == "listener" {
+                let reopened = SettingsStore::open(root.path(), Default::default()).await?;
+                assert!(reopened.snapshot().pinned_chat_ids.is_empty());
+                assert!(reopened.chat_name(CHAT).is_none());
+            } else {
+                tokio::fs::remove_dir(&path).await?;
+                tokio::fs::rename(&saved, &path).await?;
+                let reopened = SettingsStore::open(root.path(), Default::default()).await?;
+                for store in [&settings, &reopened] {
+                    assert_eq!(store.chat_name(CHAT).as_deref(), Some("Original"));
+                    assert_eq!(store.snapshot().normal_chat_ids, original.normal_chat_ids);
+                }
+            }
+            ownership.wait_for_provider_cleanup().await;
+            assert!(ownership.has_pending(CHAT));
+            configured.set(false);
+            ownership.retry_provider_cleanup(LOCAL_EXECUTOR_ID).await?;
+            assert!(!ownership.has_pending(CHAT));
+
+            assert!(chats.add_chat(NewChatRegistryEntry {
+                id: id.clone(),
+                entry: successor,
+            })?);
+            settings.ensure_in_normal(&id).await?;
+            settings.set_session_name(CHAT, "Successor").await?;
+            chats.flush().await?;
+            ownership.retry_provider_cleanup(LOCAL_EXECUTOR_ID).await?;
+            ownership.drain().await;
+            let registry = ChatRegistry::open(root.path()).await?;
+            let journal = AgentOwnershipJournal::open(
+                root.path(),
+                registry.clone(),
+                cleanup.clone(),
+                cleanup,
+                Rc::new(|_| true),
+                Default::default(),
+            )
+            .await?;
+            assert!(!journal.has_pending(CHAT));
+            assert_eq!(
+                registry.get_chat(CHAT).unwrap().agent_ownership_epoch,
+                "successor"
+            );
+            let reopened = SettingsStore::open(root.path(), Default::default()).await?;
+            assert_eq!(reopened.chat_name(CHAT).as_deref(), Some("Successor"));
+            assert_eq!(reopened.snapshot().normal_chat_ids, [CHAT]);
+            Ok(())
+        })
+        .await
 }
