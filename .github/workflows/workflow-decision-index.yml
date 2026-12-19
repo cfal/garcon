@@ -5,6 +5,8 @@ on:
   pull_request:
     paths:
       - .github/workflows/workflow-decision-index.yml
+      - crates/garcon-stores/src/workflows/sidebar/attention.rs
+      - crates/garcon-stores/src/workflows/sidebar/tests/stress.rs
       - crates/garcon-stores/src/workflows/sidebar/tests/stress/*.rs
 
 permissions:
@@ -38,6 +40,6 @@ jobs:
           jq -e -s 'length == 18 and (unique_by([.profile, .side, .repetition]) | length == 18)' measurements.jsonl
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: workflow-decision-index-${{ matrix.os }}
+          name: workflow-decision-index-${{ matrix.os }}-${{ github.run_attempt }}
           path: measurements.jsonl
           if-no-files-found: error
