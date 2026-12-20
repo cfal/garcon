@@ -294,6 +294,10 @@ impl SettingsChatRegistry for Host {
 struct Directory(Rc<Host>);
 
 impl SettingsIntegrationDirectory for Directory {
+    fn require_ready_worker(&self, _: &ChatRegistryEntry) -> ExecutionOperationResult<()> {
+        self.0.fail("not-ready")
+    }
+
     fn permission_modes(
         &self,
         _: &ChatRegistryEntry,

@@ -617,7 +617,6 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
             as_domain_error(error.as_ref()).unwrap().code,
             ErrorCode::SESSION_BUSY
         );
-        fixture.service.drain().await;
         assert_eq!(host.configurations.borrow().len(), 1);
         assert!(
             fixture
@@ -625,6 +624,43 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
                 .assert_registry_current(ID, &store.registry)
                 .is_err()
         );
+        let initialize = |confirmation| {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(ManualBypass),
+                    browser_review: Some(garcon_execution::session_types::BrowserSettingsReview {
+                        confirmation,
+                    }),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        initialize(None).await.unwrap_err();
+        host.native_turn.set(false);
+        host.admitted.set(false);
+        host.failure.set(Some("not-ready"));
+        initialize(None).await.unwrap_err();
+        host.failure.set(None);
+        let review = initialize(None).await.unwrap_err();
+        let evidence = review
+            .downcast_ref::<garcon_execution::permission_review::PermissionReviewRequired>()
+            .unwrap()
+            .0
+            .confirmation
+            .clone();
+        assert_eq!(evidence.source.permission_mode, Normal);
+        assert_eq!(evidence.target.permission_mode, ManualBypass);
+        initialize(Some(Box::new(evidence))).await.unwrap();
+        fixture.service.drain().await;
+        assert_eq!(host.configurations.borrow().len(), 1);
+        fixture
+            .recovery
+            .assert_dispatch_current(ID, &store.registry)
+            .unwrap();
+        assert_eq!(store.disk().await.permission_mode, ManualBypass);
     })
     .await;
 }
@@ -661,7 +697,23 @@ async fn uncertain_without_session_needs_explicit_confirmation_after_flush() {
         store.writer.failure.set(Some(Renamed));
         request().await.unwrap_err();
         assert_eq!(store.writer.injected.get(), Some(true));
-        store.snapshots(Renamed).await;
+        assert_eq!(
+            store.registry.chat_mutation_durability(ID),
+            ChatMutationDurability::Unknown
+        );
+        let live = store.live();
+        let disk = store.disk().await;
+        store.registry.flush().await.unwrap();
+        let reopened = store.disk().await;
+        for entry in [live, disk, reopened] {
+            assert_eq!(entry.agent_session_id, None);
+            assert_eq!(entry.agent_ownership_epoch, "owner");
+            assert_eq!(entry.permission_mode, ManualBypass);
+        }
+        assert_eq!(
+            store.registry.chat_mutation_durability(ID),
+            ChatMutationDurability::Confirmed
+        );
         assert!(
             fixture
                 .recovery

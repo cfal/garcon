@@ -68,20 +68,30 @@ impl PendingSettings {
         Some(prior)
     }
 
-    pub(super) fn verify_provider(
+    pub(super) fn provider_replaced(
         &self,
         current: &SettingsIntegration,
-    ) -> ExecutionOperationResult<()> {
-        if let Some(provider) = &self.provider
-            && (provider.scope != current.scope
-                || !current
-                    .session_configuration
-                    .as_ref()
-                    .is_some_and(|facet| provider.facet.ptr_eq(&Rc::downgrade(facet))))
+    ) -> ExecutionOperationResult<bool> {
+        let Some(provider) = &self.provider else {
+            return Ok(false);
+        };
+        if provider.scope.executor_id != current.scope.executor_id
+            || provider.scope.integration_id != current.scope.integration_id
+            || current.scope.instance_id.is_empty()
         {
             return Err(refresh_required());
         }
-        Ok(())
+        if provider.scope.instance_id != current.scope.instance_id {
+            return Ok(true);
+        }
+        if !current
+            .session_configuration
+            .as_ref()
+            .is_some_and(|facet| provider.facet.ptr_eq(&Rc::downgrade(facet)))
+        {
+            return Err(refresh_required());
+        }
+        Ok(false)
     }
 
     fn matches(&self, entry: &ChatRegistryEntry) -> bool {

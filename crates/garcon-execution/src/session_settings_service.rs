@@ -186,6 +186,8 @@ pub struct SettingsIntegration {
 }
 
 pub trait SettingsIntegrationDirectory {
+    fn require_ready_worker(&self, entry: &ChatRegistryEntry) -> ExecutionOperationResult<()>;
+
     fn check_session_configuration(
         &self,
         entry: &ChatRegistryEntry,
@@ -206,6 +208,11 @@ pub trait SettingsIntegrationDirectory {
 }
 
 impl SettingsIntegrationDirectory for AgentDirectory {
+    fn require_ready_worker(&self, entry: &ChatRegistryEntry) -> ExecutionOperationResult<()> {
+        self.require_ready(entry.executor_id.as_deref())?;
+        Ok(())
+    }
+
     fn check_session_configuration(
         &self,
         entry: &ChatRegistryEntry,
@@ -746,8 +753,24 @@ impl AgentSessionSettingsService {
             permission_mode,
             SelectionChange::Settings,
         );
+        let replaced = pending
+            .as_ref()
+            .map(|record| record.provider_replaced(&integration))
+            .transpose()?
+            .unwrap_or(false);
+        let check_replacement = || -> ExecutionOperationResult<()> {
+            if replaced {
+                if patch.browser_review.is_none()
+                    || (self.options.get_execution)().owns_execution(chat_id)
+                {
+                    return Err(refresh_required());
+                }
+                self.options.directory.require_ready_worker(&entry)?;
+            }
+            Ok(())
+        };
+        check_replacement()?;
         if let Some(record) = &pending {
-            record.verify_provider(&integration)?;
             if !needs_review(&confirmation.source, &confirmation.target)
                 || needs_review(&record.source, &confirmation.target)
             {
@@ -814,7 +837,11 @@ impl AgentSessionSettingsService {
                 settings: current_settings,
                 endpoint: previous.endpoint,
             });
-        let live = integration.session_configuration.as_ref().zip(session_id);
+        let live = integration
+            .session_configuration
+            .as_ref()
+            .zip(session_id)
+            .filter(|_| !replaced);
         let save_first = pending.is_some()
             || (permission_mode_explicit && patch.model.is_none())
             || needs_review(&confirmation.source, &confirmation.target)
@@ -944,6 +971,7 @@ impl AgentSessionSettingsService {
             return Err(stale_settings());
         }
         check(&updated)?;
+        check_replacement()?;
         if save_first {
             check_admission()?;
             resolver.assert_endpoint_reference(&next)?;
