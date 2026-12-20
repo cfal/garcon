@@ -424,6 +424,7 @@ impl ChatRegistry {
             current.ownership = Rc::new(());
             state.ownership_revision += 1;
         }
+        state.pending_paths.remove(id);
         let clean = state.revision == base;
         state.dirty();
         if confirmed {

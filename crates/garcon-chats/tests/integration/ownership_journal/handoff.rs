@@ -5,11 +5,12 @@ use garcon_chats::{
     agent_ownership_journal::{HandoffConfirmationRequired, HandoffStatus},
     agent_ownership_journal_format::AgentHandoffIntent,
     registry_contracts::ChatRegistryEntry,
-    store::RegistryError,
+    store::{ChatRegistryProjectPathUpdate, ProjectMoveRetry, RegistryError},
 };
 use garcon_contract::{
     error_codes::ErrorCode,
     transcript_seed::{NativeSeedPlacement, NativeSeedReceiptInput, create_native_seed_receipt},
+    ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::domain_error::DomainError;
 
@@ -20,6 +21,90 @@ async fn run_handoff(scenario: impl Future<Output = ()>) {
         .run_until(tokio::time::timeout(Duration::from_secs(15), scenario))
         .await
         .unwrap();
+}
+
+fn project_move(previous: &str, next: &str) -> ChatRegistryProjectPathUpdate {
+    ChatRegistryProjectPathUpdate {
+        path: ChatProjectPathUpdatedPayload {
+            chat_id: A.into(),
+            previous_project_path: previous.into(),
+            project_path: next.into(),
+            effective_project_key: next.into(),
+        },
+        native_session: OptionalNullable::ABSENT,
+    }
+}
+
+#[tokio::test]
+async fn handoff_retires_unconfirmed_project_move_only_when_published() {
+    run_handoff(async {
+        for fault in [
+            None,
+            Some(InstallFault::BeforeRename),
+            Some(InstallFault::DirectorySync),
+        ] {
+            let source = "/workspace/project";
+            let stale = "/workspace/stale";
+            let mut pending =
+                PendingHandoff::decide_after(decision(A), async |registry, writer| {
+                    writer.fault.set(Some(InstallFault::DirectorySync));
+                    assert!(matches!(
+                        registry.update_project_path(A, project_move(source, stale)).await,
+                        Err(RegistryError::Write(error)) if error.renamed
+                    ));
+                    writer.fault.set(None);
+                })
+                .await;
+            let registry = pending.registry.clone();
+            let paths = Rc::new(RefCell::new(Vec::new()));
+            let sink = paths.clone();
+            let _subscription = registry.subscribe(Rc::new(move |event| {
+                if let RegistryEvent::ChatProjectPathUpdated(path) = event {
+                    sink.borrow_mut().push(path.project_path.clone());
+                }
+                Ok(())
+            }));
+            let receipt = registry.pending_project_move(A).unwrap();
+            assert_eq!(
+                pending.disk().await.get_chat(A).unwrap().project_path,
+                stale
+            );
+            if let Some(fault) = fault {
+                pending.failed_confirmation(fault).await;
+                pending.writer.fault.set(None);
+                if fault == InstallFault::BeforeRename {
+                    assert_source(&registry);
+                    assert!(registry.pending_project_move(A).is_some());
+                    assert_eq!(registry.get_chat(A).unwrap().project_path, stale);
+                } else {
+                    assert_target(&registry, &pending.intent);
+                    assert!(registry.pending_project_move(A).is_none());
+                    assert!(registry.chat_ownership(A, EXECUTOR).is_none());
+                    registry.flush().await.unwrap();
+                    assert!(registry.chat_ownership(A, EXECUTOR).is_some());
+                }
+            }
+            pending.confirm().await;
+            assert!(registry.pending_project_move(A).is_none());
+            pending.discharge().await;
+            assert!(matches!(
+                registry
+                    .reconcile_project_receipt(A, receipt, source, stale, None)
+                    .await,
+                ProjectMoveRetry::Stale
+            ));
+            assert!(paths.borrow().is_empty());
+            let next = "/worker/next";
+            registry
+                .update_project_path(A, project_move("/worker/project", next))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(paths.borrow().as_slice(), [next]);
+            assert_eq!(pending.disk().await.get_chat(A).unwrap().project_path, next);
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -728,7 +813,14 @@ impl PendingHandoff {
         assert_source(self.disk().await.as_ref());
     }
 
-    async fn decide(mut request: DecideHandoff) -> Self {
+    async fn decide(request: DecideHandoff) -> Self {
+        Self::decide_after(request, async |_, _| {}).await
+    }
+
+    async fn decide_after(
+        mut request: DecideHandoff,
+        before: impl AsyncFnOnce(&Rc<ChatRegistry>, &Rc<InstallWriter>),
+    ) -> Self {
         let root = workspace();
         let writer = Rc::new(InstallWriter::default());
         let registry = Self::open_registry(&root, &writer).await;
@@ -755,6 +847,7 @@ impl PendingHandoff {
         assert_source(&ChatRegistry::open(root.path()).await.unwrap());
         let phases = Rc::new(JournalWriter::default());
         let journal = Self::open_journal(&root, &registry, &phases).await;
+        before(&registry, &writer).await;
         let intent = journal.decide_handoff(request).await.unwrap();
         assert_eq!(intent.phase, HandoffPhase::CommitDecided);
         let decision_bytes = read(root.path()).await;
