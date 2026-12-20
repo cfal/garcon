@@ -17,7 +17,7 @@ use garcon_base::{
 };
 use garcon_chats::{
     agent_ownership_journal::AgentOwnershipJournal,
-    store::{ChatRegistry, ChatRegistryPatch},
+    store::{ChatRegistry, ChatRegistryPatch, RegistryEvent},
 };
 use garcon_contract::trimmed_string::NonEmptyTrimmedString;
 use garcon_contract::{agents::AgentExecutionPolicy, executors::effective_executor_id};
@@ -381,8 +381,25 @@ impl ExecutionFoundation {
         });
         let unsubscribe_run_ended =
             coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
+        let unsubscribe_settings = chats.subscribe(Rc::new({
+            let recovery = registry.settings_recovery().clone();
+            let coordinator = Rc::downgrade(&coordinator);
+            move |event| {
+                match event {
+                    RegistryEvent::ChatRemoved(chat, _) => recovery.clear(chat.as_str()),
+                    RegistryEvent::ChatDurabilityConfirmed(chat) => {
+                        if let Some(owner) = coordinator.upgrade() {
+                            owner.settings_refreshed(chat.as_str());
+                        }
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+        }));
         let session_settings = Rc::new(AgentSessionSettingsService::new(
             AgentSessionSettingsServiceOptions {
+                recovery: registry.settings_recovery().clone(),
                 registry: chats.clone(),
                 directory: self.directory.clone(),
                 endpoint_resolver: self.endpoints.clone(),
@@ -434,6 +451,7 @@ impl ExecutionFoundation {
             availability_tasks,
             subscriptions: vec![
                 unsubscribe_session_cache,
+                unsubscribe_settings,
                 unsubscribe_transcript,
                 availability,
                 executor_changes,
@@ -508,6 +526,13 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         self.agents
             .wait_for_terminal_enqueue(&self.transcript, chat_id, run_id)
             .await;
+    }
+
+    fn queue_settings_current(&self, chat_id: &str) -> bool {
+        self.agents
+            .settings_recovery()
+            .assert_dispatch_current(chat_id, &self.chats)
+            .is_ok()
     }
 
     fn can_dispatch(&self, chat_id: &str) -> bool {

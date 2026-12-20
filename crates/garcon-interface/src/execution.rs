@@ -71,11 +71,19 @@ pub struct AgentRunningSession {
     pub started_at: Option<String>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AgentConfigurationValidationRequest {
+    pub configuration: AgentSessionConfiguration,
+    pub agent_session_id: Option<String>,
+}
+
 #[async_trait(?Send)]
 pub trait AgentConfigurationValidation {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        agent_session_id: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()>;
 }

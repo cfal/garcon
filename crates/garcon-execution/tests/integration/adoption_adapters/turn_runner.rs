@@ -1289,6 +1289,14 @@ async fn trace(scenario: &str) -> Value {
         } else if scenario.ends_with("-shutdown") {
             admission.token.cancel();
         } else {
+            if scenario.ends_with("-settings") {
+                registry.settings_recovery().require_permission_refresh(
+                    CHAT,
+                    &chats,
+                    &chats.get_chat(CHAT).unwrap(),
+                    PermissionMode::BypassPermissions,
+                );
+            }
             fence.blocked.set(false);
             fence.released.notify_one();
         }
@@ -2084,7 +2092,7 @@ async fn queued_workflow_dispatch_waits_after_a_held_producer_bind() {
     LocalSet::new()
         .run_until(async {
             for kind in ["start", "resume"] {
-                for resolution in ["rejected", "stop", "shutdown"] {
+                for resolution in ["rejected", "stop", "shutdown", "settings"] {
                     let scenario = format!("{kind}-workflow-fence-{resolution}");
                     let result =
                         tokio::time::timeout(std::time::Duration::from_secs(3), trace(&scenario))
@@ -2101,6 +2109,15 @@ async fn queued_workflow_dispatch_waits_after_a_held_producer_bind() {
                         assert!(invoked.is_empty(), "{scenario}: {result}");
                         assert!(!result["error"].is_null(), "{scenario}: {result}");
                         assert!(result["active"].is_null(), "{scenario}: {result}");
+                        if resolution == "settings" {
+                            assert!(
+                                result["error"]["message"]
+                                    .as_str()
+                                    .unwrap()
+                                    .contains("Provider settings"),
+                                "{scenario}: {result}"
+                            );
+                        }
                     }
                 }
             }

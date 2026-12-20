@@ -15,8 +15,8 @@ use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{
-        AgentConfigurationValidation, AgentExecution, AgentExecutionHandle,
-        AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentConfigurationValidation, AgentConfigurationValidationRequest, AgentExecution,
+        AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
         AgentProjectPathUpdates, AgentRunningSession, AgentSessionConfiguration,
         AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
@@ -221,6 +221,21 @@ impl RemoteFacetClient {
         } else {
             Ok(None)
         }
+    }
+
+    fn instance_options(
+        &self,
+        options: Option<ExecutorCallOptions>,
+        preparation: Option<&AgentProjectPathPreparation>,
+    ) -> ExecutorResult<HeldCallOptions> {
+        let scope = self.sessions.scope(self.id())?;
+        if let Some(preparation) = preparation {
+            assert_agent_resource_scope(&scope, &preparation.scope).map_err(|error| *error)?;
+        }
+        Ok(HeldCallOptions {
+            instance_id: Some(scope.instance_id),
+            ..options.into()
+        })
     }
 
     async fn call_raw(
@@ -688,10 +703,18 @@ impl AgentConfigurationValidation for RemoteFacetClient {
     async fn validate(
         &self,
         request: AgentSessionConfiguration,
+        agent_session_id: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(RpcMethod::ConfigurationValidationValidate, request, options)
-            .await
+        self.call(
+            RpcMethod::ConfigurationValidationValidate,
+            AgentConfigurationValidationRequest {
+                configuration: request,
+                agent_session_id: agent_session_id.map(str::to_owned),
+            },
+            self.instance_options(options, None)?,
+        )
+        .await
     }
 }
 
@@ -717,7 +740,7 @@ impl AgentSessionConfigurationUpdates for RemoteFacetClient {
             Apply {
                 args: (agent_session_id, configuration, previous_configuration),
             },
-            options,
+            self.instance_options(options, None)?,
         )
         .await
     }
@@ -733,7 +756,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         self.new_resource(
             RpcMethod::ProjectPathUpdatesPrepare,
             request,
-            options.into(),
+            self.instance_options(options, None)?,
             RpcMethod::ProjectPathUpdatesRollback,
             |prepared: Option<AgentPreparedProjectPathUpdate>| {
                 prepared
@@ -749,6 +772,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        let options = self.instance_options(options, Some(&preparation))?;
         self.call(RpcMethod::ProjectPathUpdatesCommit, preparation, options)
             .await
     }
@@ -758,6 +782,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        let options = self.instance_options(options, Some(&preparation))?;
         self.call(RpcMethod::ProjectPathUpdatesRollback, preparation, options)
             .await
     }

@@ -468,7 +468,7 @@ async fn validates_model_annotations_without_a_native_session() {
         endpoint: None,
     };
     validation
-        .validate(configuration.clone(), None)
+        .validate(configuration.clone(), None, None)
         .await
         .unwrap();
     let error = validation
@@ -477,6 +477,7 @@ async fn validates_model_annotations_without_a_native_session() {
                 model: "custom[99k]".into(),
                 ..configuration
             },
+            None,
             None,
         )
         .await

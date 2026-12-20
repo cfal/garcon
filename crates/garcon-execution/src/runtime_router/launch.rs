@@ -61,7 +61,9 @@ use crate::{
         AgentSteerOptions, ContextPreparationPhase, PreparedAgentPrompt, RunAgentTurnOptions,
         StartSessionOptions, assert_execution_admission_open,
     },
-    steering_errors::steering_unsupported_error,
+    steering_errors::{
+        SteerDeliveryError, SteerDeliveryFailureOutcome, steering_unsupported_error,
+    },
     transcript_notice_writer::TranscriptNoticeInput,
     turn_identity::TurnCommandType,
     turn_operation::{TurnOperationIds, operation_identity, operation_metadata},
@@ -292,6 +294,7 @@ impl RegisteredTurnRunner {
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
             let request = AgentExecutionStartRequest { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
             Self::wait_for_dispatch_admission(&options).await?;
+            self.assert_settings_current(chat)?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
@@ -408,6 +411,7 @@ impl RegisteredTurnRunner {
                 attachments,
             };
             Self::wait_for_dispatch_admission(&options).await?;
+            self.assert_settings_current(chat)?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options
                 .endpoints
@@ -436,6 +440,13 @@ impl RegisteredTurnRunner {
             service: &self.options.ledger,
             store: &self.options.store,
         }
+    }
+
+    fn assert_settings_current(&self, chat: &str) -> ExecutionOperationResult<()> {
+        self.options
+            .registry
+            .settings_recovery()
+            .assert_dispatch_current(chat, &self.options.chats)
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
@@ -837,6 +848,9 @@ impl AgentTurnRunnerPort for RegisteredTurnRunner {
         prepare_delivery: PrepareSteerDelivery<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
+        self.assert_settings_current(chat).map_err(|error| {
+            SteerDeliveryError::new(error, SteerDeliveryFailureOutcome::NotSent)
+        })?;
         self.options
             .registry
             .runtime_router()

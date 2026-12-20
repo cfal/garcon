@@ -669,6 +669,11 @@ async fn assert_retained_operation_reserves_the_writer(run_id: &str, compact: bo
 
 #[tokio::test]
 async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
+    use garcon_contract::agent_integration::AgentSettingsEnvelope;
+    use garcon_interface::execution::{
+        AgentSessionConfiguration, AgentSessionConfigurationUpdate,
+        AgentSessionConfigurationUpdates,
+    };
     LocalSet::new()
         .run_until(async {
             let fixture = Rc::new(Fixture::new(FIXTURE));
@@ -705,6 +710,31 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
                 events.try_recv().unwrap(),
                 AgentRuntimeEvent::Steerable
             ));
+            let saved = AgentSessionConfiguration {
+                model: "synthetic-model".into(),
+                permission_mode: PermissionMode::BypassPermissions,
+                thinking_mode: ThinkingMode::None,
+                endpoint: None,
+                settings: AgentSettingsEnvelope {
+                    owner_id: "codex".into(),
+                    schema_version: 1,
+                    values: serde_json::json!({"speed":"standard"}).into(),
+                },
+            };
+            let mut faster = saved.clone();
+            faster.settings.values = serde_json::json!({"speed":"fast"}).into();
+            runtime
+                .apply(
+                    "thread",
+                    AgentSessionConfigurationUpdate {
+                        configuration: faster,
+                        permission_mode_explicit: false,
+                    },
+                    saved,
+                    None,
+                )
+                .await
+                .unwrap();
             let resume = |run_id| CodexResumeRequest {
                 execution: request(root, run_id).0,
                 agent_session_id: "thread".into(),
@@ -735,7 +765,8 @@ async fn concurrent_resume_and_compaction_do_not_replace_an_active_writer() {
             );
             assert!(
                 !frames.iter().any(|frame| frame["method"] == "thread/resume"
-                    || frame["method"] == "thread/compact/start")
+                    || frame["method"] == "thread/compact/start"
+                    || frame["method"] == "thread/settings/update")
             );
         })
         .await;
@@ -801,9 +832,15 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
             let (mut execution, mut events) = request(root, "next");
             execution.thinking_mode = Some(ThinkingMode::Low);
             let settings = execution.thread_configuration();
+            let error = runtime.validate_session_settings("thread", Some("alternate"), &settings)
+                .unwrap_err();
+            assert_eq!(error.downcast_ref::<garcon_interface::errors::AgentIntegrationError>().unwrap().code,
+                garcon_interface::errors::AgentIntegrationErrorCode::INVALID_ENDPOINT);
+            assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+            runtime.validate_session_settings("thread", None, &settings).unwrap();
             let update = tokio::task::spawn_local({
                 let runtime = runtime.clone();
-                async move { runtime.update_session_settings("thread", &settings).await }
+                async move { runtime.update_session_settings("thread", None, &settings).await }
             });
             tokio::time::timeout(Duration::from_secs(3), async {
                 while !fixture
@@ -848,6 +885,11 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
             assert!(observer.started.get());
             completed(&mut events, "next").await;
             assert_eq!(reader.calls(), 1);
+            let reset = request(root, "reset").0.thread_configuration();
+            runtime.validate_session_settings("thread", None, &reset).unwrap();
+            assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+            runtime.update_session_settings("thread", None, &reset).await.unwrap();
+            assert_eq!(runtime.source_endpoint_id("thread"), None);
             runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(

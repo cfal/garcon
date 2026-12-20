@@ -111,6 +111,9 @@ struct Ports {
     ready: Cell<bool>,
     running: Cell<bool>,
     steerable: Cell<bool>,
+    settings_current: Cell<bool>,
+    fence_on_admission: Cell<bool>,
+    refresh_on_rejection: RefCell<std::rc::Weak<ChatExecutionCoordinator>>,
     target_captures: Cell<usize>,
     capture_entered: Notify,
     capture_released: Notify,
@@ -348,6 +351,10 @@ impl AgentTurnRunnerPort for Ports {
 
 #[async_trait(?Send)]
 impl ChatExecutionCoordinatorHost for Ports {
+    fn queue_settings_current(&self, _: &str) -> bool {
+        self.settings_current.get()
+    }
+
     fn chat_exists(&self, _: &str) -> bool {
         self.exists.get()
     }
@@ -466,6 +473,21 @@ impl AcceptedInputTranscriptPort for Ports {
         message: UserMessage,
         _: IdentifiedUserInput<'_>,
     ) -> ExecutionOperationResult<AcceptedInputTranscriptResult> {
+        if self.fence_on_admission.replace(false) {
+            self.settings_current.set(false);
+            self.effect(json!(["settings-blocked"]));
+            if let Some(execution) = self.refresh_on_rejection.take().upgrade() {
+                self.settings_current.set(true);
+                execution.settings_refreshed(CHAT);
+            }
+            return Err(DomainError::new(
+                ErrorCode::SESSION_BUSY,
+                "Settings require confirmation",
+                409,
+                false,
+            )
+            .into());
+        }
         if self.scenario == "manual-steer-refused" {
             self.effect(json!(["direct-admission", message.content]));
         } else {
@@ -542,6 +564,9 @@ fn fixture_with_settlement(
         ready: Cell::new(!matches!(scenario, "receipt" | "receipt-failure" | "stale")),
         running: Cell::new(scenario == "provider"),
         steerable: Cell::new(false),
+        settings_current: Cell::new(true),
+        fence_on_admission: Cell::new(false),
+        refresh_on_rejection: RefCell::default(),
         target_captures: Cell::new(0),
         capture_entered: Notify::new(),
         capture_released: Notify::new(),
@@ -2040,6 +2065,94 @@ async fn a_manually_steered_input_can_commit_before_rejection_and_later_leave_th
             assert!(cleared.recently_dispatched.is_empty());
             execution.complete_direct_turn(&reservation).await.unwrap();
             execution.wait_for_dispatches().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn settings_refresh_during_admission_or_release_retries_the_only_steer_once() {
+    LocalSet::new()
+        .run_until(async {
+            for refresh_during_release in [false, true] {
+                let (execution, ports) = fixture("queued-steer-ready");
+                let reservation = execution
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
+                    .unwrap();
+                ports.steerable.set(true);
+                ports.fence_on_admission.set(true);
+                let _subscription = if refresh_during_release {
+                    let owner = Rc::downgrade(&execution);
+                    let ports = ports.clone();
+                    Some(
+                        execution.on_execution_control_updated(move |chat, control| {
+                            if !ports.settings_current.get()
+                                && control.entries.first().is_some_and(|entry| {
+                                    entry.status == StoredQueueEntryStatus::Queued
+                                })
+                            {
+                                ports.settings_current.set(true);
+                                owner.upgrade().unwrap().settings_refreshed(chat);
+                            }
+                            Ok(())
+                        }),
+                    )
+                } else {
+                    ports
+                        .refresh_on_rejection
+                        .replace(Rc::downgrade(&execution));
+                    None
+                };
+                queue_fixture_steer(&execution).await;
+                assert_eq!(ports.target_captures.get(), 2);
+                assert_eq!(
+                    *ports.effects.borrow(),
+                    [
+                        json!(["settings-blocked"]),
+                        json!(["direct-admission"]),
+                        json!(["steer"])
+                    ]
+                );
+                let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(control.entries.is_empty());
+                execution.complete_direct_turn(&reservation).await.unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn settings_refresh_retries_queued_steering_on_the_same_turn() {
+    LocalSet::new()
+        .run_until(async {
+            for fence_on_admission in [false, true] {
+                let (execution, ports) = fixture("queued-steer-ready");
+                let reservation = execution
+                    .reserve_direct_turn(&coordinator_chat_id(), &identity("first"))
+                    .unwrap();
+                ports.steerable.set(true);
+                ports.settings_current.set(fence_on_admission);
+                ports.fence_on_admission.set(fence_on_admission);
+                queue_fixture_steer(&execution).await;
+                assert_eq!(ports.target_captures.get(), usize::from(fence_on_admission));
+                let mut expected = Vec::new();
+                if fence_on_admission {
+                    expected.push(json!(["settings-blocked"]));
+                }
+                assert_eq!(*ports.effects.borrow(), expected);
+                let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert_eq!(control.entries.len(), 1);
+                assert_eq!(control.entries[0].status, StoredQueueEntryStatus::Queued);
+
+                ports.settings_current.set(true);
+                execution.settings_refreshed(CHAT);
+                execution.wait_for_dispatches().await.unwrap();
+                expected.extend([json!(["direct-admission"]), json!(["steer"])]);
+                assert_eq!(*ports.effects.borrow(), expected);
+                let control = execution.read_chat_execution_control(CHAT).await.unwrap();
+                assert!(control.entries.is_empty());
+                assert!(ports.last_turn.borrow().is_none());
+                execution.complete_direct_turn(&reservation).await.unwrap();
+            }
         })
         .await;
 }

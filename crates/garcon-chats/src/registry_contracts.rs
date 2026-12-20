@@ -184,6 +184,15 @@ pub(crate) struct StoredEntry {
 }
 
 impl StoredEntry {
+    pub(crate) fn same_order(&self, other: &Self) -> bool {
+        self.order == other.order
+            && self
+                .entry
+                .agent_settings_by_id
+                .keys()
+                .eq(other.entry.agent_settings_by_id.keys())
+    }
+
     pub(crate) fn loaded(entry: ChatRegistryEntry) -> Self {
         Self::with_order(entry, LOADED_ORDER)
     }
@@ -261,7 +270,15 @@ impl Serialize for ChatRegistryEntry {
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRegistrySnapshot {
     pub version: u64,
-    pub(crate) sessions: IndexMap<ChatId, StoredEntry>,
+    #[serde(serialize_with = "serialize_sessions")]
+    pub(crate) sessions: IndexMap<ChatId, Rc<StoredEntry>>,
+}
+
+fn serialize_sessions<S: Serializer>(
+    sessions: &IndexMap<ChatId, Rc<StoredEntry>>,
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    serializer.collect_map(sessions.iter().map(|(id, stored)| (id, stored.as_ref())))
 }
 
 impl ChatRegistrySnapshot {

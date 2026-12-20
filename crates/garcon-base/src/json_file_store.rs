@@ -579,6 +579,7 @@ pub mod testing {
     use crate::subscription::Subscription;
 
     thread_local! {
+        static NEXT_FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
         static FAILED_SYNCS: RefCell<HashSet<PathBuf>> = RefCell::default();
         static RENAME_GATES: RefCell<HashMap<PathBuf, PendingRename>> = RefCell::default();
         static RENAME_GATE_ID: Cell<u64> = const { Cell::new(0) };
@@ -648,6 +649,14 @@ pub mod testing {
         Ok(())
     }
 
+    pub fn fail_next_directory_sync(directory: &Path) -> Subscription {
+        let path = directory.to_owned();
+        assert!(NEXT_FAILED_SYNCS.with_borrow_mut(|paths| paths.insert(path.clone())));
+        Subscription::new(move || {
+            NEXT_FAILED_SYNCS.with_borrow_mut(|paths| paths.remove(&path));
+        })
+    }
+
     pub fn fail_directory_sync(directory: &Path) -> Subscription {
         let path = directory.to_owned();
         assert!(FAILED_SYNCS.with_borrow_mut(|paths| paths.insert(path.clone())));
@@ -657,7 +666,9 @@ pub mod testing {
     }
 
     pub(super) fn check_directory_sync(directory: &Path) -> io::Result<()> {
-        if FAILED_SYNCS.with_borrow(|paths| paths.contains(directory)) {
+        if NEXT_FAILED_SYNCS.with_borrow_mut(|paths| paths.remove(directory))
+            || FAILED_SYNCS.with_borrow(|paths| paths.contains(directory))
+        {
             Err(io::Error::other("Injected directory sync failure"))
         } else {
             Ok(())

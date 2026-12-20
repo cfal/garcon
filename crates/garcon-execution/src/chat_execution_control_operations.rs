@@ -625,19 +625,31 @@ impl ChatExecutionControlOperations {
     }
 
     pub async fn clear(&self, chat_id: &str) -> ExecutionOperationResult<Control> {
-        self.change_pending(chat_id, clear_queue).await
+        self.change_pending(chat_id, clear_queue, &|| Ok(())).await
     }
 
     pub async fn discard_pending_input(&self, chat_id: &str) -> ExecutionOperationResult<Control> {
-        self.change_pending(chat_id, discard_pending_input).await
+        self.discard_pending_input_checked(chat_id, &|| Ok(()))
+            .await
+    }
+
+    pub(crate) async fn discard_pending_input_checked(
+        &self,
+        chat_id: &str,
+        check_binding: &dyn Fn() -> ExecutionOperationResult<()>,
+    ) -> ExecutionOperationResult<Control> {
+        self.change_pending(chat_id, discard_pending_input, check_binding)
+            .await
     }
 
     async fn change_pending(
         &self,
         chat_id: &str,
         change: fn(&Control, &TransitionContext<'_>) -> ControlTransition<()>,
+        check_binding: &dyn Fn() -> ExecutionOperationResult<()>,
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {
+            check_binding()?;
             let current = self.repository.load(chat_id);
             let transition = self.transition(None, |context| change(&current, context))?;
             Ok(self

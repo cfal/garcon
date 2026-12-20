@@ -8,6 +8,7 @@ mod handoff_artifact;
 mod metadata;
 mod ownership_journal;
 mod registry;
+mod registry_owner_races;
 mod shares;
 mod token_fitting_worker;
 mod transcript_export;

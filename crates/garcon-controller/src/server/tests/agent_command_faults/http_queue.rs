@@ -372,3 +372,47 @@ async fn put_queue_entries_move_rejects_a_source_that_started_processing() {
     })
     .await;
 }
+
+#[tokio::test]
+async fn verified_settings_refresh_wakes_a_queue_blocked_on_recovery() {
+    with_pause(async |f, first, paused| {
+        let registry = f.controller.chats().registry();
+        let entry = registry.get_chat(CHAT).unwrap();
+        let recovery = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .registry
+            .settings_recovery()
+            .clone();
+        recovery.require_permission_refresh(CHAT, &registry, &entry, entry.permission_mode);
+        f.execution()
+            .resume_chat_queue(CHAT, paused["queue"]["pause"]["id"].as_str().unwrap())
+            .await
+            .unwrap();
+        f.execution().trigger_drain(CHAT).await.unwrap();
+        assert_eq!(control(f).await["queue"]["entries"][0]["id"], first);
+        assert!(!f.execution().owns_execution(CHAT));
+
+        let (entered, release) = hold_provider(f);
+        let (status, _, reply) = f
+            .http(
+                "PATCH",
+                "execution-settings",
+                json!({
+                    "chatId":CHAT, "permissionMode":entry.permission_mode,
+                    "expectedAgentOwnershipEpoch":entry.agent_ownership_epoch,
+                }),
+            )
+            .await;
+        assert_eq!(status, 200, "{reply}");
+        timeout(WAIT, entered).await.unwrap().unwrap();
+        assert_eq!(control(f).await["queue"]["entries"], json!([]));
+        let (idle, drained) = oneshot::channel();
+        let _listener = idle_once(f.execution(), idle);
+        release.send(()).unwrap();
+        timeout(WAIT, drained).await.unwrap().unwrap();
+    })
+    .await;
+}

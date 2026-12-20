@@ -242,6 +242,22 @@ impl ChatRegistry {
         value: TranscriptSessionCache,
     ) -> Result<(), RegistryError> {
         self.persistence.check()?;
+        {
+            let state = self.state.borrow();
+            if let Some(receipt) = state.pending_paths.get(chat_id)
+                && let Some(stored) = state.snapshot.sessions.get(chat_id)
+                && receipt.matches(stored)
+                && receipt
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|c| c.ledger.is_some())
+                && stored.entry.agent_session_id == value.agent_session_id
+                && stored.entry.native_seed_receipt == value.native_seed_receipt
+                && receipt.source_native == value.native_session
+            {
+                return Ok(());
+            }
+        }
         if let Some(stored) = self.state.borrow().snapshot.sessions.get(chat_id)
             && let Some(pending) = stored.incarnation.borrow().upgrade()
             && !pending.discharged()
@@ -333,7 +349,7 @@ impl ChatRegistry {
                 .ok_or_else(stale_handoff)?;
             let mut update = pending.update(&candidate.entry)?;
             normalize_update(id, &candidate.entry, &mut update)?;
-            update.apply(candidate);
+            update.apply(Rc::make_mut(candidate));
             check_binding(&candidate.entry)?;
             if !pending.covers(candidate) {
                 return Err(stale_handoff().into());
@@ -397,6 +413,7 @@ impl ChatRegistry {
             .take()
             .and_then(|mut settings| settings.shift_remove(agent))
             .ok_or_else(stale_handoff)?;
+        let current = Rc::make_mut(current);
         update.apply(current);
         current
             .entry
@@ -407,9 +424,13 @@ impl ChatRegistry {
             current.ownership = Rc::new(());
             state.ownership_revision += 1;
         }
+        state.pending_paths.remove(id);
         let clean = state.revision == base;
-        state.changed(id.clone());
+        state.dirty();
         if confirmed {
+            if state.unknown.remove(id) {
+                state.ownership_revision += 1;
+            }
             state.dirty = !clean;
         } else {
             state.unknown.insert(id.clone());

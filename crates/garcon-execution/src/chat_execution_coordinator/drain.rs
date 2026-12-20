@@ -320,6 +320,7 @@ impl ChatExecutionCoordinator {
             return Ok(());
         }
         let blocked = control.pause.is_some()
+            || !self.options.host.queue_settings_current(chat_id)
             || (!self.options.host.can_dispatch(chat_id)
                 && self.queue_drainer.handoff_head(chat_id, &control).is_none());
         if !blocked
@@ -677,6 +678,21 @@ impl ChatExecutionCoordinator {
         Ok(())
     }
 
+    pub fn settings_refreshed(&self, chat_id: &str) {
+        if let Err(error) = self.queued_steers.settings_refreshed(chat_id) {
+            self.logger.error(&format!(
+                "queued steer retry after settings refresh failed ({chat_id}): {error}"
+            ));
+        }
+        if has_pending_turn_input(&self.query_state.repository.load(chat_id))
+            && let Err(error) = self.request_drain(chat_id, "settings refresh")
+        {
+            self.logger.error(&format!(
+                "queue: settings refresh failed ({chat_id}): {error}"
+            ));
+        }
+    }
+
     pub async fn trigger_drain(&self, chat_id: &str) -> ExecutionOperationResult<()> {
         if let Some(task) = self.prepare_drain(chat_id)? {
             self.owned_operation(task).await?;
@@ -705,6 +721,11 @@ impl ChatExecutionCoordinator {
             return Ok(None);
         }
         if self.is_drain_suppressed(chat_id) || self.turn_runner.is_chat_running(chat_id) {
+            return Ok(None);
+        }
+        if !self.options.host.queue_settings_current(chat_id) {
+            self.ownership.consume_drain_request(chat_id);
+            self.invalidate_processing(chat_id)?;
             return Ok(None);
         }
         if !self.options.host.can_dispatch(chat_id) {

@@ -164,6 +164,111 @@ async fn queued_steer_retries_into_the_run_before_its_immediate_terminal() {
 }
 
 #[tokio::test]
+async fn queued_steer_records_not_sent_when_settings_block_delivery_after_append() {
+    use garcon_contract::queue_state::PendingSteerOutcome;
+
+    with_active_turn(false, async |f, _| {
+        let mut input = inline(f);
+        input["whenTurnUnavailable"] = json!("queue");
+        let (status, _, reply) = f.http("POST", "steer", input).await;
+        assert_eq!(status, 202, "{reply}");
+        assert_eq!(reply["delivery"], "queued");
+        f.execution().wait_for_dispatches().await.unwrap();
+        let registry = f.controller.chats().registry();
+        let recovery = f
+            .controller
+            .chats()
+            .execution
+            .runtime
+            .registry
+            .settings_recovery()
+            .clone();
+        let _guard = f.execution().on_input_accepted({
+            let recovery = recovery.clone();
+            let registry = registry.clone();
+            move |chat, _| {
+                assert_eq!(chat, CHAT);
+                let entry = registry.get_chat(chat).unwrap();
+                recovery.require_permission_refresh(chat, &registry, &entry, entry.permission_mode);
+                Ok(())
+            }
+        });
+        f.provider.steer_available.set(true);
+        f.execution().retry_queued_steers(CHAT).unwrap();
+        f.execution().wait_for_dispatches().await.unwrap();
+        assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+        let control = f
+            .execution()
+            .read_chat_execution_control(CHAT)
+            .await
+            .unwrap();
+        assert!(control.entries.is_empty());
+        assert_eq!(control.recently_dispatched.len(), 1);
+        let receipt = &control.recently_dispatched[0];
+        assert_eq!(reply["entryId"], receipt.entry_id);
+        assert_eq!(receipt.steer_outcome, Some(PendingSteerOutcome::NotSent));
+        recovery.clear(CHAT);
+        f.execution().settings_refreshed(CHAT);
+        f.execution().wait_for_dispatches().await.unwrap();
+        assert!(f.provider.steers.borrow().is_empty());
+        let rows = f.rows(CHAT).unwrap();
+        assert_eq!(
+            rows.iter()
+                .filter(
+                    |row| matches!(&row.data, LedgerRowData::UserInput { detail }
+            if detail.client_message_id.as_deref() == Some("steer-message"))
+                )
+                .count(),
+            1
+        );
+    })
+    .await;
+}
+
+async fn assert_busy_replay(f: &Fixture, route: &str, payload: Value) {
+    let registry = f.controller.chats().registry();
+    let entry = registry.get_chat(CHAT).unwrap();
+    f.controller
+        .chats()
+        .execution
+        .runtime
+        .registry
+        .settings_recovery()
+        .require_permission_refresh(CHAT, &registry, &entry, entry.permission_mode);
+    let before = f.rows(CHAT).unwrap();
+    for attempt in 1..=2 {
+        let (status, _, reply) = f.http("POST", route, payload.clone()).await;
+        assert_eq!(status, 409, "{route} attempt {attempt}: {reply}");
+        assert_eq!(reply["errorCode"], "SESSION_BUSY", "{reply}");
+        assert!(f.provider.steers.borrow().is_empty());
+        assert_eq!(f.rows(CHAT).unwrap(), before);
+    }
+}
+
+#[tokio::test]
+async fn inline_steer_replays_settings_recovery_refusal() {
+    with_active_turn(true, async |f, _| {
+        assert_busy_replay(f, "steer", inline(f)).await;
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn queued_steer_replays_settings_recovery_refusal_and_retains_the_entry() {
+    with_active_turn(true, async |f, _| {
+        let entry = enqueue(f, "head").await;
+        let payload = json!({"chatId":CHAT,"entryId":entry,"clientRequestId":"queued-steer",
+            "transcriptViewId":f.view.as_str(),"expectedRevision":1,"expectedReorderRevision":0,
+        });
+        assert_busy_replay(f, "queue/entries/steer", payload).await;
+        let control = control(f).await;
+        assert_eq!(control["queue"]["entries"][0]["id"], entry);
+        assert!(control["queue"]["steeringEntryId"].is_null());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn post_queue_entries_steer_consumes_the_authoritative_queue_head_idempotently() {
     with_active_turn(true, async |f, turn| {
         let entry = enqueue(f, "head").await;

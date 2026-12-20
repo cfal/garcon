@@ -790,6 +790,7 @@ fn steer_error_status(code: ErrorCode) -> (ErrorCode, u16) {
         ErrorCode::SESSION_NOT_FOUND => 404,
         ErrorCode::OPERATION_UNSUPPORTED => 422,
         ErrorCode::IDEMPOTENCY_CONFLICT
+        | ErrorCode::SESSION_BUSY
         | ErrorCode::STEER_PROVIDER_REJECTED
         | ErrorCode::STEER_TURN_UNAVAILABLE
         | ErrorCode::STEER_TURN_CHANGED
@@ -815,6 +816,7 @@ mod error_code_tests {
             (ErrorCode::VALIDATION_FAILED, 400),
             (ErrorCode::SESSION_NOT_FOUND, 404),
             (ErrorCode::IDEMPOTENCY_CONFLICT, 409),
+            (ErrorCode::SESSION_BUSY, 409),
             (ErrorCode::OPERATION_UNSUPPORTED, 422),
             (ErrorCode::SERVER_SHUTTING_DOWN, 503),
             (ErrorCode::EXECUTOR_UNAVAILABLE, 503),

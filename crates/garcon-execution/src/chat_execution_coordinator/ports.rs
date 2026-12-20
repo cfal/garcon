@@ -143,9 +143,11 @@ impl QueuedSteerHost for CoordinatorPorts {
     }
 
     fn can_deliver(&self, chat: &str) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|owner| !owner.shutting_down.get() && owner.options.host.chat_exists(chat))
+        self.0.upgrade().is_some_and(|owner| {
+            !owner.shutting_down.get()
+                && owner.options.host.chat_exists(chat)
+                && owner.options.host.queue_settings_current(chat)
+        })
     }
 
     fn request_drain(&self, chat: &str, context: &str) -> ExecutionOperationResult<()> {
@@ -297,6 +299,12 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
         owner: &crate::control_state::StoredQueueOwner,
     ) -> bool {
         self.needs_dispatch_check(chat, owner)
+    }
+
+    fn queue_settings_current(&self, chat: &str) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|owner| owner.options.host.queue_settings_current(chat))
     }
 
     fn can_dispatch(&self, chat: &str) -> bool {

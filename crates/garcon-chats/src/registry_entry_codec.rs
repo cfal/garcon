@@ -106,7 +106,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         {
             stored.set_parent(None);
         }
-        parsed.sessions.insert(id, stored);
+        parsed.sessions.insert(id, stored.into());
     }
     Ok(parsed)
 }

@@ -286,6 +286,7 @@ impl ClaudeCli {
             .unwrap_or(&empty);
         let tool_use_id = request["tool_use_id"].as_str();
         if session.current_permission_mode().is_bypass()
+            && !session.bypass_suspended()
             && !is_claude_ask_user_question_tool(Some(name))
         {
             let response = build_claude_permission_approval_response(

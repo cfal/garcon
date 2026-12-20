@@ -1,8 +1,10 @@
-use super::ChatExecutionCoordinator;
+use std::cell::Cell;
+
+use super::{ChatExecutionCoordinator, ErrorCode};
 use crate::{
     accepted_input_handler::AcceptedSteerDelivery, command_support::assert_content,
     control_input_delivery::is_definitive_control_non_delivery, control_state::ScriptControlCheck,
-    session_types::AgentSteerOptions,
+    execution_errors::execution_domain_error, session_types::AgentSteerOptions,
 };
 use garcon_chats::agent_resume_controller::AgentResumeRequest;
 
@@ -38,6 +40,7 @@ impl ChatExecutionCoordinator {
             .filter(|target| target.provider_target.is_some())
             .ok_or(Busy)?;
         before_dispatch(&target.turn_id);
+        let admitted = Cell::new(false);
         let outcome = self
             .steer_input
             .deliver_guarded(
@@ -52,14 +55,23 @@ impl ChatExecutionCoordinator {
                         question_reply: None,
                     },
                     target: &target,
-                    after_pending_registered: Box::new(|_| Box::pin(async { Ok(()) })),
+                    after_pending_registered: Box::new(|_| {
+                        admitted.set(true);
+                        Box::pin(async { Ok(()) })
+                    }),
                     user_message_presentation: None,
                 },
                 Some(&guard),
             )
             .await
             .map_err(|error| {
-                if is_definitive_control_non_delivery(error.as_ref()) {
+                if !admitted.get()
+                    && execution_domain_error(error.as_ref())
+                        .is_some_and(|domain| domain.code == ErrorCode::SESSION_BUSY)
+                    && !self.options.host.queue_settings_current(chat)
+                {
+                    Busy
+                } else if is_definitive_control_non_delivery(error.as_ref()) {
                     Refused
                 } else {
                     Unknown

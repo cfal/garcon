@@ -27,6 +27,9 @@ impl garcon_base::log::Logger for DispatchLog {
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum ScriptSteerReply {
+    BusyBeforeAdmission,
+    BusyAfterAdmission,
+    UnrelatedBusy,
     Accepted,
     Unknown,
     NotSteerable,
@@ -55,6 +58,12 @@ impl DispatchPorts {
 impl ChatExecutionCoordinatorHost for DispatchPorts {
     fn chat_exists(&self, _: &str) -> bool {
         true
+    }
+    fn queue_settings_current(&self, _: &str) -> bool {
+        !matches!(
+            self.steer_reply.get(),
+            ScriptSteerReply::BusyBeforeAdmission | ScriptSteerReply::BusyAfterAdmission
+        )
     }
     fn can_dispatch(&self, _: &str) -> bool {
         unreachable!()
@@ -121,6 +130,10 @@ impl AgentTurnRunnerPort for DispatchPorts {
         prepare().await?;
         self.log.0.borrow_mut().push(format!("steer {content}"));
         Ok(match self.steer_reply.get() {
+            ScriptSteerReply::BusyAfterAdmission => return Err(script_busy().into()),
+            ScriptSteerReply::BusyBeforeAdmission | ScriptSteerReply::UnrelatedBusy => {
+                unreachable!()
+            }
             ScriptSteerReply::Accepted => AgentSteerResult::Accepted,
             ScriptSteerReply::Unknown => AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::Unknown,
@@ -164,6 +177,12 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
             .as_ref()
             .expect("script steering must guard transcript admission")
             .check()?;
+        if matches!(
+            self.steer_reply.get(),
+            ScriptSteerReply::BusyBeforeAdmission | ScriptSteerReply::UnrelatedBusy
+        ) {
+            return Err(script_busy().into());
+        }
         self.log
             .0
             .borrow_mut()
@@ -822,15 +841,27 @@ async fn unavailable_or_revoked_script_steers_never_queue_or_register_a_watch() 
     }
 }
 
+fn script_busy() -> DomainError {
+    DomainError::new(ErrorCode::SESSION_BUSY, "Busy", 409, false)
+}
+
 async fn active_script_steer(
     log: Rc<DispatchLog>,
+    reply: ScriptSteerReply,
     guard: crate::control_state::ScriptControlCheck,
     on_accepted: impl Fn() + 'static,
 ) -> Result<String, ScriptSteerFailure> {
     use garcon_chats::agent_resume_controller::AgentResumeRequest;
     use garcon_ledger::contracts::transcript_view_id;
 
-    let coordinator = dispatch_fixture_with_id(log.clone(), || "reservation".into());
+    let (coordinator, ports) = dispatch_fixture_with_ports(
+        log.clone(),
+        || "reservation".into(),
+        Rc::new(InMemoryChatExecutionControlRepository::new(
+            "fixture".into(),
+        )),
+    );
+    ports.steer_reply.set(reply);
     let chat = ChatId::parse_str("1700000000000001").unwrap();
     let _reservation = coordinator
         .ownership
@@ -871,12 +902,44 @@ async fn active_script_steer(
 }
 
 #[tokio::test]
+async fn script_steer_only_reports_settings_busy_before_admission() {
+    for (reply, expected) in [
+        (
+            ScriptSteerReply::BusyBeforeAdmission,
+            ScriptSteerFailure::Busy,
+        ),
+        (ScriptSteerReply::UnrelatedBusy, ScriptSteerFailure::Unknown),
+        (
+            ScriptSteerReply::BusyAfterAdmission,
+            ScriptSteerFailure::Unknown,
+        ),
+    ] {
+        let log = Rc::new(DispatchLog::default());
+        let result =
+            active_script_steer(log.clone(), reply, ScriptControlCheck::new(|| true), || {}).await;
+        assert_eq!(result, Err(expected));
+        assert_eq!(
+            log.0
+                .borrow()
+                .iter()
+                .any(|event| event.starts_with("steer ")),
+            reply == ScriptSteerReply::BusyAfterAdmission
+        );
+    }
+}
+
+#[tokio::test]
 async fn script_steer_registers_the_active_turn_and_delivers_once_without_queueing() {
     use crate::control_state::ScriptControlCheck;
     let log = Rc::new(DispatchLog::default());
-    let turn = active_script_steer(log.clone(), ScriptControlCheck::new(|| true), || {})
-        .await
-        .unwrap();
+    let turn = active_script_steer(
+        log.clone(),
+        ScriptSteerReply::Accepted,
+        ScriptControlCheck::new(|| true),
+        || {},
+    )
+    .await
+    .unwrap();
     assert_eq!(turn, "active-turn");
     assert_eq!(
         log.0.borrow().as_slice(),
@@ -900,7 +963,10 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
         let current = current.clone();
         move || current.get()
     });
-    let result = active_script_steer(log.clone(), guard, move || current.set(false)).await;
+    let result = active_script_steer(log.clone(), ScriptSteerReply::Accepted, guard, move || {
+        current.set(false)
+    })
+    .await;
     assert_eq!(result, Err(ScriptSteerFailure::Refused));
     assert_eq!(
         log.0.borrow().as_slice(),

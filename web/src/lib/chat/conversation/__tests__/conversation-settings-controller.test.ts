@@ -326,7 +326,7 @@ describe('ConversationSettingsController', () => {
 	}
 
 	for (const apiProviderId of ['unassigned', 'provider']) {
-		it.each(['default', 'bypassPermissions'] as const)(
+		it.each(['default', 'bypassPermissions', null] as const)(
 			`leaves missing model on ${apiProviderId} with %s`,
 			async (permissionMode) => {
 				const { controller, options, sessions, agentState, modelCatalog } = createHarness();
@@ -360,10 +360,18 @@ describe('ConversationSettingsController', () => {
 				);
 				controller.handleModelChange('sonnet');
 				await vi.waitFor(() => expect(options.reviews.prompt?.alternatives).toEqual(['default']));
+				expect(vi.mocked(updateChatModel).mock.calls[0]?.[0]).not.toHaveProperty('permissionMode');
 				options.reviews.choose(permissionMode);
+				if (!permissionMode) {
+					expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(false);
+					expect(updateChatModel).toHaveBeenCalledOnce();
+					expect(sessions.selectedChat).toMatchObject(previous);
+					return;
+				}
 				expect(await sessions.settingsMutations.pendingFor('chat-1')).toBe(true);
 				expect(updateChatModel).toHaveBeenLastCalledWith(
 					expect.objectContaining({
+						permissionMode,
 						permissionConfirmation: { ...confirmation, target: { ...target, permissionMode } },
 					}),
 				);
@@ -413,6 +421,7 @@ describe('ConversationSettingsController', () => {
 				chatId: 'chat-1',
 				expectedAgentOwnershipEpoch: 'epoch-1',
 				...selection,
+				permissionMode: 'default',
 				permissionConfirmation: {
 					...confirmation,
 					target: { ...confirmation.target, permissionMode: 'default' },

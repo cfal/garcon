@@ -235,19 +235,36 @@ impl AgentSessionConfigurationUpdates for ClaudeExecution {
         agent_session_id: &str,
         update: AgentSessionConfigurationUpdate,
         _previous: AgentSessionConfiguration,
-        _options: Option<ExecutorCallOptions>,
+        options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        self.runtime
+            .apply_configuration(agent_session_id, update, options)
+            .await
+    }
+}
+
+impl ClaudeCli {
+    pub(crate) async fn apply_configuration(
+        self: &Rc<Self>,
+        agent_session_id: &str,
+        update: AgentSessionConfigurationUpdate,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let Some(session) = self.session(agent_session_id) else {
+            return Ok(());
+        };
         let AgentSessionConfiguration {
             permission_mode,
             thinking_mode,
             settings,
             ..
         } = update.configuration;
-        self.runtime
-            .set_internal_permission_mode(agent_session_id, permission_mode);
-        self.runtime
-            .set_internal_thinking_mode(agent_session_id, thinking_mode);
-        self.runtime.set_internal_claude_thinking_mode(
+        if update.permission_mode_explicit {
+            self.set_internal_permission_mode(&session, permission_mode, options)
+                .await?;
+        }
+        self.set_internal_thinking_mode(agent_session_id, thinking_mode);
+        self.set_internal_claude_thinking_mode(
             agent_session_id,
             claude_thinking_mode(&settings.values["claudeThinkingMode"]),
         );

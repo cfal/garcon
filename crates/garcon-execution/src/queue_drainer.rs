@@ -128,6 +128,9 @@ pub trait QueueDispatchCallbacks {
     ) -> bool {
         false
     }
+    fn queue_settings_current(&self, _chat_id: &str) -> bool {
+        true
+    }
     fn can_dispatch(&self, _chat_id: &str) -> bool {
         true
     }
@@ -255,6 +258,7 @@ impl QueueDrainer {
     fn should_halt(&self, chat_id: &str) -> bool {
         let deps = &self.deps;
         deps.callbacks.is_shutting_down()
+            || !deps.callbacks.queue_settings_current(chat_id)
             || deps
                 .ownership
                 .has_suppression(chat_id, DrainSuppressionReason::Abort)
@@ -370,11 +374,11 @@ impl QueueDrainer {
                         Box::new(move || Box::pin(async move {
                             let pin = if let Some(ledger) = ledger {
                                 if self.should_halt(chat_id) {
-                                    return Err(Box::new(QueueDispatchHalted).into());
+                                    return Err(QueueDispatchHalted.into());
                                 }
                                 let pin = ledger.ledger.ensure_open_pinned(&ledger.key).await?;
                                 if self.should_halt(chat_id) {
-                                    return Err(Box::new(QueueDispatchHalted).into());
+                                    return Err(QueueDispatchHalted.into());
                                 }
                                 Some(pin)
                             } else {

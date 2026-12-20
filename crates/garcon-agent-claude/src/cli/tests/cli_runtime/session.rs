@@ -1123,3 +1123,62 @@ async fn blocks_retries_until_a_stuck_process_eventually_exits() {
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn failed_bypass_resume_retires_the_child_before_a_default_turn() {
+    for cancel in [true, false] {
+        let spawner = Spawner::shared();
+        let first = FakeClaude::new();
+        let bypass = FakeClaude::new().with_controls(|_, _| None);
+        let next = FakeClaude::new();
+        spawner
+            .then(first.clone())
+            .then(bypass.clone())
+            .then(next.clone());
+        let runtime = runtime(Rc::new(Recorder::default()));
+        run(spawner.clone(), async {
+            let started = start(&runtime, start_request(SESSION, quiet()));
+            enqueue_result(&first).await;
+            started.await.unwrap().unwrap();
+
+            let token = CancellationToken::new();
+            let mut request = resume_request(SESSION, quiet());
+            request.execution.permission_mode = PermissionMode::BypassPermissions;
+            request.execution.execution_admission = Some(Rc::new(Admission(token.clone())));
+            let resumed = resume(&runtime, request);
+            until(|| !bypass.writes().is_empty()).await;
+            let initialize = &bypass.writes()[0];
+            assert_eq!(initialize["request"]["subtype"], "initialize");
+            assert!(
+                spawner
+                    .arguments(1)
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions")
+            );
+            if cancel {
+                token.cancel();
+            }
+            let mut response = if cancel {
+                json!({"subtype":"success","response":{"commands":[]}})
+            } else {
+                json!({"subtype":"error","error":"denied"})
+            };
+            response["request_id"] = initialize["request_id"].clone();
+            bypass.push(json!({"type":"control_response","response":response}));
+            resumed.await.unwrap().unwrap_err();
+            assert!(!runtime.session(SESSION).unwrap().has_process());
+            let retried = resume(&runtime, resume_request(SESSION, quiet()));
+            enqueue_result(&next).await;
+            retried.await.unwrap().unwrap();
+            assert!(bypass.user_messages().is_empty());
+            assert!(
+                !spawner
+                    .arguments(2)
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions")
+            );
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+    }
+}

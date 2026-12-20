@@ -554,6 +554,7 @@ export interface ExecutionSettingsPatchResponse {
 
 export interface ModelPatchRequest {
   permissionConfirmation?: PermissionConfirmation;
+  permissionMode?: PermissionMode;
   chatId: string;
   expectedAgentOwnershipEpoch?: string;
   model: string;
@@ -566,6 +567,7 @@ export interface ModelPatchResponse {
   success: true;
   chatId: string;
   model: string;
+  permissionMode?: PermissionMode;
   apiProviderId?: string | null;
   modelEndpointId?: string | null;
   modelProtocol?: ApiProtocol | null;

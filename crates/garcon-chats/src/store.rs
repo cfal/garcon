@@ -45,7 +45,9 @@ pub(crate) use mutations::handoff::{HandoffAction, PendingHandoff, stale_handoff
 
 pub use mutations::{
     ChatMutationDurability, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry,
-    PhasedChatUpdate, ReconciledDurability, RegistryDurability, ResolvedChat,
+    PhasedChatUpdate, ProjectMoveReceipt, ProjectMoveRetry, ProjectPathConfirmation,
+    ProjectSettingsNotification, ProjectWorkerReplaced, ReconciledDurability, RegistryDurability,
+    ResolvedChat, WriteOutcome,
 };
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
@@ -71,6 +73,24 @@ pub struct ScriptChatAuthority {
 #[derive(Debug, Clone)]
 pub struct ChatOwnership(Rc<()>);
 
+#[derive(Clone)]
+pub struct ChatIncarnationToken(crate::registry_contracts::ChatIncarnation);
+
+impl std::fmt::Debug for ChatIncarnationToken {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_tuple("ChatIncarnationToken")
+            .finish_non_exhaustive()
+    }
+}
+
+impl PartialEq for ChatIncarnationToken {
+    fn eq(&self, other: &Self) -> bool {
+        Rc::ptr_eq(&self.0, &other.0)
+    }
+}
+
+impl Eq for ChatIncarnationToken {}
+
 impl PartialEq for ChatOwnership {
     fn eq(&self, other: &Self) -> bool {
         Rc::ptr_eq(&self.0, &other.0)
@@ -88,6 +108,7 @@ pub enum ChatRemovalReason {
 #[derive(Debug, Clone)]
 pub enum RegistryEvent {
     ChatAdded(ChatId),
+    ChatDurabilityConfirmed(ChatId),
     ChatRemoved(ChatId, ChatRemovalReason),
     ChatReadUpdated(ChatId, OptionalNullable<String>),
     ChatProjectPathUpdated(ChatProjectPathUpdatedPayload),
@@ -247,9 +268,9 @@ struct State {
     snapshot: Rc<ChatRegistrySnapshot>,
     revision: u64,
     ownership_revision: u64,
-    chat_revisions: HashMap<ChatId, u64>,
     dirty: bool,
     unknown: HashSet<ChatId>,
+    pending_paths: HashMap<ChatId, ProjectMoveReceipt>,
     durable_providers: HashSet<String>,
     uncertain_providers: HashSet<String>,
     removed_executors: HashMap<String, (u64, ReferenceLease)>,
@@ -297,9 +318,9 @@ impl ChatRegistry {
                 snapshot: Rc::new(snapshot),
                 revision: 0,
                 ownership_revision: 0,
-                chat_revisions: HashMap::new(),
                 dirty: false,
                 unknown: HashSet::new(),
+                pending_paths: HashMap::new(),
                 durable_providers,
                 uncertain_providers: HashSet::new(),
                 removed_executors: HashMap::new(),
@@ -340,6 +361,15 @@ impl ChatRegistry {
 
     pub fn ownership_revision(&self) -> u64 {
         self.state.borrow().ownership_revision
+    }
+
+    pub fn chat_incarnation(&self, chat_id: &str) -> Option<ChatIncarnationToken> {
+        self.state
+            .borrow()
+            .snapshot
+            .sessions
+            .get(chat_id)
+            .map(|entry| ChatIncarnationToken(entry.incarnation.clone()))
     }
 
     pub fn chat_ownership(&self, chat_id: &str, executor_id: &str) -> Option<ChatOwnership> {
@@ -453,24 +483,37 @@ impl ChatRegistry {
         self.listeners.subscribe(listener)
     }
 
-    fn emit(&self, event: RegistryEvent) -> Result<(), RegistryError> {
-        let listeners = self.listeners.snapshot();
-        for listener in listeners {
-            listener(&event).map_err(RegistryError::Listener)?;
+    fn notify_while(
+        &self,
+        events: impl IntoIterator<Item = RegistryEvent>,
+        current: impl Fn() -> bool,
+    ) -> Option<RegistryError> {
+        let mut first = None;
+        for event in events {
+            for listener in self.listeners.snapshot() {
+                if !current() {
+                    return first;
+                }
+                if let Err(error) = listener(&event) {
+                    first.get_or_insert(RegistryError::Listener(error));
+                }
+            }
         }
-        Ok(())
+        first
     }
 
-    fn publish_project_path(&self, path: ChatProjectPathUpdatedPayload) {
-        if let Err(error) = self.emit(RegistryEvent::ChatProjectPathUpdated(path)) {
-            create_logger("chats:registry").warn(&format!(
-                "Project-path update publication failed after persistence: {error}"
-            ));
+    fn notify_live(&self, event: RegistryEvent, current: impl Fn() -> bool) {
+        if let Some(error) = self.notify_while([event], current) {
+            self.report_observer_error(error);
         }
+    }
+
+    fn report_observer_error(&self, error: RegistryError) {
+        create_logger("chats:registry").warn(&format!("Registry notification failed: {error}"));
     }
 }
 
-fn provider_ids<'a>(entries: impl Iterator<Item = &'a StoredEntry>) -> HashSet<String> {
+fn provider_ids<'a>(entries: impl Iterator<Item = &'a Rc<StoredEntry>>) -> HashSet<String> {
     entries
         .filter_map(|stored| stored.entry.api_provider_id.as_deref())
         .map(str::to_owned)

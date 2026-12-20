@@ -309,8 +309,11 @@ impl ChatExecutionCommands for ChatExecutionCoordinator {
     async fn discard_pending_chat_input(
         &self,
         chat: &str,
+        check_binding: &dyn Fn() -> ExecutionOperationResult<()>,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState> {
-        self.controls.discard_pending_input(chat).await
+        self.controls
+            .discard_pending_input_checked(chat, check_binding)
+            .await
     }
 
     async fn pause_chat_queue(

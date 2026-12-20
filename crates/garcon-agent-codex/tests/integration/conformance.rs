@@ -128,12 +128,12 @@ async fn persistent_effort_requires_astra_6_3() {
         endpoint: None,
     };
     validation
-        .validate(configuration("gpt-6.3-astra"), None)
+        .validate(configuration("gpt-6.3-astra"), None, None)
         .await
         .unwrap();
     for model in ["gpt-6.2-astra", "not-gpt-6.3-astra", "other:gpt-6.3-astra"] {
         let error = validation
-            .validate(configuration(model), None)
+            .validate(configuration(model), None, None)
             .await
             .unwrap_err();
         assert_eq!(

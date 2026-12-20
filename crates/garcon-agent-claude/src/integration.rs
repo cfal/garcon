@@ -587,6 +587,7 @@ impl AgentConfigurationValidation for ClaudeConfigurationValidation {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         resolve_claude_model(&configuration.model)?;

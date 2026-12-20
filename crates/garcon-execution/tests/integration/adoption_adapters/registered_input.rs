@@ -4,6 +4,7 @@ use futures::future::LocalBoxFuture;
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
     chat_message_coercion::{ChatContentMode, ChatMessageMetadata},
+    chat_modes::PermissionMode,
     chat_types::UserMessage,
     input_format::InputFormat,
     preambles::{
@@ -212,6 +213,17 @@ async fn fixture_with_registry(
 async fn trace(scenario: &str) -> Value {
     let (_root, adapter, effects, pin) = fixture(scenario, None).await;
     let (chats, store, service) = (&adapter.chats, &adapter.store, &adapter.service);
+    if matches!(scenario, "direct-refresh" | "queued-refresh") {
+        adapter
+            .registry
+            .settings_recovery()
+            .require_permission_refresh(
+                CHAT,
+                chats,
+                &chats.get_chat(CHAT).unwrap(),
+                PermissionMode::BypassPermissions,
+            );
+    }
     let options = UserInputAdmissionOptions {
         client_request_id: Some("synthetic-request".into()),
         client_message_id: Some(ID.into()),
@@ -247,7 +259,7 @@ async fn trace(scenario: &str) -> Value {
     };
     let mut results = Vec::new();
     let result: ExecutionOperationResult<()> = async {
-        let result = if matches!(scenario, "boundary" | "ownership") {
+        let result = if matches!(scenario, "boundary" | "ownership" | "direct-refresh") {
             adapter
                 .admit_input(CHAT, message.clone(), identified())
                 .await?
@@ -310,6 +322,23 @@ async fn trace(scenario: &str) -> Value {
     service.drain_managed_for_shutdown().await.unwrap();
     chats.flush().await.unwrap();
     result
+}
+
+#[tokio::test]
+async fn unresolved_settings_block_direct_and_queued_input_before_the_transcript_changes() {
+    LocalSet::new()
+        .run_until(async {
+            for scenario in ["direct-refresh", "queued-refresh"] {
+                let result = trace(scenario).await;
+                assert_eq!(
+                    result["error"]["code"], "SESSION_BUSY",
+                    "{scenario}: {result}"
+                );
+                assert_eq!(result["kinds"], json!([]));
+                assert!(result["prepared"].is_null());
+            }
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -458,6 +458,8 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
+    pub(super) worker_instance: Cell<Option<&'static str>>,
+    pub(super) relocated_session: RefCell<Option<AgentNativeSessionRef>>,
     pub(super) project_path_refusal: Cell<bool>,
     pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
     pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
@@ -645,7 +647,7 @@ impl Provider {
     fn own_scope(&self) -> AgentResourceScope {
         AgentResourceScope {
             executor_id: "local".into(),
-            instance_id: INSTANCE.into(),
+            instance_id: self.worker_instance.get().unwrap_or(INSTANCE).into(),
             integration_id: self.agent_id.get().unwrap().clone(),
         }
     }
@@ -1060,6 +1062,7 @@ impl AgentConfigurationValidation for Provider {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.before_configuration.take().map_or(Ok(()), |check| {
@@ -1104,7 +1107,10 @@ impl AgentProjectPathUpdates for Provider {
             )
             .into());
         }
-        Ok(None)
+        Ok(self.relocated_session.borrow().clone().map(|native| AgentPreparedProjectPathUpdate {
+            preparation: create_agent_resource_ref(self.own_scope(), garcon_interface::resources::AgentProjectPathPreparationKind::ProjectPathPreparation, || "synthetic-preparation".into()),
+            native_session: garcon_js::OptionalNullable::some(native),
+        }))
     }
 
     async fn commit(

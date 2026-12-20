@@ -1,4 +1,7 @@
+use garcon_interface::resources::ExecutorCallOptions;
+
 use super::*;
+use crate::cli_control::{ClaudeControlRefusal, DEFAULT_CONTROL_TIMEOUT};
 
 impl ClaudeCli {
     pub(crate) async fn run_claude_turn(
@@ -59,6 +62,7 @@ impl ClaudeCli {
         let owner = Rc::new(());
         session.claim_resume(owner.clone());
         let is_resume_owner = || session.is_resume_owner(&owner);
+        let spawned_process = Cell::new(None);
         let mut owned_turn = None;
         let mut prepared = None;
         let mut result = async {
@@ -67,18 +71,12 @@ impl ClaudeCli {
             }
             let desired_options = merge_claude_session_options(&session.options(), options);
             resolve_claude_model(&desired_options.model)?;
-            session.set_options(desired_options.clone());
+            let mut pending_options = desired_options.clone();
+            pending_options.permission_mode = session.current_permission_mode();
+            session.set_options(pending_options);
             session.touch(Instant::now());
 
             let permission_mode = desired_options.permission_mode;
-            let previous_mode = if session.has_process() {
-                provider_startup_permission_mode(Some(session.current_permission_mode()))
-            } else {
-                PermissionMode::Default
-            };
-            let desired_mode = provider_startup_permission_mode(Some(permission_mode));
-            let permission_startup_changed = previous_mode != desired_mode
-                && [previous_mode, desired_mode].contains(&PermissionMode::BypassPermissions);
             let thinking_mode =
                 normalize_claude_thinking_mode_for_state(desired_options.claude_thinking_mode);
             let env_changed = env_overrides_changed(
@@ -88,7 +86,7 @@ impl ClaudeCli {
             let needs_retirement = session.has_process()
                 && (desired_options.thinking_mode != session.current_thinking_mode()
                     || thinking_mode != session.current_claude_thinking_mode()
-                    || permission_startup_changed
+                    || session.requires_permission_restart(permission_mode)
                     || env_changed);
             if needs_retirement {
                 self.wait_for_session_retirement(&session).await?;
@@ -98,15 +96,18 @@ impl ClaudeCli {
             let spawn = || {
                 async {
                     let proxy = execution.proxy.resolve_for_admission(admission).await?;
-                    self.spawn_registered_cli(
-                        &session,
-                        desired_options.clone(),
-                        true,
-                        version,
-                        proxy,
-                        admission,
-                    )
-                    .await
+                    let identity = self
+                        .spawn_registered_cli(
+                            &session,
+                            desired_options.clone(),
+                            true,
+                            version,
+                            proxy,
+                            admission,
+                        )
+                        .await?;
+                    spawned_process.set(Some(identity));
+                    Ok(())
                 }
                 .boxed_local()
             };
@@ -128,10 +129,17 @@ impl ClaudeCli {
             )
             .await?;
 
-            if permission_mode != session.current_permission_mode() {
-                self.set_internal_permission_mode(&agent_session_id, permission_mode);
+            if permission_mode != session.current_permission_mode() || session.bypass_suspended() {
+                self.set_internal_permission_mode(
+                    &session,
+                    permission_mode,
+                    admission.map(|admission| ExecutorCallOptions {
+                        signal: Some(admission.signal().clone()),
+                        ..Default::default()
+                    }),
+                )
+                .await?;
             }
-            session.set_current_permission_mode(permission_mode);
 
             assert_claude_execution_open(admission)?;
             let turn = owned_turn.insert(self.begin_turn(&session, execution.operation)?);
@@ -147,13 +155,22 @@ impl ClaudeCli {
             Ok(())
         }
         .await;
-        if result.is_err()
-            && owned_turn
-                .as_ref()
-                .is_some_and(|turn| session.is_current_turn(turn))
-            && let Err(retirement) = self.retire_session(&session).await
-        {
-            result = Err(retirement);
+        if result.is_err() {
+            let retirement = match &owned_turn {
+                Some(turn) if session.is_current_turn(turn) => self.retire_session(&session).await,
+                None if is_resume_owner()
+                    && self.is_current_session(&session)
+                    && spawned_process
+                        .take()
+                        .is_some_and(|identity| session.is_current_process(&identity)) =>
+                {
+                    self.wait_for_session_retirement(&session).await
+                }
+                _ => Ok(()),
+            };
+            if let Err(error) = retirement {
+                result = Err(error);
+            }
         }
         if is_resume_owner() {
             session.release_resume_owner();
@@ -254,31 +271,100 @@ impl ClaudeCli {
         self.retirements.wait(id, &request.chat_id).await
     }
 
-    pub(crate) fn set_internal_permission_mode(&self, id: &str, mode: PermissionMode) {
-        let Some(session) = self.session(id) else {
-            return;
+    pub(crate) async fn set_internal_permission_mode(
+        self: &Rc<Self>,
+        session: &Rc<ClaudeRunningSession>,
+        mode: PermissionMode,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let unknown = |message| {
+            AgentIntegrationError::new(
+                AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+                message,
+                false,
+                None,
+            )
         };
+        if !self.is_current_session(session) || self.shutting_down.get() {
+            return Err(
+                unknown("Claude session changed before permission update".to_owned()).into(),
+            );
+        }
+        let signal = options.as_ref().and_then(|options| options.signal.clone());
+        if let Some(signal) = &signal {
+            crate::execution::check_signal(signal)?;
+        }
+        let suspending_bypass = !mode.is_bypass()
+            && session.current_permission_mode().is_bypass()
+            && session.has_process();
+        if suspending_bypass {
+            session.suspend_bypass();
+        }
+        if !session.has_active_turn() && session.requires_permission_restart(mode) {
+            self.retire_process_in_background(session);
+        } else if let Some(process) = session.process() {
+            let provider_mode = provider_startup_permission_mode(Some(mode));
+            let timeout = options
+                .and_then(|options| options.timeout_ms)
+                .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())
+                .map(|timeout| timeout.min(DEFAULT_CONTROL_TIMEOUT));
+            let reply = self
+                .control
+                .request(
+                    &session.id,
+                    json!({"subtype":"set_permission_mode", "mode":provider_mode}).into(),
+                    ClaudeControlRequestOptions {
+                        signal,
+                        timeout,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            if !self.is_current_session(session)
+                || !session.is_current_process(&process.identity)
+                || self.shutting_down.get()
+            {
+                return Err(
+                    unknown("Claude process changed during permission update".to_owned()).into(),
+                );
+            }
+            let failure = match reply {
+                Ok(response)
+                    if response["mode"] == json!(provider_mode)
+                        || (provider_mode == PermissionMode::Default
+                            && response["mode"] == "manual") =>
+                {
+                    None
+                }
+                Ok(_) => Some("Claude did not confirm the requested permission mode".to_owned()),
+                Err(error) if error.is::<ClaudeControlRefusal>() => {
+                    let retire = session.current_permission_mode()
+                        == PermissionMode::BypassPermissions
+                        && mode != PermissionMode::BypassPermissions;
+                    if retire {
+                        self.terminate_failed_process(session, &error.to_string());
+                    }
+                    if retire || suspending_bypass {
+                        return Err(unknown(error.to_string()).into());
+                    }
+                    return Err(AgentIntegrationError::new(
+                        AgentIntegrationErrorCode::INVALID_SETTINGS,
+                        error.to_string(),
+                        false,
+                        None,
+                    )
+                    .into());
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(message) = failure {
+                self.terminate_failed_process(session, &message);
+                return Err(unknown(message).into());
+            }
+        }
         session.set_current_permission_mode(mode);
         session.update_options(|options| options.permission_mode = mode);
-        if session.has_process() {
-            let provider_mode = provider_startup_permission_mode(Some(mode));
-            let update = self.control.request(
-                id,
-                json!({"subtype":"set_permission_mode", "mode":provider_mode}).into(),
-                Default::default(),
-            );
-            let logger = self.logger.clone();
-            let session_id = session_log_id(id);
-            tokio::task::spawn_local(async move {
-                if let Err(error) = update.await {
-                    let fields = cli_log_fields([
-                        ("sessionId", json!(session_id)),
-                        ("error", json!(error.to_string())),
-                    ]);
-                    logger.warn("Claude CLI permission-mode update failed", Some(&fields));
-                }
-            });
-        }
+        Ok(())
     }
 
     pub(crate) fn set_internal_thinking_mode(self: &Rc<Self>, id: &str, mode: ThinkingMode) {

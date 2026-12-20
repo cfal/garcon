@@ -828,6 +828,7 @@ pub trait ChatExecutionCommands {
     async fn discard_pending_chat_input(
         &self,
         chat_id: &str,
+        check_binding: &dyn Fn() -> ExecutionOperationResult<()>,
     ) -> ExecutionOperationResult<StoredChatExecutionControlState>;
     async fn pause_chat_queue(
         &self,

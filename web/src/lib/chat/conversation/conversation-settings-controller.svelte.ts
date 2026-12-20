@@ -232,9 +232,15 @@ export class ConversationSettingsController {
 					intent,
 					async (permissionConfirmation, mode) => {
 						const response = await updateChatModel(
-							permissionConfirmation ? { ...request, permissionConfirmation } : request,
+							permissionConfirmation
+								? {
+										...request,
+										permissionMode: permissionConfirmation.target.permissionMode,
+										permissionConfirmation,
+									}
+								: request,
 						);
-						return { response, mode };
+						return { response, mode: response.permissionMode ?? mode };
 					},
 				);
 				return {
