@@ -60,6 +60,8 @@ option[value="beta"] {{ background: rgb(0, 200, 0); }}
 #oklchOpaque {{ background: oklch(0 0 0); }}
 #oklchOpaque, #oklchOpaque option {{ color: white; }}
 #customized, #customized::picker(select) {{ appearance: base-select; }}
+#importantPicker {{ background: black; color: white; }}
+select#importantPicker::picker(select) {{ background: white !important; color: black; }}
 </style></head><body>
 <select id="choice" style="top: 40px"><option value="alpha">Alpha</option><option value="beta">Beta</option></select>
 <select id="many" multiple size="1" style="top: 120px"><option>One</option><option>Two</option></select>
@@ -79,6 +81,8 @@ option[value="beta"] {{ background: rgb(0, 200, 0); }}
 <select id="replacing" style="top: 440px; left: 240px" onfocus="replaceLater(this)"><option value="">Loading...</option></select>
 <select id="baseControl" style="top: 500px; left: 240px; appearance: base-select"><option value="alpha">Alpha</option><option value="beta">Beta</option></select>
 <select id="dark" style="top: 40px; left: 1000px; color: white; background: black"><option value="first">First</option><option value="second">Second</option></select>
+<select id="darkControl" style="top: 40px; left: 600px; color: #fff; background: #000"><option value="first">First</option><option value="second">Second</option></select>
+<select id="importantPicker" style="top: 560px; left: 600px"><option value="first">First</option><option value="second">Second</option></select>
 <select id="oklchDark" style="top: 180px; left: 1000px; background: black"><option value="first">First</option><option value="second">Second</option></select>
 <select id="indented" style="top: 320px; left: 1000px; text-indent: -9999px"><option value="first">First</option><option value="second">Second</option></select>
 <div id="nest"></div>
@@ -1286,11 +1290,12 @@ async fn a_new_page_registers_the_picker_before_release_even_when_registration_f
             let create = bounded(read_until(&mut reader, &mut writer, "Target.createTarget")).await;
             reply(&mut writer, json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
             reply(&mut writer, json!({"id":create["id"],"result":{"targetId":"opened"}})).await;
+            let mut messages = forward(reader);
             let mut registered = false;
             let mut settled = None;
             loop {
                 let message = if settled.is_some() {
-                    bounded(read_message(&mut reader)).await
+                    bounded(messages.recv()).await
                 } else {
                     tokio::select! {
                         result = &mut pending => {
@@ -1301,9 +1306,10 @@ async fn a_new_page_registers_the_picker_before_release_even_when_registration_f
                             settled = Some(result);
                             continue;
                         }
-                        message = bounded(read_message(&mut reader)) => message,
+                        message = bounded(messages.recv()) => message,
                     }
-                };
+                }
+                .expect("the connection stayed open until the debugger release");
                 if message["method"] == "Runtime.runIfWaitingForDebugger" {
                     assert_eq!(message["sessionId"], "new");
                     break;
@@ -1383,8 +1389,129 @@ async fn an_isolated_frame_registers_the_picker_and_resumes_when_registration_fa
         .await;
 }
 
+const PROMPT_RELEASE: Duration = Duration::from_secs(3);
+
+fn is_optional_setup(message: &Value) -> bool {
+    is_picker_registration(message)
+        || message["method"] == "Page.setLifecycleEventsEnabled"
+        || (message["method"] == "Runtime.enable" && message["sessionId"] == "frame")
+}
+
 #[tokio::test(flavor = "current_thread")]
-async fn a_frame_detached_during_registration_is_never_resumed() {
+async fn a_new_page_is_released_while_its_optional_setup_replies_are_withheld() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            super::super::runtime::testing::install_browser(
+                &runtime,
+                Rc::clone(&connection),
+                "target",
+                "session",
+            );
+            let opening = runtime.clone();
+            let pending = tokio::task::spawn_local(async move {
+                opening
+                    .open(
+                        BrowserOpenRequest {
+                            actor: BrowserActor::User,
+                            url: None,
+                            viewport: None,
+                        },
+                        None,
+                    )
+                    .await
+            });
+            let create = read_until(&mut reader, &mut writer, "Target.createTarget").await;
+            reply(&mut writer, json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
+            reply(&mut writer, json!({"id":create["id"],"result":{"targetId":"opened"}})).await;
+            let withheld = tokio::time::timeout(PROMPT_RELEASE, async {
+                let mut withheld = Vec::new();
+                loop {
+                    let message = super::read_message(&mut reader).await;
+                    if message["method"] == "Runtime.runIfWaitingForDebugger" {
+                        assert_eq!(message["sessionId"], "new");
+                        return withheld;
+                    }
+                    if is_optional_setup(&message) {
+                        withheld.push(message["method"].clone());
+                    } else if message.get("id").is_some() {
+                        reply(&mut writer, json!({"id":message["id"],"result":{}})).await;
+                    }
+                }
+            })
+            .await
+            .expect("the page waited for an optional setup reply before its release");
+            assert_eq!(
+                withheld,
+                ["Page.setLifecycleEventsEnabled", "Page.addScriptToEvaluateOnNewDocument"]
+            );
+            let opened = tokio::time::timeout(PROMPT_RELEASE, pending)
+                .await
+                .expect("the open settles promptly")
+                .expect("join")
+                .expect("open");
+            assert_eq!(opened.tab.holder, BrowserHolder::User);
+            assert_eq!(testing::pending_calls(&connection), 0);
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_isolated_frame_resumes_while_its_optional_setup_replies_are_withheld() {
+    LocalSet::new()
+        .run_until(async {
+            let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker"));
+            let (connection, mut reader, mut writer) = testing::connected();
+            let tab = super::super::runtime::testing::install_browser(
+                &runtime,
+                Rc::clone(&connection),
+                "target",
+                "session",
+            );
+            let registration_state = || tab.document.borrow().isolated_sessions["frame"].registration;
+            attach_frame(&mut writer, "frame").await;
+            let withheld = tokio::time::timeout(PROMPT_RELEASE, async {
+                let mut withheld = Vec::new();
+                loop {
+                    let message = super::read_message(&mut reader).await;
+                    assert_eq!(message["sessionId"], "frame");
+                    if message["method"] == "Runtime.runIfWaitingForDebugger" {
+                        return withheld;
+                    }
+                    if is_optional_setup(&message) {
+                        withheld.push(message);
+                    } else if message["method"] == "Page.getFrameTree" {
+                        reply(&mut writer, json!({"id":message["id"],"result":{"frameTree":{"frame":{"id":"frame","url":"http://localhost/"}}}})).await;
+                    } else {
+                        reply(&mut writer, json!({"id":message["id"],"result":{}})).await;
+                    }
+                }
+            })
+            .await
+            .expect("the frame waited for an optional setup reply before resuming");
+            assert_eq!(
+                withheld.iter().map(|message| &message["method"]).collect::<Vec<_>>(),
+                ["Runtime.enable", "Page.setLifecycleEventsEnabled", "Page.addScriptToEvaluateOnNewDocument"]
+            );
+            assert!(tab.document.borrow().isolated_sessions["frame"].ready);
+            assert!(registration_state() == super::super::tab::PickerRegistration::Pending);
+            expect_picker_installation(&mut reader, &mut writer, "frame", &["frame"]).await;
+            reply(&mut writer, json!({"id":withheld[2]["id"],"result":{"identifier":"late"}})).await;
+            eventually(async || {
+                (registration_state() == super::super::tab::PickerRegistration::Registered)
+                    .then_some(())
+            })
+            .await;
+            assert_eq!(testing::pending_calls(&connection), 0);
+            runtime.shutdown();
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_frame_detached_during_its_setup_and_registration_is_never_resumed() {
     LocalSet::new()
         .run_until(async {
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker"));
@@ -1397,9 +1524,14 @@ async fn a_frame_detached_during_registration_is_never_resumed() {
             );
             attach_frame(&mut writer, "stale").await;
             let registration = await_registration(&mut reader, &mut writer).await;
+            let tree = await_before_release(&mut reader, &mut writer, |message| {
+                message["method"] == "Page.getFrameTree"
+            })
+            .await;
             let mut messages = forward(reader);
             reply(&mut writer, json!({"method":"Target.detachedFromTarget","sessionId":"session","params":{"sessionId":"stale"}})).await;
             reply(&mut writer, json!({"id":registration["id"],"result":{}})).await;
+            reply(&mut writer, json!({"id":tree["id"],"result":{"frameTree":{"frame":{"id":"stale","url":"http://localhost/"}}}})).await;
             settle_tasks().await;
             assert_eq!(testing::pending_calls(&connection), 0);
             attach_frame(&mut writer, "barrier").await;
@@ -1453,14 +1585,14 @@ fn assert_not_resumed(message: &Value, session: &str) {
 }
 
 #[derive(Clone, Copy)]
-enum RegistrationLoss {
+enum SetupLoss {
     Detach,
     Destroy,
     Crash,
     Close,
 }
 
-async fn check_registration_loss(loss: RegistrationLoss) {
+async fn check_setup_loss(loss: SetupLoss) {
     let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker-loss"));
     let (connection, mut reader, mut writer) = testing::connected();
     super::super::runtime::testing::install_browser(&runtime, connection, "target", "session");
@@ -1484,40 +1616,43 @@ async fn check_registration_loss(loss: RegistrationLoss) {
         json!({"id":create["id"],"result":{"targetId":"opened"}}),
     )
     .await;
-    let registration = await_registration(&mut reader, &mut writer).await;
+    let viewport = await_before_release(&mut reader, &mut writer, |message| {
+        message["sessionId"] == "new" && message["method"] == "Emulation.setDeviceMetricsOverride"
+    })
+    .await;
     reply(&mut writer, json!({"method":"Fetch.requestPaused","sessionId":"new","params":{"requestId":"paused","frameId":"opened","resourceType":"Document","request":{"url":"http://localhost/","method":"GET"}}})).await;
     let mut messages = forward(reader);
     let result = match loss {
-        RegistrationLoss::Close => {
+        SetupLoss::Close => {
             drop(writer);
             let result = pending.await;
             closes_without_resuming(&mut messages, "new").await;
             result
         }
-        RegistrationLoss::Detach | RegistrationLoss::Destroy | RegistrationLoss::Crash => {
-            let (events, registered) = match loss {
-                RegistrationLoss::Detach => (
+        SetupLoss::Detach | SetupLoss::Destroy | SetupLoss::Crash => {
+            let (events, answered) = match loss {
+                SetupLoss::Detach => (
                     vec![
                         json!({"method":"Target.detachedFromTarget","params":{"sessionId":"new","targetId":"opened"}}),
                     ],
-                    json!({"id":registration["id"],"result":{}}),
+                    json!({"id":viewport["id"],"result":{}}),
                 ),
-                RegistrationLoss::Destroy => (
+                SetupLoss::Destroy => (
                     vec![json!({"method":"Target.targetDestroyed","params":{"targetId":"opened"}})],
-                    json!({"id":registration["id"],"result":{}}),
+                    json!({"id":viewport["id"],"result":{}}),
                 ),
-                RegistrationLoss::Crash | RegistrationLoss::Close => (
+                SetupLoss::Crash | SetupLoss::Close => (
                     vec![
                         json!({"method":"Inspector.targetCrashed","sessionId":"new","params":{}}),
                         json!({"method":"Target.targetCrashed","params":{"targetId":"opened","status":"crashed","errorCode":139}}),
                     ],
-                    json!({"id":registration["id"],"error":{"code":-32000,"message":"Target crashed"}}),
+                    json!({"id":viewport["id"],"error":{"code":-32000,"message":"Target crashed"}}),
                 ),
             };
             for event in events {
                 reply(&mut writer, event).await;
             }
-            reply(&mut writer, registered).await;
+            reply(&mut writer, answered).await;
             let result = bounded(async {
                 loop {
                     tokio::select! {
@@ -1550,30 +1685,30 @@ async fn check_registration_loss(loss: RegistrationLoss) {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_page_detached_during_registration_is_not_published() {
+async fn a_page_detached_during_setup_is_not_published() {
     LocalSet::new()
-        .run_until(check_registration_loss(RegistrationLoss::Detach))
+        .run_until(check_setup_loss(SetupLoss::Detach))
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_page_destroyed_during_registration_is_not_published() {
+async fn a_page_destroyed_during_setup_is_not_published() {
     LocalSet::new()
-        .run_until(check_registration_loss(RegistrationLoss::Destroy))
+        .run_until(check_setup_loss(SetupLoss::Destroy))
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_page_crashed_during_registration_is_not_published() {
+async fn a_page_crashed_during_setup_is_not_published() {
     LocalSet::new()
-        .run_until(check_registration_loss(RegistrationLoss::Crash))
+        .run_until(check_setup_loss(SetupLoss::Crash))
         .await;
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_connection_closed_during_registration_fails_the_open() {
+async fn a_connection_closed_during_setup_fails_the_open() {
     LocalSet::new()
-        .run_until(check_registration_loss(RegistrationLoss::Close))
+        .run_until(check_setup_loss(SetupLoss::Close))
         .await;
 }
 
@@ -2541,6 +2676,8 @@ async fn option_text_stays_readable_in_the_picker_despite_control_styles() {
                 |(bright, dark): (i64, i64)| bright.min(dark) >= 20 && bright.max(dark) >= 500;
             for (id, x, y) in [
                 ("dark", 1080.0, 56.0),
+                ("darkControl", 680.0, 56.0),
+                ("importantPicker", 680.0, 576.0),
                 ("oklchDark", 1080.0, 196.0),
                 ("indented", 1080.0, 336.0),
                 ("grayText", 1080.0, 476.0),
@@ -2581,6 +2718,421 @@ async fn option_text_stays_readable_in_the_picker_despite_control_styles() {
                 press(&fixture, &tab, "Escape", "Escape", 0).await;
                 settle(&fixture, &tab, id, |state| restored(state, &baseline)).await;
             }
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+const PICKER_COLOURS_PAGE: &str = "<!doctype html><html><head><title>Colours</title><style>
+body { margin: 0; background: rgb(32, 48, 64); }
+select { position: fixed; top: 40px; width: 160px; height: 32px; background: black; color: white; }
+#importantText::picker(select) { color: black !important; }
+#hoverPicker::picker(select) { color: inherit; }
+#hoverPicker:hover::picker(select) { background: white !important; color: black; }
+#translucentText { color: color(srgb 0.9 0.9 0.9 / 0.6); }
+#translucentText option { color: white; }
+</style></head><body>
+<select id=\"importantText\" style=\"left: 40px\"><option value=\"first\">First</option><option value=\"second\">Second</option></select>
+<select id=\"hoverPicker\" style=\"left: 400px\"><option value=\"first\">First</option><option value=\"second\">Second</option></select>
+<select id=\"translucentText\" style=\"left: 760px\"><option value=\"first\">First</option><option value=\"second\">Second</option></select>
+<script>window.log = [];</script></body></html>";
+
+fn picker_colours(id: &str) -> String {
+    format!(
+        "(() => {{ const picker = getComputedStyle(document.getElementById('{id}'), '::picker(select)'); return {{ state: {}, background: picker.backgroundColor, color: picker.color }}; }})()",
+        probe(id)
+    )
+}
+
+async fn readable_after(fixture: &Fixture, tab: &BrowserTab, option: &Value, after: u64) {
+    let readable = |(bright, dark): (i64, i64)| bright.min(dark) >= 20 && bright.max(dark) >= 500;
+    let mut last = None;
+    for _ in 0..100 {
+        last = painted_contrast(fixture, tab, option, |seq| seq > after).await;
+        if last.is_some_and(readable) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    panic!("option text and background contrast: {last:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn picker_colours_follow_important_author_declarations_while_open() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_: &str| html(PICKER_COLOURS_PAGE))).await;
+            let tab = open_as(&fixture, BrowserActor::User, &format!("{origin}/")).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|current| current.title == "Colours" && !current.loading)
+            })
+            .await;
+            watch_frames(&fixture, &tab).await;
+            let open = |state: &Value| {
+                state["open"] == true && state["visible"] == true && state["animations"] == 2
+            };
+
+            let before = eventually(async || latest_frame_seq(&fixture, &tab)).await;
+            click(&fixture, &tab, 120.0, 56.0).await;
+            let opened = settle_expression(
+                &fixture,
+                &tab,
+                &picker_colours("importantText"),
+                |colours| open(&colours["state"]),
+            )
+            .await;
+            readable_after(&fixture, &tab, &opened["state"]["box"], before).await;
+            assert_eq!(opened["color"], "rgb(0, 0, 0)", "{opened}");
+            assert_ne!(opened["background"], "rgb(0, 0, 0)", "{opened}");
+            press(&fixture, &tab, "Escape", "Escape", 0).await;
+            settle(&fixture, &tab, "importantText", |state| {
+                state["open"] == false && state["animations"] == 0
+            })
+            .await;
+
+            let before = eventually(async || latest_frame_seq(&fixture, &tab)).await;
+            click(&fixture, &tab, 840.0, 56.0).await;
+            let translucent = settle_expression(
+                &fixture,
+                &tab,
+                &picker_colours("translucentText"),
+                |colours| open(&colours["state"]),
+            )
+            .await;
+            readable_after(&fixture, &tab, &translucent["state"]["box"], before).await;
+            assert_eq!(translucent["background"], "rgb(0, 0, 0)", "{translucent}");
+            press(&fixture, &tab, "Escape", "Escape", 0).await;
+            settle(&fixture, &tab, "translucentText", |state| {
+                state["open"] == false && state["animations"] == 0
+            })
+            .await;
+
+            click(&fixture, &tab, 480.0, 56.0).await;
+            let hovered =
+                settle_expression(&fixture, &tab, &picker_colours("hoverPicker"), |colours| {
+                    open(&colours["state"])
+                })
+                .await;
+            assert_eq!(hovered["background"], "rgb(255, 255, 255)", "{hovered}");
+            let moved = eventually(async || latest_frame_seq(&fixture, &tab)).await;
+            send(
+                &fixture,
+                &tab,
+                BrowserInputEvent::Mouse {
+                    action: BrowserMouseAction::Move,
+                    x: 1000.0,
+                    y: 700.0,
+                    button: BrowserMouseButton::None,
+                    buttons: 0,
+                    click_count: 0,
+                    modifiers: 0,
+                },
+            )
+            .await;
+            let left =
+                settle_expression(&fixture, &tab, &picker_colours("hoverPicker"), |colours| {
+                    open(&colours["state"]) && colours["background"] == "rgb(0, 0, 0)"
+                })
+                .await;
+            assert_eq!(left["color"], "rgb(255, 255, 255)", "{left}");
+            readable_after(&fixture, &tab, &left["state"]["box"], moved).await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+const WIDE_SELECT_PAGE: &str = "<!doctype html><html><head><title>Wide</title><style>
+body { margin: 8px; background: rgb(32, 48, 64); }
+select { display: block; width: 100%; height: 32px; }
+option[value=\"beta\"] { background: rgb(0, 200, 0); }
+</style></head><body><select id=\"wide\"><option value=\"alpha\">Alpha</option><option value=\"beta\">Beta</option></select>
+<script>
+window.log = [];
+addEventListener('resize', () => log.push(`resize:${innerWidth}`));
+addEventListener('keydown', (event) => log.push(`keydown:${event.key}:${innerWidth}`));
+</script></body></html>";
+
+const HORIZONTAL_FIT: &str = "(() => {
+  const root = document.documentElement;
+  const own = document.getElementById('wide').getBoundingClientRect();
+  return { animations: document.getAnimations().length, right: own.right, viewport: root.clientWidth, overflow: root.scrollWidth > root.clientWidth };
+})()";
+
+async fn resize_viewport(fixture: &Fixture, tab: &BrowserTab, width: u32) {
+    fixture
+        .runtime
+        .resize(garcon_contract::browser::BrowserResizeRequest {
+            target: target(tab),
+            viewport: garcon_contract::browser::BrowserViewport {
+                width,
+                height: 600,
+                device_scale_factor: 1.0,
+            },
+        })
+        .await
+        .expect("resize");
+}
+
+fn latest_frame_scale(fixture: &Fixture, tab: &BrowserTab, viewport: f64) -> Option<f64> {
+    fixture
+        .sink
+        .frames
+        .borrow()
+        .iter()
+        .rev()
+        .find(|frame| frame.tab_id == tab.tab_id && frame.viewport_width == viewport)
+        .map(|frame| f64::from(frame.width) / frame.viewport_width)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn resizing_the_viewport_releases_an_open_picker_held_at_the_old_width() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_: &str| html(WIDE_SELECT_PAGE))).await;
+            let tab = open_as(&fixture, BrowserActor::User, &format!("{origin}/")).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|current| current.title == "Wide" && !current.loading)
+            })
+            .await;
+            watch_frames(&fixture, &tab).await;
+            resize_viewport(&fixture, &tab, 800).await;
+            settle(&fixture, &tab, "wide", |state| {
+                state["open"] == false && state["width"] == 784
+            })
+            .await;
+            click(&fixture, &tab, 400.0, 24.0).await;
+            settle(&fixture, &tab, "wide", |state| {
+                state["open"] == true
+                    && state["visible"] == true
+                    && state["animations"] == 2
+                    && state["width"] == 784
+            })
+            .await;
+
+            resize_viewport(&fixture, &tab, 300).await;
+            let fitted = settle_expression(&fixture, &tab, HORIZONTAL_FIT, |state| {
+                state["animations"] == 0 && state["overflow"] == false
+            })
+            .await;
+            assert_eq!(fitted["viewport"], 300, "{fitted}");
+            assert!(
+                fitted["right"].as_f64().expect("right") <= 292.0,
+                "the control overflows the resized viewport: {fitted}"
+            );
+
+            let closed = settle(&fixture, &tab, "wide", |state| state["open"] == false).await;
+            assert_eq!(closed["width"], 284, "{closed}");
+            click(&fixture, &tab, 150.0, 24.0).await;
+            let reopened = settle(&fixture, &tab, "wide", |state| {
+                state["open"] == true && state["visible"] == true && state["animations"] == 2
+            })
+            .await;
+            assert_eq!(reopened["width"], 284, "{reopened}");
+            assert!(
+                reopened["box"]["width"].as_f64().expect("option width") <= 284.0,
+                "{reopened}"
+            );
+            let scale = eventually(async || latest_frame_scale(&fixture, &tab, 300.0)).await;
+            painted(&fixture, &tab, |run| {
+                run >= PAINTED_ROW && run as f64 <= 300.0 * scale
+            })
+            .await;
+            fixture.runtime.shutdown();
+        })
+        .await;
+}
+
+const RESPONSIVE_FRAME_PAGE: &str = "<!doctype html><html><head><title>Wide</title><style>
+body { margin: 8px; background: rgb(32, 48, 64); }
+iframe { display: block; width: 100%; height: 400px; border: 0; }
+</style></head><body><iframe id=\"child\" src=\"/child\"></iframe></body></html>";
+
+async fn check_queued_resize(framed: bool) {
+    let Some(fixture) = start_fixture().await else {
+        return;
+    };
+    let origin = serve(Rc::new(move |path: &str| match path {
+        "/child" => html(WIDE_SELECT_PAGE),
+        _ if framed => html(RESPONSIVE_FRAME_PAGE),
+        _ => html(WIDE_SELECT_PAGE),
+    }))
+    .await;
+    let tab = open_as(&fixture, BrowserActor::User, &format!("{origin}/")).await;
+    eventually(async || {
+        current_tab(&fixture.runtime, &tab.tab_id)
+            .await
+            .filter(|current| current.title == "Wide" && !current.loading)
+    })
+    .await;
+    let scoped = |expression: &str| {
+        if framed {
+            format!(
+                "document.getElementById('child').contentWindow.eval({})",
+                serde_json::to_string(expression).expect("expression")
+            )
+        } else {
+            expression.to_owned()
+        }
+    };
+    let state = scoped(&probe("wide"));
+    let inset: u32 = if framed { 16 } else { 0 };
+    let row = 24.0 + f64::from(inset) / 2.0;
+    watch_frames(&fixture, &tab).await;
+    resize_viewport(&fixture, &tab, 800).await;
+    settle_expression(&fixture, &tab, &state, |state| {
+        state["width"] == 784 - inset
+    })
+    .await;
+    click(&fixture, &tab, 400.0, row).await;
+    settle_expression(&fixture, &tab, &state, |state| {
+        state["open"] == true && state["animations"] == 2
+    })
+    .await;
+    press(&fixture, &tab, "Escape", "Escape", 0).await;
+    let closed = |state: &Value| {
+        state["open"] == false && state["animations"] == 0 && state["focused"] == "wide"
+    };
+    settle_expression(&fixture, &tab, &state, closed).await;
+
+    let mut races = 0;
+    for attempt in 0..12 {
+        let width: u32 = if attempt % 2 == 0 { 450 } else { 500 };
+        let inner = width - inset;
+        let (keyed, resized) = (format!("keydown: :{inner}"), format!("resize:{inner}"));
+        inspect(&fixture, &tab, &scoped("log.length = 0")).await;
+        resize_viewport(&fixture, &tab, width).await;
+        press(&fixture, &tab, " ", "Space", 0).await;
+        let observed = settle_expression(&fixture, &tab, &state, |state| {
+            count(state, &resized) == 1
+                && state["log"].as_array().is_some_and(|log| {
+                    log.iter().any(|item| {
+                        item.as_str()
+                            .is_some_and(|item| item.starts_with("keydown: :"))
+                    })
+                })
+        })
+        .await;
+        let log = observed["log"].as_array().expect("log");
+        let position = |entry: &str| log.iter().position(|item| item == entry);
+        if position(&keyed).is_some_and(|key| Some(key) < position(&resized)) {
+            races += 1;
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let held = inspect(&fixture, &tab, &state).await;
+            assert!(
+                held["open"] == true && held["visible"] == true && held["animations"] == 2,
+                "a resize event queued before the opening key released the picker: {held}"
+            );
+            assert_eq!(held["width"], inner - 16, "{held}");
+            if races == 1 {
+                let scale =
+                    eventually(async || latest_frame_scale(&fixture, &tab, f64::from(width))).await;
+                painted(&fixture, &tab, |run| {
+                    run >= PAINTED_ROW && run as f64 <= f64::from(inner) * scale
+                })
+                .await;
+            }
+        }
+        press(&fixture, &tab, "Escape", "Escape", 0).await;
+        settle_expression(&fixture, &tab, &state, closed).await;
+    }
+    assert!(races > 0, "no opening key preceded its queued resize event");
+
+    press(&fixture, &tab, " ", "Space", 0).await;
+    settle_expression(&fixture, &tab, &state, |state| {
+        state["open"] == true && state["visible"] == true && state["animations"] == 2
+    })
+    .await;
+    resize_viewport(&fixture, &tab, 300).await;
+    let fitted = settle_expression(&fixture, &tab, &scoped(HORIZONTAL_FIT), |state| {
+        state["animations"] == 0 && state["overflow"] == false
+    })
+    .await;
+    assert_eq!(fitted["viewport"], 300 - inset, "{fitted}");
+    settle_expression(&fixture, &tab, &state, |state| state["open"] == false).await;
+    fixture.runtime.shutdown();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_resize_event_queued_before_opening_keeps_the_picker_measured_after_it() {
+    LocalSet::new().run_until(check_queued_resize(false)).await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_responsive_frame_resize_queued_before_opening_keeps_the_picker() {
+    LocalSet::new().run_until(check_queued_resize(true)).await;
+}
+
+const VIDEO_SELECT_PAGE: &str = "<!doctype html><html><head><title>Video</title><style>
+body { margin: 8px; background: rgb(32, 48, 64); }
+select { display: block; width: 300px; height: 32px; }
+option[value=\"beta\"] { background: rgb(0, 200, 0); }
+video, canvas { position: fixed; right: 0; bottom: 0; width: 64px; height: 48px; }
+</style></head><body><select id=\"wide\"><option value=\"alpha\">Alpha</option><option value=\"beta\">Beta</option></select>
+<canvas id=\"source\" width=\"64\" height=\"48\"></canvas><video id=\"clip\" muted playsinline></video>
+<script>
+window.log = [];
+const clip = document.getElementById('clip');
+clip.addEventListener('resize', (event) => log.push(`resize:${event.isTrusted}:${clip.videoWidth}`));
+function startVideo() {
+  const source = document.getElementById('source');
+  const context = source.getContext('2d');
+  setInterval(() => {
+    context.fillStyle = `rgb(${Math.floor(Math.random() * 255)}, 0, 0)`;
+    context.fillRect(0, 0, source.width, source.height);
+  }, 30);
+  clip.srcObject = source.captureStream(30);
+  clip.play();
+  setTimeout(() => {
+    source.width = 128;
+    source.height = 96;
+  }, 300);
+  return true;
+}
+</script></body></html>";
+
+#[tokio::test(flavor = "current_thread")]
+async fn trusted_video_resize_events_keep_an_open_picker() {
+    LocalSet::new()
+        .run_until(async {
+            let Some(fixture) = start_fixture().await else {
+                return;
+            };
+            let origin = serve(Rc::new(|_: &str| html(VIDEO_SELECT_PAGE))).await;
+            let tab = open_as(&fixture, BrowserActor::User, &format!("{origin}/")).await;
+            eventually(async || {
+                current_tab(&fixture.runtime, &tab.tab_id)
+                    .await
+                    .filter(|current| current.title == "Video" && !current.loading)
+            })
+            .await;
+            click(&fixture, &tab, 150.0, 24.0).await;
+            let open = |state: &Value| {
+                state["open"] == true && state["visible"] == true && state["animations"] == 2
+            };
+            settle(&fixture, &tab, "wide", open).await;
+            inspect(&fixture, &tab, "startVideo()").await;
+            let resized = settle(&fixture, &tab, "wide", |state| {
+                count(state, "resize:true:128") >= 1
+            })
+            .await;
+            assert!(
+                open(&resized),
+                "a video resize released the picker: {resized}"
+            );
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            let later = inspect(&fixture, &tab, &probe("wide")).await;
+            assert!(open(&later), "a video resize released the picker: {later}");
+            assert!(count(&later, "resize:true:64") >= 1, "{later}");
             fixture.runtime.shutdown();
         })
         .await;
@@ -3046,7 +3598,7 @@ async fn popup_initialization_and_frame_commits_run_one_evaluation_at_a_time() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn cancelling_an_open_during_registration_forgets_the_unanswered_call() {
+async fn cancelling_an_open_during_setup_forgets_the_unanswered_call() {
     LocalSet::new()
         .run_until(async {
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker"));
@@ -3080,7 +3632,10 @@ async fn cancelling_an_open_during_registration_forgets_the_unanswered_call() {
             let create = read_until(&mut reader, &mut writer, "Target.createTarget").await;
             reply(&mut writer, json!({"method":"Target.attachedToTarget","params":{"sessionId":"new","targetInfo":{"type":"page","targetId":"opened"}}})).await;
             reply(&mut writer, json!({"id":create["id"],"result":{"targetId":"opened"}})).await;
-            let registration = await_registration(&mut reader, &mut writer).await;
+            let viewport = await_before_release(&mut reader, &mut writer, |message| {
+                message["method"] == "Emulation.setDeviceMetricsOverride"
+            })
+            .await;
             signal.cancel();
             let result = tokio::time::timeout(Duration::from_secs(5), pending)
                 .await
@@ -3089,7 +3644,7 @@ async fn cancelling_an_open_during_registration_forgets_the_unanswered_call() {
             let mut messages = forward(reader);
             let responder = tokio::task::spawn_local(async move {
                 while let Some(message) = messages.recv().await {
-                    if message.get("id").is_some() && message["id"] != registration["id"] {
+                    if message.get("id").is_some() && message["id"] != viewport["id"] {
                         reply(&mut writer, json!({"id":message["id"],"result":{}})).await;
                     }
                 }
@@ -4345,8 +4900,13 @@ async fn shutdown_during_popup_frame_setup_never_resumes_the_frame() {
             adopt_popup_until_initialization(&mut reader, &mut writer).await;
             reply(&mut writer, json!({"method":"Target.attachedToTarget","sessionId":"new","params":{"sessionId":"child","targetInfo":{"type":"iframe","targetId":"child"}}})).await;
             let registration = await_session_registration(&mut reader, &mut writer, "child").await;
+            let tree = await_before_release(&mut reader, &mut writer, |message| {
+                message["sessionId"] == "child" && message["method"] == "Page.getFrameTree"
+            })
+            .await;
             runtime.shutdown();
             reply(&mut writer, json!({"id":registration["id"],"result":{}})).await;
+            reply(&mut writer, json!({"id":tree["id"],"result":{"frameTree":{"frame":{"id":"child","url":"http://localhost/"}}}})).await;
             expect_quiet(reader, &mut writer, |message| message["sessionId"] == "child").await;
         })
         .await;
@@ -4456,7 +5016,13 @@ async fn a_frame_crashed_during_its_setup_registration_is_never_resumed() {
             );
             attach_frame(&mut writer, "frame").await;
             let registration = await_registration(&mut reader, &mut writer).await;
-            write_batch(&mut writer, frame_crash("frame")).await;
+            let tree = await_before_release(&mut reader, &mut writer, |message| {
+                message["method"] == "Page.getFrameTree"
+            })
+            .await;
+            let mut crash = frame_crash("frame");
+            crash.push(json!({"id":tree["id"],"error":{"code":-32000,"message":"Target crashed"}}));
+            write_batch(&mut writer, crash).await;
             tokio::time::sleep(Duration::from_secs(10)).await;
             assert_eq!(testing::pending_calls(&connection), 1);
             assert!(
@@ -4949,7 +5515,6 @@ async fn a_late_permanent_registration_is_recorded_and_never_repeated() {
             let registration_state = || tab.document.borrow().isolated_sessions["frame"].registration;
             attach_frame(&mut writer, "frame").await;
             let registration = await_registration(&mut reader, &mut writer).await;
-            tokio::time::sleep(Duration::from_secs(6)).await;
             let mut registrations = 0;
             let mut evaluations = 0;
             drive_frame_recovery(&mut reader, &mut writer, &mut registrations, &mut evaluations, true, SetupOrder::after_registration("frame"))
@@ -5041,7 +5606,7 @@ async fn a_frame_committing_twice_during_world_creation_is_initialized_once() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_registration_scheduled_before_shutdown_is_never_sent() {
+async fn a_shutdown_forgets_an_unanswered_frame_registration() {
     LocalSet::new()
         .run_until(async {
             let runtime = BrowserRuntime::new(BrowserRuntimeOptions::new("picker"));
@@ -5053,36 +5618,39 @@ async fn a_registration_scheduled_before_shutdown_is_never_sent() {
                 "session",
             );
             attach_frame(&mut writer, "frame").await;
-            let auto_attach = await_before_release(&mut reader, &mut writer, |message| {
-                message["sessionId"] == "frame" && message["method"] == "Target.setAutoAttach"
+            let registration = await_registration(&mut reader, &mut writer).await;
+            let tree = await_before_release(&mut reader, &mut writer, |message| {
+                message["method"] == "Page.getFrameTree"
             })
             .await;
-            let (stopping, watched) = (runtime.clone(), Rc::clone(&connection));
-            let watcher = tokio::task::spawn_local(async move {
-                loop {
-                    requeue().await;
-                    let pending = tab
-                        .document
-                        .borrow()
-                        .isolated_sessions
-                        .get("frame")
-                        .is_some_and(|frame| {
-                            frame.registration == super::super::tab::PickerRegistration::Pending
-                        });
-                    if pending {
-                        let calls = testing::pending_calls(&watched);
-                        stopping.shutdown();
-                        return calls;
+            reply(&mut writer, json!({"id":tree["id"],"result":{"frameTree":{"frame":{"id":"frame","url":"http://localhost/"}}}})).await;
+            read_until(&mut reader, &mut writer, "Runtime.runIfWaitingForDebugger").await;
+            expect_picker_installation(&mut reader, &mut writer, "frame", &["frame"]).await;
+            assert!(
+                tab.document.borrow().isolated_sessions["frame"].registration
+                    == super::super::tab::PickerRegistration::Pending
+            );
+            runtime.shutdown();
+            let mut messages = forward(reader);
+            let observed = async {
+                eventually(async || (testing::pending_calls(&connection) == 0).then_some(())).await;
+                reply(&mut writer, json!({"id":registration["id"],"result":{}})).await;
+                settle_tasks().await;
+                tokio::time::sleep(Duration::from_millis(500)).await;
+            };
+            tokio::pin!(observed);
+            loop {
+                tokio::select! {
+                    () = &mut observed => break,
+                    message = messages.recv() => {
+                        let message = message.expect("the connection stayed open");
+                        assert_ne!(message["sessionId"], "frame", "a command after shutdown: {message}");
                     }
                 }
-            });
-            reply(&mut writer, json!({"id":auto_attach["id"],"result":{}})).await;
-            let calls = bounded(watcher).await.expect("watcher");
-            assert_eq!(calls, 0, "the registration was sent before the shutdown");
-            expect_quiet(reader, &mut writer, |message| {
-                message["sessionId"] == "frame"
-            })
-            .await;
+            }
+            while let Ok(message) = messages.try_recv() {
+                assert_ne!(message["sessionId"], "frame", "a command after shutdown: {message}");
+            }
         })
         .await;
 }

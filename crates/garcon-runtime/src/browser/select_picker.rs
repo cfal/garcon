@@ -1,10 +1,9 @@
-use std::time::Duration;
+use std::future::Future;
+use std::rc::Rc;
 
 use serde_json::json;
 
 use super::cdp::{CdpConnection, CdpError};
-
-pub(super) const REGISTRATION_TIMEOUT: Duration = Duration::from_secs(5);
 
 const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
   const installed = document.garconSelectPicker || window.garconSelectPickerInstall;
@@ -17,7 +16,8 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
     && CSS.supports('selector(::picker(select))')
     && CSS.supports('selector(select:open)')
     && typeof Animation === 'function'
-    && typeof KeyframeEffect === 'function';
+    && typeof KeyframeEffect === 'function'
+    && typeof OffscreenCanvas === 'function';
   if (!supported) {
     const disabled = () => {
       document.garconSelectPicker = disabled;
@@ -130,13 +130,40 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
     for (const animation of record.animations) animation.cancel();
   };
   const menu = (inherits) => (inherits
-    ? { appearance: 'base-select', textIndent: '0px', backgroundColor: 'inherit' }
+    ? { appearance: 'base-select', textIndent: '0px', backgroundColor: 'inherit', color: 'inherit' }
     : { appearance: 'base-select', textIndent: '0px' });
-  const follow = (record) => {
-    const inherits = opaque(getComputedStyle(record.select).backgroundColor);
-    if (inherits === record.inherits) return;
+  const paint = (record, inherits) => {
     record.inherits = inherits;
     record.animations[1].effect.setKeyframes([menu(inherits), menu(inherits)]);
+  };
+  let swatch = null;
+  const composite = (color, base) => {
+    swatch ||= new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+    swatch.fillStyle = base;
+    swatch.fillRect(0, 0, 1, 1);
+    swatch.fillStyle = 'transparent';
+    swatch.fillStyle = color;
+    swatch.fillRect(0, 0, 1, 1);
+    return swatch.getImageData(0, 0, 1, 1).data.subarray(0, 3);
+  };
+  const same = (first, second) => ['#000', '#fff'].every((base) => {
+    const expected = composite(first, base);
+    const actual = composite(second, base);
+    return expected.every((value, index) => Math.abs(value - actual[index]) <= 1);
+  });
+  const adopts = (select) => {
+    const own = getComputedStyle(select);
+    const shown = getComputedStyle(select, picker);
+    return same(own.backgroundColor, shown.backgroundColor) && same(own.color, shown.color);
+  };
+  const follow = (record) => {
+    const inherits = opaque(getComputedStyle(record.select).backgroundColor);
+    if (!inherits && !record.inherits) return;
+    if (inherits) {
+      if (!record.inherits) paint(record, true);
+      if (adopts(record.select)) return;
+    }
+    paint(record, false);
   };
   const check = (record) => {
     if (active !== record) return;
@@ -171,20 +198,22 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
     const previous = select[retirement];
     if (typeof previous === 'function') previous();
     if (customizable(select)) return;
+    const prepared = performance.now();
+    const viewport = { width: innerWidth, height: innerHeight };
     const computed = getComputedStyle(select);
     const control = { appearance: 'base-select' };
     for (const property of geometry) control[property] = computed[property];
     const animations = [];
     try {
       animations.push(hold(select, control));
-      const inherits = opaque(getComputedStyle(select).backgroundColor);
-      animations.push(hold(select, menu(inherits), picker));
+      animations.push(hold(select, menu(false), picker));
       if (animations[1].effect.pseudoElement === picker && customizable(select)) {
-        const listeners = bind(scopes(select).flatMap((target) => [
+        const record = { select, animations, listeners: [], inherits: false, prepared, viewport, refocused: false, frame: 0, timer: 0 };
+        follow(record);
+        record.listeners = bind(scopes(select).flatMap((target) => [
           ...refocusTypes.map((type) => [target, type, onRefocus]),
           ...departureTypes.map((type) => [target, type, onDeparture]),
         ]));
-        const record = { select, animations, listeners, inherits, refocused: false, frame: 0, timer: 0 };
         record.retire = () => release(record);
         select[retirement] = record.retire;
         active = record;
@@ -276,6 +305,13 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
   const onPageHide = (event) => {
     if (event.isTrusted) releaseActive();
   };
+  const measuredBefore = (record, event) => event.timeStamp <= record.prepared
+    && innerWidth === record.viewport.width && innerHeight === record.viewport.height;
+  const onResize = (event) => {
+    if (event.isTrusted && event.target === window && active && !measuredBefore(active, event)) {
+      releaseActive();
+    }
+  };
   const onVisibility = (event) => {
     if (event.isTrusted && document.hidden) releaseActive();
   };
@@ -288,6 +324,7 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
     ...departureTypes.map((type) => [window, type, onDeparture]),
     ...['mouseup', 'click', 'keyup', 'change', 'focusout'].map((type) => [window, type, onActivity]),
     [window, 'pagehide', onPageHide],
+    [window, 'resize', onResize],
   ];
   const attachedHere = (node) => node.isConnected && node.ownerDocument === document;
   const observer = new MutationObserver(() => install());
@@ -303,7 +340,7 @@ const SELECT_PICKER_FUNCTION: &str = "(popsMenuByArrowKeys) => {
   install();
 }";
 
-pub(super) fn source() -> String {
+fn source() -> String {
     format!("({SELECT_PICKER_FUNCTION})({});", cfg!(target_os = "macos"))
 }
 
@@ -314,41 +351,22 @@ pub(super) fn initialization() -> String {
     )
 }
 
-pub(super) async fn register_until_settled(
-    connection: &CdpConnection,
-    session: Option<&str>,
-    world: &str,
-) -> Result<bool, CdpError> {
-    match connection
-        .call_until_reply(
-            session,
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({"source": source(), "worldName": world, "runImmediately": true}),
-        )
-        .await
-    {
-        Err(CdpError::Closed) => Err(CdpError::Closed),
-        Ok(_) => Ok(true),
-        Err(CdpError::Protocol { .. } | CdpError::Timeout(_)) => Ok(false),
-    }
+const REGISTRATION: &str = "Page.addScriptToEvaluateOnNewDocument";
+
+fn registration_params(world: &str) -> serde_json::Value {
+    json!({"source": source(), "worldName": world, "runImmediately": true})
 }
 
-pub(super) async fn register(
-    connection: &CdpConnection,
-    session: Option<&str>,
+pub(super) fn register(connection: &CdpConnection, session: Option<&str>, world: &str) {
+    connection.notify(session, REGISTRATION, registration_params(world));
+}
+
+pub(super) fn register_tracked(
+    connection: &Rc<CdpConnection>,
+    session: &str,
     world: &str,
-) -> Result<bool, CdpError> {
-    match connection
-        .call_with_timeout(
-            session,
-            "Page.addScriptToEvaluateOnNewDocument",
-            json!({"source": source(), "worldName": world, "runImmediately": true}),
-            REGISTRATION_TIMEOUT,
-        )
-        .await
-    {
-        Err(CdpError::Closed) => Err(CdpError::Closed),
-        Ok(_) => Ok(true),
-        Err(CdpError::Protocol { .. } | CdpError::Timeout(_)) => Ok(false),
-    }
+) -> impl Future<Output = Result<(), CdpError>> + 'static {
+    let reply =
+        connection.send_until_reply(Some(session), REGISTRATION, registration_params(world));
+    async move { reply.await.map(drop) }
 }

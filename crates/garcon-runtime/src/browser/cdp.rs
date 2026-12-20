@@ -193,24 +193,23 @@ impl CdpConnection {
         params: Value,
         timeout: Duration,
     ) -> Result<Value, CdpError> {
-        self.dispatch(
-            session_id,
-            method,
-            params,
-            Some(timeout),
-            CallOwner::Browser,
-        )
-        .await
+        self.dispatch(session_id, method, params, timeout, CallOwner::Browser)
+            .await
     }
 
-    pub(super) async fn call_until_reply(
-        &self,
+    pub(super) fn send_until_reply(
+        self: &Rc<Self>,
         session_id: Option<&str>,
         method: &str,
         params: Value,
-    ) -> Result<Value, CdpError> {
-        self.dispatch(session_id, method, params, None, CallOwner::Browser)
-            .await
+    ) -> impl Future<Output = Reply> + 'static {
+        let sent = self
+            .enqueue(session_id, method, params, CallOwner::Browser)
+            .map(|(id, receiver, _)| (Rc::clone(self), id, receiver));
+        async move {
+            let (connection, id, receiver) = sent?;
+            connection.until_reply(id, receiver).await
+        }
     }
 
     pub(super) fn answering(&self, dialog: &str) -> bool {
@@ -247,7 +246,7 @@ impl CdpConnection {
             Some(session),
             "Page.handleJavaScriptDialog",
             params,
-            Some(DEFAULT_CALL_TIMEOUT),
+            DEFAULT_CALL_TIMEOUT,
             CallOwner::Dialog(dialog, agent.then_some(session)),
         )
         .await
@@ -263,7 +262,7 @@ impl CdpConnection {
             None,
             "Target.closeTarget",
             json!({"targetId": target}),
-            Some(DEFAULT_CALL_TIMEOUT),
+            DEFAULT_CALL_TIMEOUT,
             CallOwner::Close(agent_session, Box::new(on_closed)),
         )
         .await
@@ -281,20 +280,19 @@ impl CdpConnection {
             Some(session),
             method,
             params,
-            Some(timeout),
+            timeout,
             CallOwner::Agent(owner),
         )
         .await
     }
 
-    async fn dispatch(
+    fn enqueue(
         &self,
         session_id: Option<&str>,
         method: &str,
         params: Value,
-        timeout: Option<Duration>,
         owner: CallOwner<'_>,
-    ) -> Reply {
+    ) -> Result<(u64, oneshot::Receiver<Reply>, bool), CdpError> {
         let id = self.reserve_id()?;
         let mut message = json!({"id": id, "method": method, "params": params});
         if let Some(session_id) = session_id {
@@ -332,16 +330,21 @@ impl CdpConnection {
             drop(removed);
             return Err(CdpError::Closed);
         }
-        let Some(timeout) = timeout.filter(|_| method != "Target.createTarget") else {
-            let mut waiting = UnansweredCall {
-                connection: self,
-                id,
-                answered: false,
-            };
-            let reply = receiver.await.unwrap_or(Err(CdpError::Closed));
-            waiting.answered = true;
-            return reply;
-        };
+        Ok((id, receiver, tracked))
+    }
+
+    async fn dispatch(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        owner: CallOwner<'_>,
+    ) -> Reply {
+        let (id, receiver, tracked) = self.enqueue(session_id, method, params, owner)?;
+        if method == "Target.createTarget" {
+            return self.until_reply(id, receiver).await;
+        }
         let mut waiting = UnansweredCall {
             connection: self,
             id,
@@ -358,6 +361,17 @@ impl CdpConnection {
             }
             Err(_) => Err(CdpError::Timeout(method.to_owned())),
         }
+    }
+
+    async fn until_reply(&self, id: u64, receiver: oneshot::Receiver<Reply>) -> Reply {
+        let mut waiting = UnansweredCall {
+            connection: self,
+            id,
+            answered: false,
+        };
+        let reply = receiver.await.unwrap_or(Err(CdpError::Closed));
+        waiting.answered = true;
+        reply
     }
 
     pub(super) fn notify(&self, session_id: Option<&str>, method: &str, params: Value) {

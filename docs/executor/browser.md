@@ -439,15 +439,41 @@ skips a select whose control and picker already compute to `base-select`.
   Alt+ArrowUp, Enter except on macOS, and plain ArrowDown or ArrowUp only on
   macOS. A select whose control already computes to `base-select` opens with
   any arrow key.
-- The picker inherits the select's background only while its computed
-  colour has no alpha component in Chromium's serialization; otherwise it
-  keeps Chromium's default background. This is re-evaluated while open, and
-  the picker resets `text-indent` to `0px`, so option text stays readable.
-  Author colours are never changed.
+- The picker inherits the select's background and text colour only while
+  the select's computed background colour has no alpha component in
+  Chromium's serialization and the picker's computed background and text
+  colour then both match the select's when composited over opaque black
+  and over opaque white, which tolerates Chromium re-serializing an
+  inherited translucent colour. When either computed colour differs from
+  the select's beyond that one-unit tolerance, for example because an
+  important author declaration keeps a distinct picker colour, both
+  overrides are dropped and the picker keeps its own colours. Each check
+  while open retries the pair while the select's background is opaque, so a
+  picker whose important declaration stops applying, for example on
+  `:hover`, adopts the select's colours again. Inheriting both keeps a
+  dark select with unstyled options from opening dark text on its dark
+  background.
+  The picker also resets `text-indent` to `0px`, so option text stays
+  readable. Author declarations are never mutated, but while both
+  overrides hold they replace the picker's computed foreground and
+  background, including normal declarations on `::picker(select)`, until
+  they are released.
 
 The script cancels only its own effects: before the next press or key once
 the menu has closed, at the next frame after other input, within 250 ms
-once the menu is invalid, and when the document is hidden. A menu is valid
+once the menu is invalid, when the document is hidden, and on a trusted
+`resize` targeting the window, so a size held from the previous layout
+never outlives it. Releasing the effects normally closes the menu because
+the select's appearance reverts; a page whose own rules make the select
+and its picker `base-select` at the new size keeps it open. The script
+never dismisses the menu or moves focus itself, and the next opening
+measures the resized control. A window `resize` whose timestamp is not
+later than the preparation, while the viewport still has the size the
+effects measured, is ignored, so a resize still queued when the user opens
+the menu does not close it. Chromium coarsens timestamps, so a tie counts
+as earlier. Element `resize` events, such as a video changing resolution,
+and visual-viewport-only resizes such as pinch zoom leave the effects in
+place. A menu is valid
 while Chromium reports it open, its select is connected, enabled, visible,
 not inert and not inside a same-origin frame that is hidden, inert or has a
 zero-sized viewport, its document has focus, nothing outside the select has
@@ -479,11 +505,19 @@ While open, a prepared select behaves as a customizable select:
 
 The executor runtime keeps this best effort and fenced:
 
-- The permanent registration never blocks attachment or debugger release.
-  An out-of-process frame session tracks it as absent, pending or
-  registered across renderer crashes, keeps a late reply outstanding while
-  the session lives, and sends at most two registrations in total. An error
-  reply, including one caused by a crash, counts as not registered.
+- Optional setup never waits for a reply: lifecycle events and the
+  permanent registration on every session, and the Runtime domain on
+  out-of-process frames, are sent without awaiting their replies. Chromium
+  handles a session's commands in order, so they still precede the debugger
+  release, which waits only for required setup. Neither their failure nor
+  their silence delays it.
+- An out-of-process frame session tracks the registration as absent,
+  pending or registered across renderer crashes. A task owned by the
+  session records the reply whenever it arrives and forgets it when the
+  session ends, and the session sends at most two registrations in total.
+  An error reply, including one caused by a crash, counts as not
+  registered. A frame resumed before its registration is confirmed is
+  initialized by the coalesced pass below.
 - Current documents are initialized by one coalesced pass per session at a
   time, queued by frame commits, by the `init`, `firstPaint` and
   `DOMContentLoaded` lifecycle events, by popup adoption and by crash
@@ -492,8 +526,6 @@ The executor runtime keeps this best effort and fenced:
   never reuses. The expression runs the script only when the document has
   no installation, and returns `undefined`. Work queued for a document is
   skipped once the frame commits another document or detaches.
-- Out-of-process frames enable the Runtime domain and lifecycle events as a
-  best effort; neither failure blocks setup.
 - No command is sent and no debugger is released for a session that has
   detached, crashed, closed or been shut down. Every setup step rechecks the
   session and its renderer generation, and `Inspector.targetReloadedAfterCrash`
@@ -502,7 +534,7 @@ The executor runtime keeps this best effort and fenced:
   pending attachment can still claim, and are discarded when it ends.
 - The title watcher in the same world installs once per document and
   follows rewritten documents and replaced `<head>` elements.
-- Abandoned untracked calls, such as a cancelled open's registration,
+- Abandoned untracked calls, such as a cancelled open's setup command,
   release their pending replies. Agent evaluations, dialog operations and
   target creation keep their existing settlement rules.
 
@@ -642,14 +674,22 @@ transport retains headroom for screenshots before scale retries.
   dismissal with style and geometry restored; native rendering for list
   boxes, multiple selects, important `appearance` and already customizable
   selects; explicit `size` values; page animations kept intact; readability
-  of option text across author colours; focus-populated and late options;
+  of option text across author colours, including colours declared only on
+  the select, a translucent select text colour, important picker
+  backgrounds and text colours, and an important picker background that
+  stops applying while open; release,
+  refit and repaint after a viewport resize, and no release on a video's
+  trusted `resize`; an opening key that precedes the dispatch of a queued
+  viewport `resize`, in the page and in a responsive same-origin frame;
+  focus-populated and late options;
   shadow roots, cross-site and same-origin frames, popups, rewritten and
   replaced documents, moved and adopted selects and a strict CSP page; and
   release on hiding, inertness, disabling, collapsed frames and focus
   changes. They also pin the accepted limits and behaviour differences
   above, including typeahead and the single set of window listeners.
 - Protocol doubles cover the runtime lifecycle: registration before debugger
-  release and its failure, late and capped registrations, coalesced
+  release and its failure, prompt page and frame release while optional
+  setup replies are withheld, late and capped registrations, coalesced
   initialization by commit and lifecycle event addressed by
   `uniqueContextId`, superseded and detached frames, and detachment,
   destruction, crash, reload, connection loss and shutdown at each setup

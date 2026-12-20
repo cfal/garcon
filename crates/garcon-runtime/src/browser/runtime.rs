@@ -26,7 +26,7 @@ use garcon_interface::{
 use garcon_js::{Clock, clock::SystemClock};
 use indexmap::IndexMap;
 use serde_json::{Value, json};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::mpsc;
 use tokio::task::spawn_local;
 use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
@@ -744,14 +744,8 @@ impl BrowserRuntime {
                 .map_err(errors::from_cdp)?;
         }
         self.ensure_attaching(browser, &session_id)?;
-        enable_lifecycle_events(connection, session)
-            .await
-            .map_err(errors::from_cdp)?;
-        self.ensure_attaching(browser, &session_id)?;
-        select_picker::register(connection, session, ISOLATED_WORLD)
-            .await
-            .map_err(errors::from_cdp)?;
-        self.ensure_attaching(browser, &session_id)?;
+        enable_lifecycle_events(connection, session);
+        select_picker::register(connection, session, ISOLATED_WORLD);
         let context = self
             .0
             .state
@@ -2224,21 +2218,12 @@ fn garcon_world(owner: &Weak<Tab>, session: &str, frame: &str) -> Option<String>
     Some(document.worlds.get(session)?.get(frame)?.unique.clone())
 }
 
-async fn enable_lifecycle_events(
-    connection: &CdpConnection,
-    session: Option<&str>,
-) -> Result<(), CdpError> {
-    match connection
-        .call(
-            session,
-            "Page.setLifecycleEventsEnabled",
-            json!({"enabled": true}),
-        )
-        .await
-    {
-        Err(CdpError::Closed) => Err(CdpError::Closed),
-        Ok(_) | Err(CdpError::Protocol { .. } | CdpError::Timeout(_)) => Ok(()),
-    }
+fn enable_lifecycle_events(connection: &CdpConnection, session: Option<&str>) {
+    connection.notify(
+        session,
+        "Page.setLifecycleEventsEnabled",
+        json!({"enabled": true}),
+    );
 }
 
 async fn prepare_isolated_session(
@@ -2258,12 +2243,8 @@ async fn prepare_isolated_session(
     live()?;
     connection.call(target, "Page.enable", json!({})).await?;
     live()?;
-    if let Err(CdpError::Closed) = connection.call(target, "Runtime.enable", json!({})).await {
-        return Err(CdpError::Closed);
-    }
-    live()?;
-    enable_lifecycle_events(connection, target).await?;
-    live()?;
+    connection.notify(target, "Runtime.enable", json!({}));
+    enable_lifecycle_events(connection, target);
     connection
         .call(target, "Fetch.enable", document_interception())
         .await?;
@@ -2272,27 +2253,16 @@ async fn prepare_isolated_session(
         .call(target, "Target.setAutoAttach", iframe_attachment())
         .await?;
     live()?;
-    let initialize = match picker_registration(owner, session) {
-        PickerRegistration::Registered | PickerRegistration::Pending => true,
-        PickerRegistration::Absent
-            if registration_attempts(owner, session) >= PICKER_REGISTRATION_ATTEMPTS =>
-        {
-            true
-        }
-        PickerRegistration::Absent => {
-            let settled = start_picker_registration(connection, owner, session, renderer);
-            match tokio::time::timeout(select_picker::REGISTRATION_TIMEOUT, settled).await {
-                Ok(Ok(Err(CdpError::Closed))) => return Err(CdpError::Closed),
-                Ok(Ok(Ok(true))) => false,
-                _ => true,
-            }
-        }
-    };
-    live()?;
+    let registering = picker_registration(owner, session) == PickerRegistration::Absent
+        && registration_attempts(owner, session) < PICKER_REGISTRATION_ATTEMPTS;
+    if registering {
+        start_picker_registration(connection, owner, session);
+    }
     let tree = connection
         .call(target, "Page.getFrameTree", json!({}))
         .await?;
-    Ok((tree, initialize))
+    let registered = picker_registration(owner, session) == PickerRegistration::Registered;
+    Ok((tree, !(registering && registered)))
 }
 
 fn picker_registration(owner: &Weak<Tab>, session: &str) -> PickerRegistration {
@@ -2321,14 +2291,6 @@ fn registration_attempts(owner: &Weak<Tab>, session: &str) -> u32 {
         .unwrap_or_default()
 }
 
-fn count_registration_attempt(owner: &Weak<Tab>, session: &str) {
-    if let Some(tab) = owner.upgrade()
-        && let Some(frame) = tab.document.borrow_mut().isolated_sessions.get_mut(session)
-    {
-        frame.registration_attempts += 1;
-    }
-}
-
 fn set_picker_registration(owner: &Weak<Tab>, session: &str, registration: PickerRegistration) {
     if let Some(tab) = owner.upgrade()
         && let Some(frame) = tab.document.borrow_mut().isolated_sessions.get_mut(session)
@@ -2337,23 +2299,17 @@ fn set_picker_registration(owner: &Weak<Tab>, session: &str, registration: Picke
     }
 }
 
-fn start_picker_registration(
-    connection: &Rc<CdpConnection>,
-    owner: &Weak<Tab>,
-    session: &str,
-    renderer: u64,
-) -> oneshot::Receiver<Result<bool, CdpError>> {
-    set_picker_registration(owner, session, PickerRegistration::Pending);
-    let (sender, receiver) = oneshot::channel();
-    let (connection, owner, session) = (Rc::clone(connection), owner.clone(), session.to_owned());
+fn start_picker_registration(connection: &Rc<CdpConnection>, owner: &Weak<Tab>, session: &str) {
+    let Some(tab) = owner.upgrade() else {
+        return;
+    };
+    if let Some(frame) = tab.document.borrow_mut().isolated_sessions.get_mut(session) {
+        frame.registration = PickerRegistration::Pending;
+        frame.registration_attempts += 1;
+    }
+    let registration = select_picker::register_tracked(connection, session, ISOLATED_WORLD);
+    let (owner, session) = (owner.clone(), session.to_owned());
     spawn_local(async move {
-        if !renderer_live(&owner, &session, renderer) {
-            set_picker_registration(&owner, &session, PickerRegistration::Absent);
-            return;
-        }
-        count_registration_attempt(&owner, &session);
-        let registration =
-            select_picker::register_until_settled(&connection, Some(&session), ISOLATED_WORLD);
         tokio::pin!(registration);
         let outcome = loop {
             tokio::select! {
@@ -2365,15 +2321,13 @@ fn start_picker_registration(
                 }
             }
         };
-        let registration = if matches!(outcome, Ok(true)) {
+        let registration = if outcome.is_ok() {
             PickerRegistration::Registered
         } else {
             PickerRegistration::Absent
         };
         set_picker_registration(&owner, &session, registration);
-        let _ = sender.send(outcome);
     });
-    receiver
 }
 
 fn unreachable_url<'a>(tab: &Tab, frame: &'a Value) -> Option<&'a str> {
