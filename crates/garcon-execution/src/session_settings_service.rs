@@ -42,7 +42,7 @@ use garcon_stores::api_providers::endpoint_resolver::{
     ResolvedModelSelection, assert_same_api_provider_boundary,
 };
 pub use recovery::SessionSettingsRecovery;
-use recovery::refresh_required;
+use recovery::{SettingsAttempt, refresh_required};
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -827,7 +827,7 @@ impl AgentSessionSettingsService {
             review_settings(&entry, confirmation.clone(), &modes, supplied)?;
             let live_needs_review = pending
                 .as_ref()
-                .is_some_and(|record| needs_review(&record.source, &confirmation.target));
+                .is_some_and(|record| record.needs_review(&confirmation.target));
             if (request_refresh || live_needs_review) && supplied.is_none() {
                 let mut supported_modes = modes;
                 if permission_mode == PermissionMode::Plan
@@ -872,10 +872,16 @@ impl AgentSessionSettingsService {
                     &entry,
                     pending.as_ref().map_or_else(
                         || confirmation.source.clone(),
-                        |record| record.source.clone(),
+                        |record| record.prior_destination().clone(),
                     ),
                     Some((&integration, &prior)),
-                    Some(configuration.clone()),
+                    Some(SettingsAttempt {
+                        configuration: configuration.clone(),
+                        destination: confirmation.target.clone(),
+                        conflicting_bypass_routes: pending
+                            .as_ref()
+                            .is_some_and(|record| record.conflicting_bypass_routes()),
+                    }),
                 );
                 let applied = provider
                     .apply(

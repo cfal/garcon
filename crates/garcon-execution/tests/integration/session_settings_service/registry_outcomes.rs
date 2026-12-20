@@ -591,6 +591,67 @@ async fn lost_narrowing_reply_prevents_reuse_until_explicit_refresh() {
 }
 
 #[tokio::test]
+async fn a_lost_model_narrowing_requires_review_before_restoring_live_bypass() {
+    use garcon_execution::{
+        permission_review::PermissionReviewRequired, session_types::BrowserSettingsReview,
+    };
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let host = store.admitted_host(ManualBypass);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = |mode, confirmation| {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    model: Some("next".into()),
+                    permission_mode: Some(mode),
+                    browser_review: Some(BrowserSettingsReview { confirmation }),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        host.failure.set(Some("reply"));
+        request(Normal, None).await.unwrap_err();
+        host.failure.set(None);
+        assert_eq!(host.provider_mode.get(), Some(Normal));
+        assert_eq!(store.live().permission_mode, ManualBypass);
+        assert_eq!(store.disk().await.permission_mode, ManualBypass);
+        for dispatched in 1..=2 {
+            let refusal = request(ManualBypass, None).await.unwrap_err();
+            let review = refusal.downcast_ref::<PermissionReviewRequired>().unwrap();
+            let evidence = review.0.confirmation.clone();
+            assert_eq!(evidence.source.permission_mode, ManualBypass);
+            assert_eq!(evidence.target.permission_mode, ManualBypass);
+            assert_eq!(host.configurations.borrow().len(), dispatched);
+            assert_eq!(
+                store.writer.bypass_dispatches.borrow().len(),
+                dispatched - 1
+            );
+            host.failure.set((dispatched == 1).then_some("reply"));
+            let result = request(ManualBypass, Some(Box::new(evidence))).await;
+            if dispatched == 1 {
+                result.unwrap_err();
+            } else {
+                result.unwrap();
+            }
+        }
+        assert_eq!(host.configurations.borrow().len(), 3);
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        assert_eq!(
+            &*store.writer.bypass_dispatches.borrow(),
+            &[(ManualBypass, true); 2]
+        );
+        fixture
+            .recovery
+            .assert_dispatch_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn reviewed_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
     use garcon_contract::permission_review::{PermissionConfirmation, PermissionOperation};
     use garcon_execution::{permission_review::from_chat, session_types::BrowserSettingsReview};

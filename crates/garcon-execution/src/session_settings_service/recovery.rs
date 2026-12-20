@@ -13,7 +13,10 @@ use garcon_interface::{
 };
 
 use super::{SettingsChatRegistry, SettingsIntegration};
-use crate::{permission_review::from_chat, types::ExecutionOperationResult};
+use crate::{
+    permission_review::{from_chat, needs_review},
+    types::ExecutionOperationResult,
+};
 
 #[derive(Default)]
 pub struct SessionSettingsRecovery {
@@ -27,16 +30,47 @@ pub(super) struct PendingSettings {
     pub source: PermissionDestination,
     pub previous: Option<AgentSessionConfiguration>,
     provider: Option<AgentResourceScope>,
-    attempted: Option<AgentSessionConfiguration>,
+    attempted: Option<SettingsAttempt>,
+}
+
+pub(super) struct SettingsAttempt {
+    pub configuration: AgentSessionConfiguration,
+    pub destination: PermissionDestination,
+    pub conflicting_bypass_routes: bool,
 }
 
 impl PendingSettings {
+    pub(super) fn needs_review(&self, target: &PermissionDestination) -> bool {
+        needs_review(&self.source, target)
+            || self.attempted.as_ref().is_some_and(|attempt| {
+                needs_review(&attempt.destination, target)
+                    || (target.permission_mode.is_bypass() && attempt.conflicting_bypass_routes)
+            })
+    }
+
+    pub(super) fn conflicting_bypass_routes(&self) -> bool {
+        self.attempted.as_ref().is_some_and(|attempt| {
+            attempt.conflicting_bypass_routes
+                || (needs_review(&attempt.destination, &self.source)
+                    && needs_review(&self.source, &attempt.destination))
+        })
+    }
+
+    pub(super) fn prior_destination(&self) -> &PermissionDestination {
+        self.attempted
+            .as_ref()
+            .map(|attempt| &attempt.destination)
+            .filter(|destination| needs_review(destination, &self.source))
+            .unwrap_or(&self.source)
+    }
+
     pub(super) fn previous_for(
         &self,
         configuration: &AgentSessionConfiguration,
     ) -> Option<AgentSessionConfiguration> {
         let mut prior = self.previous.clone()?;
-        if let Some(attempted) = &self.attempted {
+        if let Some(attempt) = &self.attempted {
+            let attempted = &attempt.configuration;
             if prior.permission_mode == configuration.permission_mode {
                 prior.permission_mode = attempted.permission_mode;
             }
@@ -171,7 +205,7 @@ impl SessionSettingsRecovery {
         entry: &ChatRegistryEntry,
         source: PermissionDestination,
         live: Option<(&SettingsIntegration, &AgentSessionConfiguration)>,
-        attempted: Option<AgentSessionConfiguration>,
+        attempted: Option<SettingsAttempt>,
     ) {
         self.pending.borrow_mut().insert(
             chat_id.into(),
