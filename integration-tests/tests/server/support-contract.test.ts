@@ -24,7 +24,13 @@ import {
 } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-server.js';
-import { GarconApiError, GarconTestClient, isDefiniteStartRefusal } from '../../support/garcon-client.js';
+import {
+  acceptPermissionReview,
+  GarconApiError,
+  GarconTestClient,
+  isDefiniteStartRefusal,
+} from '../../support/garcon-client.js';
+import type { PermissionConfirmation, PermissionDestination } from '../../../contract/permission-review.js';
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { capturePreviewTimeout } from '../../support/browser-preview-timeout.js';
@@ -127,6 +133,82 @@ function requestTestClient(baseUrl: string, requestTimeoutMs?: number) {
     },
     requestTimeoutMs,
   });
+}
+
+const REVIEWED_CHAT_ID = '1785337200123456';
+const REVIEWED_CHAT_TIMESTAMP = '2026-08-04T12:00:00.000Z';
+
+function reviewedChatSnapshot(transcript: 'available' | 'unavailable' = 'available') {
+  return {
+    observedAt: REVIEWED_CHAT_TIMESTAMP,
+    messageLimit: 1,
+    chat: {
+      id: REVIEWED_CHAT_ID,
+      title: 'Synthetic reviewed chat',
+      agentId: 'claude',
+      model: null,
+      apiProviderId: null,
+      modelEndpointId: null,
+      modelProtocol: null,
+      permissionMode: 'bypassPermissions',
+      thinkingMode: 'low',
+      agentOwnershipEpoch: 'epoch-1',
+      carryOverRevision: 'carry-v1:0',
+      projectPath: '/work/project',
+      tags: [],
+      canReloadFromNativeHistory: true,
+      activityStatus: null,
+      activity: { createdAt: null, lastActivityAt: null },
+    },
+    processingPhase: null,
+    control: {
+      serverInstanceId: 'instance-1',
+      queue: { entries: [], steeringEntryId: null, recentlyDispatched: [], pause: null, reorderRevision: 0 },
+      version: 0,
+      updatedAt: null,
+    },
+    transientFeed: {
+      serverInstanceId: 'instance-1',
+      chatId: REVIEWED_CHAT_ID,
+      transcriptViewId: 'view-1',
+      transientRevision: 0,
+      rows: [],
+    },
+    transcript: transcript === 'unavailable'
+      ? { availability: 'unavailable', errorCode: 'TRANSCRIPT_UNAVAILABLE', retryable: true, message: 'Synthetic' }
+      : {
+        availability: 'available',
+        transcriptViewId: 'view-1',
+        messages: [],
+        lastOrdinal: 0,
+        pageOldestOrdinal: 0,
+        pageNewestOrdinal: 0,
+        nextBeforeOrdinal: null,
+        hasMore: false,
+      },
+  };
+}
+
+function reviewedProjectMove(): PermissionConfirmation {
+  const destination = {
+    agentId: 'claude',
+    executorId: 'local',
+    projectPath: '/work/project',
+    model: '',
+    apiProviderId: null,
+    modelEndpointId: null,
+    modelProtocol: null,
+    providerRevision: null,
+    permissionMode: 'bypassPermissions',
+  } satisfies PermissionDestination;
+  return {
+    operation: 'project',
+    chatId: REVIEWED_CHAT_ID,
+    requestId: null,
+    agentOwnershipEpoch: 'epoch-1',
+    source: destination,
+    target: { ...destination, projectPath: '/work/destination' },
+  };
 }
 
 function captureSetupArtifact() {
@@ -2013,6 +2095,112 @@ describe('integration support contracts', () => {
       const close = client.close();
       socket!.finishClose();
       await close;
+      server.stop(true);
+    }
+  });
+
+  test('resends a reviewed project move with the proposed permission confirmation', async () => {
+    const confirmation = reviewedProjectMove();
+    const patches: Record<string, unknown>[] = [];
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      async fetch(request) {
+        const path = new URL(request.url).pathname;
+        if (path === '/api/v1/chats/snapshot') return Response.json(reviewedChatSnapshot());
+        if (path !== '/api/v1/chats/project-path') return new Response('not found', { status: 404 });
+        const patch = await request.json() as Record<string, unknown>;
+        patches.push(patch);
+        return patch.permissionConfirmation === undefined
+          ? Response.json({
+            success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false,
+            permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
+          }, { status: 409 })
+          : Response.json({
+            success: true, chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination',
+            effectiveProjectKey: '/work/destination', previousProjectPath: '/work/project',
+          });
+      },
+    });
+    const client = await requestTestClient(server.url.origin);
+    const move = (permissionConfirmation?: PermissionConfirmation) => client.updateProjectPath({
+      chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination', permissionConfirmation,
+    });
+    const expectations = {
+      chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination', expectedExecutorId: 'local',
+      expectedAgentOwnershipEpoch: 'epoch-1', expectedProjectPath: '/work/project',
+    };
+    try {
+      expect(await rejectionOf(move())).toMatchObject({
+        status: 409, body: { success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED' },
+      });
+      expect(await acceptPermissionReview(move)).toMatchObject({ success: true, projectPath: '/work/destination' });
+      expect(patches).toEqual([expectations, expectations, { ...expectations, permissionConfirmation: confirmation }]);
+    } finally {
+      await client.close();
+      server.stop(true);
+    }
+  });
+
+  test('only resends a command refused with a valid permission review', async () => {
+    const confirmation = reviewedProjectMove();
+    const required = new GarconApiError(409, {
+      success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false,
+      permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
+    }, 'PATCH', '/api/v1/chats/project-path');
+    const reviewed = mock(async (permissionConfirmation?: PermissionConfirmation) => {
+      if (permissionConfirmation) return permissionConfirmation;
+      throw required;
+    });
+    expect(await acceptPermissionReview(reviewed)).toEqual(confirmation);
+    expect(reviewed.mock.calls).toEqual([[undefined], [confirmation]]);
+
+    const unreviewed = mock(async () => 'accepted');
+    expect(await acceptPermissionReview(unreviewed)).toBe('accepted');
+    expect(unreviewed).toHaveBeenCalledTimes(1);
+
+    const conflict = (body: Record<string, unknown>) =>
+      new GarconApiError(409, body, 'PATCH', '/api/v1/chats/project-path');
+    for (const [refusal, attempts] of [
+      [new Error('Synthetic command failure'), 1],
+      [conflict({ success: false, errorCode: 'STALE_CHAT_OWNERSHIP' }), 1],
+      [conflict({ success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED' }), 1],
+      [conflict({
+        success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED',
+        permissionReview: { confirmation, supportedModes: ['unknown'] },
+      }), 1],
+      [required, 2],
+    ] as const) {
+      const send = mock(async () => { throw refusal; });
+      expect(await rejectionOf(acceptPermissionReview(send))).toBe(refusal);
+      expect(send).toHaveBeenCalledTimes(attempts);
+    }
+  });
+
+  test('captures a fork source without a model as an empty expected model', async () => {
+    let snapshot = reviewedChatSnapshot();
+    const server = Bun.serve({
+      hostname: '127.0.0.1',
+      port: 0,
+      fetch: (request) => {
+        if (new URL(request.url).pathname !== '/api/v1/chats/snapshot') {
+          return new Response('not found', { status: 404 });
+        }
+        return Response.json(snapshot);
+      },
+    });
+    const client = await requestTestClient(server.url.origin);
+    try {
+      expect(await client.captureForkSource(REVIEWED_CHAT_ID)).toEqual({
+        agentId: 'claude', agentOwnershipEpoch: 'epoch-1', transcriptViewId: 'view-1', executorId: 'local',
+        projectPath: '/work/project', permissionMode: 'bypassPermissions', model: '', apiProviderId: null,
+        modelEndpointId: null, modelProtocol: null, providerRevision: null,
+      });
+      snapshot = reviewedChatSnapshot('unavailable');
+      expect(await throwingRejectionOf(client.captureForkSource(REVIEWED_CHAT_ID)))
+        .toThrow('Fork source is unavailable on the selected executor');
+    } finally {
+      await client.close();
       server.stop(true);
     }
   });

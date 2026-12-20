@@ -3,7 +3,8 @@ import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Response } from 'playwright';
 import { expect as browserExpect } from 'playwright/test';
-import type { ForkChatCommandRequest, ForkChatResponse } from '../../../contract/chat-command-contracts.js';
+import type { ApiProviderManagement } from '../../../contract/api-providers.js';
+import type { ForkChatCommandRequest, ForkChatResponse, ForkRunCommandRequest } from '../../../contract/chat-command-contracts.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
@@ -68,7 +69,7 @@ test('[TLV5-FORK.02-CHROMIUM-01] requires consent before retrying an unmateriali
       const refused = await attempt();
       expect(refused.chatId).not.toBe(declined.chatId);
       const accepted = page.waitForResponse(isFork);
-      await dialog.getByRole('button', { name: 'Fork anyway', exact: true }).click();
+      await dialog.getByRole('button', { name: 'Continue in a fresh session if needed', exact: true }).click();
       const result = await accepted;
       expect(result.ok()).toBe(true);
       expect(result.request().postDataJSON()).toEqual({ ...refused, allowHandoffFork: true });
@@ -168,4 +169,54 @@ test('[TLV5-L08.02-CHROMIUM-01] refuses a held message fork after Reload replace
   } finally {
     environment.dispose();
   }
+}, 120_000);
+
+test('prompted fork sends the displayed source and restores the draft after a stale refusal', async () => {
+  await withChromiumFixture('fork-run-stale', async ({ page, integration, withExpectedConsoleErrors }) => {
+    const { client } = integration;
+    const sourceChatId = integration.newChatId();
+    const agent = integration.directAgents.openAi;
+    const turn = await client.startDirectChat({
+      chatId: sourceChatId, content: 'Synthetic fork source', projectPath: integration.executionDirs.project, agent,
+    });
+    await client.waitForTurnTerminal(sourceChatId, turn.turnId);
+    const { chat } = await client.getChatSnapshot(sourceChatId);
+    const { transcriptViewId } = await client.getMessages(sourceChatId);
+    const { providers } = await client.get<ApiProviderManagement>('/api/v1/api-providers');
+    const provider = providers.find(entry => entry.id === agent.provider.providerId);
+    if (!provider) throw new Error('Missing synthetic provider');
+    const attempts: ForkRunCommandRequest[] = [];
+    await page.route('**/api/v1/chats/fork-run', async route => {
+      const body = route.request().postDataJSON() as ForkRunCommandRequest;
+      attempts.push(body);
+      await route.continue({ postData: JSON.stringify({
+        ...body, expectedSource: { ...body.expectedSource, permissionMode: 'bypassPermissions' },
+      }) });
+    });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${sourceChatId}`);
+    const editor = page.locator('[data-composer] textarea');
+    await browserExpect(page.locator(`[data-chat-row-id^="${transcriptViewId}:"]`).first()).toBeVisible();
+    const draft = '/fork Synthetic child prompt';
+    await editor.fill(draft);
+    await withExpectedConsoleErrors([/Failed to load resource: the server responded with a status of 409 .*/], async () => {
+      const refusal = page.waitForResponse('**/api/v1/chats/fork-run');
+      await page.locator('[data-composer]').getByRole('button', { name: 'Send message', exact: true }).click();
+      const response = await refusal;
+      expect(response.status()).toBe(409);
+      expect(await response.json()).toMatchObject({ errorCode: 'STALE_TRANSCRIPT_VIEW' });
+      await browserExpect(page.getByText(/Review the latest chat and settings, then retry \/fork/)).toBeVisible();
+      await browserExpect(editor).toHaveValue(draft);
+    });
+    expect(attempts).toEqual([{
+      sourceChatId, chatId: expect.any(String), command: 'Synthetic child prompt',
+      clientRequestId: expect.any(String), clientMessageId: expect.any(String),
+      expectedSource: {
+        agentId: agent.agentId, agentOwnershipEpoch: chat.agentOwnershipEpoch, transcriptViewId,
+        executorId: client.executorId, projectPath: chat.projectPath, permissionMode: 'default',
+        model: agent.provider.model, apiProviderId: provider.id, modelEndpointId: agent.provider.endpointId,
+        modelProtocol: agent.provider.protocol, providerRevision: provider.revision,
+      },
+    }]);
+    expect((await client.listChats()).sessions.map(entry => entry.id)).toEqual([sourceChatId]);
+  });
 }, 120_000);

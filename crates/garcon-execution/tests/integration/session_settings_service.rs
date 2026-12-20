@@ -59,6 +59,8 @@ const CHAT: &str = "chat-1";
 const KEY: &str = "chat:chat-1";
 const DEADLINE: f64 = 20_000.0;
 
+mod pending_handoff;
+
 struct Settings;
 
 #[async_trait(?Send)]
@@ -105,6 +107,7 @@ struct Host {
     control_locked: Cell<bool>,
     late_input: Cell<bool>,
     blocked: Cell<bool>,
+    pending: Cell<bool>,
     failure: Cell<Option<&'static str>>,
     apply_waiting: Notify,
     wait_for_worker: Notify,
@@ -158,6 +161,7 @@ impl Host {
             control_locked: Cell::default(),
             late_input: Cell::default(),
             blocked: Cell::default(),
+            pending: Cell::default(),
             failure: Cell::default(),
             apply_waiting: Notify::new(),
             wait_for_worker: Notify::new(),
@@ -526,6 +530,10 @@ impl Fixture {
                 has_admitted_provider_turn: Rc::new({
                     let host = host.clone();
                     move |_| host.admitted.get()
+                }),
+                ownership_transfer_pending: Rc::new({
+                    let host = host.clone();
+                    move |_| host.pending.get()
                 }),
                 chat_mutation_lock: chat_mutation.clone(),
                 selection_admission_lock: selection_admission.clone(),

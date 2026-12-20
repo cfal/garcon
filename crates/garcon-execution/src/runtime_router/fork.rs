@@ -141,6 +141,7 @@ impl ScopedForkSessions {
         let outcome = forking
             .fork(
                 AgentNativeForkRequest {
+                    expected_project_path: request.expected_project_path.map(str::to_owned),
                     chat_id: request.target_chat_id.to_string(),
                     project_path: source.project_path.clone(),
                     model: selection.model,

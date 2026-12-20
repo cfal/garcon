@@ -21,6 +21,7 @@ use crate::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_transient_feed::ChatTransientControlAction,
     executors::ExecutorId,
+    permission_review::PermissionConfirmation,
     preambles::{PreambleId, parse_preamble_selection_ids},
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
@@ -136,6 +137,8 @@ pub enum PermissionFallbackPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "run_requests::AgentRunBody")]
 pub struct AgentRunCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub client_request_id: String,
     pub client_message_id: String,
     pub chat_id: ChatId,
@@ -207,14 +210,37 @@ pub struct AgentHandoffRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "fork_requests::AgentHandoffBody")]
 pub struct AgentHandoffCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub chat_id: ChatId,
     pub client_request_id: String,
     pub handoff: AgentHandoffRequest,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(
+    rename_all = "camelCase",
+    try_from = "crate::request_json::RequestJson"
+)]
+pub struct ForkSourceExpectation {
+    pub agent_id: String,
+    pub agent_ownership_epoch: String,
+    pub transcript_view_id: String,
+    pub executor_id: String,
+    pub project_path: String,
+    pub permission_mode: PermissionMode,
+    pub model: String,
+    pub api_provider_id: Option<String>,
+    pub model_endpoint_id: Option<String>,
+    pub model_protocol: Option<ApiProtocol>,
+    pub provider_revision: Option<i64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "fork_requests::ForkRunBody")]
 pub struct ForkRunCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub expected_source: Option<ForkSourceExpectation>,
     pub client_request_id: String,
     pub client_message_id: String,
     pub source_chat_id: ChatId,
@@ -251,6 +277,8 @@ pub struct QueueDestination {
     try_from = "queue_entry_requests::QueueEntryCreateBody"
 )]
 pub struct QueueEntryCreateCommandRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_queue_destination: Option<QueueDestination>,
     pub client_request_id: String,
@@ -429,6 +457,8 @@ pub struct CompactCommandRequest {
     try_from = "project_path_request::ProjectPathPatchBody"
 )]
 pub struct ProjectPathPatchRequest {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub chat_id: ChatId,
     pub project_path: String,
     pub expected_executor_id: ExecutorId,
@@ -501,6 +531,77 @@ mod tests {
 
     fn wire(value: &impl Serialize) -> Value {
         garcon_js::json::parse(&serde_json::to_string(value).unwrap()).unwrap()
+    }
+
+    fn check_confirmation<T: serde::de::DeserializeOwned + Serialize>(
+        mut input: Value,
+        operation: &str,
+        request_id: Option<&str>,
+    ) {
+        let original = wire(&crate::strict_json::decode::<T>(&input).unwrap());
+        assert!(original.get("permissionConfirmation").is_none());
+        let destination = json!({
+            "agentId":"codex","executorId":"local","projectPath":"/project","model":"fixture",
+            "permissionMode":"default","apiProviderId":null,"modelEndpointId":null,
+            "modelProtocol":null,"providerRevision":null
+        });
+        let mut confirmation = json!({
+            "operation":operation,"chatId":input["chatId"],"requestId":request_id,
+            "agentOwnershipEpoch":"epoch","source":destination,"target":destination
+        });
+        confirmation["target"]["permissionMode"] = json!("manualBypass");
+        input["permissionConfirmation"] = confirmation.clone();
+        let mut expected = original;
+        expected["permissionConfirmation"] = confirmation.clone();
+        assert_eq!(
+            wire(&crate::strict_json::decode::<T>(&input).unwrap()),
+            expected
+        );
+        confirmation["target"]["permissionMode"] = json!("invalid");
+        for invalid in [Value::Null, json!({}), confirmation] {
+            input["permissionConfirmation"] = invalid;
+            assert!(crate::strict_json::decode::<T>(&input).is_err());
+        }
+    }
+
+    #[test]
+    fn permission_confirmations_preserve_command_identity_and_handoff_fields() {
+        let chat = "1783725900000000";
+        let handoff = json!({
+            "target":{"agentId":"codex","model":"fixture","permissionMode":"manualBypass"},
+            "expectedAgentOwnershipEpoch":"epoch"
+        });
+        check_confirmation::<AgentHandoffCommandRequest>(
+            json!({
+                "chatId":chat,"clientRequestId":"request","handoff":handoff
+            }),
+            "switch",
+            Some("request"),
+        );
+        check_confirmation::<AgentRunCommandRequest>(
+            json!({
+                "chatId":chat,"clientRequestId":"request","clientMessageId":"message",
+                "transcriptViewId":"view","command":"go","handoff":handoff
+            }),
+            "run",
+            Some("request"),
+        );
+        check_confirmation::<QueueEntryCreateCommandRequest>(
+            json!({
+                "chatId":chat,"clientRequestId":"request","clientMessageId":"message",
+                "transcriptViewId":"view","content":"go","handoff":handoff
+            }),
+            "queue",
+            Some("message"),
+        );
+        check_confirmation::<ProjectPathPatchRequest>(
+            json!({
+                "chatId":chat,"projectPath":"/project","expectedProjectPath":"/old",
+                "expectedExecutorId":"local","expectedAgentOwnershipEpoch":"epoch"
+            }),
+            "project",
+            None,
+        );
     }
 
     #[test]

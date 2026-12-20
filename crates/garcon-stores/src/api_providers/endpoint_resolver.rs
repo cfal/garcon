@@ -279,6 +279,15 @@ impl ApiProviderEndpointResolver {
         Ok(Some(reference))
     }
 
+    pub fn stored_provider_revision(&self, provider_id: &str) -> Option<i64> {
+        self.access
+            .store
+            .get_api_provider(provider_id)
+            .ok()
+            .flatten()
+            .map(|provider| provider.revision)
+    }
+
     pub fn describe_previous(
         &self,
         input: PreviousModelSelectionInput<'_>,

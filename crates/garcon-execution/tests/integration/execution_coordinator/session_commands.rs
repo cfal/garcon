@@ -6,7 +6,7 @@ use garcon_chats::{
     chat_tag_mutation_service::{
         ChatTagMutationService, TagArchiveState, TagBoardCatalog, TagCatalogLease,
     },
-    store::ChatRegistryPatch,
+    store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{
     agents::AgentModelOption,
@@ -51,6 +51,8 @@ use super::{
     queue_commands::{CHAT, Offline, Transcript, chat_registry},
     turn,
 };
+
+mod browser_run_review;
 
 pub(super) struct Unused;
 
@@ -115,13 +117,24 @@ pub(super) async fn commands_with_deletion_guard(
     deletion_guard: Rc<ChatDeletionGuard>,
 ) -> Rc<SessionCommands> {
     let chats = chat_registry(root).await.unwrap();
-    let lock = Rc::new(KeyedLock::new());
     let directory = Rc::new(AgentDirectory::new(Rc::new(Offline)));
+    let endpoints = test_endpoints(root).await;
+    commands_with(root, queue, chats, directory, endpoints, deletion_guard).await
+}
+
+pub(super) async fn commands_with(
+    root: &Path,
+    queue: Rc<ChatExecutionCoordinator>,
+    chats: Rc<ChatRegistry>,
+    directory: Rc<AgentDirectory>,
+    endpoints: Rc<ApiProviderEndpointResolver>,
+    deletion_guard: Rc<ChatDeletionGuard>,
+) -> Rc<SessionCommands> {
+    let lock = Rc::new(KeyedLock::new());
     let transcripts = Rc::new(
         TranscriptLedgerStore::new_managed(root.to_str().unwrap(), Default::default()).unwrap(),
     );
     transcripts.register_chat_key(CHAT).unwrap();
-    let endpoints = test_endpoints(root).await;
     Rc::new(SessionCommands {
         support: CommandSupport {
             chats: chats.clone(),
@@ -141,6 +154,7 @@ pub(super) async fn commands_with_deletion_guard(
         tags: ChatTagMutationService::new(chats, lock, Rc::new(Unused), Rc::new(Unused)),
         transcripts,
         new_id: Rc::new(|| "turn-command".into()),
+        ownership_transfer_pending: Rc::new(|_| false),
         deletion_guard,
     })
 }

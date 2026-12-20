@@ -5,7 +5,6 @@ import { dirname, join } from 'node:path';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
-  ForkRunCommandRequest,
   StartChatCommandRequest,
 } from '../../contract/chat-command-contracts.js';
 import {
@@ -362,25 +361,6 @@ export function liveCodexRunRequest(input: {
   return {
     clientRequestId: crypto.randomUUID(),
     clientMessageId: crypto.randomUUID(),
-    chatId: input.chatId,
-    command: input.command,
-    permissionMode: input.permissionMode ?? 'default',
-    thinkingMode: LIVE_CODEX_THINKING_MODE,
-    agentSettings: CODEX_AGENT_SETTINGS,
-    model: codexRequestModel(),
-  };
-}
-
-export function liveCodexForkRunRequest(input: {
-  sourceChatId: string;
-  chatId: string;
-  command: string;
-  permissionMode?: ForkRunCommandRequest['permissionMode'];
-}): ForkRunCommandRequest {
-  return {
-    clientRequestId: crypto.randomUUID(),
-    clientMessageId: crypto.randomUUID(),
-    sourceChatId: input.sourceChatId,
     chatId: input.chatId,
     command: input.command,
     permissionMode: input.permissionMode ?? 'default',

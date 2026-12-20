@@ -55,10 +55,19 @@ use crate::{
     },
 };
 
+mod source;
+pub use source::ForkDispatchFence;
+
 #[cfg(test)]
 mod tests;
 
 type NativeCheckpointLookup = Rc<dyn Fn(&str) -> Option<NativeCheckpointProof>>;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ForkRunOrigin {
+    Browser,
+    Programmatic,
+}
 
 pub struct ForkCommands {
     pub session: Rc<SessionCommands>,
@@ -231,7 +240,7 @@ impl ForkCommands {
                     selection.fidelity = ForkFidelity::RequiredNativeWhole;
                 }
                 selection
-                    .create(&this.fork, signal, None, Some(&authority))
+                    .create(&this.fork, signal, None, None, Some(&authority))
                     .await?;
                 Ok(())
             })
@@ -298,7 +307,7 @@ impl ForkCommands {
                         check()?;
                     }
                     selection
-                        .create(&this.fork, signal, None, authority.as_ref())
+                        .create(&this.fork, signal, None, None, authority.as_ref())
                         .await
                 }
                 .await;
@@ -350,13 +359,23 @@ impl ForkCommands {
         input: ForkRunCommandRequest,
         authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
+        self.submit_fork_run_from(input, ForkRunOrigin::Programmatic, authority)
+            .await
+    }
+
+    pub async fn submit_fork_run_from(
+        self: &Rc<Self>,
+        input: ForkRunCommandRequest,
+        origin: ForkRunOrigin,
+        authority: Option<AssertAuthority>,
+    ) -> ExecutionOperationResult<ForkRunCommandResponse> {
         assert_content(&input.command, input.images.as_deref())?;
         let keys = [input.source_chat_id.clone(), input.chat_id.clone()];
         let this = self.clone();
         self.session
             .support
             .with_chat_mutation_locks(&keys, move |deadline| async move {
-                this.submit_fork_run_locked(input, deadline, None, authority)
+                this.submit_fork_run_locked(input, deadline, origin, None, authority)
                     .await
             })
             .await
@@ -395,6 +414,7 @@ impl ForkCommands {
             client_request_id,
             client_message_id,
             source_chat_id: checkpoint.source.chat_id.clone(),
+            expected_source: None,
             chat_id,
             command,
             allow_handoff_fork: None,
@@ -414,6 +434,7 @@ impl ForkCommands {
                 this.submit_fork_run_locked(
                     request,
                     deadline,
+                    ForkRunOrigin::Programmatic,
                     Some(ManagedForkRun {
                         checkpoint,
                         expected_source_agent_id,
@@ -437,6 +458,7 @@ impl ForkCommands {
         &self,
         input: ForkRunCommandRequest,
         deadline: f64,
+        origin: ForkRunOrigin,
         managed: Option<ManagedForkRun>,
         authority: Option<AssertAuthority>,
     ) -> ExecutionOperationResult<ForkRunCommandResponse> {
@@ -463,14 +485,10 @@ impl ForkCommands {
             ),
             entry_id: None,
         };
-        let terminal_retry = previous.as_ref().is_some_and(|record| {
-            record.status != CommandLedgerStatus::Accepted
-                && !(record.status == CommandLedgerStatus::Failed
-                    && record
-                        .error_code()
-                        .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE))
-        });
-        let options = RunAgentTurnOptions {
+        let prepare =
+            requires_fork_preparation(&input, origin, previous.as_ref(), &ledger_input.payload)?;
+
+        let mut options = RunAgentTurnOptions {
             images: input.images,
             permission_mode: input.permission_mode,
             thinking_mode: input.thinking_mode,
@@ -485,7 +503,7 @@ impl ForkCommands {
             ..Default::default()
         };
         let mut preparation: Option<Rc<dyn DirectInputPreparation>> = None;
-        if !terminal_retry {
+        if prepare {
             let prepared = previous
                 .as_ref()
                 .and_then(|record| record.fork_preparation());
@@ -494,28 +512,48 @@ impl ForkCommands {
             if !already_created && self.fork.ownership.has_pending(&input.chat_id) {
                 return Err(DomainError::new_ownership_transfer_pending().into());
             }
-            if let Some(record) = &previous
-                && record.status == CommandLedgerStatus::Accepted
-            {
-                assert_receipt_payload(record, &ledger_input.payload)?;
-            }
-            let checkpoint = managed.as_ref().map(|managed| &managed.checkpoint);
-            let mut selection = self
-                .validate_fork(
-                    &ForkChatCommandRequest {
+            let mut selection =
+                if let (Some(expected), Some(state)) = (&input.expected_source, prepared) {
+                    let child = session
+                        .support
+                        .chats
+                        .get_chat(&input.chat_id)
+                        .ok_or_else(source::stale)?;
+                    source::check_registered_child(state, &input.source_chat_id, expected, &child)?;
+                    let selection = ForkSelection {
                         source_chat_id: input.source_chat_id.clone(),
-                        chat_id: input.chat_id.clone(),
-                        up_to_ordinal: checkpoint.map(|checkpoint| checkpoint.ordinal),
-                        allow_handoff_fork: input.allow_handoff_fork,
-                        transcript_view_id: checkpoint
-                            .map(|checkpoint| checkpoint.transcript_view_id.clone()),
-                        client_request_id: None,
-                    },
-                    already_created,
-                    Some(&options),
-                    None,
-                )
-                .await?;
+                        target_chat_id: input.chat_id.clone(),
+                        source: child,
+                        up_to_ordinal: None,
+                        fidelity: ForkFidelity::Ordinary {
+                            allow_handoff_fork: false,
+                        },
+                    };
+                    let guard = ForkDispatchFence::new(self, &selection, expected.clone());
+                    guard.bind(crate::fork_chat::ForkChildBinding::capture(
+                        &selection.source,
+                    ))?;
+                    guard.check()?;
+                    options.fork_dispatch_fence = Some(guard);
+                    selection
+                } else {
+                    let checkpoint = managed.as_ref().map(|managed| &managed.checkpoint);
+                    self.validate_fork(
+                        &ForkChatCommandRequest {
+                            source_chat_id: input.source_chat_id.clone(),
+                            chat_id: input.chat_id.clone(),
+                            up_to_ordinal: checkpoint.map(|checkpoint| checkpoint.ordinal),
+                            allow_handoff_fork: input.allow_handoff_fork,
+                            transcript_view_id: checkpoint
+                                .map(|checkpoint| checkpoint.transcript_view_id.clone()),
+                            client_request_id: None,
+                        },
+                        already_created,
+                        Some((&options, input.expected_source.as_ref())),
+                        None,
+                    )
+                    .await?
+                };
             if let Some(managed) = &managed {
                 selection.require_native_point(managed)?;
                 if managed.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
@@ -552,6 +590,17 @@ impl ForkCommands {
                     )
                 },
             )?;
+            let preparation_authority = match input.expected_source {
+                Some(expected) if !already_created => {
+                    options.fork_dispatch_fence =
+                        Some(ForkDispatchFence::new(self, &selection, expected.clone()));
+                    Some(
+                        self.guard_source(expected, &selection, authority.clone())
+                            .await?,
+                    )
+                }
+                _ => authority.clone(),
+            };
             preparation = Some(Rc::new(ForkRunPreparation {
                 fork: self.fork.clone(),
                 ledger: session.ledger.clone(),
@@ -559,7 +608,8 @@ impl ForkCommands {
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
-                authority: authority.clone(),
+                authority: preparation_authority,
+                dispatch_fence: options.fork_dispatch_fence.clone(),
                 project: managed.as_ref().map(|managed| ManagedForkProject {
                     permission_policy: managed.permission_policy,
                     inspector: self.project_inspector.clone(),
@@ -620,12 +670,20 @@ impl ForkCommands {
         &self,
         input: &ForkChatCommandRequest,
         allow_existing: bool,
-        turn: Option<&RunAgentTurnOptions>,
+        turn: Option<(
+            &RunAgentTurnOptions,
+            Option<&garcon_contract::chat_command_contracts::ForkSourceExpectation>,
+        )>,
         signal: Option<TranscriptReadSignal<'_>>,
     ) -> ExecutionOperationResult<ForkSelection> {
         validate_fork_point(input)?;
         let session = &self.session;
+        let expected = turn.and_then(|(_, expected)| expected);
+        let turn = turn.map(|(options, _)| options);
         let mut source = source_chat(session, &input.source_chat_id)?;
+        if let Some(expected) = expected {
+            source::check_route(session, expected, &source)?;
+        }
         let Some(integration) = session
             .directory
             .get(&source.agent_id, source.executor_id.as_deref())
@@ -637,6 +695,13 @@ impl ForkCommands {
             )
             .into());
         };
+        if let Some(options) = turn {
+            source::check_permission(
+                &source.agent_id,
+                options.permission_mode.unwrap_or(source.permission_mode),
+                &integration.descriptor.supported_permission_modes,
+            )?;
+        }
         if let Some(thinking) = turn.and_then(|turn| turn.thinking_mode)
             && !is_thinking_mode_supported(
                 thinking,
@@ -678,6 +743,10 @@ impl ForkCommands {
             signal.check()?;
         }
         let mut source = source_chat(session, &input.source_chat_id)?;
+        if let Some(expected) = expected {
+            source::check_view(expected, view.view_id.as_str())?;
+            source::check_route(session, expected, &source)?;
+        }
         if input
             .transcript_view_id
             .as_deref()
@@ -748,6 +817,27 @@ pub(crate) fn source_chat(
         )
         .into()
     })
+}
+
+fn requires_fork_preparation(
+    input: &ForkRunCommandRequest,
+    origin: ForkRunOrigin,
+    previous: Option<&crate::command_ledger::CommandLedgerRecord>,
+    payload: &Opaque,
+) -> ExecutionOperationResult<bool> {
+    if let Some(record) = previous {
+        assert_receipt_payload(record, payload)?;
+        if record.status != CommandLedgerStatus::Accepted
+            && !(record.status == CommandLedgerStatus::Failed
+                && record
+                    .error_code()
+                    .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE))
+        {
+            return Ok(false);
+        }
+    }
+    source::check_request(input, origin)?;
+    Ok(true)
 }
 
 fn validate_fork_point(input: &ForkChatCommandRequest) -> ExecutionOperationResult<()> {
@@ -862,6 +952,7 @@ impl ForkSelection {
         &self,
         fork: &ForkChatService,
         signal: TranscriptReadSignal<'_>,
+        expected_project_path: Option<&str>,
         project: Option<&ManagedForkProject>,
         authority: Option<&AssertAuthority>,
     ) -> ExecutionOperationResult<ForkedChat> {
@@ -873,7 +964,8 @@ impl ForkSelection {
             up_to_ordinal: self.up_to_ordinal,
             fidelity: self.fidelity.clone(),
         };
-        fork.create_checked(input, project, authority).await
+        fork.create_checked(input, expected_project_path, project, authority)
+            .await
     }
 }
 
@@ -885,6 +977,7 @@ struct ForkRunPreparation {
     already_created: bool,
     fence: Option<ManagedAttemptFence>,
     authority: Option<AssertAuthority>,
+    dispatch_fence: Option<ForkDispatchFence>,
     project: Option<ManagedForkProject>,
     materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
@@ -897,12 +990,18 @@ impl ForkRunPreparation {
         phase: ForkPreparationPhase,
         cleanup: OptionalNullable<NativeForkCleanup>,
     ) -> ExecutionOperationResult<()> {
+        let child_ownership_epoch = self
+            .result
+            .borrow()
+            .as_ref()
+            .map(|result| result.binding.ownership_epoch().to_owned());
         self.ledger
             .update(
                 &self.command_key,
                 [CommandLedgerChange::Detail(
                     CommandLedgerDetail::ForkPreparation(Some(Box::new(ForkPreparationState {
                         phase,
+                        child_ownership_epoch,
                         source_chat_id: self.selection.source_chat_id.to_string(),
                         native_cleanup: cleanup,
                     }))),
@@ -942,6 +1041,9 @@ impl DirectInputPreparation for ForkRunPreparation {
             .create(
                 &self.fork,
                 TranscriptReadSignal::new(input.signal),
+                self.dispatch_fence
+                    .as_ref()
+                    .map(|fence| fence.expected_project_path()),
                 self.project.as_ref(),
                 self.authority.as_ref(),
             )
@@ -949,8 +1051,16 @@ impl DirectInputPreparation for ForkRunPreparation {
         {
             Ok(result) => {
                 let cleanup = OptionalNullable::from(result.native_cleanup.clone());
+                let binding = self
+                    .dispatch_fence
+                    .as_ref()
+                    .map_or(Ok(()), |guard| guard.bind(result.binding.clone()));
                 self.result.replace(Some(result));
+                binding?;
                 self.record(ForkPreparationPhase::Created, cleanup).await?;
+                if let Some(guard) = &self.dispatch_fence {
+                    guard.check()?;
+                }
                 Ok(())
             }
             Err(error) => {

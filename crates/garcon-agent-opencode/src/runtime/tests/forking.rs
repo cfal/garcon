@@ -29,6 +29,7 @@ fn fork_request() -> AgentNativeForkRequest {
         values: json!({}).into(),
     };
     AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "target-chat".to_owned(),
         project_path: DIRECTORY.to_owned(),
         model: "provider/model".to_owned(),

@@ -45,6 +45,7 @@ use garcon_execution::{
     runtime_router::{
         AgentRuntimeRouterOptions, LaunchContext, RegisteredTurnRunner,
         RegisteredTurnRunnerOptions, RoutingChat, RuntimeRouterChats, RuntimeTranscriptLedger,
+        session_lifecycle::OwnershipTransferPending,
     },
     session_settings_service::{
         AgentSessionSettingsService, AgentSessionSettingsServiceOptions, SettingsCommitCallback,
@@ -237,6 +238,10 @@ impl ExecutionFoundation {
         stores: ExecutionStores,
         runtime: ExecutionRuntimeBindings,
     ) -> ExecutionOperationResult<ExecutionRuntimeHandles> {
+        let ownership_transfer_pending: Rc<OwnershipTransferPending> = Rc::new({
+            let ownership = stores.ownership.clone();
+            move |chat_id| ownership.has_pending(chat_id)
+        });
         let registry = Rc::new(AgentRegistry::new(AgentRegistryOptions {
             runtime: AgentRuntimeRouterOptions {
                 registry: Rc::new(RouterChats(stores.chats.clone())),
@@ -246,10 +251,7 @@ impl ExecutionFoundation {
             },
             directory: self.directory.clone(),
             get_carry_over_revision: stores.get_carry_over_revision,
-            ownership_transfer_pending: Rc::new({
-                let ownership = stores.ownership.clone();
-                move |chat_id| ownership.has_pending(chat_id)
-            }),
+            ownership_transfer_pending: ownership_transfer_pending.clone(),
             logger: Rc::new(create_logger("agents")),
         }));
         let command_ledger = Rc::new(CommandLedger::new(
@@ -317,10 +319,7 @@ impl ExecutionFoundation {
                     chats: chats.clone(),
                     directory: self.directory.clone(),
                     registry: registry.clone(),
-                    ownership_pending: Rc::new({
-                        let ownership = stores.ownership.clone();
-                        move |chat_id| ownership.has_pending(chat_id)
-                    }),
+                    ownership_pending: ownership_transfer_pending.clone(),
                     service: stores.ledger.clone(),
                     store: stores.ledger_store.clone(),
                     adoption: stores.adoption.clone(),
@@ -387,6 +386,7 @@ impl ExecutionFoundation {
                 registry: chats.clone(),
                 directory: self.directory.clone(),
                 endpoint_resolver: self.endpoints.clone(),
+                ownership_transfer_pending,
                 get_execution: Rc::new({
                     let coordinator = coordinator.clone();
                     move || coordinator.clone()

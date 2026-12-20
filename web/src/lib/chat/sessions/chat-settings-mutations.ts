@@ -88,7 +88,14 @@ export class ChatSettingsMutations {
 				try {
 					if (isCurrent()) {
 						await sessions.quietRefreshChats();
-						if (isCurrent()) apply(readPatch(sessions.byId[chatId], patch));
+						if (isCurrent()) {
+							const live = sessions.byId[chatId];
+							const fields =
+								setting === 'model' && !this.#mutations.has(`${chatId}:permissionMode`)
+									? { ...patch, permissionMode: live.permissionMode }
+									: patch;
+							apply(readPatch(live, fields));
+						}
 					}
 				} finally {
 					if (isLatest()) this.#mutations.delete(key);

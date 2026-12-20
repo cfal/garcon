@@ -7,6 +7,7 @@ mod single_query;
 pub use fork::ScopedForkSessions;
 pub use launch::{LaunchContext, RegisteredTurnRunner, RegisteredTurnRunnerOptions};
 pub use ledger::RuntimeTranscriptLedger;
+pub(crate) use preparation::resolve_run_selection;
 pub use single_query::{SingleQueryOptions, SingleQueryService};
 
 use std::{

@@ -226,6 +226,7 @@ fn steer_fixture(
     file_mentions: Rc<dyn ResolveFileMentions>,
 ) -> ExecutionOperationResult<Rc<SteerCommands>> {
     Ok(SteerCommands::new(SteerCommandOptions {
+        ownership_transfer_pending: Rc::new(|_| false),
         support: commands.support.clone(),
         queue: commands.queue.clone(),
         ledger: commands.ledger.clone(),

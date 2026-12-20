@@ -418,7 +418,14 @@ impl ExecutorRpcServer {
                     signal.clone(),
                 )
                 .await?;
-                handle_integration(integration.as_ref(), method, request, signal).await
+                handle_integration(
+                    self.api.as_ref(),
+                    integration.as_ref(),
+                    method,
+                    request,
+                    signal,
+                )
+                .await
             }
         }
     }
@@ -670,6 +677,7 @@ impl ExecutorRpcServer {
 }
 
 async fn handle_integration(
+    api: &ExecutorApi,
     integration: &AgentIntegration,
     method: RpcMethod,
     request: &Opaque,
@@ -759,6 +767,25 @@ async fn handle_integration(
         RpcMethod::ForkingFork => {
             let facet = capability(&integration.forking)?;
             let mut request: AgentNativeForkRequest = integration_request(request)?;
+            if let Some(expected) = request.expected_project_path.as_deref() {
+                let inspection = api
+                    .projects()
+                    .inspect(
+                        garcon_interface::execution_runtime::ExecutionProjectInspectRequest {
+                            project_path: request.project_path.clone(),
+                            include_git_repository: None,
+                        },
+                        options(signal.clone()),
+                    )
+                    .await
+                    .map_err(Rc::from)?;
+                garcon_interface::native_fork::validate_fork_project(
+                    &request.project_path,
+                    expected,
+                    inspection.resolution,
+                )
+                .map_err(shared_error)?;
+            }
             request.signal = signal;
             reply(facet.fork(request, None).await)
         }

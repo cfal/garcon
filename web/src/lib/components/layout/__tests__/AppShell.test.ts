@@ -25,6 +25,7 @@ import { searchNavigationPort } from './app-shell-search-navigation-test-port.js
 import { NavigationStore } from '$lib/stores/navigation';
 import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { CatalogLookup } from '$lib/chat/conversation/permission-review.svelte.js';
 import type { SidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
 import type { TranscriptSearchController } from '$lib/sidebar/search/transcript-search-controller.svelte.js';
 import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
@@ -58,6 +59,11 @@ vi.mock('$lib/context', () => ({
 	getGhCapability: () => testContext.current?.ghCapability,
 	getLocalSettings: () => testContext.current?.localSettings,
 	getMinuteClock: () => testContext.current?.minuteClock,
+	getModelCatalog: () =>
+		testContext.current?.modelCatalog ?? {
+			forExecutor: () =>
+				({ isValidated: false, apiProviderCatalog: [] }) satisfies ReturnType<CatalogLookup>,
+		},
 	getNavigation: () => testContext.current?.navigation,
 	getNotifications: () => testContext.current?.notifications,
 	getRemoteSettings: () => testContext.current?.remoteSettings,

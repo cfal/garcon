@@ -50,6 +50,31 @@ pub trait ChatExecutionControlOperationsHost {
         None
     }
 
+    fn reconcile_queue_order(
+        &self,
+        _chat: &str,
+        _before: &StoredChatExecutionControlState,
+        _after: &mut StoredChatExecutionControlState,
+    ) {
+    }
+
+    fn check_queue_admission(
+        &self,
+        _chat: &str,
+        _control: &StoredChatExecutionControlState,
+        _owner: &crate::control_state::StoredQueueOwner,
+    ) -> ExecutionOperationResult<()> {
+        Ok(())
+    }
+
+    fn needs_dispatch_check(
+        &self,
+        chat: &str,
+        owner: &crate::control_state::StoredQueueOwner,
+    ) -> bool {
+        self.queued_owner_differs(chat, owner)
+    }
+
     fn queue_source_is_literal(&self, _chat: &str) -> ExecutionOperationResult<bool> {
         Ok(false)
     }
@@ -262,6 +287,32 @@ impl ChatExecutionControlOperations {
         read_execution_control(&*self.repository, &self.lock, chat_id).await
     }
 
+    pub(crate) async fn settle_literal_queue(
+        &self,
+        chat: &str,
+        previous: &garcon_contract::permission_review::PermissionDestination,
+        settled: &str,
+        epoch: &str,
+        is_current: &dyn Fn() -> bool,
+    ) -> ExecutionOperationResult<()> {
+        self.exclusive(chat, || async {
+            if is_current() {
+                let mut control = self.repository.load(chat);
+                if !control.entries.is_empty() {
+                    crate::queued_handoffs::settle_literal_queue(
+                        &mut control,
+                        previous,
+                        settled,
+                        epoch,
+                    );
+                    self.commit_now(chat, &control, false)?;
+                }
+            }
+            Ok(())
+        })
+        .await
+    }
+
     pub async fn with_control<T, F, Fut>(
         &self,
         chat_id: &str,
@@ -306,6 +357,10 @@ impl ChatExecutionControlOperations {
                             .assert_supported(chat_id, &input.images)?;
                     }
                 }
+                if let Some(plan) = &input.owner {
+                    self.host
+                        .check_queue_admission(chat_id, &current, &plan.entry)?;
+                }
             }
             let Committed { value, control, .. } =
                 self.commit_transition(chat_id, &current, transition)?;
@@ -338,7 +393,7 @@ impl ChatExecutionControlOperations {
                 self.host
                     .current_queue_owner(chat_id)
                     .map(|entry| QueueOwnerPlan {
-                        entry,
+                        entry: entry.into(),
                         pin_inherited: None,
                     })
             } else {
@@ -447,9 +502,13 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<QueueCommandMutationResult> {
         self.exclusive(chat_id, || async {
             let current = self.repository.load(chat_id);
-            let transition = self.transition(Some(chat_id), |context| {
+            let mut transition = self.transition(Some(chat_id), |context| {
                 delete_queue_entry(&current, input, context)
             })?;
+            if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.duplicate) {
+                self.host
+                    .reconcile_queue_order(chat_id, &current, &mut transition.next);
+            }
             if let TransitionOutcome::Rejected { rejection } = &transition.outcome {
                 let error = transition_error(rejection, &current);
                 self.log_mutation(
@@ -482,11 +541,12 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<QueueMoveResult> {
         self.exclusive(chat_id, || async {
             let current = self.repository.load(chat_id);
-            let transition = self.transition(Some(chat_id), |context| {
+            let mut transition = self.transition(Some(chat_id), |context| {
                 move_queue_entry(&current, input, context)
             })?;
             if matches!(&transition.outcome, TransitionOutcome::Ok { value } if !value.value.duplicate) {
                 self.assert_supported_queue_order(chat_id, &current, &transition.next)?;
+                self.host.reconcile_queue_order(chat_id, &current, &mut transition.next);
             }
             if let TransitionOutcome::Rejected { rejection } = &transition.outcome {
                 let error = transition_error(rejection, &current);
@@ -771,8 +831,8 @@ impl ChatExecutionControlOperations {
     pub(crate) fn owner_matches_chat(&self, chat_id: &str, entry: &StoredQueueEntry) -> bool {
         !entry
             .owner
-            .as_deref()
-            .is_some_and(|owner| self.host.queued_owner_differs(chat_id, owner))
+            .as_ref()
+            .is_some_and(|owner| self.host.needs_dispatch_check(chat_id, owner))
     }
 
     fn load_for_steering(

@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
-import { GarconApiError } from '../../support/garcon-client.js';
+import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -24,7 +24,10 @@ test.each(['acceptEdits', 'bypassPermissions'] as const)('resumes the Claude pla
         && (message.requestedTool.type === 'exit-plan-mode-tool-use'
           || message.requestedTool.type === 'unknown-tool-use' && message.requestedTool.rawName === 'ExitPlanMode'),
         { afterIndex: mark, timeoutMs: 20_000 });
-      const submitApproval = () => client.runChat(liveClaudeRunRequest({ chatId, command: approval, permissionMode }));
+      const submitApproval = () => {
+      const request = liveClaudeRunRequest({ chatId, command: approval, permissionMode });
+      return acceptPermissionReview((permissionConfirmation) => client.runChat({ ...request, permissionConfirmation }));
+    };
       let resumeAt = client.markEvents();
       const resumed = await submitApproval().catch(async (error: unknown) => {
         if (!(error instanceof GarconApiError) || error.status !== 409) throw error;

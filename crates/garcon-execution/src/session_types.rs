@@ -123,7 +123,13 @@ pub(crate) enum PreparedAgentPrompt {
 }
 
 #[derive(Debug, Clone)]
+pub struct BrowserSettingsReview {
+    pub confirmation: Option<Box<garcon_contract::permission_review::PermissionConfirmation>>,
+}
+
+#[derive(Debug, Clone)]
 pub struct AgentSessionSettingsPatch {
+    pub browser_review: Option<BrowserSettingsReview>,
     pub permission_mode: Option<PermissionMode>,
     pub thinking_mode: Option<ThinkingMode>,
     pub agent_settings_patch: Option<IndexMap<String, Opaque>>,
@@ -136,6 +142,7 @@ pub struct AgentSessionSettingsPatch {
 impl Default for AgentSessionSettingsPatch {
     fn default() -> Self {
         Self {
+            browser_review: None,
             permission_mode: None,
             thinking_mode: None,
             agent_settings_patch: None,
@@ -228,6 +235,8 @@ pub struct RunAgentTurnOptions {
     pub managed_script_origin: bool,
     pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
+    pub run_dispatch_fence: Option<crate::session_commands::RunDispatchFence>,
+    pub fork_dispatch_fence: Option<crate::fork_commands::ForkDispatchFence>,
     pub cli_authority: Option<garcon_interface::domain_error::AssertAuthority>,
     pub literal_script_reply: bool,
     pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
@@ -257,6 +266,8 @@ impl Default for RunAgentTurnOptions {
             managed_script_origin: false,
             script_control_guard: None,
             workflow_control_guard: None,
+            run_dispatch_fence: None,
+            fork_dispatch_fence: None,
             cli_authority: None,
             literal_script_reply: false,
             script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,

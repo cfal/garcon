@@ -73,6 +73,7 @@ impl ExecutionRuntimeHandles {
     pub(crate) fn bind_commands(self, surface: CommandSurface) -> ExecutionHandles {
         let new_id: Rc<dyn Fn() -> String> = Rc::new(|| uuid::Uuid::new_v4().to_string());
         let handoffs = AgentHandoffService::new(AgentHandoffOptions {
+            chat_mutation_lock: surface.support.chat_mutation_lock.clone(),
             registry: surface.support.chats.clone(),
             resolver: AgentHandoffTargetResolver::new(
                 self.directory.clone(),
@@ -118,6 +119,10 @@ impl ExecutionRuntimeHandles {
             transcripts: surface.transcripts.clone(),
             tags: chat_tags.clone(),
             new_id: new_id.clone(),
+            ownership_transfer_pending: Rc::new({
+                let ownership = surface.handoffs.ownership.clone();
+                move |chat_id| ownership.has_pending(chat_id)
+            }),
             deletion_guard: surface.deletion_guard.clone(),
         });
         let queued_handoffs = Rc::new(QueuedHandoffs::new(
@@ -138,6 +143,7 @@ impl ExecutionRuntimeHandles {
             new_id: new_id.clone(),
         });
         let steer_commands = SteerCommands::new(SteerCommandOptions {
+            ownership_transfer_pending: session_commands.ownership_transfer_pending.clone(),
             support: surface.support.clone(),
             queue: self.coordinator.clone(),
             ledger: self.command_ledger.clone(),
@@ -196,15 +202,16 @@ struct HandoffRuntime {
 #[async_trait(?Send)]
 impl HandoffRuntimePorts for HandoffRuntime {
     async fn reopen_producer(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        self.registry.runtime_sessions().reopen_producer(chat_id)
+        self.registry.runtime_sessions().producer(chat_id)?;
+        Ok(())
     }
 
     async fn on_committed(&self, chat_id: &str) -> ExecutionOperationResult<()> {
-        (self.on_committed)(chat_id)?;
+        let notified = (self.on_committed)(chat_id);
         if let Some(coordinator) = self.coordinator.upgrade() {
             coordinator.resume_queued_handoff_after_recovery(chat_id)?;
         }
-        Ok(())
+        notified
     }
 }
 

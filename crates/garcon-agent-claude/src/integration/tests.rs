@@ -150,6 +150,7 @@ async fn lazy_native_history_resolves_a_stale_path_and_reports_strict_errors() {
     assert_eq!(error.details.as_ref().unwrap()["reason"], "source-missing");
     let forking = integration.forking.as_ref().unwrap();
     let fork_request = AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "synthetic-fork".into(),
         project_path: chat.project_path.clone(),
         model: chat.model.clone(),

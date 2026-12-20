@@ -14,7 +14,6 @@ import {
   waitForVisibleResponse,
 } from '../../../support/live-agent.js';
 import {
-  liveClaudeForkRunRequest,
   liveClaudeRunRequest,
   liveClaudeServerEnvironment,
   liveClaudeStartRequest,
@@ -122,12 +121,13 @@ describe('live Claude lifecycle', () => {
       const childChatId = fixture.newChatId();
       const childPrompt = 'Add one concise caveat about relying on external services.';
       const childCursor = fixture.client.markEvents();
-      const child = await fixture.client.forkRunChat(liveClaudeForkRunRequest({
+      const child = await fixture.client.forkRunChat({
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId,
         chatId: childChatId,
         command: childPrompt,
-        permissionMode: 'bypassPermissions',
-      }));
+      });
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,

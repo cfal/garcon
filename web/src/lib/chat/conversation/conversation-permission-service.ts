@@ -1,3 +1,4 @@
+import { isPermissionReviewCancelled } from './permission-review.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { PermissionMode } from '$lib/types/chat';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
@@ -141,7 +142,10 @@ export class ConversationPermissionService {
 
 		const finishPlan = (mode: PermissionMode) => {
 			deps.conversationUi.finishPlanModeForChat(chatId);
-			if (deps.sessions.selectedChatId === chatId && this.options.showsActiveAgentSettings(chatId)) {
+			if (
+				deps.sessions.selectedChatId === chatId &&
+				this.options.showsActiveAgentSettings(chatId)
+			) {
 				deps.agentState.permissionMode = mode;
 			}
 		};
@@ -159,18 +163,21 @@ export class ConversationPermissionService {
 				return;
 			}
 
-			const submission = this.options.acceptedInputs.run({
-				chatId,
-				transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
-				command: buildApprovalMessage(),
-				permissionMode: mode,
-				thinkingMode: selection.thinkingMode,
-				agentSettings: selection.agentSettings,
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
-			});
+			const submission = this.options.acceptedInputs.run(
+				{
+					chatId,
+					transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
+					command: buildApprovalMessage(),
+					permissionMode: mode,
+					thinkingMode: selection.thinkingMode,
+					agentSettings: selection.agentSettings,
+					model: selection.model,
+					apiProviderId: selection.apiProviderId,
+					modelEndpointId: selection.modelEndpointId,
+					modelProtocol: selection.modelProtocol,
+				},
+				'planExit',
+			);
 			const pendingReply = deps.trackTurnReply(chatId);
 			void submission
 				.submit()
@@ -179,6 +186,7 @@ export class ConversationPermissionService {
 					pendingReply.apply(response);
 				})
 				.catch(async (error) => {
+					if (isPermissionReviewCancelled(error)) return;
 					if (isExecutionControlAdmissionConflict(error)) {
 						await this.options.queue.settleControlRefresh(
 							this.options.queue.startControlRefresh(chatId),

@@ -9,6 +9,7 @@ use garcon_execution::{
     command_validation_error::CommandValidationError,
     control_projection::ClientChatExecutionControlState,
     control_state::{empty_stored_chat_execution_control, to_client_chat_execution_control_state},
+    permission_review::PermissionReviewRequired,
     queue_steer_error::QueueEntrySteerError,
     session_commands::CommandExecutionControlError,
     steering_errors::{SteerDeliveryError, SteerDeliveryFailureOutcome},
@@ -56,6 +57,63 @@ fn assert_envelope(result: RouteResult, case: &Case) {
         }),
         "{code}"
     );
+}
+
+#[test]
+fn browser_commands_return_only_the_typed_permission_review_on_conflict() {
+    let source = json!({
+        "agentId": "agent", "executorId": "local", "projectPath": "/project",
+        "model": "model", "apiProviderId": null, "modelEndpointId": null,
+        "modelProtocol": null, "providerRevision": null, "permissionMode": "default"
+    });
+    let mut target = source.clone();
+    target["permissionMode"] = json!("manualBypass");
+    for (operation, respond) in [
+        ("run", command_error_with_control as fn(_) -> _),
+        ("switch", command_error_with_control),
+        ("queue", queue_error),
+        ("settings", settings_error),
+        ("project", command_error),
+    ] {
+        let review = json!({
+            "confirmation": {
+                "operation": operation, "chatId": "1783725900000001", "requestId": "request",
+                "agentOwnershipEpoch": "epoch", "source": source, "target": target
+            },
+            "supportedModes": ["default", "manualBypass"]
+        });
+        let required = PermissionReviewRequired(serde_json::from_value(review.clone()).unwrap());
+        let message = required.to_string();
+        let response = respond(Box::new(required)).unwrap();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body: Value = garcon_js::json::from_slice(response.body().as_deref().unwrap()).unwrap();
+        assert_eq!(
+            body,
+            json!({
+                "success": false, "error": message, "errorCode": "PERMISSION_REVIEW_REQUIRED",
+                "retryable": false, "permissionReview": review
+            })
+        );
+    }
+}
+
+#[test]
+fn stale_ownership_does_not_issue_a_replacement_review() {
+    let case: Case = (
+        || {
+            Box::new(DomainError::new(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "Ownership changed",
+                409,
+                false,
+            ))
+        },
+        StatusCode::CONFLICT,
+        "STALE_CHAT_OWNERSHIP",
+        "Ownership changed",
+        false,
+    );
+    assert_envelope(command_error_with_control((case.0)()), &case);
 }
 
 #[test]

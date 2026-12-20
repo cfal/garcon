@@ -3,6 +3,7 @@ import { mkdir, rm, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { selectExecutor } from '../../support/executor-ui.js';
+import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -114,7 +115,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await app.fill('[data-composer] textarea', 'Synthetic unsent dialog prompt');
       await client.patch('/api/v1/chats/model', { chatId, model: 'integration-second' });
       await app.waitForText('External Model');
-      await client.patch('/api/v1/chats/execution-settings', { chatId, permissionMode: 'bypassPermissions' });
+      await acceptPermissionReview((permissionConfirmation) => client.patch('/api/v1/chats/execution-settings', {
+        chatId, permissionMode: 'bypassPermissions', permissionConfirmation,
+      }));
       await app.waitForButton('Permission mode: Bypass Permissions');
       await fixture.page.waitForSelector('[data-composer-availability-notice="project-unavailable"]');
       await fixture.page.$eval('[data-composer-availability-notice="project-unavailable"]', element => {

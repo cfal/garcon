@@ -1,4 +1,7 @@
-use std::rc::Rc;
+use std::{
+    cell::RefCell,
+    rc::{Rc, Weak},
+};
 
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
@@ -168,10 +171,12 @@ const ADDED_ORDER: &[EntryField] = {
     ]
 };
 
+pub(crate) type ChatIncarnation = Rc<RefCell<Weak<crate::store::PendingHandoff>>>;
+
 #[derive(Debug, Clone)]
 pub(crate) struct StoredEntry {
     pub(crate) entry: ChatRegistryEntry,
-    pub(crate) incarnation: Rc<()>,
+    pub(crate) incarnation: ChatIncarnation,
     pub(crate) ownership: Rc<()>,
     pub(crate) parent_revision: u64,
     pub(crate) script_policy_generation: u64,
@@ -195,7 +200,7 @@ impl StoredEntry {
         Self {
             entry,
             order,
-            incarnation: Rc::new(()),
+            incarnation: ChatIncarnation::default(),
             ownership: Rc::new(()),
             parent_revision: 0,
             script_policy_generation: 0,

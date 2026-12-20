@@ -309,7 +309,7 @@
                 "kind": "fork",
                 "ordinal": 0,
                 "sourceChatId": "1000000000000001",
-                "transcriptViewId": "{{uuid2}}"
+                "transcriptViewId": "{{source-view.body.transcriptViewId}}"
               },
               "model": "synthetic",
               "modelEndpointId": "parity_openai_endpoint",
@@ -332,7 +332,7 @@
             "commandType": "fork-run",
             "status": "accepted",
             "success": true,
-            "turnId": "{{uuid3}}"
+            "turnId": "{{uuid2}}"
           }
         },
         "headers": {
@@ -383,7 +383,7 @@
                 "kind": "fork",
                 "ordinal": 0,
                 "sourceChatId": "1000000000000001",
-                "transcriptViewId": "{{uuid2}}"
+                "transcriptViewId": "{{source-view.body.transcriptViewId}}"
               },
               "model": "synthetic",
               "modelEndpointId": "parity_openai_endpoint",
@@ -406,7 +406,7 @@
             "commandType": "fork-run",
             "status": "duplicate",
             "success": true,
-            "turnId": "{{uuid3}}"
+            "turnId": "{{uuid2}}"
           }
         },
         "headers": {
