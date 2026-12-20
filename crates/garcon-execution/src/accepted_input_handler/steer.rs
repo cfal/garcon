@@ -469,6 +469,7 @@ fn queue_steer_domain_error_code(code: ErrorCode) -> CommandErrorCode {
     let code = match code {
         ErrorCode::VALIDATION_FAILED
         | ErrorCode::SESSION_NOT_FOUND
+        | ErrorCode::SESSION_BUSY
         | ErrorCode::QUEUE_ENTRY_NOT_FOUND
         | ErrorCode::QUEUE_ENTRY_ALREADY_SENT
         | ErrorCode::QUEUE_ENTRY_IN_FLIGHT
