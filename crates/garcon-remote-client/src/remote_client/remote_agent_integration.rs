@@ -15,8 +15,8 @@ use garcon_interface::{
     cli_updates::{AgentCliUpdateStatusRequest, AgentCliUpdates},
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{
-        AgentConfigurationValidation, AgentExecution, AgentExecutionHandle,
-        AgentExecutionResumeRequest, AgentExecutionStartRequest,
+        AgentConfigurationValidation, AgentConfigurationValidationRequest, AgentExecution,
+        AgentExecutionHandle, AgentExecutionResumeRequest, AgentExecutionStartRequest,
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
         AgentProjectPathUpdates, AgentRunningSession, AgentSessionConfiguration,
         AgentSessionConfigurationUpdate, AgentSessionConfigurationUpdates,
@@ -688,10 +688,18 @@ impl AgentConfigurationValidation for RemoteFacetClient {
     async fn validate(
         &self,
         request: AgentSessionConfiguration,
+        agent_session_id: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.call(RpcMethod::ConfigurationValidationValidate, request, options)
-            .await
+        self.call(
+            RpcMethod::ConfigurationValidationValidate,
+            AgentConfigurationValidationRequest {
+                configuration: request,
+                agent_session_id: agent_session_id.map(str::to_owned),
+            },
+            options,
+        )
+        .await
     }
 }
 

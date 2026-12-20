@@ -246,6 +246,7 @@ impl AgentHandoffTargetResolver {
                         settings: agent_settings.clone(),
                         endpoint,
                     },
+                    None,
                     Some(read()),
                 )
                 .await?;

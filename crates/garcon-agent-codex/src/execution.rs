@@ -45,9 +45,7 @@ use crate::{
             build_codex_host_environment, build_codex_host_provider_config,
         },
         operation_routes::codex_operation,
-        request_builders::{
-            CodexThreadConfiguration, ThreadActivationSettings, map_thinking_mode_to_codex_effort,
-        },
+        request_builders::{CodexThreadConfiguration, ThreadActivationSettings},
         runtime::managed::CodexAppServerRuntime,
     },
     async_questions::codex_question_reply_input,
@@ -77,13 +75,29 @@ pub(crate) struct CodexExecution {
     pub(crate) model_catalog_closed: Cell<bool>,
 }
 
+fn thread_configuration(configuration: &AgentSessionConfiguration) -> CodexThreadConfiguration {
+    CodexThreadConfiguration {
+        model: configuration.model.clone(),
+        permission_mode: configuration.permission_mode,
+        thinking_mode: Some(configuration.thinking_mode),
+    }
+}
+
 #[async_trait(?Send)]
 impl AgentConfigurationValidation for CodexExecution {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        agent_session_id: Option<&str>,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        if let Some(id) = agent_session_id {
+            self.runtime.validate_session_settings(
+                id,
+                endpoint_id(configuration.endpoint.as_ref()),
+                &thread_configuration(&configuration),
+            )?;
+        }
         validate_effort(&configuration.model, configuration.thinking_mode)
     }
 }
@@ -321,50 +335,15 @@ impl AgentSessionConfigurationUpdates for CodexExecution {
         &self,
         thread_id: &str,
         update: AgentSessionConfigurationUpdate,
-        previous: AgentSessionConfiguration,
+        _: AgentSessionConfiguration,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        let Some(source_endpoint_id) = self.runtime.source_endpoint_id(thread_id) else {
-            return Ok(());
-        };
         let next = update.configuration;
-        assert_codex_session_endpoint(
-            source_endpoint_id.as_deref(),
-            endpoint_id(next.endpoint.as_ref()),
-        )?;
-        if next.model == previous.model
-            && next.permission_mode == previous.permission_mode
-            && next.thinking_mode == previous.thinking_mode
-            && endpoint_id(next.endpoint.as_ref()) == endpoint_id(previous.endpoint.as_ref())
-        {
-            return Ok(());
-        }
-        let effort = |configuration: &AgentSessionConfiguration| {
-            map_thinking_mode_to_codex_effort(
-                Some(configuration.thinking_mode),
-                Some(&configuration.model),
-            )
-        };
-        if effort(&previous).is_some() && effort(&next).is_none() {
-            if !self.runtime.is_running(thread_id) {
-                return Ok(());
-            }
-            return Err(AgentIntegrationError::new(
-                Code::INVALID_SETTINGS,
-                "Codex cannot clear a concrete reasoning effort during an active turn",
-                false,
-                None,
-            )
-            .into());
-        }
         self.runtime
             .update_session_settings(
                 thread_id,
-                &CodexThreadConfiguration {
-                    model: next.model,
-                    permission_mode: next.permission_mode,
-                    thinking_mode: Some(next.thinking_mode),
-                },
+                endpoint_id(next.endpoint.as_ref()),
+                &thread_configuration(&next),
             )
             .await
     }

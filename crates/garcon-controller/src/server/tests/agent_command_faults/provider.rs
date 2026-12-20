@@ -1060,6 +1060,7 @@ impl AgentConfigurationValidation for Provider {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.before_configuration.take().map_or(Ok(()), |check| {

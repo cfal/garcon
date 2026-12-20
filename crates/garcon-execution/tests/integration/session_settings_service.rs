@@ -516,6 +516,7 @@ impl AgentConfigurationValidation for Host {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.effect("validate");

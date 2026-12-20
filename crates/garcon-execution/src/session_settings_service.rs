@@ -395,7 +395,7 @@ impl AgentSessionSettingsService {
                     .endpoint_resolver
                     .to_agent_endpoint_selection(&resolved)?,
             };
-            validation.validate(configuration, options).await?;
+            validation.validate(configuration, None, options).await?;
         }
         Ok(())
     }
@@ -631,6 +631,10 @@ impl AgentSessionSettingsService {
             validation
                 .validate(
                     configuration.clone(),
+                    entry
+                        .agent_session_id
+                        .as_deref()
+                        .filter(|id| !id.is_empty()),
                     Some(read_before(Some(deadline), signal.take())),
                 )
                 .await?;

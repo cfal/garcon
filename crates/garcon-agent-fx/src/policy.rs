@@ -224,6 +224,7 @@ impl AgentConfigurationValidation for FxSessionConfiguration {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         require_default_permission_mode(configuration.permission_mode)

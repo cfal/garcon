@@ -655,7 +655,7 @@ mod tests {
                 };
                 let validator = FxSessionConfiguration;
                 let error = validator
-                    .validate(configuration.clone(), None)
+                    .validate(configuration.clone(), None, None)
                     .await
                     .unwrap_err();
                 assert_eq!(

@@ -223,6 +223,7 @@ impl AgentConfigurationValidation for ShellConfigurationValidation {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
+        _: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         if let Some(signal) = options.as_ref().and_then(|options| options.signal.as_ref()) {

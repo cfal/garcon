@@ -51,6 +51,13 @@ fn execution_dtos_round_trip_bun_json() {
 fn configuration_dtos_round_trip_bun_json() {
     let lines = fixtures();
     round_trip::<AgentSessionConfiguration>(&lines[4]);
+    for session in ["null", r#""existing-session""#] {
+        let request = format!(
+            r#"{{"configuration":{},"agentSessionId":{session}}}"#,
+            lines[4]
+        );
+        round_trip::<AgentConfigurationValidationRequest>(&request);
+    }
     round_trip::<ConfigureSession>(&lines[5]);
     round_trip::<AgentPrepareProjectPathUpdateRequest>(&lines[6]);
     for reply in &lines[7..11] {

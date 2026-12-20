@@ -685,7 +685,10 @@ async fn handle_integration(
 ) -> RpcResult {
     use garcon_interface::{
         cli_updates::AgentCliUpdateStatusRequest,
-        execution::{AgentSessionConfiguration, AgentSessionConfigurationUpdate},
+        execution::{
+            AgentConfigurationValidationRequest, AgentSessionConfiguration,
+            AgentSessionConfigurationUpdate,
+        },
         native_fork::AgentNativeForkRequest,
         native_history::{AgentHistoryImportRequest, AgentNativeSessionReleaseRequest},
         services::{AgentCatalogRequest, AgentSingleQueryRequest},
@@ -845,11 +848,14 @@ async fn handle_integration(
             request.request.signal = signal;
             reply_void(facet.release(request).await)
         }
-        RpcMethod::ConfigurationValidationValidate => reply_void(
-            capability(&integration.configuration_validation)?
-                .validate(integration_request(request)?, None)
-                .await,
-        ),
+        RpcMethod::ConfigurationValidationValidate => {
+            let input: AgentConfigurationValidationRequest = integration_request(request)?;
+            reply_void(
+                capability(&integration.configuration_validation)?
+                    .validate(input.configuration, input.agent_session_id.as_deref(), None)
+                    .await,
+            )
+        }
         RpcMethod::SessionConfigurationApply => {
             let facet = capability(&integration.session_configuration)?;
             let SessionConfigurationArgs {

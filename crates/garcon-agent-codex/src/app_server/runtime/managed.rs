@@ -21,6 +21,7 @@ use garcon_contract::{
     provider_proxy::ProviderProxyPolicy,
 };
 use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
     execution::{AgentExecutionAdmission, AgentRunningSession},
     host::{AgentProxyReader, InheritProxy},
     producer::AgentFinalResponse,
@@ -40,6 +41,7 @@ use crate::{
         approvals::is_approval_request,
         client::{CodexAppServerClient, CodexAppServerEvent, CodexAppServerExit},
         durability::{MaterializedThreadOptions, wait_for_materialized_thread},
+        endpoint_runtime::assert_codex_session_endpoint,
         native_path_discovery_refresh::NativePathDiscoveryRefreshLimiter,
         operation_routes::{CodexOperation, publish_failed, publish_finished, publish_rows},
         protocol::{CodexTurnStatus, JsonRpcNotification},
@@ -196,6 +198,12 @@ impl ManagedClient {
 
 #[derive(Clone)]
 pub struct CodexAppServerRuntime(Rc<ManagedRuntime>);
+
+enum SettingsAction {
+    Unloaded,
+    Apply(Rc<CodexSessionSource>),
+    Retire(Rc<CodexSessionSource>),
+}
 
 struct CapturedSteerTarget {
     source: Weak<CodexSessionSource>,
@@ -1127,24 +1135,77 @@ impl CodexAppServerRuntime {
             .collect()
     }
 
+    fn settings_source(&self, thread_id: &str) -> Option<Rc<CodexSessionSource>> {
+        let sources = self.sources();
+        sources.active(thread_id).or_else(|| {
+            sources
+                .all_sources()
+                .find(|source| source.thread_id == thread_id)
+                .cloned()
+        })
+    }
+
+    fn settings_action(
+        &self,
+        thread_id: &str,
+        endpoint: Option<&str>,
+        update: &CodexThreadConfiguration,
+    ) -> ExecutorResult<SettingsAction> {
+        let Some(source) = self.settings_source(thread_id) else {
+            return Ok(SettingsAction::Unloaded);
+        };
+        assert_codex_session_endpoint(source.model_endpoint_id.as_deref(), endpoint)?;
+        let clears_effort = !source.settings.provider_owns_effort()
+            && codex_thread_settings_target(update).effort.is_none();
+        if !clears_effort && !source.settings.is_fenced() {
+            return Ok(SettingsAction::Apply(source));
+        }
+        if is_active_session_status(source.status())
+            || source.interrupt.current().is_some()
+            || source.has_deliveries()
+            || source.settings.has_pending_configuration()
+        {
+            let (code, message) = if clears_effort {
+                (
+                    AgentIntegrationErrorCode::INVALID_SETTINGS,
+                    "Codex cannot clear a concrete reasoning effort during an active turn",
+                )
+            } else {
+                (
+                    AgentIntegrationErrorCode::SESSION_BUSY,
+                    "Codex settings are fenced after an ambiguous update",
+                )
+            };
+            return Err(AgentIntegrationError::new(code, message, false, None).into());
+        }
+        Ok(SettingsAction::Retire(source))
+    }
+
+    pub fn validate_session_settings(
+        &self,
+        thread_id: &str,
+        endpoint: Option<&str>,
+        update: &CodexThreadConfiguration,
+    ) -> ExecutorResult<()> {
+        self.settings_action(thread_id, endpoint, update).map(drop)
+    }
+
     pub async fn update_session_settings(
         &self,
         thread_id: &str,
+        endpoint: Option<&str>,
         update: &CodexThreadConfiguration,
     ) -> ExecutorResult<()> {
-        let source = {
-            let sources = self.sources();
-            sources.active(thread_id).or_else(|| {
-                sources
-                    .all_sources()
-                    .find(|source| source.thread_id == thread_id)
-                    .cloned()
-            })
-        };
-        if let Some(source) = source {
-            source.settings.update(update).await?;
+        match self.settings_action(thread_id, endpoint, update)? {
+            SettingsAction::Unloaded => Ok(()),
+            SettingsAction::Apply(source) => source.settings.update(update).await,
+            SettingsAction::Retire(source) => {
+                let shutdown = self.shutdown_client(&source.client);
+                self.retire_source(&source);
+                shutdown.await;
+                Ok(())
+            }
         }
-        Ok(())
     }
 
     pub(crate) async fn discover_session_path(&self, id: &str) -> ExecutorResult<Option<String>> {
@@ -1178,15 +1239,7 @@ impl CodexAppServerRuntime {
     }
 
     pub fn source_endpoint_id(&self, thread_id: &str) -> Option<Option<String>> {
-        let sources = self.sources();
-        sources
-            .active(thread_id)
-            .or_else(|| {
-                sources
-                    .all_sources()
-                    .find(|source| source.thread_id == thread_id)
-                    .cloned()
-            })
+        self.settings_source(thread_id)
             .map(|source| source.model_endpoint_id.clone())
     }
 

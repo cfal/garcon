@@ -801,9 +801,15 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
             let (mut execution, mut events) = request(root, "next");
             execution.thinking_mode = Some(ThinkingMode::Low);
             let settings = execution.thread_configuration();
+            let error = runtime.validate_session_settings("thread", Some("alternate"), &settings)
+                .unwrap_err();
+            assert_eq!(error.downcast_ref::<garcon_interface::errors::AgentIntegrationError>().unwrap().code,
+                garcon_interface::errors::AgentIntegrationErrorCode::INVALID_ENDPOINT);
+            assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+            runtime.validate_session_settings("thread", None, &settings).unwrap();
             let update = tokio::task::spawn_local({
                 let runtime = runtime.clone();
-                async move { runtime.update_session_settings("thread", &settings).await }
+                async move { runtime.update_session_settings("thread", None, &settings).await }
             });
             tokio::time::timeout(Duration::from_secs(3), async {
                 while !fixture
@@ -848,6 +854,11 @@ async fn retained_resume_waits_for_the_reserved_settings_reply_and_delivers_once
             assert!(observer.started.get());
             completed(&mut events, "next").await;
             assert_eq!(reader.calls(), 1);
+            let reset = request(root, "reset").0.thread_configuration();
+            runtime.validate_session_settings("thread", None, &reset).unwrap();
+            assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+            runtime.update_session_settings("thread", None, &reset).await.unwrap();
+            assert_eq!(runtime.source_endpoint_id("thread"), None);
             runtime.shutdown().await.unwrap();
             let frames = fixture.frames();
             assert_eq!(
