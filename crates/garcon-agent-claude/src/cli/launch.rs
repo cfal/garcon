@@ -19,6 +19,7 @@ impl ClaudeCli {
     ) -> ExecutorResult<()> {
         self.spawn_cli_with_version(session, options, resume, None, on_message)
             .await
+            .map(|_| ())
     }
 
     async fn spawn_cli_with_version(
@@ -28,7 +29,7 @@ impl ClaudeCli {
         resume: bool,
         launch: Option<RegisteredLaunch<'_>>,
         on_message: Rc<ClaudeStreamHandler>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<Rc<()>> {
         let prior_retirement = session.retirement();
         if let Some(prior) = prior_retirement {
             prior.as_ref().clone().await?;
@@ -183,7 +184,7 @@ impl ClaudeCli {
                 ]);
                 self.logger
                     .info("Claude CLI control protocol initialized", Some(&details));
-                Ok(())
+                Ok(identity)
             }
             Err(error) => {
                 if session.is_current_process(&identity)
@@ -204,7 +205,7 @@ impl ClaudeCli {
         version: CliVersion,
         proxy: ProviderProxyPolicy,
         admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<Rc<()>> {
         let logger = self.logger.clone();
         self.spawn_cli_with_version(
             session,

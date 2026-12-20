@@ -62,6 +62,7 @@ impl ClaudeCli {
         let owner = Rc::new(());
         session.claim_resume(owner.clone());
         let is_resume_owner = || session.is_resume_owner(&owner);
+        let spawned_process = Cell::new(None);
         let mut owned_turn = None;
         let mut prepared = None;
         let mut result = async {
@@ -103,15 +104,18 @@ impl ClaudeCli {
             let spawn = || {
                 async {
                     let proxy = execution.proxy.resolve_for_admission(admission).await?;
-                    self.spawn_registered_cli(
-                        &session,
-                        desired_options.clone(),
-                        true,
-                        version,
-                        proxy,
-                        admission,
-                    )
-                    .await
+                    let identity = self
+                        .spawn_registered_cli(
+                            &session,
+                            desired_options.clone(),
+                            true,
+                            version,
+                            proxy,
+                            admission,
+                        )
+                        .await?;
+                    spawned_process.set(Some(identity));
+                    Ok(())
                 }
                 .boxed_local()
             };
@@ -133,7 +137,7 @@ impl ClaudeCli {
             )
             .await?;
 
-            if permission_mode != session.current_permission_mode() {
+            if permission_mode != session.current_permission_mode() || session.bypass_suspended() {
                 self.set_internal_permission_mode(
                     &session,
                     permission_mode,
@@ -159,13 +163,22 @@ impl ClaudeCli {
             Ok(())
         }
         .await;
-        if result.is_err()
-            && owned_turn
-                .as_ref()
-                .is_some_and(|turn| session.is_current_turn(turn))
-            && let Err(retirement) = self.retire_session(&session).await
-        {
-            result = Err(retirement);
+        if result.is_err() {
+            let retirement = match &owned_turn {
+                Some(turn) if session.is_current_turn(turn) => self.retire_session(&session).await,
+                None if is_resume_owner()
+                    && self.is_current_session(&session)
+                    && spawned_process
+                        .take()
+                        .is_some_and(|identity| session.is_current_process(&identity)) =>
+                {
+                    self.wait_for_session_retirement(&session).await
+                }
+                _ => Ok(()),
+            };
+            if let Err(error) = retirement {
+                result = Err(error);
+            }
         }
         if is_resume_owner() {
             session.release_resume_owner();
@@ -284,6 +297,12 @@ impl ClaudeCli {
             return Err(
                 unknown("Claude session changed before permission update".to_owned()).into(),
             );
+        }
+        if !mode.is_bypass()
+            && session.current_permission_mode().is_bypass()
+            && session.has_process()
+        {
+            session.suspend_bypass();
         }
         let signal = options.as_ref().and_then(|options| options.signal.clone());
         if let Some(signal) = &signal {

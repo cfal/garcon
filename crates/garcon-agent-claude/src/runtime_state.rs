@@ -37,6 +37,7 @@ struct SessionState {
     background_tasks: usize,
     unowned_provider_activity: bool,
     process: Option<ClaudeSessionProcess>,
+    bypass_suspended: bool,
     retirement: Option<Rc<Retirement>>,
     options: ClaudeSessionOptions,
     applied: AppliedSettings,
@@ -97,6 +98,7 @@ impl ClaudeRunningSession {
                 background_tasks: 0,
                 unowned_provider_activity: false,
                 process: None,
+                bypass_suspended: false,
                 retirement: None,
                 applied: AppliedSettings::of(&options),
                 options,
@@ -248,7 +250,11 @@ impl ClaudeRunningSession {
     }
 
     pub(crate) fn attach_process(&self, process: ClaudeSessionProcess) {
-        let displaced = self.state.borrow_mut().process.replace(process);
+        let displaced = {
+            let mut state = self.state.borrow_mut();
+            state.bypass_suspended = false;
+            state.process.replace(process)
+        };
         drop(displaced);
     }
 
@@ -307,7 +313,17 @@ impl ClaudeRunningSession {
     }
 
     pub(crate) fn set_current_permission_mode(&self, mode: PermissionMode) {
-        self.state.borrow_mut().applied.permission_mode = mode;
+        let mut state = self.state.borrow_mut();
+        state.applied.permission_mode = mode;
+        state.bypass_suspended = false;
+    }
+
+    pub(crate) fn suspend_bypass(&self) {
+        self.state.borrow_mut().bypass_suspended = true;
+    }
+
+    pub(crate) fn bypass_suspended(&self) -> bool {
+        self.state.borrow().bypass_suspended
     }
 
     pub(crate) fn current_thinking_mode(&self) -> ThinkingMode {

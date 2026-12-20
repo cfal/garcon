@@ -250,3 +250,71 @@ async fn a_confirmed_reply_cannot_change_a_successor_process_in_the_same_session
     })
     .await;
 }
+
+#[tokio::test(start_paused = true)]
+async fn narrowing_manual_bypass_prompts_for_tools_in_the_reply_batch_and_after_refusal() {
+    for refused in [false, true] {
+        let fixture = fixture();
+        run(fixture.spawner.clone(), async {
+            let events = Events::default();
+            let mut request = start_request(SESSION, events.operation("active"));
+            request.execution.permission_mode = PermissionMode::ManualBypass;
+            let turn = start(&fixture.runtime, request);
+            enqueue_input_started(&fixture.fake).await;
+            let tool = |id: &str| {
+                json!({
+                    "type":"control_request","request_id":id,
+                    "request":{"subtype":"can_use_tool","tool_name":"Bash",
+                        "tool_use_id":id,"input":{"command":"printf ok"}}
+                })
+            };
+            fixture.fake.push(tool("before"));
+            until(|| {
+                fixture.fake.writes().iter().any(|frame| {
+                    frame["response"]["request_id"] == "before"
+                        && frame["response"]["response"]["behavior"] == "allow"
+                })
+            })
+            .await;
+            let runtime = fixture.runtime.clone();
+            let pending = tokio::task::spawn_local(async move {
+                runtime
+                    .apply_configuration(SESSION, permission_update(PermissionMode::Default), None)
+                    .await
+            });
+            let change = permission_request(&fixture.fake).await;
+            let mut response = if refused {
+                json!({"subtype":"error","error":"denied"})
+            } else {
+                json!({"subtype":"success","response":{"mode":"default"}})
+            };
+            response["request_id"] = change["request_id"].clone();
+            let reply = json!({"type":"control_response","response":response});
+            fixture
+                .fake
+                .push_raw(&format!("{reply}\n{}\n", tool("batched")));
+            let result = pending.await.unwrap();
+            if refused {
+                let error = result.unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+                    AgentIntegrationErrorCode::INVALID_SETTINGS
+                );
+            } else {
+                result.unwrap();
+            }
+            until(|| events.permissions().len() == 1).await;
+            fixture.fake.push(tool("later"));
+            until(|| events.permissions().len() == 2).await;
+            assert!(!fixture.fake.writes().iter().any(|frame| {
+                matches!(
+                    frame["response"]["request_id"].as_str(),
+                    Some("batched" | "later")
+                )
+            }));
+            fixture.runtime.shutdown().await.unwrap();
+            turn.await.unwrap().unwrap();
+        })
+        .await;
+    }
+}
