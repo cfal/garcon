@@ -180,9 +180,6 @@ impl RegisteredInputTranscript {
         if (self.ownership_pending)(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
-        self.registry
-            .settings_recovery()
-            .assert_dispatch_current(chat_id, &self.chats)?;
         match options.command_type {
             Some(UserInputCommandType::AgentCompact) => {
                 return Err(type_error("Compaction does not admit a transcript input"));
@@ -267,18 +264,12 @@ impl RegisteredInputTranscript {
         let boundary = pending.filter(|_| !already_consumed);
         let view = input_view(options, current_view)?;
         let detail = input_detail(message, options);
-        if pending.is_some()
+        let duplicate = pending.is_some()
             && self
                 .service
                 .has_matching_input_submission(chat_id, &view, &detail)
-                .map_err(map_input_submission_error)?
-        {
-            if let Some(consumed) = pending.filter(|_| already_consumed) {
-                self.clear_proven(chat_id, consumed)?;
-            }
-            return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
-        }
-        let preambles = if boundary.is_some() {
+                .map_err(map_input_submission_error)?;
+        let preambles = if !duplicate && boundary.is_some() {
             let eligible = self.preambles.resolve_for_input(
                 chat_id,
                 &session,
@@ -292,6 +283,15 @@ impl RegisteredInputTranscript {
         } else {
             Vec::new()
         };
+        self.registry
+            .settings_recovery()
+            .assert_dispatch_current(chat_id, &self.chats)?;
+        if duplicate {
+            if let Some(consumed) = pending.filter(|_| already_consumed) {
+                self.clear_proven(chat_id, consumed)?;
+            }
+            return Ok(AcceptedInputTranscriptResult { inserted: false }.into());
+        }
         let exclusions = excluded_ordinals(options);
         let input = AppendInput {
             view_id: &view,

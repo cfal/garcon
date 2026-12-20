@@ -374,11 +374,11 @@ impl QueueDrainer {
                         Box::new(move || Box::pin(async move {
                             let pin = if let Some(ledger) = ledger {
                                 if self.should_halt(chat_id) {
-                                    return Err(Box::new(QueueDispatchHalted).into());
+                                    return Err(QueueDispatchHalted.into());
                                 }
                                 let pin = ledger.ledger.ensure_open_pinned(&ledger.key).await?;
                                 if self.should_halt(chat_id) {
-                                    return Err(Box::new(QueueDispatchHalted).into());
+                                    return Err(QueueDispatchHalted.into());
                                 }
                                 Some(pin)
                             } else {
