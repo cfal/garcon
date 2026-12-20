@@ -22,7 +22,11 @@ async fn numeric_command_with_a_valid_image_is_refused_before_admission() {
                 provider.forking_enabled.set(true);
                 provider.supports_images.set(true);
                 let f = Fixture::open_using(route == "fork-run", provider).await;
-                let mut input = fork_run_body();
+                let mut input = if route == "fork-run" {
+                    browser_fork_run_body(&f)
+                } else {
+                    fork_run_body()
+                };
                 input["command"] = json!(5);
                 input["images"] =
                     json!([{"data":IMAGE,"name":"fixture.png","mimeType":"image/png"}]);

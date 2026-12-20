@@ -12,6 +12,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: 'Synthetic retained note' });
       await fixture.client.waitForTurnTerminal(chatId, first.turnId);
       await fixture.client.waitForProcessing(chatId, false);
+      const expectedSource = await fixture.client.captureForkSource(chatId);
       await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { enabled: false });
       const forkId = fixture.newChatId();
       const fork = await fixture.client.forkChat({ sourceChatId: chatId, chatId: forkId, clientRequestId: crypto.randomUUID() });
@@ -21,7 +22,7 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
 
       const executingForkId = fixture.newChatId();
       expect(await rejectionOf(fixture.client.forkRunChat({
-        sourceChatId: chatId, chatId: executingForkId, command: 'Synthetic new note',
+        expectedSource, sourceChatId: chatId, chatId: executingForkId, command: 'Synthetic new note',
         clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
       }))).toMatchObject({ status: 503, body: { errorCode: 'EXECUTOR_UNAVAILABLE' } });
       expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).not.toContain(executingForkId);

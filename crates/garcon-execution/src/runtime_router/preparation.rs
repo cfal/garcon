@@ -52,9 +52,22 @@ pub(super) fn require_chat_for_launch(
 
 pub(super) fn resolve_execution_selection(
     resolver: &ApiProviderEndpointResolver,
+    chat_id: &str,
     chat: &ChatRegistryEntry,
     opts: &RunAgentTurnOptions,
 ) -> ExecutionOperationResult<ResolvedModelSelection> {
+    let (previous, selection) = resolve_run_selection(resolver, chat, opts)?;
+    if let Some(guard) = &opts.run_dispatch_fence {
+        guard.check_launch(chat_id, chat, opts, &previous, &selection)?;
+    }
+    Ok(selection)
+}
+
+pub(crate) fn resolve_run_selection(
+    resolver: &ApiProviderEndpointResolver,
+    chat: &ChatRegistryEntry,
+    opts: &RunAgentTurnOptions,
+) -> ExecutionOperationResult<(ResolvedModelSelection, ResolvedModelSelection)> {
     let input = opts.model_selection(chat);
     let previous = resolver.describe_previous(PreviousModelSelectionInput {
         model: if chat.model.is_empty() {
@@ -67,7 +80,7 @@ pub(super) fn resolve_execution_selection(
     })?;
     let selection = resolver.resolve_selection(input)?;
     assert_same_api_provider_boundary(&previous, &selection)?;
-    Ok(selection)
+    Ok((previous, selection))
 }
 
 pub(super) async fn validate_endpoint(
@@ -143,6 +156,9 @@ pub(super) fn execution_configuration(
     } else {
         PermissionMode::Default
     };
+    if let Some(guard) = &options.run_dispatch_fence {
+        guard.check_mode(permission_mode)?;
+    }
     let thinking_mode = normalize_supported_thinking_mode(
         &Value::String(
             options

@@ -84,7 +84,6 @@ pub(crate) struct PrepareHandoffCommand<'a> {
 }
 
 pub(crate) struct PreparedHandoffCommand {
-    pub target: ResolvedAgentHandoffTarget,
     pub options: RunAgentTurnOptions,
     pub preparation: Rc<dyn DirectInputPreparation>,
 }
@@ -93,7 +92,11 @@ pub(crate) async fn prepare_agent_handoff_command(
     input: PrepareHandoffCommand<'_>,
     service: &Rc<AgentHandoffService>,
     execution: &dyn ChatExecutionCommands,
-    guard_decision: Option<Rc<dyn crate::agent_handoff_service::HandoffDecisionGuard>>,
+    guard: impl FnOnce(
+        &ResolvedAgentHandoffTarget,
+    ) -> ExecutionOperationResult<
+        Option<Rc<dyn crate::agent_handoff_service::HandoffDecisionGuard>>,
+    >,
 ) -> ExecutionOperationResult<PreparedHandoffCommand> {
     let target = service
         .resolve_target(ResolveHandoffTarget {
@@ -112,12 +115,11 @@ pub(crate) async fn prepare_agent_handoff_command(
         client_request_id: input.client_request_id.into(),
         handoff: input.handoff.clone(),
         source: input.source.clone(),
-        target: target.clone(),
+        guard_decision: guard(&target)?,
+        target,
         command: input.command.map(str::to_owned),
-        guard_decision,
     })?;
     Ok(PreparedHandoffCommand {
-        target,
         options,
         preparation,
     })

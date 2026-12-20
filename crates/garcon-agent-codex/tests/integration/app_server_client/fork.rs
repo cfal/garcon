@@ -90,6 +90,7 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
             };
             let settings = AgentSettingsEnvelope { owner_id: "codex".into(), schema_version: 1, values: Opaque::from_value(json!({})) };
             let request = AgentNativeForkRequest {
+                expected_project_path: None,
                 chat_id: "fork-chat".into(), project_path: "/synthetic".into(), model: "synthetic-model".into(),
                 permission_mode: PermissionMode::Default, thinking_mode: ThinkingMode::None, settings: settings.clone(),
                 endpoint: None, signal: CancellationToken::new(),

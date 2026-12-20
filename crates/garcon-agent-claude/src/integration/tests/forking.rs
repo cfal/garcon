@@ -47,6 +47,7 @@ async fn fixture(
         settings: settings.clone(),
     };
     let request = AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "synthetic-fork-chat".into(),
         project_path: project,
         model: "sonnet".into(),

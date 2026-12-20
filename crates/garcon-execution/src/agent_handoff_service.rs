@@ -71,6 +71,7 @@ const HANDOFF_SHUTDOWN: &str = "Agent handoff service shut down";
 mod tests;
 
 mod continuation;
+mod permissions;
 mod preparation;
 
 pub(crate) use continuation::ContinuationLedgers;
@@ -90,6 +91,8 @@ pub trait HandoffDecisionGuard {
     fn cli_authority(&self) -> Option<garcon_interface::domain_error::AssertAuthority> {
         None
     }
+
+    fn bind_target_epoch(&self, _epoch: &str) {}
 
     async fn decide(
         &self,

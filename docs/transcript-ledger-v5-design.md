@@ -2802,6 +2802,18 @@ The matching prepared result is consumed before reading the conversation fold;
 only an unprepared or mismatched start materializes that fold. Cancellation is
 checked before consuming prepared context and after an awaited history read.
 
+The server requires review for browser switches, runs, queued handoffs and
+settings, model or project changes that widen permissions or carry bypass
+to a different agent, executor, resolved project or provider route.
+HTTP 409 `PERMISSION_REVIEW_REQUIRED` returns `permissionReview` with
+supported modes and a typed confirmation. After approval the browser sends
+that confirmation as top-level `permissionConfirmation`. It binds the
+operation, chat, ownership epoch and resolved source and target, including
+permission modes and provider revisions. The confirmation uses
+`clientMessageId` for queue entries, `clientRequestId` for switches and runs,
+and null for settings and project changes. A mismatch returns HTTP 409
+`STALE_CHAT_OWNERSHIP` and requires refresh.
+
 Composer executor and agent selections commit through the promptless
 `POST /api/v1/chats/agent-handoff` command, under a transcript-snapshot
 reservation. Confirmation completes the ownership change without admitting a
@@ -2837,8 +2849,9 @@ and commit the same promptless handoff under the chat mutation lock and
 transcript-snapshot reservation. Before switching, a matching committed
 submission retires just that entry without another handoff. A conflicting
 submission pauses the queue without changing ownership. A new entry stays
-queued until the switch succeeds. A queued handoff revalidates the
-pinned folder and settings before committing. If the location already matches
+queued until the switch succeeds. At dispatch the controller rechecks the pinned
+predecessor and destination, including permissions and provider revisions.
+A stale approval pauses the queue for review. If the location already matches
 but the pinned settings differ, the queue pauses instead of running with the
 current settings. A queue edit cannot move work behind a switch that would
 require returning to a literal execution agent.
@@ -2869,6 +2882,14 @@ Identical watermark semantics at a user-chosen row instead of the tip.
 Carryover fork is complete at cutover for every provider.
 Native-fidelity fork ships only where it is reliable — Claude, Codex, and
 OpenCode — through the nullable `forking` facet consuming `providerMeta`.
+
+For a prompted fork the browser sends `sourceChatId` and `expectedSource`
+without execution overrides. The server checks the agent, ownership epoch,
+transcript view, effective executor, project path, permission mode, model,
+provider route and provider revision. A mismatch returns HTTP 409
+`STALE_TRANSCRIPT_VIEW`. The child and its first turn inherit the saved
+source settings. Bare and point forks keep their existing selection rules.
+Consent to history fallback leaves the source expectation unchanged.
 
 Forkability is the integration's decision, never core's. Core selects the
 row, hands its `providerMeta` to the `forking` facet unread, and reports

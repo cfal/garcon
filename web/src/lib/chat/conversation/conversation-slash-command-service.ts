@@ -3,7 +3,7 @@ import { ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { scheduleChatPrompt } from '$lib/api/scheduled-prompts.js';
 import type { ScheduledPromptExecutionSelection } from '$shared/scheduled-prompts';
 import type { ChatListEntry } from '$shared/chat-list';
-import type { ApiProtocol } from '$shared/api-providers';
+import type { ApiProviderCatalogEntry } from '$shared/api-providers';
 import { effectiveExecutorId } from '$shared/executors';
 import { ConversationForkHandoffService } from './conversation-fork-handoff-service.js';
 import {
@@ -59,6 +59,7 @@ interface SlashCommandChatState {
 	activeChatId: string | null;
 	entries: readonly TranscriptMessage[];
 	isUserScrolledUp: boolean;
+	getCursorForChat(chatId: string): { transcriptViewId: string };
 	getCursor(): { transcriptViewId: string; lastOrdinal: number };
 	appendLocalNotice(noticeType: LocalNoticeType, content: string): void;
 	appendLocalNoticeForChat(chatId: string, noticeType: LocalNoticeType, content: string): void;
@@ -84,21 +85,9 @@ interface SlashCommandComposerState {
 	): boolean;
 }
 
-interface SlashCommandAgentState {
-	model: string;
-}
-
 interface SlashCommandModelCatalog {
-	selectionFor(
-		agentId: SessionAgentId,
-		model: string,
-		modelEndpointId?: string | null,
-	): {
-		model: string;
-		apiProviderId: string | null;
-		modelEndpointId: string | null;
-		modelProtocol: ApiProtocol | null;
-	} | null;
+	readonly isValidated: boolean;
+	readonly apiProviderCatalog: readonly Pick<ApiProviderCatalogEntry, 'id' | 'revision'>[];
 	supportsFork(agentId: SessionAgentId): boolean;
 	supportsForkWhileRunning(agentId: SessionAgentId): boolean;
 	supportsSteering(agentId: SessionAgentId): boolean;
@@ -110,7 +99,7 @@ export interface ConversationSlashCommandDeps {
 	moveChatToBoundary: SidebarOrderController['moveChatToBoundary'];
 	chatState: SlashCommandChatState;
 	composerState: SlashCommandComposerState;
-	agentState: SlashCommandAgentState;
+	refreshForkSource(chatId: string, executorId: string): Promise<void>;
 	trackTurnReply(chatId: string): PendingTurnReply;
 	modelCatalogForExecutor(executorId: string): SlashCommandModelCatalog;
 	navigation: {
@@ -139,8 +128,8 @@ export class ConversationSlashCommandService {
 		private readonly deps: ConversationSlashCommandDeps,
 		acceptedInputs = new AcceptedInputSubmissionService(),
 	) {
-		this.#forkHandoff = new ConversationForkHandoffService(
-			deps, acceptedInputs, (chat, submit) => this.#submitAfterPendingSettings(chat, false, submit),
+		this.#forkHandoff = new ConversationForkHandoffService(deps, acceptedInputs, (chat, submit) =>
+			this.#submitAfterPendingSettings(chat, false, submit),
 		);
 	}
 
@@ -156,14 +145,17 @@ export class ConversationSlashCommandService {
 			const current = this.deps.sessions.byId[chat.id];
 			if (!accepted || !current) return 'rejected';
 			if (
-				current.agentOwnershipEpoch !== chat.agentOwnershipEpoch
-				|| current.executorId !== chat.executorId
-				|| current.agentId !== chat.agentId
-			) return 'rejected';
-			if (ownsComposer && (
-				this.deps.sessions.selectedChatId !== chat.id
-				|| this.deps.composerState.contentRevision !== draftRevision
-			)) return 'no-op';
+				current.agentOwnershipEpoch !== chat.agentOwnershipEpoch ||
+				current.executorId !== chat.executorId ||
+				current.agentId !== chat.agentId
+			)
+				return 'rejected';
+			if (
+				ownsComposer &&
+				(this.deps.sessions.selectedChatId !== chat.id ||
+					this.deps.composerState.contentRevision !== draftRevision)
+			)
+				return 'no-op';
 			return submit(current);
 		});
 	}
@@ -179,7 +171,8 @@ export class ConversationSlashCommandService {
 	}): SlashCommandSubmissionResolution {
 		const { chatId, chat, text, images, ownsComposer } = input;
 		const policy = input.executionPolicy ?? 'conversation';
-		if (policy === 'literal' && !isLiteralAppCommand(text)) return { kind: 'continue', content: text };
+		if (policy === 'literal' && !isLiteralAppCommand(text))
+			return { kind: 'continue', content: text };
 		const rename = parseRenameCommand(text);
 		if (rename) {
 			return {
@@ -208,7 +201,14 @@ export class ConversationSlashCommandService {
 		if (schedule.kind !== 'not-command') {
 			return {
 				kind: 'handled',
-				outcome: this.submitScheduleInCommand(chatId, chat, schedule, images, ownsComposer, input.expectedSelection),
+				outcome: this.submitScheduleInCommand(
+					chatId,
+					chat,
+					schedule,
+					images,
+					ownsComposer,
+					input.expectedSelection,
+				),
 			};
 		}
 
@@ -247,7 +247,8 @@ export class ConversationSlashCommandService {
 				return {
 					kind: 'handled',
 					outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-						this.submitForkCommand(chatId, current, fork.message, images, ownsComposer)),
+						this.submitForkCommand(chatId, current, fork.message, images, ownsComposer),
+					),
 				};
 			}
 		}
@@ -257,7 +258,8 @@ export class ConversationSlashCommandService {
 			return {
 				kind: 'handled',
 				outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-					this.submitHandoffCommand(chatId, current, handoff.message, images, ownsComposer)),
+					this.submitHandoffCommand(chatId, current, handoff.message, images, ownsComposer),
+				),
 			};
 		}
 
@@ -266,7 +268,8 @@ export class ConversationSlashCommandService {
 			return {
 				kind: 'handled',
 				outcome: this.#submitAfterPendingSettings(chat, ownsComposer, (current) =>
-					this.submitCompactCommand(chatId, current, compact.instructions, ownsComposer)),
+					this.submitCompactCommand(chatId, current, compact.instructions, ownsComposer),
+				),
 			};
 		}
 
@@ -323,9 +326,13 @@ export class ConversationSlashCommandService {
 			return 'accepted';
 		} catch (error) {
 			if (error instanceof ApiMutationOutcomeUnknownError) {
-				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_schedule_in_unconfirmed({
-					command: `/in ${command.duration} ${command.prompt}`,
-				}));
+				deps.chatState.appendLocalNoticeForChat(
+					chatId,
+					'error',
+					m.chat_notice_schedule_in_unconfirmed({
+						command: `/in ${command.duration} ${command.prompt}`,
+					}),
+				);
 				return 'unknown';
 			}
 			if (clearedRevision !== null) {
@@ -534,7 +541,11 @@ export class ConversationSlashCommandService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (chat.status !== 'running') {
-			deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_notice_cannot_compact_draft());
+			deps.chatState.appendLocalNoticeForChat(
+				chatId,
+				'error',
+				m.chat_notice_cannot_compact_draft(),
+			);
 			return 'rejected';
 		}
 

@@ -10,12 +10,14 @@ use garcon_contract::{
         normalize_permission_mode, normalize_thinking_mode,
     },
     error_codes::ErrorCode,
+    permission_review::PermissionConfirmation,
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
-    agent_registry::AgentRegistry, session_commands::SessionCommands,
+    agent_registry::AgentRegistry,
+    session_commands::SessionCommands,
     session_settings_service::AgentSessionSettingsService,
-    session_types::AgentSessionSettingsPatch,
+    session_types::{AgentSessionSettingsPatch, BrowserSettingsReview},
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -78,8 +80,10 @@ pub fn create_chat_settings_routes(
         })
         .workspace_mutation()
     };
+    let project_settings = settings.clone();
     let project = Route::new(Default::default(), move |request, _, context| {
         let commands = commands.clone();
+        let settings = project_settings.clone();
         let agents = agents.clone();
         let executors = executors.clone();
         async move {
@@ -89,7 +93,9 @@ pub fn create_chat_settings_routes(
                 context.assert_current()?;
                 context
                     .workspace_write(async move {
-                        commands.update_project_path(input, agents, executors).await
+                        commands
+                            .update_browser_project_path(input, agents, executors, settings)
+                            .await
                     })
                     .await
             }
@@ -141,6 +147,9 @@ async fn update(
         )
         .into_response();
     };
+    let browser_review = Some(BrowserSettingsReview {
+        confirmation: input.permission_confirmation,
+    });
     if let Some(model) = model {
         let provider = input.api_provider_id;
         let endpoint = input.model_endpoint_id;
@@ -150,6 +159,7 @@ async fn update(
             .update_session_settings(
                 chat_id,
                 AgentSessionSettingsPatch {
+                    browser_review,
                     model: Some(model.into()),
                     api_provider_id: provider.clone(),
                     model_endpoint_id: endpoint.clone(),
@@ -209,6 +219,7 @@ async fn update(
         }
     };
     let patch = AgentSessionSettingsPatch {
+        browser_review,
         permission_mode: input.permission_mode,
         thinking_mode: input.thinking_mode,
         agent_settings_patch,
@@ -224,6 +235,18 @@ async fn update(
                 .update_session_settings(chat_id, patch, epoch, Some(signal))
                 .await?,
         )
+    } else if patch
+        .browser_review
+        .as_ref()
+        .is_some_and(|review| review.confirmation.is_some())
+    {
+        return Err(DomainError::new(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The reviewed settings change is missing. Refresh before continuing.",
+            409,
+            false,
+        )
+        .into());
     } else {
         None
     };
@@ -258,6 +281,8 @@ type AgentPatchInput = Option<Result<IndexMap<String, Opaque>, ()>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsInput {
+    #[serde(default, deserialize_with = "present_confirmation")]
+    permission_confirmation: Option<Box<PermissionConfirmation>>,
     chat_id: NonEmptyTrimmedString,
     #[serde(default, deserialize_with = "override_value")]
     expected_agent_ownership_epoch: OptionalNullable<String>,
@@ -280,7 +305,18 @@ struct SettingsInput {
 impl SettingsInput {
     fn read(body: &Value) -> Result<Self, DomainError> {
         let mut input = deserialize_request::<Self>(body, ErrorCode::VALIDATION_FAILED.as_str())
-            .map_err(|_| DomainError::new_validation("chatId is required"))?;
+            .map_err(|_| {
+                if body.get("permissionConfirmation").is_some()
+                    && body
+                        .get("chatId")
+                        .and_then(Value::as_str)
+                        .is_some_and(|id| !trim(id).is_empty())
+                {
+                    DomainError::new_validation("Invalid permissionConfirmation")
+                } else {
+                    DomainError::new_validation("chatId is required")
+                }
+            })?;
         if !input.expected_agent_ownership_epoch.is_absent() {
             input.expected_agent_ownership_epoch = OptionalNullable::some(
                 required_string(
@@ -292,6 +328,12 @@ impl SettingsInput {
         }
         Ok(input)
     }
+}
+
+fn present_confirmation<'de, D: Deserializer<'de>>(
+    input: D,
+) -> Result<Option<Box<PermissionConfirmation>>, D::Error> {
+    Box::<PermissionConfirmation>::deserialize(input).map(Some)
 }
 
 fn override_value<'de, D: Deserializer<'de>>(
@@ -353,6 +395,43 @@ pub(super) fn settings_error(error: Box<dyn Error>) -> RouteResult {
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn execution_and_model_settings_reject_null_confirmation_but_allow_omission() {
+        for mut body in [
+            json!({"chatId":"chat","permissionMode":"default"}),
+            json!({"chatId":"chat","model":"model"}),
+        ] {
+            assert!(
+                SettingsInput::read(&body)
+                    .unwrap()
+                    .permission_confirmation
+                    .is_none()
+            );
+            body["permissionConfirmation"] = Value::Null;
+            let error = SettingsInput::read(&body).err().unwrap();
+            assert_eq!(error.status, 400);
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+            assert_eq!(error.message, "Invalid permissionConfirmation");
+        }
+    }
+
+    #[test]
+    fn settings_parse_strict_permission_evidence() {
+        let destination = json!({
+            "agentId":"agent", "executorId":"local", "projectPath":"/project", "model":"model",
+            "apiProviderId":null, "modelEndpointId":null, "modelProtocol":null,
+            "providerRevision":null, "permissionMode":"default"
+        });
+        let mut body = json!({"chatId":"chat", "permissionConfirmation":{
+            "operation":"settings", "requestId":null, "chatId":"chat", "agentOwnershipEpoch":"epoch",
+            "source":destination, "target":destination
+        }});
+        let input = SettingsInput::read(&body).unwrap();
+        assert_eq!(input.permission_confirmation.unwrap().chat_id, "chat");
+        body["permissionConfirmation"]["target"]["permissionMode"] = json!("invalid");
+        assert!(SettingsInput::read(&body).is_err());
+    }
 
     #[test]
     fn settings_validate_identity_before_epoch_and_defer_patch_errors() {

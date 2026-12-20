@@ -203,38 +203,18 @@ impl AgentHandoffTargetResolver {
             })?;
             endpoints.validate(endpoint.clone(), Some(read())).await?;
         }
-        let permission_mode = requested.permission_mode.unwrap_or_else(|| {
-            preferred(&catalog.supported_permission_modes, PermissionMode::Default)
-        });
+        let permission_mode = resolve_permission_mode(
+            requested.permission_mode,
+            &catalog.supported_permission_modes,
+            input.require_explicit_bypass,
+        )?;
         let thinking_mode = requested
             .thinking_mode
             .unwrap_or_else(|| preferred(&catalog.supported_thinking_modes, ThinkingMode::None));
-        if !is_permission_mode_supported(permission_mode, &catalog.supported_permission_modes) {
-            return Err(unsupported_value(
-                permission_mode.as_str(),
-                "permission mode",
-            ));
-        }
         if !is_thinking_mode_supported(thinking_mode, &catalog.supported_thinking_modes) {
             return Err(unsupported_value(
                 thinking_mode.as_str(),
                 "reasoning effort",
-            ));
-        }
-        if input.require_explicit_bypass
-            && requested.permission_mode.is_none()
-            && matches!(
-                permission_mode,
-                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            )
-        {
-            return Err(domain(
-                ErrorCode::EXPLICIT_BYPASS_REQUIRED,
-                format!(
-                    "Resolved permission mode {} requires an explicit override.",
-                    permission_mode.as_str()
-                ),
-                422,
             ));
         }
         let settings = match requested
@@ -315,6 +295,32 @@ pub(crate) fn assert_handoff_destination(
     }
 }
 
+fn resolve_permission_mode(
+    requested: Option<PermissionMode>,
+    supported: &[PermissionMode],
+    require_explicit_bypass: bool,
+) -> ExecutionOperationResult<PermissionMode> {
+    let permission_mode =
+        requested.unwrap_or_else(|| preferred(supported, PermissionMode::Default));
+    if !is_permission_mode_supported(permission_mode, supported) {
+        return Err(unsupported_value(
+            permission_mode.as_str(),
+            "permission mode",
+        ));
+    }
+    if require_explicit_bypass && requested.is_none() && permission_mode.is_bypass() {
+        return Err(domain(
+            ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+            format!(
+                "Resolved permission mode {} requires an explicit override.",
+                permission_mode.as_str()
+            ),
+            422,
+        ));
+    }
+    Ok(permission_mode)
+}
+
 fn preferred<T: Copy + PartialEq>(supported: &[T], preferred: T) -> T {
     if supported.contains(&preferred) {
         preferred
@@ -333,4 +339,34 @@ fn unsupported_value(value: &str, label: &str) -> Box<dyn std::error::Error> {
 
 fn domain(code: ErrorCode, message: impl Into<String>, status: u16) -> Box<dyn std::error::Error> {
     DomainError::new(code, message, status, false).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_interface::domain_error::as_domain_error;
+
+    #[test]
+    fn bypass_only_handoffs_require_an_explicit_supported_mode_on_browser_paths() {
+        for mode in [
+            PermissionMode::ManualBypass,
+            PermissionMode::BypassPermissions,
+        ] {
+            let error = resolve_permission_mode(None, &[mode], true).unwrap_err();
+            assert_eq!(
+                as_domain_error(&*error).unwrap().code,
+                ErrorCode::EXPLICIT_BYPASS_REQUIRED
+            );
+            assert_eq!(
+                resolve_permission_mode(Some(mode), &[mode], true).unwrap(),
+                mode
+            );
+            assert!(resolve_permission_mode(Some(PermissionMode::Default), &[mode], true).is_err());
+            assert_eq!(resolve_permission_mode(None, &[mode], false).unwrap(), mode);
+            assert_eq!(
+                resolve_permission_mode(None, &[mode, PermissionMode::Default], true).unwrap(),
+                PermissionMode::Default
+            );
+        }
+    }
 }

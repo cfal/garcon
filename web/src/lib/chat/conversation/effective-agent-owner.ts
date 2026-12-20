@@ -11,9 +11,14 @@ export interface AgentOwnerLocation extends AgentOwnerIdentity {
 	projectPath?: string;
 }
 
-export function isSameAgentDestination(left: AgentOwnerLocation, right: AgentOwnerLocation): boolean {
-	return isSameAgentOwner(left, right) &&
-		(!left.projectPath || !right.projectPath || left.projectPath === right.projectPath);
+export function isSameAgentDestination(
+	left: AgentOwnerLocation,
+	right: AgentOwnerLocation,
+): boolean {
+	return (
+		isSameAgentOwner(left, right) &&
+		(!left.projectPath || !right.projectPath || left.projectPath === right.projectPath)
+	);
 }
 
 interface AgentOwnerLabelSources {
@@ -27,14 +32,32 @@ export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
 	return control?.queue.entries.findLast((entry) => entry.owner);
 }
 
+export function queuePredecessor(
+	chat: AgentOwnerLocation,
+	tail: QueueEntry | undefined,
+): QueueEntryOwner | undefined {
+	const owner = tail?.owner;
+	if (!owner || (owner.executorId && (owner.projectPath !== undefined || !chat.projectPath)))
+		return owner;
+	return {
+		...owner,
+		executorId: owner.executorId ?? effectiveExecutorId(chat.executorId),
+		projectPath: owner.projectPath ?? chat.projectPath,
+	};
+}
+
 export function queueDestination(
 	chat: AgentOwnerLocation,
 	tail: QueueEntry | undefined,
 ): QueueDestination | undefined {
-	const { agentId, executorId } = tail?.owner ?? chat;
-	const projectPath = tail?.owner?.projectPath ?? chat.projectPath;
+	const { agentId, executorId, projectPath } = queuePredecessor(chat, tail) ?? chat;
 	return agentId && projectPath
-		? { agentId, executorId: effectiveExecutorId(executorId), projectPath, tailEntryId: tail?.id ?? null }
+		? {
+				agentId,
+				executorId: effectiveExecutorId(executorId),
+				projectPath,
+				tailEntryId: tail?.id ?? null,
+			}
 		: undefined;
 }
 
@@ -42,7 +65,7 @@ export function effectiveTailOwner(
 	durable: AgentOwnerLocation,
 	control: QueueControl,
 ): AgentOwnerLocation {
-	return queuedTailEntry(control)?.owner ?? durable;
+	return queuePredecessor(durable, queuedTailEntry(control)) ?? durable;
 }
 
 export function queuedOwnerSwitches(
@@ -73,14 +96,20 @@ export function matchesQueueOwner(
 	current: QueueOwnerSelection | null,
 ): boolean {
 	if (!current || !isSameAgentOwner(pinned, current)) return false;
-	return pinned.model === current.model &&
+	return (
+		pinned.model === current.model &&
 		(pinned.projectPath === undefined || pinned.projectPath === current.projectPath) &&
 		(pinned.permissionMode === undefined || pinned.permissionMode === current.permissionMode) &&
 		(pinned.thinkingMode === undefined || pinned.thinkingMode === current.thinkingMode) &&
-		(pinned.apiProviderId === undefined || pinned.apiProviderId === (current.apiProviderId ?? null)) &&
-		(pinned.modelEndpointId === undefined || pinned.modelEndpointId === (current.modelEndpointId ?? null)) &&
-		(pinned.modelProtocol === undefined || pinned.modelProtocol === (current.modelProtocol ?? null)) &&
-		(!pinned.agentSettings || stableJsonStringify(pinned.agentSettings) === stableJsonStringify(current.agentSettings));
+		(pinned.apiProviderId === undefined ||
+			pinned.apiProviderId === (current.apiProviderId ?? null)) &&
+		(pinned.modelEndpointId === undefined ||
+			pinned.modelEndpointId === (current.modelEndpointId ?? null)) &&
+		(pinned.modelProtocol === undefined ||
+			pinned.modelProtocol === (current.modelProtocol ?? null)) &&
+		(!pinned.agentSettings ||
+			stableJsonStringify(pinned.agentSettings) === stableJsonStringify(current.agentSettings))
+	);
 }
 
 export function restoringQueuedSettings(
@@ -90,8 +119,12 @@ export function restoringQueuedSettings(
 	const pause = control?.queue.pause;
 	if (!chat || pause?.kind !== 'queued-turn-failed') return false;
 	const head = control?.queue.entries[0];
-	return Boolean(head?.owner && head.id === pause.entryId &&
-		isSameAgentDestination(head.owner, chat) && !canSteerQueuedEntry(head, chat));
+	return Boolean(
+		head?.owner &&
+		head.id === pause.entryId &&
+		isSameAgentDestination(head.owner, chat) &&
+		!canSteerQueuedEntry(head, chat),
+	);
 }
 
 export function queuedComposerOwner(
@@ -101,7 +134,7 @@ export function queuedComposerOwner(
 	const tail = queuedTailEntry(control);
 	if (!tail || canSteerQueuedEntry(tail, chat ?? null) || restoringQueuedSettings(control, chat))
 		return null;
-	return tail.owner ?? null;
+	return chat ? (queuePredecessor(chat, tail) ?? null) : (tail.owner ?? null);
 }
 
 export function agentOwnerLabel(

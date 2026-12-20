@@ -761,7 +761,12 @@ async fn persistent_fork_and_continuation_retries_report_accepted_payload_confli
                 let provider = http_settings::persistent_provider();
                 provider.forking_enabled.set(true);
                 let f = Fixture::open_using(true, provider).await;
-                let mut payload = input();
+                let mut retry = input();
+                if route == "fork-run" {
+                    retry["expectedSource"] =
+                        http_fork::expected_source(&f.controller, CHAT, &f.view);
+                }
+                let mut payload = retry.clone();
                 payload
                     .as_object_mut()
                     .unwrap()
@@ -793,11 +798,11 @@ async fn persistent_fork_and_continuation_retries_report_accepted_payload_confli
                     )
                     .unwrap();
                 f.remove_fixture_view(CHAT).await;
-                let mut conflict = input();
+                let mut conflict = retry.clone();
                 conflict["command"] = json!("Different synthetic prompt");
                 for (request, expected, code) in [
                     (conflict, 409, "IDEMPOTENCY_CONFLICT"),
-                    (input(), 422, "VALIDATION_FAILED"),
+                    (retry, 422, "VALIDATION_FAILED"),
                 ] {
                     let (status, _, body) = f.http("POST", route, request).await;
                     assert_eq!(status, expected, "{route}: {body}");
@@ -818,23 +823,7 @@ async fn continuation_refuses_inherited_persistent_for_a_literal_routed_model() 
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open_using(true, http_settings::persistent_provider()).await;
-            f.controller
-                .chats()
-                .registry()
-                .update_chat(
-                    CHAT,
-                    ChatRegistryPatch {
-                        model: Some(http_settings::LITERAL_ASTRA.into()),
-                        thinking_mode: Some(ThinkingMode::Persistent),
-                        api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
-                        model_endpoint_id: Some(NonEmptyTrimmedString::new(
-                            http_settings::ENDPOINT,
-                        )),
-                        model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
-                        ..Default::default()
-                    },
-                )
-                .unwrap();
+            seed_literal_persistent_source(&f);
             f.remove_fixture_view(CHAT).await;
             refuses(&f, input(), 422, "VALIDATION_FAILED").await;
             assert_no_continuation(&f);
@@ -843,4 +832,22 @@ async fn continuation_refuses_inherited_persistent_for_a_literal_routed_model() 
             f.close().await;
         })
         .await;
+}
+
+pub(super) fn seed_literal_persistent_source(f: &Fixture) {
+    f.controller
+        .chats()
+        .registry()
+        .update_chat(
+            CHAT,
+            ChatRegistryPatch {
+                model: Some(http_settings::LITERAL_ASTRA.into()),
+                thinking_mode: Some(ThinkingMode::Persistent),
+                api_provider_id: Some(NonEmptyTrimmedString::new(http_settings::PROFILE)),
+                model_endpoint_id: Some(NonEmptyTrimmedString::new(http_settings::ENDPOINT)),
+                model_protocol: Some(Some(ApiProtocol::OpenAiCompatible)),
+                ..Default::default()
+            },
+        )
+        .unwrap();
 }

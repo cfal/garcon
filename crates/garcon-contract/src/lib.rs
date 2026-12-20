@@ -99,6 +99,7 @@ pub mod model_catalog;
 pub mod model_routing;
 pub mod models;
 pub mod native_session_lookup;
+pub mod permission_review;
 pub mod preamble_prefix;
 pub mod preambles;
 pub mod project_resolution;

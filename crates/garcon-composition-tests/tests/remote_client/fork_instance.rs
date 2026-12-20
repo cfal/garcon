@@ -83,6 +83,7 @@ impl AgentHistoryImport for ForkWorker {
 fn fork_request(fixture: &Fixture) -> AgentNativeForkRequest {
     let source = chat(&fixture.project);
     AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "1783725911000000".into(),
         model: source.model.clone(),
         settings: source.settings.clone(),

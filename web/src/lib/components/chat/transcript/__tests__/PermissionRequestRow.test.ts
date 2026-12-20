@@ -16,7 +16,9 @@ import { ASK_USER_QUESTION_TEXT_MAX_BYTES } from '$shared/ask-user-question-resp
 
 const TS = '2026-07-02T00:00:00.000Z';
 
-function askUserQuestionRequest(questionOverrides: Partial<AskUserQuestionPrompt> = {}): PermissionRequestMessage {
+function askUserQuestionRequest(
+	questionOverrides: Partial<AskUserQuestionPrompt> = {},
+): PermissionRequestMessage {
 	return new PermissionRequestMessage(
 		TS,
 		'incarnation-question',
@@ -66,7 +68,9 @@ describe('PermissionRequestRow', () => {
 		Object.defineProperty(tool, 'command', { get: readCommand, enumerable: true });
 		const request = new PermissionRequestMessage(TS, 'permission-id', tool);
 		const { rerender } = render(PermissionRequestRowTestHost, {
-			request, onDecision: vi.fn(), draft: { selectedQuestionOptions: {}, rawInputOpen: false },
+			request,
+			onDecision: vi.fn(),
+			draft: { selectedQuestionOptions: {}, rawInputOpen: false },
 		});
 		expect(screen.getByText('View tool input')).toBeTruthy();
 		expect(readCommand).not.toHaveBeenCalled();
@@ -76,8 +80,14 @@ describe('PermissionRequestRow', () => {
 	});
 
 	it.each(['ask-user-question-tool-use', 'cursor-ask-question-tool-use'])(
-		'retains the empty-question body for %s', (type) => {
-			const tool = parseChatMessage({ type, timestamp: TS, toolId: 'empty-question', questions: [] });
+		'retains the empty-question body for %s',
+		(type) => {
+			const tool = parseChatMessage({
+				type,
+				timestamp: TS,
+				toolId: 'empty-question',
+				questions: [],
+			});
 			if (tool?.type !== 'ask-user-question-tool-use') throw new Error('Expected question');
 			const request = new PermissionRequestMessage(TS, 'empty-occurrence', tool);
 			render(PermissionRequestRowTestHost, { request, onDecision: vi.fn() });
@@ -85,14 +95,17 @@ describe('PermissionRequestRow', () => {
 		},
 	);
 
-	it.each([undefined, 'Mode'])('preserves prompt whitespace without source indentation, header=%s', (header) => {
-		const prompt = 'Which mode?\nPick a path.';
-		const request = askUserQuestionRequest({ header, prompt });
-		render(PermissionRequestRowTestHost, { request, onDecision: vi.fn() });
-		const shown = screen.getByText('Which mode? Pick a path.');
-		expect(shown.textContent).toBe(prompt);
-		expect(shown.classList.contains('whitespace-pre-wrap')).toBe(true);
-	});
+	it.each([undefined, 'Mode'])(
+		'preserves prompt whitespace without source indentation, header=%s',
+		(header) => {
+			const prompt = 'Which mode?\nPick a path.';
+			const request = askUserQuestionRequest({ header, prompt });
+			render(PermissionRequestRowTestHost, { request, onDecision: vi.fn() });
+			const shown = screen.getByText('Which mode? Pick a path.');
+			expect(shown.textContent).toBe(prompt);
+			expect(shown.classList.contains('whitespace-pre-wrap')).toBe(true);
+		},
+	);
 
 	it('submits generic ask-user-question answers as canonical permission responses', async () => {
 		const onDecision = vi.fn();
@@ -112,7 +125,9 @@ describe('PermissionRequestRow', () => {
 		expect(iconFrame?.classList.contains('h-7')).toBe(true);
 		expect(screen.getByText('Mode')).toBeTruthy();
 		expect(screen.getByText('Mode').parentElement?.classList.contains('space-y-1')).toBe(true);
-		expect(screen.getByText('Quick path.').parentElement?.classList.contains('space-y-0.5')).toBe(true);
+		expect(screen.getByText('Quick path.').parentElement?.classList.contains('space-y-0.5')).toBe(
+			true,
+		);
 		expect(screen.getByText('Which mode?')).toBeTruthy();
 
 		await fireEvent.click(screen.getByRole('radio', { name: /Careful/ }));
@@ -121,8 +136,9 @@ describe('PermissionRequestRow', () => {
 		expect(screen.getByText('<pre>careful</pre>').classList.contains('typography-chat-code')).toBe(
 			true,
 		);
-		expect(screen.getByText('<pre>careful</pre>').style.getPropertyValue('--chat-code-default-size'))
-			.toBe('11px');
+		expect(
+			screen.getByText('<pre>careful</pre>').style.getPropertyValue('--chat-code-default-size'),
+		).toBe('11px');
 
 		await fireEvent.click(submit);
 
@@ -175,7 +191,9 @@ describe('PermissionRequestRow', () => {
 		await fireEvent.click(screen.getByRole('radio', { name: /Fast/ }));
 		expect(screen.queryByRole('textbox')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: /submit answer/i }));
-		expect(onDecision.mock.calls.at(-1)?.[1].response.answers).toEqual([{ questionId: 'Which mode?', selectedOptionIds: ['Fast'] }]);
+		expect(onDecision.mock.calls.at(-1)?.[1].response.answers).toEqual([
+			{ questionId: 'Which mode?', selectedOptionIds: ['Fast'] },
+		]);
 	});
 
 	it.each([
@@ -183,31 +201,39 @@ describe('PermissionRequestRow', () => {
 		{ notes: false, isSecret: true },
 		{ notes: true, isSecret: false },
 		{ notes: true, isSecret: true },
-	])('retains over-limit text and blocks submission, notes=$notes secret=$isSecret', async ({ notes, isSecret }) => {
-		const onDecision = vi.fn();
-		render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({
-				allowFreeText: true, allowNotes: notes, isSecret,
-				options: notes ? [{ id: 'Careful', label: 'Careful' }] : [],
-			}),
-			onDecision,
-		});
-		if (notes) await fireEvent.click(screen.getByRole('radio', { name: 'Careful' }));
-		const input = screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(notes ? 'Notes (optional)' : 'Which mode?');
-		const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
-		expect(input.hasAttribute('maxlength')).toBe(false);
-		for (const character of ['x', '\u00e9']) {
-			const limit = ASK_USER_QUESTION_TEXT_MAX_BYTES / new TextEncoder().encode(character).byteLength;
-			const oversized = character.repeat(limit + 1);
-			await fireEvent.input(input, { target: { value: oversized } });
-			expect(input.value).toBe(oversized);
-			expect(submit.disabled).toBe(true);
-			await fireEvent.submit(input.closest('form')!);
-			expect(onDecision).not.toHaveBeenCalled();
-			await fireEvent.input(input, { target: { value: character.repeat(limit) } });
-			expect(submit.disabled).toBe(false);
-		}
-	});
+	])(
+		'retains over-limit text and blocks submission, notes=$notes secret=$isSecret',
+		async ({ notes, isSecret }) => {
+			const onDecision = vi.fn();
+			render(PermissionRequestRowTestHost, {
+				request: askUserQuestionRequest({
+					allowFreeText: true,
+					allowNotes: notes,
+					isSecret,
+					options: notes ? [{ id: 'Careful', label: 'Careful' }] : [],
+				}),
+				onDecision,
+			});
+			if (notes) await fireEvent.click(screen.getByRole('radio', { name: 'Careful' }));
+			const input = screen.getByLabelText<HTMLInputElement | HTMLTextAreaElement>(
+				notes ? 'Notes (optional)' : 'Which mode?',
+			);
+			const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
+			expect(input.hasAttribute('maxlength')).toBe(false);
+			for (const character of ['x', '\u00e9']) {
+				const limit =
+					ASK_USER_QUESTION_TEXT_MAX_BYTES / new TextEncoder().encode(character).byteLength;
+				const oversized = character.repeat(limit + 1);
+				await fireEvent.input(input, { target: { value: oversized } });
+				expect(input.value).toBe(oversized);
+				expect(submit.disabled).toBe(true);
+				await fireEvent.submit(input.closest('form')!);
+				expect(onDecision).not.toHaveBeenCalled();
+				await fireEvent.input(input, { target: { value: character.repeat(limit) } });
+				expect(submit.disabled).toBe(false);
+			}
+		},
+	);
 
 	it('renders resolved secret text masked and read-only', () => {
 		const request = askUserQuestionRequest({ allowFreeText: true, isSecret: true, options: [] });
@@ -231,7 +257,8 @@ describe('PermissionRequestRow', () => {
 	it('submits options with notes through the shared gate and keeps notes when changing options', async () => {
 		const onDecision = vi.fn();
 		render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ allowFreeText: true, allowNotes: true }), onDecision,
+			request: askUserQuestionRequest({ allowFreeText: true, allowNotes: true }),
+			onDecision,
 		});
 		expect(screen.queryByRole('textbox', { name: 'Notes (optional)' })).toBeNull();
 		await fireEvent.click(screen.getByRole('radio', { name: /Careful/ }));
@@ -245,7 +272,9 @@ describe('PermissionRequestRow', () => {
 		const text = '  Only tests\nKeep defaults.  ';
 		await fireEvent.input(note, { target: { value: text } });
 		await fireEvent.click(screen.getByRole('radio', { name: /Fast/ }));
-		expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes (optional)' }).value).toBe(text);
+		expect(
+			screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes (optional)' }).value,
+		).toBe(text);
 		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Other' }).checked).toBe(false);
 		await fireEvent.submit(note.closest('form')!);
 		expect(onDecision.mock.calls.at(-1)?.[1].response.answers).toEqual([
@@ -258,18 +287,28 @@ describe('PermissionRequestRow', () => {
 		]);
 		await fireEvent.click(screen.getByRole('radio', { name: 'Other' }));
 		expect(screen.queryByRole('textbox', { name: 'Notes (optional)' })).toBeNull();
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Which mode?' }), { target: { value: 'Custom' } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Which mode?' }), {
+			target: { value: 'Custom' },
+		});
 		await fireEvent.click(screen.getByRole('radio', { name: /Careful/ }));
-		expect(screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes (optional)' }).value).toBe('');
+		expect(
+			screen.getByRole<HTMLTextAreaElement>('textbox', { name: 'Notes (optional)' }).value,
+		).toBe('');
 	});
 
 	it.each([false, true])('shows resolved options alongside notes, secret=%s', (isSecret) => {
 		const request = askUserQuestionRequest({ allowFreeText: true, allowNotes: true, isSecret });
-		render(PermissionRequestRowTestHost, { request, onDecision: vi.fn(), terminal: {
-			permissionOccurrenceId: request.permissionOccurrenceId, state: 'resolved', allowed: true,
-			selectedQuestionOptions: { 'Which mode?': ['Careful'] },
-			questionTextAnswers: { 'Which mode?': 'Only tests\nKeep defaults.' },
-		} });
+		render(PermissionRequestRowTestHost, {
+			request,
+			onDecision: vi.fn(),
+			terminal: {
+				permissionOccurrenceId: request.permissionOccurrenceId,
+				state: 'resolved',
+				allowed: true,
+				selectedQuestionOptions: { 'Which mode?': ['Careful'] },
+				questionTextAnswers: { 'Which mode?': 'Only tests\nKeep defaults.' },
+			},
+		});
 		expect(screen.getByRole<HTMLInputElement>('radio', { name: /Careful/ }).checked).toBe(true);
 		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Other' }).checked).toBe(false);
 		expect(screen.getByText('Notes')).toBeTruthy();
@@ -280,56 +319,83 @@ describe('PermissionRequestRow', () => {
 			expect(input.readOnly).toBe(true);
 			expect(screen.queryByText('Only tests Keep defaults.')).toBeNull();
 		} else {
-			expect(screen.getByText('Only tests Keep defaults.').textContent).toBe('Only tests\nKeep defaults.');
+			expect(screen.getByText('Only tests Keep defaults.').textContent).toBe(
+				'Only tests\nKeep defaults.',
+			);
 		}
 	});
 
 	it.each([false, true])('restores controlled answers, freeText=%s', (freeText) => {
 		const draft = {
 			selectedQuestionOptions: { 'Which mode?': freeText ? [] : ['Careful'] },
-			questionTextAnswers: { 'Which mode?': '  Saved answer  ' }, rawInputOpen: false,
+			questionTextAnswers: { 'Which mode?': '  Saved answer  ' },
+			rawInputOpen: false,
 		};
 		render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ allowNotes: true, allowFreeText: true }), draft, onDecision: vi.fn(),
+			request: askUserQuestionRequest({ allowNotes: true, allowFreeText: true }),
+			draft,
+			onDecision: vi.fn(),
 		});
-		expect(screen.getByRole<HTMLInputElement>('radio', { name: /Careful/ }).checked).toBe(!freeText);
+		expect(screen.getByRole<HTMLInputElement>('radio', { name: /Careful/ }).checked).toBe(
+			!freeText,
+		);
 		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Other' }).checked).toBe(freeText);
 		expect(screen.getByRole<HTMLInputElement>('textbox').value).toBe('  Saved answer  ');
 	});
 
-	it.each([false, true])('clears local answers when an occurrence is replaced, freeText=%s', async (freeText) => {
-		const request = askUserQuestionRequest({ id: '__proto__', allowFreeText: true, allowNotes: true });
-		const onDecision = vi.fn();
-		const { container, rerender } = render(PermissionRequestRowTestHost, { request, onDecision });
-		const form = container.querySelector('form')!;
-		await fireEvent.click(screen.getByRole('radio', { name: freeText ? 'Other' : /Careful/ }));
-		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Saved answer' } });
-		await fireEvent.submit(form);
-		expect(onDecision.mock.calls[0][1].response.answers).toEqual([{
-			questionId: '__proto__', selectedOptionIds: freeText ? [] : ['Careful'], text: 'Saved answer',
-		}]);
-		onDecision.mockClear();
+	it.each([false, true])(
+		'clears local answers when an occurrence is replaced, freeText=%s',
+		async (freeText) => {
+			const request = askUserQuestionRequest({
+				id: '__proto__',
+				allowFreeText: true,
+				allowNotes: true,
+			});
+			const onDecision = vi.fn();
+			const { container, rerender } = render(PermissionRequestRowTestHost, { request, onDecision });
+			const form = container.querySelector('form')!;
+			await fireEvent.click(screen.getByRole('radio', { name: freeText ? 'Other' : /Careful/ }));
+			await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Saved answer' } });
+			await fireEvent.submit(form);
+			expect(onDecision.mock.calls[0][1].response.answers).toEqual([
+				{
+					questionId: '__proto__',
+					selectedOptionIds: freeText ? [] : ['Careful'],
+					text: 'Saved answer',
+				},
+			]);
+			onDecision.mockClear();
 
-		await rerender({ request: new PermissionRequestMessage(TS, 'replacement-occurrence', request.requestedTool) });
-		expect(container.querySelector('form')).toBe(form);
-		expect(screen.getByRole<HTMLInputElement>('radio', { name: /Careful/ }).checked).toBe(false);
-		expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Other' }).checked).toBe(false);
-		expect(screen.queryByRole('textbox')).toBeNull();
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i }).disabled).toBe(true);
-		await fireEvent.submit(form);
-		expect(onDecision).not.toHaveBeenCalled();
-		await fireEvent.click(screen.getByRole('radio', { name: /Fast/ }));
-		await fireEvent.submit(form);
-		expect(onDecision).toHaveBeenCalledWith('replacement-occurrence', {
-			allow: true, response: { type: 'ask-user-question-response', outcome: 'answered',
-				answers: [{ questionId: '__proto__', selectedOptionIds: ['Fast'] }] },
-		});
-	});
+			await rerender({
+				request: new PermissionRequestMessage(TS, 'replacement-occurrence', request.requestedTool),
+			});
+			expect(container.querySelector('form')).toBe(form);
+			expect(screen.getByRole<HTMLInputElement>('radio', { name: /Careful/ }).checked).toBe(false);
+			expect(screen.getByRole<HTMLInputElement>('radio', { name: 'Other' }).checked).toBe(false);
+			expect(screen.queryByRole('textbox')).toBeNull();
+			expect(
+				screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i }).disabled,
+			).toBe(true);
+			await fireEvent.submit(form);
+			expect(onDecision).not.toHaveBeenCalled();
+			await fireEvent.click(screen.getByRole('radio', { name: /Fast/ }));
+			await fireEvent.submit(form);
+			expect(onDecision).toHaveBeenCalledWith('replacement-occurrence', {
+				allow: true,
+				response: {
+					type: 'ask-user-question-response',
+					outcome: 'answered',
+					answers: [{ questionId: '__proto__', selectedOptionIds: ['Fast'] }],
+				},
+			});
+		},
+	);
 
 	it('accepts notes without enabling Other and clears notes when all options are unchecked', async () => {
 		const onDecision = vi.fn();
 		render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ allowNotes: true, allowMultiple: true }), onDecision,
+			request: askUserQuestionRequest({ allowNotes: true, allowMultiple: true }),
+			onDecision,
 		});
 		expect(screen.queryByRole('checkbox', { name: 'Other' })).toBeNull();
 		const fast = screen.getByRole('checkbox', { name: /Fast/ });
@@ -352,8 +418,13 @@ describe('PermissionRequestRow', () => {
 	it('blocks every question submit path while reconnecting and submits the retained draft once ready', async () => {
 		const onDecision = vi.fn();
 		const { component } = render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ allowNotes: true }), onDecision,
-			chatContext: { chatId: 'remote-chat', executorId: remoteExecutor.id, projectPath: '/worker/project' },
+			request: askUserQuestionRequest({ allowNotes: true }),
+			onDecision,
+			chatContext: {
+				chatId: 'remote-chat',
+				executorId: remoteExecutor.id,
+				projectPath: '/worker/project',
+			},
 			executors: [localExecutor, { ...remoteExecutor, availability: 'reconnecting' }],
 		});
 		await fireEvent.click(screen.getByRole('radio', { name: /Careful/ }));
@@ -373,55 +444,95 @@ describe('PermissionRequestRow', () => {
 		expect(submit.disabled).toBe(false);
 		expect(skip.disabled).toBe(false);
 		await fireEvent.click(submit);
-		expect(onDecision.mock.calls).toEqual([['incarnation-question', {
-			allow: true, response: { type: 'ask-user-question-response', outcome: 'answered',
-				answers: [{ questionId: 'Which mode?', selectedOptionIds: ['Careful'], text: 'Retained note' }] },
-		}]]);
+		expect(onDecision.mock.calls).toEqual([
+			[
+				'incarnation-question',
+				{
+					allow: true,
+					response: {
+						type: 'ask-user-question-response',
+						outcome: 'answered',
+						answers: [
+							{ questionId: 'Which mode?', selectedOptionIds: ['Careful'], text: 'Retained note' },
+						],
+					},
+				},
+			],
+		]);
 	});
 
 	it.each(['', '   '])('allows Skip with an invalid Other draft: %j', async (text) => {
 		const onDecision = vi.fn();
-		render(PermissionRequestRowTestHost, { request: askUserQuestionRequest({ allowFreeText: true }), onDecision });
+		render(PermissionRequestRowTestHost, {
+			request: askUserQuestionRequest({ allowFreeText: true }),
+			onDecision,
+		});
 		await fireEvent.click(screen.getByRole('radio', { name: 'Other' }));
 		await fireEvent.input(screen.getByRole('textbox'), { target: { value: text } });
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i }).disabled).toBe(true);
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i }).disabled).toBe(
+			true,
+		);
 		const skip = screen.getByRole<HTMLButtonElement>('button', { name: /skip/i });
 		expect(skip.disabled).toBe(false);
 		await fireEvent.click(skip);
-		expect(onDecision.mock.calls).toEqual([['incarnation-question', {
-			allow: false, response: { type: 'ask-user-question-response', outcome: 'skipped', reason: 'User skipped question' },
-		}]]);
+		expect(onDecision.mock.calls).toEqual([
+			[
+				'incarnation-question',
+				{
+					allow: false,
+					response: {
+						type: 'ask-user-question-response',
+						outcome: 'skipped',
+						reason: 'User skipped question',
+					},
+				},
+			],
+		]);
 	});
 
-	it.each([false, true])('validates and submits an optionless text answer, secret=%s', async (isSecret) => {
-		const onDecision = vi.fn();
-		const { container } = render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ options: [], allowFreeText: true, isSecret }), onDecision,
-		});
-		const input = screen.getByLabelText<HTMLInputElement>('Which mode?');
-		expect(input.type).toBe(isSecret ? 'password' : 'text');
-		expect(input.readOnly).toBe(false);
-		expect(container.querySelector('textarea')).toBeNull();
-		expect(screen.queryByRole('radio')).toBeNull();
-		const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
-		expect(submit.disabled).toBe(true);
-		await fireEvent.input(input, { target: { value: '   ' } });
-		await fireEvent.submit(input.closest('form')!);
-		expect(onDecision).not.toHaveBeenCalled();
-		const text = '  Synthetic answer  ';
-		await fireEvent.input(input, { target: { value: text } });
-		expect(submit.disabled).toBe(false);
-		await fireEvent.click(submit);
-		expect(onDecision.mock.calls).toEqual([['incarnation-question', {
-			allow: true, response: { type: 'ask-user-question-response', outcome: 'answered',
-				answers: [{ questionId: 'Which mode?', selectedOptionIds: [], text }] },
-		}]]);
-	});
+	it.each([false, true])(
+		'validates and submits an optionless text answer, secret=%s',
+		async (isSecret) => {
+			const onDecision = vi.fn();
+			const { container } = render(PermissionRequestRowTestHost, {
+				request: askUserQuestionRequest({ options: [], allowFreeText: true, isSecret }),
+				onDecision,
+			});
+			const input = screen.getByLabelText<HTMLInputElement>('Which mode?');
+			expect(input.type).toBe(isSecret ? 'password' : 'text');
+			expect(input.readOnly).toBe(false);
+			expect(container.querySelector('textarea')).toBeNull();
+			expect(screen.queryByRole('radio')).toBeNull();
+			const submit = screen.getByRole<HTMLButtonElement>('button', { name: /submit answer/i });
+			expect(submit.disabled).toBe(true);
+			await fireEvent.input(input, { target: { value: '   ' } });
+			await fireEvent.submit(input.closest('form')!);
+			expect(onDecision).not.toHaveBeenCalled();
+			const text = '  Synthetic answer  ';
+			await fireEvent.input(input, { target: { value: text } });
+			expect(submit.disabled).toBe(false);
+			await fireEvent.click(submit);
+			expect(onDecision.mock.calls).toEqual([
+				[
+					'incarnation-question',
+					{
+						allow: true,
+						response: {
+							type: 'ask-user-question-response',
+							outcome: 'answered',
+							answers: [{ questionId: 'Which mode?', selectedOptionIds: [], text }],
+						},
+					},
+				],
+			]);
+		},
+	);
 
 	it('masks pending secret notes without changing their submitted text', async () => {
 		const onDecision = vi.fn();
 		const { container } = render(PermissionRequestRowTestHost, {
-			request: askUserQuestionRequest({ allowNotes: true, isSecret: true }), onDecision,
+			request: askUserQuestionRequest({ allowNotes: true, isSecret: true }),
+			onDecision,
 		});
 		await fireEvent.click(screen.getByRole('radio', { name: /Careful/ }));
 		const input = screen.getByLabelText<HTMLInputElement>('Notes (optional)');
@@ -431,20 +542,41 @@ describe('PermissionRequestRow', () => {
 		const text = '  Synthetic secret note  ';
 		await fireEvent.input(input, { target: { value: text } });
 		await fireEvent.submit(input.closest('form')!);
-		expect(onDecision.mock.calls).toEqual([['incarnation-question', {
-			allow: true, response: { type: 'ask-user-question-response', outcome: 'answered',
-				answers: [{ questionId: 'Which mode?', selectedOptionIds: ['Careful'], text }] },
-		}]]);
+		expect(onDecision.mock.calls).toEqual([
+			[
+				'incarnation-question',
+				{
+					allow: true,
+					response: {
+						type: 'ask-user-question-response',
+						outcome: 'answered',
+						answers: [{ questionId: 'Which mode?', selectedOptionIds: ['Careful'], text }],
+					},
+				},
+			],
+		]);
 	});
 
 	it('requires every question and preserves independent notes and Other text in tool order', async () => {
 		const onDecision = vi.fn();
-		const request = new PermissionRequestMessage(TS, 'multi-question', new AskUserQuestionToolUseMessage(
-			TS, 'tool-multiple', undefined, [
-				{ id: 'mode', prompt: 'Which mode?', allowNotes: true, options: [{ id: 'careful', label: 'Careful' }] },
-				{ id: 'detail', prompt: 'Which detail?', allowFreeText: true, options: [{ id: 'default', label: 'Default' }] },
-			],
-		));
+		const request = new PermissionRequestMessage(
+			TS,
+			'multi-question',
+			new AskUserQuestionToolUseMessage(TS, 'tool-multiple', undefined, [
+				{
+					id: 'mode',
+					prompt: 'Which mode?',
+					allowNotes: true,
+					options: [{ id: 'careful', label: 'Careful' }],
+				},
+				{
+					id: 'detail',
+					prompt: 'Which detail?',
+					allowFreeText: true,
+					options: [{ id: 'default', label: 'Default' }],
+				},
+			]),
+		);
 		const { container } = render(PermissionRequestRowTestHost, { request, onDecision });
 		const mode = within(screen.getByRole('group', { name: 'Which mode?' }));
 		const detail = within(screen.getByRole('group', { name: 'Which detail?' }));
@@ -459,12 +591,22 @@ describe('PermissionRequestRow', () => {
 		expect(detail.getByRole<HTMLInputElement>('textbox').value).toBe('Custom detail');
 		expect(submit.disabled).toBe(false);
 		await fireEvent.click(submit);
-		expect(onDecision.mock.calls).toEqual([['multi-question', {
-			allow: true, response: { type: 'ask-user-question-response', outcome: 'answered', answers: [
-				{ questionId: 'mode', selectedOptionIds: ['careful'], text: 'Mode note' },
-				{ questionId: 'detail', selectedOptionIds: [], text: 'Custom detail' },
-			] },
-		}]]);
+		expect(onDecision.mock.calls).toEqual([
+			[
+				'multi-question',
+				{
+					allow: true,
+					response: {
+						type: 'ask-user-question-response',
+						outcome: 'answered',
+						answers: [
+							{ questionId: 'mode', selectedOptionIds: ['careful'], text: 'Mode note' },
+							{ questionId: 'detail', selectedOptionIds: [], text: 'Custom detail' },
+						],
+					},
+				},
+			],
+		]);
 	});
 
 	it('allows Other to be unchecked on a multi-select question', async () => {
@@ -480,7 +622,9 @@ describe('PermissionRequestRow', () => {
 		expect(screen.queryByRole('textbox')).toBeNull();
 		await fireEvent.click(screen.getByRole('checkbox', { name: /Fast/ }));
 		await fireEvent.click(screen.getByRole('button', { name: /submit answer/i }));
-		expect(onDecision.mock.calls[0][1].response.answers).toEqual([{ questionId: 'Which mode?', selectedOptionIds: ['Fast'] }]);
+		expect(onDecision.mock.calls[0][1].response.answers).toEqual([
+			{ questionId: 'Which mode?', selectedOptionIds: ['Fast'] },
+		]);
 	});
 
 	it.each([
@@ -618,13 +762,18 @@ describe('PermissionRequestRow', () => {
 	it('reports unavailable remote plan files without opening Local', async () => {
 		const onFileOpen = vi.fn();
 		const request = new PermissionRequestMessage(
-			TS, 'permission-plan',
+			TS,
+			'permission-plan',
 			new ExitPlanModeToolUseMessage(TS, 'tool-plan', '[Plan file](plan.md)'),
 		);
 		render(PermissionRequestRowTestHost, {
-			request, onDecision: vi.fn(), onFileOpen,
+			request,
+			onDecision: vi.fn(),
+			onFileOpen,
 			chatContext: {
-				chatId: 'remote-chat', executorId: remoteExecutor.id, projectPath: '/worker/project',
+				chatId: 'remote-chat',
+				executorId: remoteExecutor.id,
+				projectPath: '/worker/project',
 			},
 			executors: [localExecutor, { ...remoteExecutor, availability: 'offline' }],
 		});
@@ -651,7 +800,18 @@ describe('PermissionRequestRow', () => {
 			},
 			executors: [
 				localExecutor,
-				{ ...remoteExecutor, executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true } },
+				{
+					...remoteExecutor,
+					executorServices: {
+						files: true,
+						git: false,
+						gh: false,
+						terminals: false,
+						directoryCreation: true,
+						browser: false,
+						scriptEvaluation: true,
+					},
+				},
 			],
 		});
 		await fireEvent.click(screen.getByRole('link', { name: 'Plan file' }));
@@ -716,29 +876,37 @@ describe('PermissionRequestRow', () => {
 		askUserQuestionRequest().requestedTool,
 		titledQuestionRequest().requestedTool,
 		new CursorCreatePlanToolUseMessage(TS, 'tool-cursor-plan', 'Proposed plan'),
-	])('shows the reason in pending and resolved $type cards as plain text', async (requestedTool) => {
-		const reason = 'Review <b>the proposed action</b> before continuing.';
-		const request = new PermissionRequestMessage(TS, 'permission-specialized', requestedTool, reason);
-		const { container, rerender } = render(PermissionRequestRowTestHost, {
-			request,
-			onDecision: vi.fn(),
-		});
+	])(
+		'shows the reason in pending and resolved $type cards as plain text',
+		async (requestedTool) => {
+			const reason = 'Review <b>the proposed action</b> before continuing.';
+			const request = new PermissionRequestMessage(
+				TS,
+				'permission-specialized',
+				requestedTool,
+				reason,
+			);
+			const { container, rerender } = render(PermissionRequestRowTestHost, {
+				request,
+				onDecision: vi.fn(),
+			});
 
-		const pendingReason = container.querySelector('[data-permission-reason]');
-		expect(pendingReason?.textContent).toContain(reason);
-		expect(pendingReason?.querySelector('b')).toBeNull();
+			const pendingReason = container.querySelector('[data-permission-reason]');
+			expect(pendingReason?.textContent).toContain(reason);
+			expect(pendingReason?.querySelector('b')).toBeNull();
 
-		await rerender({
-			terminal: {
-				permissionOccurrenceId: request.permissionOccurrenceId,
-				state: 'resolved',
-				allowed: true,
-			},
-		});
-		const historicalReason = container.querySelector('[data-permission-reason]');
-		expect(historicalReason?.textContent).toContain(reason);
-		expect(historicalReason?.querySelector('b')).toBeNull();
-	});
+			await rerender({
+				terminal: {
+					permissionOccurrenceId: request.permissionOccurrenceId,
+					state: 'resolved',
+					allowed: true,
+				},
+			});
+			const historicalReason = container.querySelector('[data-permission-reason]');
+			expect(historicalReason?.textContent).toContain(reason);
+			expect(historicalReason?.querySelector('b')).toBeNull();
+		},
+	);
 
 	it('omits the reason line when the agent gives none', () => {
 		render(PermissionRequestRowTestHost, {
@@ -769,13 +937,15 @@ describe('PermissionRequestRow', () => {
 			executors: null,
 		});
 
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: /allow once/i }).disabled).toBe(false);
+		expect(screen.getByRole<HTMLButtonElement>('button', { name: /allow once/i }).disabled).toBe(
+			false,
+		);
 		expect(
 			screen.queryByText('Waiting for the executor to reconnect before this can be answered.'),
 		).toBeNull();
 	});
 
-	it('keeps moving a plan to a new chat available while the chat executor reconnects', () => {
+	it('keeps opening the plan in a new chat available while the chat executor reconnects', () => {
 		render(PermissionRequestRowTestHost, {
 			request: new PermissionRequestMessage(
 				TS,
@@ -792,11 +962,29 @@ describe('PermissionRequestRow', () => {
 		});
 
 		expect(
-			screen.getByRole<HTMLButtonElement>('button', { name: 'Yes, new session + bypass' }).disabled,
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Open plan in new chat' }).disabled,
 		).toBe(false);
-		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Yes, bypass permissions' }).disabled).toBe(
-			true,
-		);
+		expect(
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Yes, bypass permissions' }).disabled,
+		).toBe(true);
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: /deny/i }).disabled).toBe(true);
+	});
+
+	it('describes the new-chat prefill and Accept Edits actions in their tooltips', () => {
+		render(PermissionRequestRowTestHost, {
+			request: new PermissionRequestMessage(
+				TS,
+				'permission-plan',
+				new ExitPlanModeToolUseMessage(TS, 'tool-plan', 'Synthetic plan'),
+			),
+			onDecision: vi.fn(),
+		});
+
+		expect(
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Open plan in new chat' }).title,
+		).toBe('Review the plan and choose settings before starting a new chat');
+		expect(
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Yes, approve edits' }).title,
+		).toBe('Continue in this session in Accept Edits mode, auto-approving file edits');
 	});
 });

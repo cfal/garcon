@@ -85,6 +85,7 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 fence: None,
                 project: None,
                 authority: None,
+                dispatch_fence: None,
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),
                 native_cleanup: RefCell::default(),
@@ -102,6 +103,57 @@ async fn fork_run_retry_defers_cleanup_to_the_recorded_native_instance_without_r
                 state.native_cleanup.as_option().unwrap().scope.instance_id,
                 "fork-fixture"
             );
+            let selection = &preparation.selection;
+            let snapshot = &selection.source;
+            let expected = garcon_contract::chat_command_contracts::ForkSourceExpectation {
+                agent_id: snapshot.agent_id.clone(),
+                agent_ownership_epoch: snapshot.agent_ownership_epoch.clone(),
+                transcript_view_id: "source-view".into(),
+                executor_id: "local".into(),
+                project_path: snapshot.project_path.clone(),
+                permission_mode: snapshot.permission_mode,
+                model: snapshot.model.clone(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+                provider_revision: None,
+            };
+            fork.registry
+                .update_chat(
+                    &selection.source_chat_id,
+                    garcon_chats::store::ChatRegistryPatch {
+                        model: Some("changed-parent".into()),
+                        ..Default::default()
+                    },
+                )
+                .unwrap();
+            let mut child = fork.registry.get_chat(TARGET).unwrap();
+            let check = |child: &ChatRegistryEntry| {
+                source::check_registered_child(state, &selection.source_chat_id, &expected, child)
+            };
+            check(&child).unwrap();
+            for snapshot in [selection.source.clone(), child.clone()] {
+                let guard = ForkDispatchFence::for_child(
+                    &fork,
+                    selection.source_chat_id.clone(),
+                    selection.target_chat_id.clone(),
+                    snapshot,
+                    expected.clone(),
+                    |_, _| Ok(()),
+                );
+                guard
+                    .bind(crate::fork_chat::ForkChildBinding::capture(&child))
+                    .unwrap();
+                guard.check_project(&expected.project_path).unwrap();
+                let error = guard.check_project("/different-project").unwrap_err();
+                assert_eq!(error.status, 409);
+                assert_eq!(error.code, ErrorCode::STALE_CHAT_OWNERSHIP);
+            }
+            child.agent_ownership_epoch.push('2');
+            assert_eq!(check(&child).unwrap_err().status, 409);
+            child.agent_ownership_epoch = state.child_ownership_epoch.clone().unwrap();
+            child.agent_session_id = Some("replacement".into());
+            assert_eq!(check(&child).unwrap_err().status, 409);
             let retry = ForkRunPreparation {
                 already_created: true,
                 result: RefCell::default(),
@@ -167,6 +219,7 @@ async fn managed_preparation(
         fence: Some(fence),
         project: None,
         authority: None,
+        dispatch_fence: None,
         materialization_unknown: Cell::new(false),
         result: RefCell::default(),
         native_cleanup: RefCell::default(),
@@ -220,6 +273,207 @@ async fn a_lost_native_fork_reply_leaves_compensation_unresolved() {
             let unresolved = preparation.compensate().await.unwrap_err();
             assert!(unresolved.is::<UnresolvedNativeFork>());
             assert!(!preparation.fork.registry.has_chat(TARGET));
+        })
+        .await;
+}
+
+#[test]
+fn prompted_fork_refuses_unsupported_permissions_before_copying() {
+    use garcon_contract::chat_modes::PermissionMode;
+    let error = source::check_permission(
+        "test",
+        PermissionMode::BypassPermissions,
+        &[PermissionMode::Default],
+    )
+    .unwrap_err();
+    assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+    assert_eq!(error.status, 422);
+    source::check_permission("test", PermissionMode::Default, &[]).unwrap();
+}
+
+#[tokio::test]
+async fn prompted_fork_binds_settings_owner_and_view_but_replays_confirmed_receipts() {
+    use garcon_contract::{
+        chat_command_contracts::ForkSourceExpectation, chat_modes::PermissionMode,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (fork, _, chat) = fixture(root.path(), ForkMode::Native, true).await;
+            let mut entry = chat.entry;
+            entry.permission_mode = PermissionMode::Default;
+            let expected = ForkSourceExpectation {
+                agent_id: entry.agent_id.clone(),
+                agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
+                transcript_view_id: "source-view".into(),
+                executor_id: "local".into(),
+                project_path: entry.project_path.clone(),
+                permission_mode: entry.permission_mode,
+                model: entry.model.clone(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+                provider_revision: None,
+            };
+            source::check_settings(&expected, &entry).unwrap();
+            source::check_view(&expected, "source-view").unwrap();
+            assert_eq!(
+                source::check_view(&expected, "replacement")
+                    .unwrap_err()
+                    .status,
+                409
+            );
+            let mut input = ForkRunCommandRequest {
+                expected_source: Some(expected.clone()),
+                client_request_id: "request".into(),
+                client_message_id: "message".into(),
+                source_chat_id: chat.id,
+                chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
+                command: "prompt".into(),
+                allow_handoff_fork: None,
+                images: None,
+                permission_mode: None,
+                thinking_mode: None,
+                agent_settings: None,
+                model: None,
+                routing: garcon_contract::chat_command_contracts::CommandRoutingOverrides {
+                    api_provider_id: OptionalNullable::ABSENT,
+                    model_endpoint_id: OptionalNullable::ABSENT,
+                    model_protocol: OptionalNullable::ABSENT,
+                },
+            };
+            source::check_request(&input, ForkRunOrigin::Browser).unwrap();
+            input.permission_mode = Some(PermissionMode::Default);
+            assert_eq!(
+                source::check_request(&input, ForkRunOrigin::Browser)
+                    .unwrap_err()
+                    .status,
+                400
+            );
+            input.permission_mode = None;
+            let ledger = CommandLedger::new(Default::default(), fork.clock.clone()).unwrap();
+            let receipt = |request: &ForkRunCommandRequest| LedgerAcceptInput {
+                command_type: "fork-run".into(),
+                chat_id: TARGET.into(),
+                client_request_id: request.client_request_id.clone(),
+                payload: fork_run_payload(request, &request.client_message_id, None).unwrap(),
+                turn_id: Some("turn".into()),
+                entry_id: None,
+            };
+            let mut legacy = input.clone();
+            legacy.expected_source = None;
+            legacy.client_request_id = "legacy-request".into();
+            legacy.permission_mode = Some(PermissionMode::BypassPermissions);
+            let mut legacy_receipt = receipt(&legacy);
+            legacy_receipt.turn_id = Some("legacy-turn".into());
+            let needs_preparation =
+                |origin, record: Option<&crate::command_ledger::CommandLedgerRecord>| {
+                    requires_fork_preparation(&legacy, origin, record, &legacy_receipt.payload)
+                };
+            assert!(needs_preparation(ForkRunOrigin::Browser, None).is_err());
+            assert!(needs_preparation(ForkRunOrigin::Programmatic, None).unwrap());
+            let (pending, _) =
+                accepted_record(ledger.accept(&legacy_receipt).await.unwrap()).unwrap();
+            assert!(needs_preparation(ForkRunOrigin::Browser, Some(&pending)).is_err());
+            ledger
+                .settle_terminal(&pending.key, CommandTerminalStatus::Finished, [])
+                .await
+                .unwrap();
+            let finished = ledger.get_record(&pending.key).await.unwrap();
+            assert!(!needs_preparation(ForkRunOrigin::Browser, Some(&finished)).unwrap());
+            legacy.permission_mode = None;
+            assert_eq!(
+                source::check_request(&legacy, ForkRunOrigin::Browser)
+                    .unwrap_err()
+                    .status,
+                400
+            );
+            let (record, _) =
+                accepted_record(ledger.accept(&receipt(&input)).await.unwrap()).unwrap();
+            ledger
+                .settle_terminal(&record.key, CommandTerminalStatus::Finished, [])
+                .await
+                .unwrap();
+            entry.permission_mode = PermissionMode::BypassPermissions;
+            assert_eq!(
+                source::check_settings(&expected, &entry)
+                    .unwrap_err()
+                    .status,
+                409
+            );
+            entry.permission_mode = expected.permission_mode;
+            entry.agent_ownership_epoch.push('2');
+            assert_eq!(
+                source::check_settings(&expected, &entry).unwrap_err().code,
+                ErrorCode::STALE_TRANSCRIPT_VIEW
+            );
+            entry
+                .agent_ownership_epoch
+                .clone_from(&expected.agent_ownership_epoch);
+            entry.model.push('2');
+            assert_eq!(
+                source::check_settings(&expected, &entry)
+                    .unwrap_err()
+                    .status,
+                409
+            );
+            input.allow_handoff_fork = Some(true);
+            let (replayed, duplicate) =
+                accepted_record(ledger.accept(&receipt(&input)).await.unwrap()).unwrap();
+            assert!(duplicate);
+            assert_eq!(replayed.status, CommandLedgerStatus::Finished);
+            assert_eq!(replayed.turn_id, record.turn_id);
+            input.expected_source.as_mut().unwrap().transcript_view_id = "replacement".into();
+            assert!(matches!(
+                ledger.accept(&receipt(&input)).await.unwrap(),
+                LedgerAcceptResult::Conflict { .. }
+            ));
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn drift_after_native_creation_discards_the_session_before_registration() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (fork, sessions, chat) = fixture(root.path(), ForkMode::Native, true).await;
+            let authority: AssertAuthority = Rc::new({
+                let sessions = sessions.clone();
+                move || {
+                    if sessions.calls.borrow().is_empty() {
+                        Ok(())
+                    } else {
+                        Err(source::stale())
+                    }
+                }
+            });
+            let selection = ForkSelection {
+                source_chat_id: chat.id,
+                target_chat_id: parse_chat_id(&json!(TARGET)).unwrap(),
+                source: chat.entry,
+                up_to_ordinal: None,
+                fidelity: ForkFidelity::Ordinary {
+                    allow_handoff_fork: false,
+                },
+            };
+            let cancel = CancellationToken::new();
+            let result = selection
+                .create(
+                    &fork,
+                    TranscriptReadSignal::new(&cancel),
+                    None,
+                    None,
+                    Some(&authority),
+                )
+                .await;
+            let error = result.err().unwrap();
+            assert_eq!(error.downcast_ref::<DomainError>().unwrap().status, 409);
+            assert!(!fork.registry.has_chat(TARGET));
+            assert_eq!(
+                sessions.calls.borrow().last().unwrap()["discard"],
+                "forked-session"
+            );
         })
         .await;
 }

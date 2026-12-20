@@ -193,6 +193,7 @@ async fn cancelled_native_forks_discard_their_late_materialized_session() {
         let signal = CancellationToken::new();
         let mut pending = Box::pin(fork.fork(
             AgentNativeForkRequest {
+                expected_project_path: None,
                 chat_id: "1783725900000001".into(),
                 project_path: fixture.project.clone(),
                 model: source.model.clone(),

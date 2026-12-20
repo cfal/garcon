@@ -296,10 +296,7 @@ describe('scripted Pi persistence', () => {
         sourceChatId,
         chatId: forkChatId,
         command: marker('FORK_FORK_PROMPT'),
-        permissionMode: 'default',
-        thinkingMode: 'none',
-        agentSettings: { ownerId: 'pi', schemaVersion: 1, values: {} },
-        model: undefined,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await waitForVisibleResponse({
         fixture,

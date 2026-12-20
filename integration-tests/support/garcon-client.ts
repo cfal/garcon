@@ -1,3 +1,4 @@
+import { effectiveExecutorId } from '../../contract/executors.js';
 import { webSocketProtocolsForAuth } from '../../contract/ws-auth.js';
 import {
   type AgentCatalog,
@@ -10,6 +11,7 @@ import type { BrowserStreamClientMessage } from '../../contract/browser.js';
 import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
 import { type BrowserPreviewReply, type BrowserPreviewRequest, parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
 import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
+import { parsePermissionReview, type PermissionConfirmation } from '../../contract/permission-review.js';
 import type {
   AgentInterruptAndSendCommandRequest,
   AgentInterruptAndSendResponse,
@@ -21,6 +23,7 @@ import type {
   ForkChatCommandRequest,
   ForkChatResponse,
   ForkRunCommandRequest,
+  ForkSourceExpectation,
   ForkRunCommandResponse,
   PermissionDecisionCommandRequest,
   QueueEntryCommandResponse,
@@ -286,6 +289,21 @@ export function httpFailureIdentity(status: number, body: unknown): {
 export function isDefiniteStartRefusal(error: unknown): boolean {
   return error instanceof GarconApiError && error.path === '/api/v1/chats/start'
     && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+}
+
+export async function acceptPermissionReview<T>(
+  send: (permissionConfirmation: PermissionConfirmation | undefined) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(undefined);
+  } catch (error) {
+    const review = error instanceof GarconApiError && error.status === 409 && isRecord(error.body)
+      && error.body.errorCode === 'PERMISSION_REVIEW_REQUIRED'
+      ? parsePermissionReview(error.body.permissionReview)
+      : null;
+    if (!review) throw error;
+    return send(review.confirmation);
+  }
 }
 
 export class GarconWsRequestError extends Error {
@@ -844,7 +862,30 @@ export class GarconTestClient {
     return this.post<ForkChatResponse>('/api/v1/chats/fork', request);
   }
 
-  forkRunChat(request: ForkRunCommandRequest): Promise<ForkRunCommandResponse> {
+  async captureForkSource(chatId: string): Promise<ForkSourceExpectation> {
+    const { chat, transcript } = await this.getChatSnapshot(chatId);
+    const executorId = effectiveExecutorId(chat.executorId);
+    if (chat.id !== chatId || executorId !== this.executorId || transcript.availability !== 'available') {
+      throw new Error('Fork source is unavailable on the selected executor');
+    }
+    let providerRevision: number | null = null;
+    if (chat.apiProviderId) {
+      const { apiProviders } = await this.listAgentCatalog();
+      const provider = apiProviders.find(entry => entry.id === chat.apiProviderId);
+      if (!provider) throw new Error('Fork source provider is unavailable');
+      providerRevision = provider.revision;
+    }
+    return {
+      agentId: chat.agentId, agentOwnershipEpoch: chat.agentOwnershipEpoch,
+      transcriptViewId: transcript.transcriptViewId, executorId, projectPath: chat.projectPath,
+      permissionMode: chat.permissionMode, model: chat.model ?? '', apiProviderId: chat.apiProviderId,
+      modelEndpointId: chat.modelEndpointId, modelProtocol: chat.modelProtocol, providerRevision,
+    };
+  }
+
+  forkRunChat(request: Pick<ForkRunCommandRequest,
+    'sourceChatId' | 'chatId' | 'command' | 'clientRequestId' | 'clientMessageId' | 'images' | 'allowHandoffFork'
+  > & { expectedSource: ForkSourceExpectation }): Promise<ForkRunCommandResponse> {
     return this.post<ForkRunCommandResponse>('/api/v1/chats/fork-run', request);
   }
 
@@ -893,7 +934,9 @@ export class GarconTestClient {
     };
   }
 
-  async updateProjectPath(request: Pick<ProjectPathPatchRequest, 'chatId' | 'projectPath'>): Promise<ProjectPathPatchResponse> {
+  async updateProjectPath(
+    request: Pick<ProjectPathPatchRequest, 'chatId' | 'projectPath' | 'permissionConfirmation'>,
+  ): Promise<ProjectPathPatchResponse> {
     const { chat } = await this.getChatSnapshot(request.chatId);
     return this.patch<ProjectPathPatchResponse>('/api/v1/chats/project-path', {
       ...request,
