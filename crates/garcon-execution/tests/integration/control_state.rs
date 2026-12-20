@@ -158,6 +158,7 @@ fn retains_bounded_recently_dispatched_markers_after_dequeue() {
     let mut state = empty_stored_chat_execution_control("s");
     state.recently_dispatched = (0..MAX_RECENTLY_DISPATCHED_QUEUE_ENTRIES + 3)
         .map(|index| RecentlyDispatchedQueueEntry {
+            steer_outcome: None,
             handoff_message_id: None,
             entry_id: format!("q{index}"),
             revision: (index + 1) as u64,

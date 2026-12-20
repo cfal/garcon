@@ -10,8 +10,8 @@ use garcon_agents_acp::{
     config_options::{config_option_choices, config_option_value, find_config_option},
     errors::AcpRpcError,
     policy::{
-        AcpAgentPolicy, AcpPrompt, AcpSessionConfigurationContext, AcpSessionStatePatch,
-        AcpSteeringProtocol, explicit_acp_model,
+        AcpAgentPolicy, AcpPredecessorOutcome, AcpPrompt, AcpSessionConfigurationContext,
+        AcpSessionStatePatch, AcpSteeringProtocol, explicit_acp_model,
     },
     protocol::AcpSessionPromptResult,
     runtime_types::AcpExecutionRequest,
@@ -337,9 +337,14 @@ pub(crate) fn create_antigravity_native_path(id: &str) -> Option<String> {
 struct AntigravitySteering;
 
 impl AcpSteeringProtocol for AntigravitySteering {
-    fn likely_superseded(&self, result: &AcpSessionPromptResult) -> bool {
-        result.get("stopReason").and_then(Value::as_str) == Some("end_turn")
-            && result.get("usage").is_none_or(Value::is_null)
+    fn predecessor_outcome(&self, result: &AcpSessionPromptResult) -> AcpPredecessorOutcome {
+        if result.get("stopReason").and_then(Value::as_str) != Some("end_turn") {
+            AcpPredecessorOutcome::Inconclusive
+        } else if result.get("usage").is_none_or(Value::is_null) {
+            AcpPredecessorOutcome::Superseded
+        } else {
+            AcpPredecessorOutcome::Completed
+        }
     }
 
     fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason> {

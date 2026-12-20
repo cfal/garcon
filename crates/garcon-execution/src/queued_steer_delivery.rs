@@ -5,14 +5,20 @@ use std::{
 
 use async_trait::async_trait;
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
-use garcon_contract::queue_state::QueueEntryKind;
+use garcon_contract::{
+    chat_command_contracts::SteerAcknowledgement,
+    error_codes::ErrorCode,
+    queue_state::{PendingSteerOutcome, QueueEntryKind},
+};
 use indexmap::{IndexMap, IndexSet};
 
 use crate::{
     accepted_input_handler::AcceptedSteerDelivery,
     chat_execution_control_operations::{ChatExecutionControlOperations, ReservedSteer},
     chat_execution_control_transitions::ObservedQueueEntry,
+    control_input_delivery::is_definitive_control_non_delivery,
     control_state::{StoredChatExecutionControlState, StoredQueueEntryStatus},
+    execution_errors::execution_domain_error,
     session_types::AgentSteerOptions,
     steer_input_delivery::SteerInputDelivery,
     types::{CapturedSteerTarget, ExecutionOperationResult, LocalExecutionFuture},
@@ -224,8 +230,13 @@ impl QueuedSteerDelivery {
                 user_message_presentation: None,
             })
             .await;
-        if let Err(error) = result {
-            if !admitted.get() {
+        let outcome = match result {
+            Ok(delivery) => match delivery.acknowledgement {
+                Some(SteerAcknowledgement::Submitted) => PendingSteerOutcome::Submitted,
+                Some(SteerAcknowledgement::Confirmed) => PendingSteerOutcome::Confirmed,
+                None => PendingSteerOutcome::Unknown,
+            },
+            Err(_) if !admitted.get() => {
                 self.refusing_turn_ids
                     .borrow_mut()
                     .insert(chat_id.into(), target.turn_id);
@@ -238,14 +249,29 @@ impl QueuedSteerDelivery {
                     .request_drain(chat_id, "queued steer released")?;
                 return Ok(false);
             }
-            self.logger.warn(&format!(
-                "queued steer was recorded but not confirmed: {chat_id}/{}: {error}",
-                entry.id
-            ));
-        }
+            Err(error) => {
+                self.logger.warn(&format!(
+                    "queued steer was recorded but not confirmed: {chat_id}/{}: {error}",
+                    entry.id
+                ));
+                let refused = execution_domain_error(error.as_ref()).is_some_and(|domain| {
+                    matches!(
+                        domain.code,
+                        ErrorCode::STEER_PROVIDER_REJECTED
+                            | ErrorCode::SERVER_SHUTTING_DOWN
+                            | ErrorCode::VALIDATION_FAILED
+                    )
+                });
+                if refused || is_definitive_control_non_delivery(error.as_ref()) {
+                    PendingSteerOutcome::NotSent
+                } else {
+                    PendingSteerOutcome::Unknown
+                }
+            }
+        };
         self.options
             .controls
-            .consume_steer(chat_id, &entry.id)
+            .consume_steer(chat_id, &entry.id, Some(outcome))
             .await?;
         self.options
             .host

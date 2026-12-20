@@ -203,6 +203,7 @@ export async function submitSteerRoute(
 			context.chatId,
 			'error',
 			outcomeUnknown ? m.chat_notice_steer_outcome_unconfirmed() : steerFailureNotice(error),
+			'steer',
 		);
 		return outcomeUnknown ? 'unknown' : 'rejected';
 	}

@@ -128,9 +128,11 @@
 	const processingReconciler = getChatProcessingReconciler();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
 	const pullRequestReviews = getPullRequestReviews();
-	const conversationUi: ConversationUiState = new ConversationUiState((chatId, control) => {
-		conversationPanels.reconcileQueuedSteers(chatId, control);
-	}, (instance) => pullRequestReviews.confirmServerInstance(instance));
+	const conversationUi: ConversationUiState = new ConversationUiState(
+		(chatId, control) => conversationPanels.reconcileQueuedSteers(chatId, control),
+		(instance) => pullRequestReviews.confirmServerInstance(instance),
+		(chatId, kind, text) => conversationPanels.appendLocalNotice(chatId, kind, text, 'steer'),
+	);
 	const asyncQuestions = new AsyncQuestionController();
 	setAsyncQuestionController(asyncQuestions);
 	setConversationUi(conversationUi);

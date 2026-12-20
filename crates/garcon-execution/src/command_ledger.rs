@@ -727,7 +727,8 @@ impl LedgerState {
         if record.terminal_retention_ordinal().is_some() || !record.status.terminal() {
             return;
         }
-        if record.turn_id.as_ref().is_some_and(|id| !id.is_empty())
+        if record.command_type != "steer"
+            && record.turn_id.as_ref().is_some_and(|id| !id.is_empty())
             && record.public_terminal_at().is_none_or(String::is_empty)
             && record.retained_private_terminal() != Some(&true)
         {

@@ -194,6 +194,32 @@ describe('ConversationUiState', () => {
 		expect(ui.getExecutionControl('chat')).toBeNull();
 	});
 
+	it('only reports failed or uncertain pending steers once across refreshes and server changes', () => {
+		const notice = vi.fn();
+		const ui = new ConversationUiState(undefined, undefined, notice);
+		const dispatch = { revision: 1, dispatchedAt: 'now' };
+		const earlier = { ...dispatch, entryId: 'earlier', steerOutcome: 'unknown' as const };
+		ui.setExecutionControlFromRefresh('chat', makeControl(makeQueue({ recentlyDispatched: [earlier] })));
+		const queue = makeQueue({ recentlyDispatched: [
+			earlier,
+			{ ...dispatch, entryId: 'turn' },
+			{ ...dispatch, entryId: 'one', steerOutcome: 'submitted' },
+			{ ...dispatch, entryId: 'two', steerOutcome: 'confirmed' },
+			{ ...dispatch, entryId: 'three', steerOutcome: 'not-sent' },
+			{ ...dispatch, entryId: 'four', steerOutcome: 'unknown' },
+		] });
+		ui.setExecutionControlFromLiveUpdate('chat', makeControl(queue, { version: 2 }));
+		ui.setExecutionControlFromLiveUpdate('chat', makeControl(queue, { version: 2 }));
+		ui.setExecutionControlFromRefresh('chat', makeControl(queue, { version: 3 }));
+		ui.markExecutionControlSocketDisconnected();
+		ui.confirmExecutionControlSocketInstance('replacement');
+		ui.setExecutionControlFromRefresh('chat', makeControl(queue, { serverInstanceId: 'replacement' }));
+		expect(notice.mock.calls).toEqual([
+			['chat', 'error', expect.stringContaining('didn’t reach')],
+			['chat', 'warning', expect.stringContaining('delivery is uncertain')],
+		]);
+	});
+
 	it('notifies queue projections only for accepted controls and authoritative removal', () => {
 		const changed = vi.fn();
 		const ui = new ConversationUiState(changed);

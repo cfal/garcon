@@ -1,7 +1,8 @@
 use std::cell::Cell;
 
 use garcon_contract::{
-    chat_id::parse_chat_id, user_message_presentation::parse_user_message_presentation,
+    chat_command_contracts::SteerAcknowledgement, chat_id::parse_chat_id,
+    user_message_presentation::parse_user_message_presentation,
 };
 use http::Method;
 use serde_json::{Value, json};
@@ -140,12 +141,13 @@ async fn reports_a_busy_chat_without_steering_unless_allowed() {
 
 #[tokio::test]
 async fn steers_a_busy_chat_when_allowed() {
-    let (result, requests) = resume(
-        [ready(), busy(), Reply::ok(acceptance("steer", "id-3"))],
-        true,
-    )
-    .await;
-    assert_eq!(result.unwrap().0, AsyncDelivery::Steer);
+    let mut receipt = acceptance("steer", "id-3");
+    receipt["steerAcknowledgement"] = json!("submitted");
+    let (result, requests) = resume([ready(), busy(), Reply::ok(receipt)], true).await;
+    assert_eq!(
+        result.unwrap().0,
+        AsyncDelivery::Steer(Some(SteerAcknowledgement::Submitted))
+    );
     assert_eq!(requests.len(), 3);
     assert_eq!(requests[2].target, "/api/v1/chats/steer");
     let steer = &requests[2].body;

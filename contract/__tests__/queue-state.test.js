@@ -13,6 +13,16 @@ const BASE_QUEUE = {
 };
 
 describe('queue state', () => {
+  it('preserves only known pending steer outcomes on dispatch', () => {
+    const dispatch = (steerOutcome) => ({
+      ...BASE_QUEUE, recentlyDispatched: [{ entryId: 'entry', revision: 1, dispatchedAt: 'now', steerOutcome }],
+    });
+    for (const outcome of ['submitted', 'confirmed', 'not-sent', 'unknown']) {
+      expect(parseChatQueueState(dispatch(outcome))).toEqual(dispatch(outcome));
+    }
+    for (const outcome of ['sent', null]) expect(parseChatQueueState(dispatch(outcome))).toBeNull();
+  });
+
   it('initializes a zero reorder revision', () => {
     expect(emptyChatQueueState().reorderRevision).toBe(0);
     expect(emptyChatQueueState().steeringEntryId).toBeNull();

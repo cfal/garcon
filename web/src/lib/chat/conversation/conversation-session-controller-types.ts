@@ -3,6 +3,7 @@ import type {
 	ChatLoadMessagesOptions,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
+import type { LocalNoticeSource } from '$lib/chat/transcript/local-notice.js';
 import type { QueuedSteerReceipt } from '$lib/chat/transcript/optimistic-user-input.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import type { ComposerState } from '$lib/chat/composer/composer.svelte.js';
@@ -50,6 +51,7 @@ type SessionTranscriptState = Pick<
 		chatId: string,
 		noticeType: Parameters<ActiveTranscriptPort['appendLocalNotice']>[0],
 		content: string,
+		source?: LocalNoticeSource,
 	): void;
 	clearLocalNoticesForChat(chatId: string, throughRevision?: number): void;
 	noticeRevisionForChat(chatId: string): number;

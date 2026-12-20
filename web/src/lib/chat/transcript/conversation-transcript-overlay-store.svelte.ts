@@ -1,16 +1,16 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
-import type { LocalNoticeRow, LocalNoticeType } from './local-notice.js';
+import type { LocalNoticeRow, LocalNoticeSource, LocalNoticeType } from './local-notice.js';
 import type { OptimisticUserInput, QueuedSteerReceipt } from './optimistic-user-input.js';
 import { echoedClientMessageOrdinals } from './transcript-row-projection.js';
 import { createRandomId } from '$lib/utils/random-id';
 
-const SERVER_NOTICE_RETENTION_LIMIT = 8;
+const NOTICE_LIMIT_PER_SOURCE = 8;
 
 type OverlayNotice = LocalNoticeRow & {
 	readonly revision: number;
-	readonly source: 'local' | 'server';
+	readonly source: LocalNoticeSource | 'server';
 };
 
 export interface ConversationTranscriptOverlayMutation {
@@ -102,11 +102,11 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 			source,
 		};
 		let notices = [...this.#notices, notice];
-		if (source === 'server') {
-			const serverNotices = notices.filter((entry) => entry.source === 'server');
-			const excess = serverNotices.length - SERVER_NOTICE_RETENTION_LIMIT;
+		if (source !== 'local') {
+			const sameSource = notices.filter((entry) => entry.source === source);
+			const excess = sameSource.length - NOTICE_LIMIT_PER_SOURCE;
 			if (excess > 0) {
-				const removed = new Set(serverNotices.slice(0, excess).map((entry) => entry.id));
+				const removed = new Set(sameSource.slice(0, excess).map((entry) => entry.id));
 				notices = notices.filter((entry) => !removed.has(entry.id));
 			}
 		}
@@ -114,8 +114,8 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		return feedMutation(true);
 	}
 
-	clearNoticesThrough(revision = this.#noticeRevision): ConversationTranscriptOverlayMutation {
-		const next = this.#notices.filter((notice) => notice.revision > revision);
+	clearNoticesThrough(revision = this.#noticeRevision, preserve?: 'steer'): ConversationTranscriptOverlayMutation {
+		const next = this.#notices.filter((notice) => notice.revision > revision || notice.source === preserve);
 		if (next.length === this.#notices.length) return feedMutation(false);
 		this.#notices = next;
 		return feedMutation(true);
@@ -251,7 +251,7 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 	}
 
 	applyCommittedBatch(batch: CommittedOverlayBatch): ConversationTranscriptOverlayMutation {
-		const notices = this.clearNoticesThrough(batch.noticeRevision);
+		const notices = this.clearNoticesThrough(batch.noticeRevision, 'steer');
 		const echoes = this.clearEchoedInputs(batch.messages);
 		this.publishSnapshotResendCandidates(batch.resendCandidates, batch);
 		return feedMutation(notices.feedStructureChanged || echoes.feedStructureChanged);
@@ -331,8 +331,9 @@ export class ConversationTranscriptOverlayStore {
 		chatId: string,
 		noticeType: LocalNoticeType,
 		content: string,
+		source: LocalNoticeSource = 'local',
 	): ConversationTranscriptOverlayMutation {
-		return this.#entry(chatId).appendNotice('local', noticeType, content);
+		return this.#entry(chatId).appendNotice(source, noticeType, content);
 	}
 
 	appendServerNotice(

@@ -17,7 +17,7 @@ import {
 } from '$lib/chat/transcript/inactive-transcript-window-store.js';
 import type { OptimisticUserInput, QueuedSteerReceipt } from '$lib/chat/transcript/optimistic-user-input.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
-import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
+import type { LocalNoticeSource, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import {
 	TranscriptReconnectReplayState,
 	type TranscriptBufferedBatch,
@@ -560,10 +560,10 @@ export class ConversationPanelRegistry implements ChatSurfaceTransferPort {
 		return this.#inactiveWindows.hasChat(chatId);
 	}
 
-	appendLocalNotice(chatId: string, noticeType: LocalNoticeType, content: string): void {
+	appendLocalNotice(chatId: string, noticeType: LocalNoticeType, content: string, source?: LocalNoticeSource): void {
 		this.#applyOverlayMutation(
 			chatId,
-			this.options.overlays.appendLocalNotice(chatId, noticeType, content),
+			this.options.overlays.appendLocalNotice(chatId, noticeType, content, source),
 		);
 	}
 

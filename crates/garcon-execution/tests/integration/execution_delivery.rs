@@ -494,7 +494,10 @@ async fn refuses_a_turn_that_cannot_take_steering_yet_before_admitting_the_input
 #[tokio::test]
 async fn admits_the_input_before_delivering_it_to_a_steerable_turn() {
     let trace = steer_trace(&json!({"deadline":122.5})).await;
-    assert_eq!(trace["result"], json!({"turnId":TURN,"duplicate":false}));
+    assert_eq!(
+        trace["result"],
+        json!({"turnId":TURN,"acknowledgement":"confirmed"})
+    );
     assert_eq!(
         effect_names(&trace),
         [
@@ -611,10 +614,17 @@ async fn uses_one_direct_fallback_after_definite_non_delivery() {
 }
 
 #[tokio::test]
-async fn does_not_fall_back_after_ambiguous_delivery() {
-    let trace = control_trace(&json!({"steerError":"STEER_OUTCOME_UNKNOWN"})).await;
-    assert_eq!(trace["result"]["error"]["code"], "STEER_OUTCOME_UNKNOWN");
-    assert_eq!(effect_names(&trace), ["capture", "steer"]);
+async fn does_not_fall_back_after_ambiguous_delivery_or_a_hard_refusal() {
+    for code in [
+        "STEER_OUTCOME_UNKNOWN",
+        "STEER_PROVIDER_REJECTED",
+        "SERVER_SHUTTING_DOWN",
+        "VALIDATION_FAILED",
+    ] {
+        let trace = control_trace(&json!({"steerError":code})).await;
+        assert_eq!(trace["result"]["error"]["code"], code);
+        assert_eq!(effect_names(&trace), ["capture", "steer"], "{code}");
+    }
 }
 
 #[tokio::test]
