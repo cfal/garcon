@@ -180,6 +180,9 @@ impl RegisteredInputTranscript {
         if (self.ownership_pending)(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
+        self.registry
+            .settings_recovery()
+            .assert_registry_current(chat_id, &self.chats)?;
         match options.command_type {
             Some(UserInputCommandType::AgentCompact) => {
                 return Err(type_error("Compaction does not admit a transcript input"));

@@ -21,6 +21,7 @@ use crate::{
         AgentRuntimeRouter, AgentRuntimeRouterOptions,
         session_lifecycle::{OwnershipTransferPending, RuntimeSessions},
     },
+    session_settings_service::SessionSettingsRecovery,
     types::ExecutionOperationResult,
 };
 use garcon_remote_client::directory::AgentDirectory;
@@ -38,6 +39,7 @@ pub struct AgentRegistryOptions {
 pub struct AgentRegistry {
     runtime: AgentRuntimeRouter,
     sessions: RuntimeSessions,
+    settings_recovery: Rc<SessionSettingsRecovery>,
     directory: Rc<AgentDirectory>,
     get_carry_over_revision: Rc<RegistryCarryOverRevision>,
     logger: Rc<dyn Logger>,
@@ -57,6 +59,7 @@ impl AgentRegistry {
                 options.logger.clone(),
             ),
             runtime: AgentRuntimeRouter::new(options.runtime),
+            settings_recovery: Rc::default(),
             directory: options.directory,
             get_carry_over_revision: options.get_carry_over_revision,
             logger: options.logger,
@@ -64,6 +67,10 @@ impl AgentRegistry {
             transcript_listeners: Default::default(),
             terminal_dispatch: Default::default(),
         }
+    }
+
+    pub fn settings_recovery(&self) -> &Rc<SessionSettingsRecovery> {
+        &self.settings_recovery
     }
 
     pub fn is_chat_running(&self, chat_id: &str) -> bool {

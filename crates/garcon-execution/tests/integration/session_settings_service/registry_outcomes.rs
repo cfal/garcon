@@ -1,0 +1,779 @@
+use garcon_chats::store::ChatMutationDurability;
+
+use super::*;
+use crate::registry_outcomes::{ID, Race, RaceOutcome, Store, run_case};
+use PermissionMode::{BypassPermissions, Default as Normal, ManualBypass};
+use Race::{EarlierFlush, Metadata, Rejected, Renamed, Replacement};
+
+impl Store {
+    fn admitted_host(&self, from: PermissionMode) -> Rc<Host> {
+        let registry = self.registry.clone();
+        let writer = self.writer.clone();
+        let original = self.live();
+        let mut host = Host::new();
+        host.provider_mode.set(Some(from));
+        host.native_turn.set(true);
+        host.admitted.set(true);
+        host.on_apply = Some(Box::new(move |session, mode| {
+            if !mode.is_bypass() {
+                return;
+            }
+            let authorized = |entry: &ChatRegistryEntry| {
+                entry.agent_ownership_epoch == original.agent_ownership_epoch
+                    && entry.executor_id == original.executor_id
+                    && entry.agent_id == original.agent_id
+                    && entry.agent_session_id == original.agent_session_id
+                    && entry.agent_session_id.as_deref() == Some(session)
+                    && entry.native_session == original.native_session
+                    && entry.permission_mode == mode
+            };
+            let current = registry.get_chat(ID);
+            let installed = writer.installed.borrow();
+            let proved = registry.chat_mutation_durability(ID) == ChatMutationDurability::Confirmed
+                && current.as_ref().is_some_and(authorized)
+                && installed.as_ref().is_some_and(authorized);
+            writer.bypass_dispatches.borrow_mut().push((mode, proved));
+        }));
+        Rc::new(host)
+    }
+}
+
+enum AfterFlush {
+    Drain,
+    Retry,
+}
+
+async fn permission(race: Race, from: PermissionMode, to: PermissionMode) {
+    permission_after_flush(race, from, to, AfterFlush::Drain).await;
+}
+
+async fn permission_after_flush(
+    race: Race,
+    from: PermissionMode,
+    to: PermissionMode,
+    action: AfterFlush,
+) {
+    let store = Store::new(from).await;
+    let host = store.admitted_host(from);
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    let apply = || {
+        fixture.service.update_session_settings(
+            ID,
+            AgentSessionSettingsPatch {
+                permission_mode: Some(to),
+                ..Default::default()
+            },
+            Some("owner"),
+            None,
+        )
+    };
+    let pending = Cell::new(None);
+
+    let RaceOutcome {
+        success,
+        successor_path,
+    } = store
+        .race(race, apply(), || {
+            pending.set(Some((
+                host.provider_mode.get(),
+                store.live().permission_mode,
+            )));
+        })
+        .await;
+    let installed = store.writer.installed.borrow().clone();
+    let confirmed = installed
+        .as_ref()
+        .is_some_and(|entry| entry.permission_mode == to);
+    let restored = race == Renamed
+        && installed.as_ref().is_some_and(|entry| {
+            entry.permission_mode == from
+                && entry.agent_ownership_epoch == "owner"
+                && entry.agent_session_id.as_deref() == Some("native")
+        });
+    if !success || race == Renamed {
+        assert_eq!(
+            store
+                .writer
+                .failed_snapshot
+                .borrow()
+                .as_ref()
+                .unwrap()
+                .permission_mode,
+            to
+        );
+    }
+    let durability = store.registry.chat_mutation_durability(ID);
+    let before = host.provider_mode.get().unwrap();
+    let notified_before = host.effects.borrow().contains(&"committed");
+    let applies = host.configurations.borrow().len();
+    let (live, disk, reopened) = store.snapshots(race).await;
+    let uncertain = race == Renamed && !success && !restored;
+    let assert_dispatches = |expected: usize| {
+        assert_eq!(host.configurations.borrow().len(), expected);
+        assert_eq!(store.writer.bypass_dispatches.borrow().len(), expected);
+        assert_eq!(
+            host.effects
+                .borrow()
+                .iter()
+                .filter(|&&event| event == "committed")
+                .count(),
+            expected
+        );
+        assert_eq!(
+            host.provider_mode.get(),
+            Some(if expected == 0 { from } else { to })
+        );
+    };
+    let retry = uncertain && matches!(action, AfterFlush::Retry);
+    if uncertain {
+        assert_eq!(durability, ChatMutationDurability::Unknown);
+        assert_eq!((live.permission_mode, reopened.permission_mode), (to, to));
+        assert_dispatches(0);
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
+        if retry {
+            assert_eq!(apply().await.unwrap().permission_mode, to);
+            assert_dispatches(1);
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .unwrap();
+            let configurations = host.configurations.borrow();
+            let (request, previous) = &configurations[0];
+            assert!(request.permission_mode_explicit);
+            assert_eq!(request.configuration.permission_mode, to);
+            assert_eq!(previous.permission_mode, from);
+        }
+    }
+    fixture.service.drain().await;
+    if uncertain {
+        assert_dispatches(usize::from(retry));
+    }
+    assert_eq!(store.live().permission_mode, reopened.permission_mode);
+    assert_eq!(store.disk().await.permission_mode, reopened.permission_mode);
+    let after = host.provider_mode.get().unwrap();
+    if race != Renamed {
+        assert_eq!(host.configurations.borrow().len(), applies);
+        assert_eq!(host.effects.borrow().contains(&"committed"), success);
+    } else if reopened.permission_mode == from {
+        assert!(!host.effects.borrow().contains(&"committed"));
+    }
+    assert_eq!(
+        disk.permission_mode,
+        if confirmed || (race == Renamed && !restored) {
+            to
+        } else {
+            from
+        }
+    );
+    if race == Replacement {
+        let path = successor_path.unwrap();
+        assert_eq!(live.project_path, path);
+        assert_eq!(reopened.project_path, path);
+        assert_eq!(applies, 0, "stale widening dispatched");
+        assert_eq!((before, after), (from, from));
+    } else if success {
+        assert!(confirmed && notified_before);
+        assert_eq!(durability, ChatMutationDurability::Confirmed);
+        assert_eq!(*store.writer.bypass_dispatches.borrow(), [(to, true)]);
+        assert_eq!(
+            (
+                live.permission_mode,
+                reopened.permission_mode,
+                before,
+                after
+            ),
+            (to, to, to, to)
+        );
+    } else if race == Renamed {
+        assert!(!notified_before);
+        assert_eq!(applies, 0);
+        assert_eq!(before, from);
+        if restored {
+            assert_eq!(durability, ChatMutationDurability::Confirmed);
+            assert_eq!(
+                (live.permission_mode, reopened.permission_mode, after),
+                (from, from, from)
+            );
+            assert!(store.writer.bypass_dispatches.borrow().is_empty());
+        }
+    } else if confirmed {
+        assert_eq!((live.permission_mode, reopened.permission_mode), (to, to));
+        assert_eq!((before, after), (to, to));
+    } else {
+        assert_eq!(
+            (
+                live.permission_mode,
+                disk.permission_mode,
+                reopened.permission_mode
+            ),
+            (from, from, from),
+            "rejected mode survived"
+        );
+        assert_eq!((before, after), (from, from));
+        if to.is_bypass() {
+            assert_eq!(applies, 0);
+        }
+    }
+    assert!(
+        store
+            .writer
+            .bypass_dispatches
+            .borrow()
+            .iter()
+            .all(|(_, proved)| *proved)
+    );
+    if to.is_bypass() {
+        assert_eq!(pending.get(), Some((Some(from), from)));
+    }
+}
+
+#[tokio::test]
+async fn settings_prior_writer() {
+    run_case(permission(EarlierFlush, Normal, ManualBypass)).await;
+}
+
+#[tokio::test]
+async fn settings_metadata() {
+    run_case(permission(Metadata, Normal, BypassPermissions)).await;
+}
+
+#[tokio::test]
+async fn settings_replacement() {
+    run_case(permission(Replacement, Normal, ManualBypass)).await;
+}
+
+#[tokio::test]
+async fn settings_renamed() {
+    run_case(permission(Renamed, Normal, BypassPermissions)).await;
+}
+
+#[tokio::test]
+async fn settings_renamed_with_explicit_retry() {
+    run_case(permission_after_flush(
+        Renamed,
+        Normal,
+        BypassPermissions,
+        AfterFlush::Retry,
+    ))
+    .await;
+}
+
+#[tokio::test]
+async fn manual_widen() {
+    run_case(permission(Rejected, Normal, ManualBypass)).await;
+}
+
+#[tokio::test]
+async fn manual_narrow() {
+    run_case(permission(Rejected, ManualBypass, Normal)).await;
+}
+
+#[tokio::test]
+async fn automatic_widen() {
+    run_case(permission(Rejected, Normal, BypassPermissions)).await;
+}
+
+#[tokio::test]
+async fn automatic_narrow() {
+    run_case(permission(Rejected, BypassPermissions, Normal)).await;
+}
+
+enum HeldOutcome {
+    NotificationFailure,
+    CancelledWaiter,
+}
+
+async fn held_permission(outcome: HeldOutcome) {
+    let callback_failure = matches!(outcome, HeldOutcome::NotificationFailure);
+    let store = Store::new(Normal).await;
+    let host = store.admitted_host(Normal);
+    host.blocked.set(true);
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    store.writer.hold.set(true);
+    if callback_failure {
+        host.failure.set(Some("committed"));
+    } else {
+        store.writer.failure.set(Some(Rejected));
+    }
+    let service = fixture.service.clone();
+    let mut waiter = tokio::task::spawn_local(async move {
+        service
+            .update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(ManualBypass),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+            .await
+    });
+    tokio::select! {
+        () = host.apply_waiting.notified() => {
+            assert_eq!(host.provider_mode.get(), Some(Normal));
+            host.blocked.set(false);
+            host.wait_for_worker.notify_one();
+            tokio::select! {
+                () = store.writer.entered.notified() => {},
+                result = &mut waiter => panic!("ended before persistence {result:?}"),
+            }
+        }
+        () = store.writer.entered.notified() => {}
+        result = &mut waiter => panic!("ended before either gate {result:?}"),
+    }
+    let pending = host.provider_mode.get();
+    let pending_applies = host.configurations.borrow().len();
+    let pending_disk = store.disk().await.permission_mode;
+    let pending_live = store.live().permission_mode;
+    let key = format!("chat:{ID}");
+    let mut admission = std::pin::pin!(fixture.selection_admission.run_exclusive(
+        &key,
+        || async {},
+        None
+    ));
+    assert!(futures::poll!(&mut admission).is_pending());
+    if callback_failure {
+        store.writer.release.notify_one();
+        if host.blocked.get() {
+            tokio::select! {
+                () = host.apply_waiting.notified() => {
+                    assert_eq!(store.disk().await.permission_mode, ManualBypass);
+                    assert!(futures::poll!(&mut admission).is_pending());
+                    host.blocked.set(false);
+                    host.wait_for_worker.notify_one();
+                }
+                result = &mut waiter => panic!("saved operation ended before live apply {result:?}"),
+            }
+        }
+        let result = waiter.await.unwrap();
+        let error = result.unwrap_err();
+        let mut cause = error.as_ref();
+        while !cause.is::<SettingsNotificationFailure>() {
+            cause = cause
+                .source()
+                .unwrap_or_else(|| panic!("missing notification failure in {error:?}"));
+        }
+    } else {
+        host.blocked.set(false);
+        waiter.abort();
+        assert!(waiter.await.unwrap_err().is_cancelled());
+        assert!(futures::poll!(&mut admission).is_pending());
+        store.writer.release.notify_one();
+        fixture.service.drain().await;
+        assert_eq!(store.writer.injected.get(), Some(false));
+    }
+    admission.await.unwrap();
+    let before = host.provider_mode.get();
+    let (live, disk, reopened) = store
+        .snapshots(if callback_failure {
+            Race::Saved
+        } else {
+            Rejected
+        })
+        .await;
+    let expected = if callback_failure {
+        ManualBypass
+    } else {
+        Normal
+    };
+    assert_eq!(
+        host.effects.borrow().contains(&"committed"),
+        callback_failure
+    );
+    assert_eq!(
+        (
+            live.permission_mode,
+            disk.permission_mode,
+            reopened.permission_mode
+        ),
+        (expected, expected, expected)
+    );
+    assert_eq!(
+        (pending, pending_disk, pending_live),
+        (Some(Normal), Normal, Normal)
+    );
+    assert!(
+        store
+            .writer
+            .bypass_dispatches
+            .borrow()
+            .iter()
+            .all(|(_, proved)| *proved)
+    );
+    assert_eq!(pending_applies, 0);
+    assert_eq!(
+        host.configurations.borrow().len(),
+        usize::from(callback_failure)
+    );
+    assert_eq!(
+        (before, host.provider_mode.get()),
+        (Some(expected), Some(expected))
+    );
+}
+
+#[tokio::test]
+async fn callback_failure_preserves_saved_mode() {
+    run_case(held_permission(HeldOutcome::NotificationFailure)).await;
+}
+
+#[tokio::test]
+async fn dropped_waiter_never_grants_bypass() {
+    run_case(held_permission(HeldOutcome::CancelledWaiter)).await;
+}
+
+async fn unadmitted_turn() {
+    let store = Store::new(Normal).await;
+    let host = Rc::new(Host::new());
+    host.native_turn.set(true);
+    host.provider_mode.set(Some(Normal));
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    store.writer.failure.set(Some(Rejected));
+    let result = fixture
+        .service
+        .update_session_settings(
+            ID,
+            AgentSessionSettingsPatch {
+                permission_mode: Some(ManualBypass),
+                ..Default::default()
+            },
+            Some("owner"),
+            None,
+        )
+        .await;
+    assert_eq!(
+        as_domain_error(result.unwrap_err().as_ref()).unwrap().code,
+        ErrorCode::SESSION_BUSY
+    );
+    assert_eq!(store.writer.failure.take(), Some(Rejected));
+    assert!(host.configurations.borrow().is_empty());
+    assert_eq!(host.provider_mode.get(), Some(Normal));
+    let (live, disk, reopened) = store.snapshots(Rejected).await;
+    assert_eq!(
+        (
+            live.permission_mode,
+            disk.permission_mode,
+            reopened.permission_mode
+        ),
+        (Normal, Normal, Normal)
+    );
+}
+
+#[tokio::test]
+async fn unadmitted_turn_rejects_before_apply_or_save() {
+    run_case(unadmitted_turn()).await;
+}
+
+async fn pending_visibility() {
+    let store = Store::new(Normal).await;
+    let host = store.admitted_host(Normal);
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    let operation = fixture.service.update_session_settings(
+        ID,
+        AgentSessionSettingsPatch {
+            permission_mode: Some(ManualBypass),
+            ..Default::default()
+        },
+        Some("owner"),
+        None,
+    );
+    let visible = Cell::new(None);
+    store
+        .race(Rejected, operation, || {
+            visible.set(Some((
+                store.live().permission_mode,
+                host.provider_mode.get(),
+            )))
+        })
+        .await;
+    let (live, disk, reopened) = store.snapshots(Rejected).await;
+    assert_eq!(
+        (
+            live.permission_mode,
+            disk.permission_mode,
+            reopened.permission_mode
+        ),
+        (Normal, Normal, Normal)
+    );
+    assert_eq!(visible.get(), Some((Normal, Some(Normal))));
+}
+
+#[tokio::test]
+async fn settings_visibility_before_confirmation() {
+    run_case(pending_visibility()).await;
+}
+
+async fn failed_provider(phase: &'static str, from: PermissionMode, to: PermissionMode) {
+    use garcon_execution::{
+        permission_review::PermissionReviewRequired, session_types::BrowserSettingsReview,
+    };
+    let store = Store::new(from).await;
+    let host = store.admitted_host(from);
+    let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+    let request = |mode, browser_review| {
+        fixture.service.update_session_settings(
+            ID,
+            AgentSessionSettingsPatch {
+                permission_mode: mode,
+                browser_review,
+                ..Default::default()
+            },
+            Some("owner"),
+            None,
+        )
+    };
+    host.failure.set(Some(phase));
+    request(Some(to), None).await.unwrap_err();
+    assert_eq!(store.live().permission_mode, to);
+    assert_eq!(store.disk().await.permission_mode, to);
+    assert_eq!(
+        host.provider_mode.get(),
+        Some(if phase == "reply" { to } else { from })
+    );
+    host.failure.set(None);
+    store.registry.flush().await.unwrap();
+    assert!(
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .is_err()
+    );
+    request(None, None).await.unwrap_err();
+    request(Some(from), None).await.unwrap_err();
+    let mut review = BrowserSettingsReview { confirmation: None };
+    if to.is_bypass() {
+        let error = request(Some(to), Some(review.clone())).await.unwrap_err();
+        let evidence = error
+            .downcast_ref::<PermissionReviewRequired>()
+            .unwrap()
+            .0
+            .confirmation
+            .clone();
+        assert_eq!(evidence.source.permission_mode, from);
+        assert_eq!(evidence.target.permission_mode, to);
+        let mut stale = evidence.clone();
+        stale.target.permission_mode = ManualBypass;
+        review.confirmation = Some(Box::new(stale));
+        request(Some(to), Some(review.clone())).await.unwrap_err();
+        review.confirmation = Some(Box::new(evidence));
+    }
+    assert_eq!(host.configurations.borrow().len(), 1);
+    request(Some(to), Some(review)).await.unwrap();
+    assert_eq!(host.configurations.borrow().len(), 2);
+    assert_eq!(host.configurations.borrow()[1].1.permission_mode, from);
+    assert_eq!(host.provider_mode.get(), Some(to));
+    fixture
+        .recovery
+        .assert_registry_current(ID, &store.registry)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn refusal_requires_review_from_the_actual_live_mode() {
+    run_case(failed_provider("apply", Normal, BypassPermissions)).await;
+}
+
+#[tokio::test]
+async fn lost_narrowing_reply_prevents_reuse_until_explicit_refresh() {
+    run_case(failed_provider("reply", ManualBypass, Normal)).await;
+}
+
+#[tokio::test]
+async fn uncertain_without_session_needs_explicit_confirmation_after_flush() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        store
+            .registry
+            .update_chat(
+                ID,
+                ChatRegistryPatch {
+                    agent_session_id: Some(None),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        store.registry.flush().await.unwrap();
+        let host = Rc::new(Host::new());
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = || {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(ManualBypass),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        store.writer.failure.set(Some(Renamed));
+        request().await.unwrap_err();
+        assert_eq!(store.writer.injected.get(), Some(true));
+        store.snapshots(Renamed).await;
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
+        request().await.unwrap();
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+        assert!(host.configurations.borrow().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn native_metadata_cannot_release_a_pending_live_session() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let fixture = Fixture::with_registry(
+            store.admitted_host(ManualBypass),
+            store.registry.clone(),
+            || DEADLINE,
+        );
+        fixture
+            .recovery
+            .require_permission_refresh(ID, &store.registry, &store.live(), Normal);
+        store
+            .registry
+            .update_chat(
+                ID,
+                ChatRegistryPatch {
+                    native_session: Some(Some(
+                        garcon_interface::transcript::AgentNativeSessionRef {
+                            owner_id: "test".into(),
+                            schema_version: 1,
+                            value: Opaque::from_value(json!({"file":"other"})),
+                        },
+                    )),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
+        store
+            .registry
+            .update_chat(
+                ID,
+                ChatRegistryPatch {
+                    agent_session_id: Some(Some("successor".into())),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn session_replacement_during_apply_skips_successor_notification() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        let host = store.admitted_host(Normal);
+        host.blocked.set(true);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let mut operation = std::pin::pin!(fixture.service.update_session_settings(
+            ID,
+            AgentSessionSettingsPatch {
+                permission_mode: Some(ManualBypass),
+                ..Default::default()
+            },
+            Some("owner"),
+            None
+        ));
+        tokio::select! {
+            () = host.apply_waiting.notified() => {},
+            result = &mut operation => panic!("ended before provider dispatch {result:?}"),
+        }
+        store
+            .registry
+            .update_chat(
+                ID,
+                ChatRegistryPatch {
+                    agent_session_id: Some(Some("successor".into())),
+                    permission_mode: Some(Normal),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        host.wait_for_worker.notify_one();
+        let error = operation.await.unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::STALE_CHAT_OWNERSHIP
+        );
+        assert_eq!(store.live().permission_mode, Normal);
+        assert_eq!(host.configurations.borrow().len(), 1);
+        assert!(!host.effects.borrow().contains(&"committed"));
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn rejected_model_save_keeps_the_applied_configuration_for_refresh() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let host = store.admitted_host(ManualBypass);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        store.writer.failure.set(Some(Rejected));
+        let request = |model| {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    model,
+                    permission_mode: Some(Normal),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        request(Some("next".into())).await.unwrap_err();
+        assert_eq!(store.writer.injected.get(), Some(false));
+        assert_eq!(host.provider_mode.get(), Some(Normal));
+        assert_eq!(store.live().permission_mode, ManualBypass);
+        assert_eq!(store.disk().await.permission_mode, ManualBypass);
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
+        assert!(!host.effects.borrow().contains(&"committed"));
+        request(None).await.unwrap();
+        let configurations = host.configurations.borrow();
+        assert_eq!(configurations.len(), 2);
+        assert_eq!(configurations[1].1, configurations[0].0.configuration);
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}

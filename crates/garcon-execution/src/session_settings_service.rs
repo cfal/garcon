@@ -1,3 +1,5 @@
+mod recovery;
+
 use std::{
     error::Error,
     rc::Rc,
@@ -11,7 +13,10 @@ use garcon_base::{
 };
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
-    store::{ChatRegistry, ChatRegistryPatch},
+    store::{
+        ChatIncarnationToken, ChatMutationDurability, ChatRegistry, ChatRegistryPatch,
+        RegistryDurability, WriteOutcome,
+    },
 };
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
@@ -36,6 +41,8 @@ use garcon_stores::api_providers::endpoint_resolver::{
     ApiProviderEndpointResolver, ModelSelectionInput, PreviousModelSelectionInput,
     ResolvedModelSelection, assert_same_api_provider_boundary,
 };
+pub use recovery::SessionSettingsRecovery;
+use recovery::refresh_required;
 use serde_json::Value;
 use tokio::sync::oneshot;
 use tokio_util::{sync::CancellationToken, task::TaskTracker};
@@ -45,7 +52,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     execution_planning::to_agent_endpoint_selection,
     interactive_read::read_before,
-    permission_review::{from_chat, require_review},
+    permission_review::{from_chat, needs_review, require_review},
     runtime_router::session_lifecycle::OwnershipTransferPending,
     session_types::AgentSessionSettingsPatch,
     types::{
@@ -133,16 +140,24 @@ impl SettingsEndpointResolver for ApiProviderEndpointResolver {
 
 #[async_trait(?Send)]
 pub trait SettingsChatRegistry {
+    fn incarnation(&self, chat_id: &str) -> Option<ChatIncarnationToken>;
+    fn confirmed(&self, chat_id: &str) -> bool;
     fn get_chat(&self, chat_id: &str) -> Option<ChatRegistryEntry>;
     async fn update_chat_flushed(
         self: Rc<Self>,
         chat_id: &str,
         patch: ChatRegistryPatch,
-    ) -> ExecutionOperationResult<Option<ChatRegistryEntry>>;
+    ) -> WriteOutcome;
 }
 
 #[async_trait(?Send)]
 impl SettingsChatRegistry for ChatRegistry {
+    fn incarnation(&self, chat_id: &str) -> Option<ChatIncarnationToken> {
+        self.chat_incarnation(chat_id)
+    }
+    fn confirmed(&self, chat_id: &str) -> bool {
+        self.chat_mutation_durability(chat_id) == ChatMutationDurability::Confirmed
+    }
     fn get_chat(&self, chat_id: &str) -> Option<ChatRegistryEntry> {
         ChatRegistry::get_chat(self, chat_id)
     }
@@ -151,10 +166,8 @@ impl SettingsChatRegistry for ChatRegistry {
         self: Rc<Self>,
         chat_id: &str,
         patch: ChatRegistryPatch,
-    ) -> ExecutionOperationResult<Option<ChatRegistryEntry>> {
-        Ok(ChatRegistry::update_chat_flushed(&self, chat_id, patch)
-            .await?
-            .map(|updated| updated.entry))
+    ) -> WriteOutcome {
+        self.update_chat_outcome(chat_id, patch).await
     }
 }
 
@@ -168,6 +181,11 @@ pub struct SettingsIntegration {
 }
 
 pub trait SettingsIntegrationDirectory {
+    fn check_session_configuration(
+        &self,
+        entry: &ChatRegistryEntry,
+        integration: &SettingsIntegration,
+    ) -> ExecutionOperationResult<()>;
     fn permission_modes(
         &self,
         _entry: &ChatRegistryEntry,
@@ -183,6 +201,21 @@ pub trait SettingsIntegrationDirectory {
 }
 
 impl SettingsIntegrationDirectory for AgentDirectory {
+    fn check_session_configuration(
+        &self,
+        entry: &ChatRegistryEntry,
+        integration: &SettingsIntegration,
+    ) -> ExecutionOperationResult<()> {
+        let current = self.require(&entry.agent_id, entry.executor_id.as_deref())?;
+        match (
+            &current.session_configuration,
+            &integration.session_configuration,
+        ) {
+            (None, None) => Ok(()),
+            (Some(now), Some(original)) if Rc::ptr_eq(now, original) => Ok(()),
+            _ => Err(stale_settings()),
+        }
+    }
     fn permission_modes(
         &self,
         entry: &ChatRegistryEntry,
@@ -273,6 +306,7 @@ impl SettingsExecutionPort for ChatExecutionCoordinator {
 pub type SettingsCommitCallback = dyn Fn(&str) -> ExecutionOperationResult<()>;
 
 pub struct AgentSessionSettingsServiceOptions {
+    pub recovery: Rc<SessionSettingsRecovery>,
     pub registry: Rc<dyn SettingsChatRegistry>,
     pub directory: Rc<dyn SettingsIntegrationDirectory>,
     pub endpoint_resolver: Rc<dyn SettingsEndpointResolver>,
@@ -292,6 +326,7 @@ pub struct AgentSessionSettingsService {
 }
 
 struct PreparedUpdate<'a> {
+    incarnation: Option<ChatIncarnationToken>,
     chat_id: &'a str,
     entry: ChatRegistryEntry,
     integration: SettingsIntegration,
@@ -377,13 +412,21 @@ impl AgentSessionSettingsService {
         let service = self.clone();
         let chat_id = chat_id.to_owned();
         let epoch = expected_agent_ownership_epoch.map(str::to_owned);
+        let incarnation = self.options.registry.incarnation(&chat_id);
         let mut operation = Box::pin(async move {
             service
                 .options
                 .chat_mutation_lock
                 .run_exclusive(
                     &format!("chat:{chat_id}"),
-                    || service.update_locked(&chat_id, patch, epoch.as_deref(), signal, deadline),
+                    || async {
+                        if incarnation != service.options.registry.incarnation(&chat_id) {
+                            return Err(stale_settings());
+                        }
+                        service
+                            .update_locked(&chat_id, patch, epoch.as_deref(), signal, deadline)
+                            .await
+                    },
                     None,
                 )
                 .await?
@@ -467,6 +510,7 @@ impl AgentSessionSettingsService {
             None
         };
         let update = PreparedUpdate {
+            incarnation: self.options.registry.incarnation(chat_id),
             chat_id,
             entry,
             integration,
@@ -488,17 +532,18 @@ impl AgentSessionSettingsService {
     async fn apply_update(
         &self,
         reservation: Option<&TranscriptSnapshotReservation>,
-        update: PreparedUpdate<'_>,
+        mut update: PreparedUpdate<'_>,
     ) -> ExecutionOperationResult<ChatRegistryEntry> {
         let PreparedUpdate {
             chat_id,
-            entry,
-            integration,
-            previous,
-            next,
-            patch,
+            ref entry,
+            ref integration,
+            ref previous,
+            ref next,
+            ref mut patch,
             deadline,
-            signal,
+            ref mut signal,
+            ..
         } = update;
         if reservation.is_some() {
             let control = (self.options.get_execution)()
@@ -507,7 +552,7 @@ impl AgentSessionSettingsService {
             assert_empty_queue(&control)?;
         }
         let resolver = &self.options.endpoint_resolver;
-        let endpoint = resolver.to_agent_endpoint_selection(&next)?;
+        let endpoint = resolver.to_agent_endpoint_selection(next)?;
         if let Some(endpoint) = endpoint.as_ref() {
             let endpoints = integration.endpoints.as_ref().ok_or_else(|| {
                 std::io::Error::other(format!(
@@ -522,7 +567,7 @@ impl AgentSessionSettingsService {
                 )
                 .await?;
         }
-        assert_same_api_provider_boundary(&previous, &next)?;
+        assert_same_api_provider_boundary(previous, next)?;
         let permission_mode = if patch.model.is_some()
             && let Some(supplied) = patch
                 .browser_review
@@ -531,15 +576,15 @@ impl AgentSessionSettingsService {
         {
             let proposed = selection_confirmation(
                 chat_id,
-                &entry,
-                &previous,
-                &next,
+                entry,
+                previous,
+                next,
                 entry.permission_mode,
                 SelectionChange::Settings,
             );
             review_model_permission(
                 proposed,
-                &self.options.directory.permission_modes(&entry)?,
+                &self.options.directory.permission_modes(entry)?,
                 supplied,
             )?
         } else {
@@ -562,14 +607,14 @@ impl AgentSessionSettingsService {
         }
         let thinking_mode = supported_thinking(
             patch.thinking_mode.unwrap_or(entry.thinking_mode),
-            &integration,
+            integration,
         );
         let current_settings = match entry.agent_settings_by_id.get(&entry.agent_id) {
             Some(settings) => settings.clone(),
             None => integration.settings.defaults()?,
         };
         let current_settings = integration.settings.parse(current_settings)?;
-        let settings = match patch.agent_settings_patch {
+        let settings = match patch.agent_settings_patch.take() {
             Some(patch) => integration
                 .settings
                 .apply_patch(current_settings.clone(), patch)?,
@@ -586,128 +631,15 @@ impl AgentSessionSettingsService {
             validation
                 .validate(
                     configuration.clone(),
-                    Some(read_before(Some(deadline), signal)),
+                    Some(read_before(Some(deadline), signal.take())),
                 )
                 .await?;
         }
         if patch.browser_review.is_none() {
-            resolver.assert_endpoint_reference(&next)?;
+            resolver.assert_endpoint_reference(next)?;
         }
 
-        let apply_and_persist = || async move {
-            let session_id = self
-                .options
-                .registry
-                .get_chat(chat_id)
-                .and_then(|entry| entry.agent_session_id)
-                .filter(|session| !session.is_empty());
-            let permission_mode_explicit =
-                patch.permission_mode.is_some() || permission_mode != entry.permission_mode;
-            if integration.session_configuration.is_some()
-                && permission_mode_explicit
-                && (self.options.get_execution)().owns_execution(chat_id)
-                && (session_id.is_none() || !(self.options.has_admitted_provider_turn)(chat_id))
-            {
-                return Err(DomainError::new(
-                        ErrorCode::SESSION_BUSY,
-                        "The provider has not admitted this turn. Retry the permission change after it starts.",
-                        409, true,
-                    ).into());
-            }
-            if let Some(review) = patch.browser_review {
-                resolver.assert_endpoint_reference(&next)?;
-                let modes = self.options.directory.permission_modes(&entry)?;
-                let current = self
-                    .options
-                    .registry
-                    .get_chat(chat_id)
-                    .ok_or_else(|| missing_chat(chat_id))?;
-                if previous.api_provider_id.is_some()
-                    && previous.api_provider_id != next.api_provider_id
-                {
-                    let source = resolver.describe_previous(PreviousModelSelectionInput {
-                        model: &entry.model,
-                        api_provider_id: entry.api_provider_id.as_deref(),
-                        model_endpoint_id: entry.model_endpoint_id.as_deref(),
-                    })?;
-                    if provider_revision(&source) != provider_revision(&previous) {
-                        return Err(DomainError::new(
-                            ErrorCode::STALE_CHAT_OWNERSHIP,
-                            "Provider configuration changed. Refresh before continuing.",
-                            409,
-                            false,
-                        )
-                        .into());
-                    }
-                }
-                let confirmation = selection_confirmation(
-                    chat_id,
-                    &entry,
-                    &previous,
-                    &next,
-                    permission_mode,
-                    SelectionChange::Settings,
-                );
-                review_settings(
-                    &current,
-                    confirmation,
-                    &modes,
-                    review.confirmation.as_deref(),
-                )?;
-            }
-            if let Some(session_configuration) = integration.session_configuration.as_ref()
-                && let Some(session_id) = session_id.as_deref()
-            {
-                let previous = AgentSessionConfiguration {
-                    model: previous.model,
-                    permission_mode: entry.permission_mode,
-                    thinking_mode: supported_thinking(entry.thinking_mode, &integration),
-                    settings: current_settings,
-                    endpoint: previous.endpoint,
-                };
-                session_configuration
-                    .apply(
-                        session_id,
-                        AgentSessionConfigurationUpdate {
-                            configuration: configuration.clone(),
-                            permission_mode_explicit,
-                        },
-                        previous,
-                        Some(ExecutorCallOptions {
-                            dispatch_deadline: Some(deadline),
-                            ..Default::default()
-                        }),
-                    )
-                    .await?;
-            }
-            let mut settings_by_id = entry.agent_settings_by_id;
-            settings_by_id.insert(entry.agent_id, configuration.settings);
-            let updated = self
-                .options
-                .registry
-                .clone()
-                .update_chat_flushed(
-                    chat_id,
-                    ChatRegistryPatch {
-                        model: Some(configuration.model),
-                        api_provider_id: Some(
-                            next.api_provider_id.and_then(NonEmptyTrimmedString::new),
-                        ),
-                        model_endpoint_id: Some(
-                            next.endpoint_id.and_then(NonEmptyTrimmedString::new),
-                        ),
-                        model_protocol: Some(next.protocol),
-                        permission_mode: Some(configuration.permission_mode),
-                        thinking_mode: Some(configuration.thinking_mode),
-                        agent_settings_by_id: Some(settings_by_id),
-                        ..Default::default()
-                    },
-                )
-                .await?
-                .ok_or_else(|| missing_chat(chat_id))?;
-            self.notify_committed(chat_id)?;
-            Ok(updated)
-        };
+        let apply_and_persist = || self.settle_update(update, configuration, current_settings);
         self.options
             .selection_admission_lock
             .run_exclusive(
@@ -733,6 +665,284 @@ impl AgentSessionSettingsService {
             )
             .await?
     }
+
+    async fn settle_update(
+        &self,
+        update: PreparedUpdate<'_>,
+        configuration: AgentSessionConfiguration,
+        current_settings: AgentSettingsEnvelope,
+    ) -> ExecutionOperationResult<ChatRegistryEntry> {
+        let PreparedUpdate {
+            incarnation,
+            chat_id,
+            entry,
+            integration,
+            previous,
+            next,
+            patch,
+            deadline,
+            ..
+        } = update;
+        let permission_mode = configuration.permission_mode;
+        let resolver = &self.options.endpoint_resolver;
+        let registry = self.options.registry.as_ref();
+        let recovery = &self.options.recovery;
+        let check = |expected: &ChatRegistryEntry| -> ExecutionOperationResult<()> {
+            self.assert_no_pending_handoff(chat_id)?;
+            let current = registry
+                .get_chat(chat_id)
+                .ok_or_else(|| missing_chat(chat_id))?;
+            if incarnation != registry.incarnation(chat_id)
+                || !registry.confirmed(chat_id)
+                || current.agent_ownership_epoch != expected.agent_ownership_epoch
+                || current.agent_session_id != expected.agent_session_id
+                || current.native_session != expected.native_session
+                || current.agent_settings_by_id != expected.agent_settings_by_id
+                || current.thinking_mode != expected.thinking_mode
+                || from_chat(&current, None) != from_chat(expected, None)
+            {
+                return Err(stale_settings());
+            }
+            self.options
+                .directory
+                .check_session_configuration(&current, &integration)
+        };
+        check(&entry)?;
+        let pending = recovery.get(chat_id, &entry, registry);
+        let session_id = entry
+            .agent_session_id
+            .as_deref()
+            .filter(|session| !session.is_empty());
+        if pending.is_some() && patch.permission_mode.is_none() {
+            return Err(refresh_required());
+        }
+        let mut confirmation = selection_confirmation(
+            chat_id,
+            &entry,
+            &previous,
+            &next,
+            permission_mode,
+            SelectionChange::Settings,
+        );
+        if let Some(record) = &pending {
+            record.verify_provider(integration.session_configuration.as_ref())?;
+            if !needs_review(&confirmation.source, &confirmation.target)
+                || needs_review(&record.source, &confirmation.target)
+            {
+                confirmation.source = record.source.clone();
+            }
+            if record.previous.is_none() {
+                confirmation.source.provider_revision = provider_revision(&previous);
+            }
+        }
+        let permission_mode_explicit =
+            patch.permission_mode.is_some() || permission_mode != entry.permission_mode;
+        let check_admission = || -> ExecutionOperationResult<()> {
+            if integration.session_configuration.is_some()
+                && permission_mode_explicit
+                && (self.options.get_execution)().owns_execution(chat_id)
+                && (session_id.is_none() || !(self.options.has_admitted_provider_turn)(chat_id))
+            {
+                return Err(DomainError::new(
+                        ErrorCode::SESSION_BUSY,
+                        "The provider has not admitted this turn. Retry the permission change after it starts.",
+                        409, true,
+                    ).into());
+            }
+            Ok(())
+        };
+        check_admission()?;
+        if let Some(review) = &patch.browser_review {
+            resolver.assert_endpoint_reference(&next)?;
+            let modes = self.options.directory.permission_modes(&entry)?;
+            if previous.api_provider_id.is_some()
+                && previous.api_provider_id != next.api_provider_id
+            {
+                let source = resolver.describe_previous(PreviousModelSelectionInput {
+                    model: &entry.model,
+                    api_provider_id: entry.api_provider_id.as_deref(),
+                    model_endpoint_id: entry.model_endpoint_id.as_deref(),
+                })?;
+                if provider_revision(&source) != provider_revision(&previous) {
+                    return Err(DomainError::new(
+                        ErrorCode::STALE_CHAT_OWNERSHIP,
+                        "Provider configuration changed. Refresh before continuing.",
+                        409,
+                        false,
+                    )
+                    .into());
+                }
+            }
+            let supplied = review.confirmation.as_deref();
+            if pending.is_some() {
+                require_review(confirmation.clone(), &modes, supplied)?;
+            } else {
+                review_settings(&entry, confirmation.clone(), &modes, supplied)?;
+            }
+        }
+        let prior = pending
+            .as_ref()
+            .and_then(|record| record.previous.clone())
+            .unwrap_or_else(|| AgentSessionConfiguration {
+                model: previous.model,
+                permission_mode: pending.as_ref().map_or(entry.permission_mode, |record| {
+                    record.source.permission_mode
+                }),
+                thinking_mode: supported_thinking(entry.thinking_mode, &integration),
+                settings: current_settings,
+                endpoint: previous.endpoint,
+            });
+        let live = integration.session_configuration.as_ref().zip(session_id);
+        if pending
+            .as_ref()
+            .is_some_and(|record| record.uncertain_permission)
+            && prior.permission_mode == permission_mode
+            && live.is_some()
+        {
+            return Err(refresh_required());
+        }
+        let save_first = pending.is_some()
+            || (permission_mode_explicit && patch.model.is_none())
+            || needs_review(&confirmation.source, &confirmation.target)
+            || (permission_mode.is_bypass() && permission_mode != entry.permission_mode);
+        let apply = async |expected: &ChatRegistryEntry| -> ExecutionOperationResult<()> {
+            if let Some((provider, session)) = live {
+                recovery.record(
+                    chat_id,
+                    incarnation.clone(),
+                    &entry,
+                    pending.as_ref().map_or_else(
+                        || confirmation.source.clone(),
+                        |record| record.source.clone(),
+                    ),
+                    Some((provider, &prior)),
+                    prior.permission_mode != permission_mode,
+                );
+                provider
+                    .apply(
+                        session,
+                        AgentSessionConfigurationUpdate {
+                            configuration: configuration.clone(),
+                            permission_mode_explicit,
+                        },
+                        prior.clone(),
+                        Some(ExecutorCallOptions {
+                            dispatch_deadline: Some(deadline),
+                            ..Default::default()
+                        }),
+                    )
+                    .await?;
+                check(expected)?;
+            }
+            Ok(())
+        };
+        if !save_first && live.is_some() {
+            apply(&entry).await?;
+            recovery.record(
+                chat_id,
+                incarnation.clone(),
+                &entry,
+                confirmation.target.clone(),
+                live.map(|(provider, _)| (provider, &configuration)),
+                false,
+            );
+        }
+        let mut settings_by_id = entry.agent_settings_by_id.clone();
+        settings_by_id.insert(entry.agent_id.clone(), configuration.settings.clone());
+        let updated = self
+            .options
+            .registry
+            .clone()
+            .update_chat_flushed(
+                chat_id,
+                ChatRegistryPatch {
+                    model: Some(configuration.model.clone()),
+                    api_provider_id: Some(
+                        next.api_provider_id
+                            .clone()
+                            .and_then(NonEmptyTrimmedString::new),
+                    ),
+                    model_endpoint_id: Some(
+                        next.endpoint_id
+                            .clone()
+                            .and_then(NonEmptyTrimmedString::new),
+                    ),
+                    model_protocol: Some(next.protocol),
+                    permission_mode: Some(configuration.permission_mode),
+                    thinking_mode: Some(configuration.thinking_mode),
+                    agent_settings_by_id: Some(settings_by_id),
+                    ..Default::default()
+                },
+            )
+            .await;
+        let (updated, observer_error) = match updated {
+            WriteOutcome::Missing => return Err(missing_chat(chat_id)),
+            WriteOutcome::Rejected(error) => return Err(error.into()),
+            WriteOutcome::Replaced { error, .. } => {
+                return Err(error.map_or_else(stale_settings, |err| Box::new(err)));
+            }
+            WriteOutcome::Installed {
+                update,
+                sync_error,
+                observer_error,
+            } => {
+                if incarnation != registry.incarnation(chat_id) {
+                    return Err(stale_settings());
+                }
+                if (save_first || live.is_none()) && pending.is_none() {
+                    recovery.record(
+                        chat_id,
+                        incarnation.clone(),
+                        &entry,
+                        confirmation.source.clone(),
+                        live.map(|(provider, _)| (provider, &prior)),
+                        false,
+                    );
+                }
+                if let Some(error) = sync_error {
+                    return Err(error.into());
+                }
+                if update.durability != RegistryDurability::Durable {
+                    return Err(refresh_required());
+                }
+                (update.entry.entry, observer_error)
+            }
+        };
+        if updated.agent_ownership_epoch != entry.agent_ownership_epoch
+            || updated.agent_session_id != entry.agent_session_id
+            || updated.native_session != entry.native_session
+            || from_chat(&updated, confirmation.target.provider_revision) != confirmation.target
+            || updated.thinking_mode != configuration.thinking_mode
+            || updated.agent_settings_by_id.get(&entry.agent_id) != Some(&configuration.settings)
+        {
+            return Err(stale_settings());
+        }
+        check(&updated)?;
+        if save_first {
+            check_admission()?;
+            resolver.assert_endpoint_reference(&next)?;
+            apply(&updated).await?;
+        }
+        if patch.browser_review.is_some() {
+            resolver.assert_endpoint_reference(&next)?;
+        }
+        recovery.clear(chat_id);
+        self.notify_committed(chat_id)?;
+        if let Some(error) = observer_error {
+            return Err(error.into());
+        }
+        Ok(updated)
+    }
+}
+
+fn stale_settings() -> Box<dyn Error> {
+    DomainError::new(
+        ErrorCode::STALE_CHAT_OWNERSHIP,
+        "Chat settings or provider session changed. Refresh before continuing.",
+        409,
+        false,
+    )
+    .into()
 }
 
 fn missing_chat(chat_id: &str) -> Box<dyn Error> {

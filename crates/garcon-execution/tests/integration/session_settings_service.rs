@@ -8,7 +8,13 @@ use std::{
 use async_trait::async_trait;
 use garcon_base::{detached_failures::DetachedFailures, keyed_lock::KeyedLock, log::create_logger};
 use garcon_cases::{CaseError, replay, text};
-use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistryPatch};
+use garcon_chats::{
+    registry_contracts::ChatRegistryEntry,
+    store::{
+        ChatIncarnationToken, ChatRegistryPatch, PhasedChatUpdate, RegistryDurability,
+        RegistryError, ResolvedChat, WriteOutcome,
+    },
+};
 use garcon_contract::{
     agent_execution::AgentEndpointSelection,
     agent_integration::{AgentSettingDescriptor, AgentSettingsEnvelope},
@@ -55,6 +61,12 @@ use indexmap::IndexMap;
 use serde_json::{Value, json};
 use tokio::{sync::Notify, task::LocalSet};
 
+mod registry_outcomes;
+
+#[derive(Debug, thiserror::Error)]
+#[error("synthetic settings notification failure")]
+struct SettingsNotificationFailure;
+
 const CHAT: &str = "chat-1";
 const KEY: &str = "chat:chat-1";
 const DEADLINE: f64 = 20_000.0;
@@ -94,7 +106,10 @@ impl AgentSettings for Settings {
     }
 }
 
+type ApplyObserver = dyn Fn(&str, PermissionMode);
+
 struct Host {
+    on_apply: Option<Box<ApplyObserver>>,
     saved: RefCell<ChatRegistryEntry>,
     control: RefCell<StoredChatExecutionControlState>,
     effects: RefCell<Vec<&'static str>>,
@@ -103,6 +118,7 @@ struct Host {
     live: Cell<bool>,
     admitted: Cell<bool>,
     native_turn: Cell<bool>,
+    provider_mode: Cell<Option<PermissionMode>>,
     reservation: Cell<bool>,
     control_locked: Cell<bool>,
     late_input: Cell<bool>,
@@ -121,6 +137,7 @@ struct Host {
 impl Host {
     fn new() -> Self {
         Self {
+            on_apply: None,
             saved: RefCell::new(ChatRegistryEntry {
                 executor_id: OptionalNullable::some("local".into()),
                 agent_id: "test".into(),
@@ -157,6 +174,7 @@ impl Host {
             live: Cell::new(true),
             admitted: Cell::default(),
             native_turn: Cell::default(),
+            provider_mode: Cell::default(),
             reservation: Cell::default(),
             control_locked: Cell::default(),
             late_input: Cell::default(),
@@ -218,6 +236,12 @@ impl Host {
 
 #[async_trait(?Send)]
 impl SettingsChatRegistry for Host {
+    fn incarnation(&self, _: &str) -> Option<ChatIncarnationToken> {
+        None
+    }
+    fn confirmed(&self, _: &str) -> bool {
+        true
+    }
     fn get_chat(&self, chat: &str) -> Option<ChatRegistryEntry> {
         (chat == CHAT).then(|| self.saved.borrow().clone())
     }
@@ -226,7 +250,7 @@ impl SettingsChatRegistry for Host {
         self: Rc<Self>,
         chat: &str,
         patch: ChatRegistryPatch,
-    ) -> ExecutionOperationResult<Option<ChatRegistryEntry>> {
+    ) -> WriteOutcome {
         assert_eq!(chat, CHAT);
         self.effect("save");
         if self.reservation.get() {
@@ -236,7 +260,9 @@ impl SettingsChatRegistry for Host {
         if self.blocked.get() {
             self.wait_for_disk.notified().await;
         }
-        self.fail("save")?;
+        if let Err(error) = self.fail("save") {
+            return WriteOutcome::Rejected(RegistryError::Invalid(error.to_string()));
+        }
         let mut saved = self.saved.borrow_mut();
         saved.model = patch.model.unwrap();
         saved.api_provider_id = patch.api_provider_id.unwrap();
@@ -245,13 +271,46 @@ impl SettingsChatRegistry for Host {
         saved.permission_mode = patch.permission_mode.unwrap();
         saved.thinking_mode = patch.thinking_mode.unwrap();
         saved.agent_settings_by_id = patch.agent_settings_by_id.unwrap();
-        Ok(Some(saved.clone()))
+        WriteOutcome::Installed {
+            update: Box::new(PhasedChatUpdate {
+                entry: ResolvedChat {
+                    id: "1783725900000200".parse().unwrap(),
+                    entry: saved.clone(),
+                },
+                durability: RegistryDurability::Durable,
+                changed: true,
+            }),
+            sync_error: None,
+            observer_error: None,
+        }
     }
 }
 
 struct Directory(Rc<Host>);
 
 impl SettingsIntegrationDirectory for Directory {
+    fn permission_modes(
+        &self,
+        _: &ChatRegistryEntry,
+    ) -> ExecutionOperationResult<Vec<PermissionMode>> {
+        Ok(vec![
+            PermissionMode::Default,
+            PermissionMode::ManualBypass,
+            PermissionMode::BypassPermissions,
+        ])
+    }
+
+    fn check_session_configuration(
+        &self,
+        _: &ChatRegistryEntry,
+        integration: &SettingsIntegration,
+    ) -> ExecutionOperationResult<()> {
+        assert_eq!(
+            integration.session_configuration.is_some(),
+            self.0.live.get()
+        );
+        Ok(())
+    }
     fn require_settings_integration(
         &self,
         _: &str,
@@ -491,6 +550,11 @@ impl AgentSessionConfigurationUpdates for Host {
             .push(options.dispatch_deadline.unwrap());
         assert!(options.timeout_ms.is_none() && options.signal.is_none());
         self.effect("apply");
+        let mode = configuration.configuration.permission_mode;
+        let permission_changed = mode != previous.permission_mode;
+        if let Some(observe) = &self.on_apply {
+            observe(session, mode);
+        }
         self.configurations
             .borrow_mut()
             .push((configuration, previous));
@@ -498,11 +562,16 @@ impl AgentSessionConfigurationUpdates for Host {
         if self.blocked.get() {
             self.wait_for_worker.notified().await;
         }
-        self.fail("apply")
+        self.fail("apply")?;
+        if permission_changed {
+            self.provider_mode.set(Some(mode));
+        }
+        self.fail("reply")
     }
 }
 
 struct Fixture {
+    recovery: Rc<garcon_execution::session_settings_service::SessionSettingsRecovery>,
     host: Rc<Host>,
     service: Rc<AgentSessionSettingsService>,
     chat_mutation: Rc<KeyedLock>,
@@ -516,11 +585,22 @@ impl Fixture {
 
     fn with_deadline(deadline: impl Fn() -> f64 + 'static) -> Self {
         let host = Rc::new(Host::new());
+        Self::with_registry(host.clone(), host, deadline)
+    }
+
+    fn with_registry(
+        host: Rc<Host>,
+        registry: Rc<dyn SettingsChatRegistry>,
+        deadline: impl Fn() -> f64 + 'static,
+    ) -> Self {
         let selection_admission = Rc::new(KeyedLock::new());
         let chat_mutation = Rc::new(KeyedLock::new());
+        let recovery =
+            Rc::new(garcon_execution::session_settings_service::SessionSettingsRecovery::default());
         let service = Rc::new(AgentSessionSettingsService::with_deadline(
             AgentSessionSettingsServiceOptions {
-                registry: host.clone(),
+                recovery: recovery.clone(),
+                registry,
                 directory: Rc::new(Directory(host.clone())),
                 endpoint_resolver: host.clone(),
                 get_execution: Rc::new({
@@ -541,7 +621,8 @@ impl Fixture {
                     let host = host.clone();
                     move |_| {
                         host.effect("committed");
-                        Ok(())
+                        host.fail("committed")
+                            .map_err(|_| SettingsNotificationFailure.into())
                     }
                 })),
                 detached_failures: Rc::new(DetachedFailures::new(Rc::new(create_logger(
@@ -551,6 +632,7 @@ impl Fixture {
             deadline,
         ));
         Self {
+            recovery,
             host,
             service,
             chat_mutation,

@@ -78,6 +78,7 @@ impl RegisteredTurnRunner {
                 attachments: vec![],
             };
             Self::assert_admission(&run_options)?;
+            self.assert_settings_current(chat)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
             state.invoked = true;
             self.options.registry.runtime_sessions().mark_launch_dispatched(chat, &run_id);
