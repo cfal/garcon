@@ -153,8 +153,8 @@ impl AgentTurnRunnerPort for Fake {
         }
         Ok(if self.spec["rejectAfterAdmission"] == true {
             AgentSteerResult::Rejected {
-                reason: garcon_interface::services::AgentSteerRejectionReason::TurnNotSteerable,
-                message: "not steerable".into(),
+                reason: garcon_interface::services::AgentSteerRejectionReason::ProviderRejected,
+                message: "steer rejected".into(),
             }
         } else if self.spec["unknownAfterAdmission"] == true {
             AgentSteerResult::Failed {
@@ -526,6 +526,8 @@ async fn consumes_admitted_steers_as_not_sent_when_dispatch_cannot_start() {
     for failure in [
         json!({"beforeDispatchError":"EXECUTOR_UNAVAILABLE"}),
         json!({"beforeDispatchError":"OPERATION_UNSUPPORTED"}),
+        json!({"beforeDispatchError":"VALIDATION_FAILED"}),
+        json!({"beforeDispatchError":"STEER_TURN_NOT_STEERABLE"}),
         json!({"shutdownAfterAdmission":true}),
     ] {
         let trace = trace(&failure).await;
