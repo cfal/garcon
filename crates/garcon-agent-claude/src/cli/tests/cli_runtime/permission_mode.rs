@@ -318,3 +318,126 @@ async fn narrowing_manual_bypass_prompts_for_tools_in_the_reply_batch_and_after_
         .await;
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn idle_native_bypass_changes_retire_before_reuse_in_both_directions() {
+    let spawner = Spawner::shared();
+    let first = FakeClaude::new();
+    let bypass = FakeClaude::new();
+    let next = FakeClaude::new();
+    spawner
+        .then(first.clone())
+        .then(bypass.clone())
+        .then(next.clone());
+    let runtime = runtime(Rc::new(Recorder::default()));
+    run(spawner.clone(), async {
+        let turn = start(&runtime, start_request(SESSION, quiet()));
+        enqueue_result(&first).await;
+        turn.await.unwrap().unwrap();
+        for (index, mode, child) in [
+            (1, PermissionMode::BypassPermissions, &bypass),
+            (2, PermissionMode::Default, &next),
+        ] {
+            runtime
+                .apply_configuration(SESSION, permission_update(mode), None)
+                .await
+                .unwrap();
+            assert!(!runtime.session(SESSION).unwrap().has_process());
+            let mut request = resume_request(SESSION, quiet());
+            request.execution.permission_mode = mode;
+            let turn = resume(&runtime, request);
+            enqueue_result(child).await;
+            turn.await.unwrap().unwrap();
+            assert_eq!(
+                spawner
+                    .arguments(index)
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions"),
+                mode == PermissionMode::BypassPermissions
+            );
+        }
+        for child in [first, bypass, next] {
+            assert!(
+                !child
+                    .writes()
+                    .iter()
+                    .any(|frame| frame["request"]["subtype"] == "set_permission_mode")
+            );
+        }
+        runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn active_native_bypass_narrowing_requires_confirmation_and_fences_reuse() {
+    for refused in [false, true] {
+        let spawner = Spawner::shared();
+        let first = FakeClaude::new();
+        let next = FakeClaude::new();
+        spawner.then(first.clone()).then(next.clone());
+        let runtime = runtime(Rc::new(Recorder::default()));
+        run(spawner.clone(), async {
+            let mut request = start_request(SESSION, quiet());
+            request.execution.permission_mode = PermissionMode::BypassPermissions;
+            let turn = start(&runtime, request);
+            enqueue_input_started(&first).await;
+            let updater = runtime.clone();
+            let pending = tokio::task::spawn_local(async move {
+                updater
+                    .apply_configuration(SESSION, permission_update(PermissionMode::Default), None)
+                    .await
+            });
+            let change = permission_request(&first).await;
+            let mut response = if refused {
+                json!({"subtype":"error","error":"denied"})
+            } else {
+                json!({"subtype":"success","response":{"mode":"default"}})
+            };
+            response["request_id"] = change["request_id"].clone();
+            first.push(json!({"type":"control_response","response":response}));
+            let result = pending.await.unwrap();
+            let session = runtime.session(SESSION).unwrap();
+            if refused {
+                assert_eq!(
+                    result
+                        .unwrap_err()
+                        .downcast_ref::<AgentIntegrationError>()
+                        .unwrap()
+                        .code,
+                    AgentIntegrationErrorCode::INVALID_SETTINGS
+                );
+                assert!(!session.has_process());
+                assert_eq!(first.kill_signals(), [ClaudeProcessSignal::Sigterm]);
+                assert_eq!(
+                    session.current_permission_mode(),
+                    PermissionMode::BypassPermissions
+                );
+            } else {
+                result.unwrap();
+                assert!(session.has_process());
+                assert_eq!(session.current_permission_mode(), PermissionMode::Default);
+                first.push(json!({"type":"result","is_error":false,"result":"done"}));
+                enqueue_provider_state(&first, "idle");
+            }
+            turn.await.unwrap().unwrap();
+            let resumed = resume(&runtime, resume_request(SESSION, quiet()));
+            enqueue_result(&next).await;
+            resumed.await.unwrap().unwrap();
+            assert!(
+                !spawner
+                    .arguments(1)
+                    .iter()
+                    .any(|arg| arg == "--dangerously-skip-permissions")
+            );
+            assert!(
+                !next
+                    .writes()
+                    .iter()
+                    .any(|frame| frame["request"]["subtype"] == "set_permission_mode")
+            );
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+    }
+}

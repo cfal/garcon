@@ -77,14 +77,6 @@ impl ClaudeCli {
             session.touch(Instant::now());
 
             let permission_mode = desired_options.permission_mode;
-            let previous_mode = if session.has_process() {
-                provider_startup_permission_mode(Some(session.current_permission_mode()))
-            } else {
-                PermissionMode::Default
-            };
-            let desired_mode = provider_startup_permission_mode(Some(permission_mode));
-            let permission_startup_changed = previous_mode != desired_mode
-                && [previous_mode, desired_mode].contains(&PermissionMode::BypassPermissions);
             let thinking_mode =
                 normalize_claude_thinking_mode_for_state(desired_options.claude_thinking_mode);
             let env_changed = env_overrides_changed(
@@ -94,7 +86,7 @@ impl ClaudeCli {
             let needs_retirement = session.has_process()
                 && (desired_options.thinking_mode != session.current_thinking_mode()
                     || thinking_mode != session.current_claude_thinking_mode()
-                    || permission_startup_changed
+                    || session.requires_permission_restart(permission_mode)
                     || env_changed);
             if needs_retirement {
                 self.wait_for_session_retirement(&session).await?;
@@ -308,7 +300,9 @@ impl ClaudeCli {
         if let Some(signal) = &signal {
             crate::execution::check_signal(signal)?;
         }
-        if let Some(process) = session.process() {
+        if !session.has_active_turn() && session.requires_permission_restart(mode) {
+            self.retire_process_in_background(session);
+        } else if let Some(process) = session.process() {
             let provider_mode = provider_startup_permission_mode(Some(mode));
             let timeout = options
                 .and_then(|options| options.timeout_ms)
@@ -344,6 +338,11 @@ impl ClaudeCli {
                 }
                 Ok(_) => Some("Claude did not confirm the requested permission mode".to_owned()),
                 Err(error) if error.is::<ClaudeControlRefusal>() => {
+                    if session.current_permission_mode() == PermissionMode::BypassPermissions
+                        && mode != PermissionMode::BypassPermissions
+                    {
+                        self.terminate_failed_process(session, &error.to_string());
+                    }
                     return Err(AgentIntegrationError::new(
                         AgentIntegrationErrorCode::INVALID_SETTINGS,
                         error.to_string(),
@@ -355,8 +354,7 @@ impl ClaudeCli {
                 Err(error) => Some(error.to_string()),
             };
             if let Some(message) = failure {
-                self.retire_process_in_background(session);
-                self.fail_session(session, message.clone());
+                self.terminate_failed_process(session, &message);
                 return Err(unknown(message).into());
             }
         }

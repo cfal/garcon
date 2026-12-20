@@ -1158,17 +1158,13 @@ async fn failed_bypass_resume_retires_the_child_before_a_default_turn() {
             if cancel {
                 token.cancel();
             }
-            bypass.push(json!({"type":"control_response","response":{
-                "request_id":initialize["request_id"],"subtype":"success","response":{"commands":[]}
-            }}));
-            if !cancel {
-                until(|| bypass.writes().len() == 2).await;
-                let change = &bypass.writes()[1];
-                assert_eq!(change["request"]["subtype"], "set_permission_mode");
-                bypass.push(json!({"type":"control_response","response":{
-                    "request_id":change["request_id"],"subtype":"error","error":"denied"
-                }}));
-            }
+            let mut response = if cancel {
+                json!({"subtype":"success","response":{"commands":[]}})
+            } else {
+                json!({"subtype":"error","error":"denied"})
+            };
+            response["request_id"] = initialize["request_id"].clone();
+            bypass.push(json!({"type":"control_response","response":response}));
             resumed.await.unwrap().unwrap_err();
             assert!(!runtime.session(SESSION).unwrap().has_process());
             let retried = resume(&runtime, resume_request(SESSION, quiet()));

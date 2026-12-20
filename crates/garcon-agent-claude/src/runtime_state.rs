@@ -53,6 +53,7 @@ enum TurnOwnership {
 }
 
 struct AppliedSettings {
+    launched_with_skip_permissions: bool,
     permission_mode: PermissionMode,
     thinking_mode: ThinkingMode,
     claude_thinking_mode: ClaudeThinkingMode,
@@ -63,6 +64,8 @@ struct AppliedSettings {
 impl AppliedSettings {
     fn of(options: &ClaudeSessionOptions) -> Self {
         Self {
+            launched_with_skip_permissions: options.permission_mode
+                == PermissionMode::BypassPermissions,
             permission_mode: options.permission_mode,
             thinking_mode: options.thinking_mode,
             claude_thinking_mode: normalize_claude_thinking_mode_for_state(
@@ -308,6 +311,14 @@ impl ClaudeRunningSession {
         update(&mut self.state.borrow_mut().options);
     }
 
+    pub(crate) fn requires_permission_restart(&self, mode: PermissionMode) -> bool {
+        let state = self.state.borrow();
+        let skip = mode == PermissionMode::BypassPermissions;
+        state.process.is_some()
+            && (state.applied.launched_with_skip_permissions != skip
+                || (state.applied.permission_mode == PermissionMode::BypassPermissions) != skip)
+    }
+
     pub(crate) fn current_permission_mode(&self) -> PermissionMode {
         self.state.borrow().applied.permission_mode
     }
@@ -351,11 +362,7 @@ impl ClaudeRunningSession {
         state.provider_state = ClaudeProviderSessionState::Unknown;
         state.background_tasks = 0;
         state.unowned_provider_activity = false;
-        let permission_mode = state.applied.permission_mode;
-        state.applied = AppliedSettings {
-            permission_mode,
-            ..AppliedSettings::of(&options)
-        };
+        state.applied = AppliedSettings::of(&options);
         state.options = options;
     }
 }

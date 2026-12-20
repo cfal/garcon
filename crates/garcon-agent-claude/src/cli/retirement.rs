@@ -259,6 +259,14 @@ impl ClaudeCli {
         if !session.is_current_turn(turn) {
             return;
         }
+        self.terminate_failed_process(session, reason);
+    }
+
+    pub(super) fn terminate_failed_process(
+        self: &Rc<Self>,
+        session: &Rc<ClaudeRunningSession>,
+        reason: &str,
+    ) {
         let process = session.process();
         self.fail_session(session, reason.into());
         if let Some(process) = process {
