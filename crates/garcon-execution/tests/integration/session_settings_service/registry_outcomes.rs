@@ -926,6 +926,43 @@ async fn only_uncertain_delivery_or_a_saved_change_prevents_session_reuse() {
 }
 
 #[tokio::test]
+async fn provider_only_edits_validate_without_replacing_turn_overrides() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let host = store.admitted_host(Normal);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        host.failure.set(Some("session"));
+        fixture
+            .service
+            .update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    agent_settings_patch: Some(IndexMap::from([(
+                        "speed".into(),
+                        Opaque::from_value(json!("fast")),
+                    )])),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+            .await
+            .unwrap();
+        assert_eq!(host.validations.borrow().len(), 1);
+        let applied = host.configurations.borrow();
+        assert_eq!(applied.len(), 1);
+        assert!(!applied[0].0.permission_mode_explicit);
+        assert_eq!(
+            applied[0].0.configuration.settings.values.as_value()["speed"],
+            "fast"
+        );
+        assert_eq!(host.provider_mode.get(), Some(Normal));
+        assert_eq!(store.live().permission_mode, ManualBypass);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn session_refusal_preserves_the_saved_binding_and_allows_reuse() {
     run_case(async {
         for mode in [Normal, ManualBypass] {

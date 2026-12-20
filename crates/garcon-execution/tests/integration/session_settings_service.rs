@@ -99,9 +99,14 @@ impl AgentSettings for Settings {
 
     fn apply_patch(
         &self,
-        settings: AgentSettingsEnvelope,
-        _: IndexMap<String, Opaque>,
+        mut settings: AgentSettingsEnvelope,
+        patch: IndexMap<String, Opaque>,
     ) -> ExecutorResult<AgentSettingsEnvelope> {
+        let mut values = settings.values.as_value().clone();
+        for (name, value) in patch {
+            values[name] = value.as_value().clone();
+        }
+        settings.values = Opaque::from_value(values);
         Ok(settings)
     }
 }

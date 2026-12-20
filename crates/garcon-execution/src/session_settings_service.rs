@@ -653,13 +653,19 @@ impl AgentSessionSettingsService {
             self.options
                 .directory
                 .check_session_configuration(entry, integration)?;
+            let changes_session = patch.permission_mode.is_some()
+                || permission_mode != entry.permission_mode
+                || previous.model != next.model
+                || previous.endpoint_id != next.endpoint_id
+                || previous.api_provider_id != next.api_provider_id
+                || thinking_mode != supported_thinking(entry.thinking_mode, integration);
             validation
                 .validate(
                     configuration.clone(),
                     entry
                         .agent_session_id
                         .as_deref()
-                        .filter(|id| !id.is_empty()),
+                        .filter(|id| changes_session && !id.is_empty()),
                     Some(read_before(Some(deadline), signal.take())),
                 )
                 .await?;
