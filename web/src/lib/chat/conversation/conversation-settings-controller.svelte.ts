@@ -1,4 +1,11 @@
+import {
+	changeIntent,
+	isPermissionReviewCancelled,
+	type CatalogLookup,
+	type PermissionReviews,
+} from './permission-review.svelte.js';
 import { updateChatModel, updateExecutionSettings } from '$lib/api/chats.js';
+import { ApiError } from '$lib/api/client.js';
 import { effectiveExecutorId } from '$shared/executors';
 import { withAgentSetting } from '$shared/agent-settings';
 import {
@@ -8,7 +15,10 @@ import {
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
 import type { JsonObject, JsonValue } from '$shared/json';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
-import type { ChatSetting, ChatSettingsPatch as SettingsPatch } from '$lib/chat/sessions/chat-settings-mutations.js';
+import type {
+	ChatSetting,
+	ChatSettingsPatch as SettingsPatch,
+} from '$lib/chat/sessions/chat-settings-mutations.js';
 import type {
 	AgentSwitchSelection,
 	ConversationAgentSwitchService,
@@ -61,6 +71,8 @@ export interface ConversationSettingsControllerOptions {
 	>;
 	get chatState(): Pick<SessionControllerDeps['chatState'], 'appendLocalNoticeForChat'>;
 	get agentSwitch(): Pick<ConversationAgentSwitchService, 'switchAgent'>;
+	readonly reviews: PermissionReviews;
+	readonly catalog?: CatalogLookup;
 	readonly pendingAgentSelection: PendingAgentSelectionSettings;
 }
 
@@ -89,17 +101,24 @@ export class ConversationSettingsController {
 	): void {
 		const { sessions, chatState } = this.options;
 		sessions.settingsMutations.change(chatId, setting, patch, {
-			sessions, request,
+			sessions,
+			request,
 			apply: (next) => this.#applyPatch(chatId, next),
-			onFailure: (error) => chatState.appendLocalNoticeForChat(chatId, 'error', failureMessage(errorDetail(error))),
+			onFailure: (error) => {
+				if (!isPermissionReviewCancelled(error))
+					chatState.appendLocalNoticeForChat(chatId, 'error', failureMessage(errorDetail(error)));
+			},
 		});
 	}
 
 	#applyPatch(chatId: string, patch: SettingsPatch): void {
 		const { sessions, agentState, modelCatalog } = this.options;
 		sessions.patchChat(chatId, patch);
-		if (sessions.selectedChatId !== chatId ||
-			!this.options.pendingAgentSelection.showsActiveAgentSettings(chatId)) return;
+		if (
+			sessions.selectedChatId !== chatId ||
+			!this.options.pendingAgentSelection.showsActiveAgentSettings(chatId)
+		)
+			return;
 		if ('model' in patch)
 			agentState.setModelSelection({
 				model: modelCatalog.selectionValueFor(
@@ -137,8 +156,21 @@ export class ConversationSettingsController {
 			return;
 		}
 		void this.options.agentSwitch.switchAgent(chatId, next).catch((error) => {
-			this.options.chatState.appendLocalNoticeForChat(chatId, 'error', errorDetail(error));
+			if (!isPermissionReviewCancelled(error))
+				this.options.chatState.appendLocalNoticeForChat(chatId, 'error', errorDetail(error));
 		});
+	}
+
+	#settingsIntent(chatId: string, operation: 'permission' | 'settings', patch: SettingsPatch) {
+		const { sessions, catalog } = this.options;
+		const chat = sessions.byId[chatId];
+		if (!chat) return null;
+		const epoch = chat.agentOwnershipEpoch;
+		return changeIntent(operation, chat, patch, catalog, () =>
+			sessions.selectedChatId === chatId && sessions.byId[chatId]?.agentOwnershipEpoch === epoch
+				? sessions.byId[chatId]
+				: undefined,
+		);
 	}
 
 	handleModelChange(model: string): void {
@@ -185,17 +217,28 @@ export class ConversationSettingsController {
 			return;
 		}
 
+		const intent = this.#settingsIntent(chatId, 'settings', selection);
 		this.#changeSetting(
 			chatId,
 			'model',
 			selection,
 			async (epoch) => {
-				const response = await updateChatModel({
+				const request = {
 					chatId,
 					expectedAgentOwnershipEpoch: epoch,
 					...selection,
-				});
+				};
+				const { response, mode } = await this.options.reviews.submit(
+					intent,
+					async (permissionConfirmation, mode) => {
+						const response = await updateChatModel(
+							permissionConfirmation ? { ...request, permissionConfirmation } : request,
+						);
+						return { response, mode };
+					},
+				);
 				return {
+					...(mode ? { permissionMode: mode } : {}),
 					model: response.model,
 					apiProviderId: response.apiProviderId ?? null,
 					modelEndpointId: response.modelEndpointId ?? null,
@@ -216,16 +259,19 @@ export class ConversationSettingsController {
 			return;
 		}
 		if (this.#appliesOutsideDurableOwner(chatId, { permissionMode: mode })) return;
+		const intent = this.#settingsIntent(chatId, 'permission', { permissionMode: mode });
 		this.#changeSetting(
 			chatId,
 			'permissionMode',
 			{ permissionMode: mode },
 			async (epoch) => {
-				const response = await updateExecutionSettings({
-					chatId,
-					permissionMode: mode,
-					expectedAgentOwnershipEpoch: epoch,
-				});
+				if (!intent) throw new ApiError(409, m.chat_review_changed(), 'STALE_CHAT_OWNERSHIP');
+				const request = { chatId, permissionMode: mode, expectedAgentOwnershipEpoch: epoch };
+				const response = await this.options.reviews.submit(intent, (permissionConfirmation) =>
+					updateExecutionSettings(
+						permissionConfirmation ? { ...request, permissionConfirmation } : request,
+					),
+				);
 				return { permissionMode: response.permissionMode ?? mode };
 			},
 			(detail) => m.chat_notice_failed_update_permission_mode({ detail }),

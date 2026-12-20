@@ -1,5 +1,56 @@
 use super::*;
 
+struct QueueDirectorySettlement<'a> {
+    coordinator: &'a ChatExecutionCoordinator,
+    port: &'a dyn WorkingDirectorySettlementPort,
+}
+
+#[async_trait(?Send)]
+impl WorkingDirectorySettlementPort for QueueDirectorySettlement<'_> {
+    async fn settle(
+        &self,
+        chat: &str,
+        turn: &TurnEventMetadata,
+        is_current: &dyn Fn() -> bool,
+    ) -> ExecutionOperationResult<WorkingDirectorySettlement> {
+        let (
+            Some(handoffs),
+            Some(snapshot),
+            Some(epoch),
+            Some(garcon_contract::command_output::CommandWorkingDirectory::Reported { .. }),
+        ) = (
+            self.coordinator.queued_handoffs.get(),
+            turn.execution_snapshot.as_ref(),
+            turn.agent_ownership_epoch.as_deref(),
+            turn.working_directory.as_ref(),
+        )
+        else {
+            return self.port.settle(chat, turn, is_current).await;
+        };
+        let previous = handoffs.literal_destination(chat, epoch);
+        let result = self.port.settle(chat, turn, is_current).await?;
+        if matches!(result, WorkingDirectorySettlement::Settled)
+            && is_current()
+            && let Some(previous) = previous
+            && previous.agent_id == snapshot.agent_id
+            && previous.executor_id == snapshot.executor_id
+            && previous.project_path == snapshot.project_path
+            && let Some(mut current) = handoffs.literal_destination(chat, epoch)
+            && current.project_path != previous.project_path
+        {
+            let settled =
+                std::mem::replace(&mut current.project_path, previous.project_path.clone());
+            if current == previous {
+                self.coordinator
+                    .controls
+                    .settle_literal_queue(chat, &previous, &settled, epoch, is_current)
+                    .await?;
+            }
+        }
+        Ok(result)
+    }
+}
+
 struct TerminalSettlement<'a> {
     coordinator: &'a ChatExecutionCoordinator,
     projection: Option<&'a TerminalProjection>,
@@ -75,11 +126,21 @@ impl ChatExecutionCoordinator {
             }
             return Ok(WorkingDirectorySettlement::Settled);
         }
+        let settlement = self
+            .options
+            .working_directory_settlement
+            .as_deref()
+            .map(|port| QueueDirectorySettlement {
+                coordinator: self,
+                port,
+            });
         settle_agent_turn(
             TerminalSettlementDependencies {
                 ownership: &self.ownership,
                 control: self.controls.as_ref(),
-                working_directory: self.options.working_directory_settlement.as_deref(),
+                working_directory: settlement
+                    .as_ref()
+                    .map(|port| port as &dyn WorkingDirectorySettlementPort),
                 host: &TerminalSettlement {
                     coordinator: self,
                     projection,

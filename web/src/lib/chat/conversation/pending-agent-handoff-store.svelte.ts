@@ -1,8 +1,20 @@
+import { stableJsonStringify } from '$shared/json';
+import type { PermissionDestination } from '$shared/permission-review';
+import {
+	inheritLocation,
+	permissionDestination,
+	type CatalogLookup,
+} from './permission-review.svelte.js';
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { ChatQueueState } from '$shared/queue-state';
 
 export interface PendingAgentHandoff {
+	readonly choice?: {
+		source: PermissionDestination;
+		target: PermissionDestination;
+		tailId: string | null;
+	} | null;
 	readonly request: AgentHandoffRequest;
 	readonly selection: ConversationExecutionSelection;
 }
@@ -36,12 +48,33 @@ export class PendingAgentHandoffStore {
 		this.#byChatId = next;
 	}
 
-	patch(chatId: string, patch: PendingAgentHandoffPatch): boolean {
+	patch(
+		chatId: string,
+		patch: PendingAgentHandoffPatch,
+		evidence?: {
+			catalog: CatalogLookup;
+			source: PermissionDestination | null;
+			tailId: string | null;
+		},
+	): boolean {
 		const current = this.#byChatId.get(chatId);
 		if (!current || this.isSubmitting(current)) return false;
+		const selection = { ...current.selection, ...patch };
+		const target =
+			evidence?.source &&
+			permissionDestination(inheritLocation(selection, evidence.source), evidence.catalog);
+		const choice =
+			target && evidence?.source
+				? { target, source: evidence.source, tailId: evidence.tailId }
+				: null;
 		this.set(chatId, {
+			choice:
+				patch.permissionMode ||
+				stableJsonStringify(current.choice ?? null) === stableJsonStringify(choice)
+					? choice
+					: null,
 			request: { ...current.request, target: { ...current.request.target, ...patch } },
-			selection: { ...current.selection, ...patch },
+			selection,
 		});
 		return true;
 	}
@@ -69,7 +102,8 @@ export class PendingAgentHandoffStore {
 		if (!receipts) return;
 		const confirms = ({ handoffMessageId }: { handoffMessageId?: string }) =>
 			handoffMessageId !== undefined && receipts.has(handoffMessageId);
-		if (queue.entries.some(confirms) || queue.recentlyDispatched.some(confirms)) this.discard(chatId, pending);
+		if (queue.entries.some(confirms) || queue.recentlyDispatched.some(confirms))
+			this.discard(chatId, pending);
 	}
 
 	prune(isCurrent: (chatId: string, pending: PendingAgentHandoff) => boolean): void {

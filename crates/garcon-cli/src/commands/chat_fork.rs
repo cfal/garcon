@@ -126,6 +126,7 @@ pub(crate) async fn submit_fork_run(
             client
                 .fork_run(
                     &ForkRunCommandRequest {
+                        expected_source: None,
                         client_request_id: (dependencies.create_id)(),
                         client_message_id: (dependencies.create_id)(),
                         source_chat_id: source_chat_id.clone(),

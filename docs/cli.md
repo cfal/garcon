@@ -787,6 +787,10 @@ Forks fail closed when the provider cannot produce a settled native fork. Pass
 fallback. The fallback preserves the provider-neutral transcript but starts a
 new native session. Fork-at-message is not exposed by this CLI command.
 
+Prompted `fork` and `fork-async` inherit the source chat’s saved execution
+settings, including its permission mode, on both controller and executor
+runtimes. `--allow-handoff-fork` authorizes only the history fallback.
+
 Prompted forks use the command ledger and safely retry an identical correlated
 request after ambiguous transport failure. Bare forks are sent without a
 request identity, so they are not automatically retried; an ambiguous failure

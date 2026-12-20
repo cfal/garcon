@@ -3,6 +3,7 @@ use garcon_interface::errors::{AgentIntegrationError, AgentIntegrationErrorCode}
 
 use super::*;
 
+pub(super) const PROFILE_REVISION: i64 = 1;
 pub(super) const PROFILE: &str = "fixture_profile";
 pub(super) const ENDPOINT: &str = "fixture_endpoint";
 pub(super) const ASTRA: &str = "gpt-6.3-astra";
@@ -20,7 +21,7 @@ pub(super) fn seed_endpoint(config: &std::path::Path, workspace: &std::path::Pat
     .unwrap();
     std::fs::write(config.join("api-providers.json"),json!({
         "version":2,"legacyProviderIds":[],"apiProviders":[{
-            "id":PROFILE,"revision":1,"label":"Synthetic provider","templateId":"custom",
+            "id":PROFILE,"revision":PROFILE_REVISION,"label":"Synthetic provider","templateId":"custom",
             "createdAt":AT,"updatedAt":AT,"endpoints":[{
                 "id":ENDPOINT,"protocol":"openai-compatible","baseUrl":"https://fixture.example.invalid/v1",
                 "apiKey":"synthetic-credential","defaultModel":ENDPOINT_MODEL,
@@ -260,15 +261,13 @@ async fn a_permission_reset_waits_for_native_provider_admission() {
 #[tokio::test]
 async fn patch_execution_settings_preserves_manual_bypass_mode() {
     with_native_chat(async |f| {
-        let (status, _, reply) = f
-            .http(
-                "PATCH",
-                "execution-settings",
-                json!({
-                    "chatId":CHAT,"permissionMode":"manualBypass",
-                }),
-            )
-            .await;
+        let mut input = json!({"chatId":CHAT,"permissionMode":"manualBypass"});
+        let (status, _, reply) = f.http("PATCH", "execution-settings", input.clone()).await;
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");
+        assert!(f.provider.configuration_applies.borrow().is_empty());
+        input["permissionConfirmation"] = reply["permissionReview"]["confirmation"].clone();
+        let (status, _, reply) = f.http("PATCH", "execution-settings", input).await;
         assert_eq!(status, 200, "{reply}");
         assert_eq!(reply["permissionMode"], "manualBypass");
         let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();

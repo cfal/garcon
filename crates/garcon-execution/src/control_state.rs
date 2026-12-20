@@ -155,13 +155,65 @@ pub struct StoredQueueEntry {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub submission: Option<StoredQueueSubmissionIdentity>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub owner: Option<Box<AgentHandoffTarget>>,
+    pub owner: Option<StoredQueueOwner>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(transparent)]
+pub struct StoredQueueOwner {
+    target: Box<AgentHandoffTarget>,
+    #[serde(skip)]
+    pub(crate) permission: Option<Box<QueuePermission>>,
+    #[serde(skip)]
+    pub(crate) directory: QueueDirectory,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum QueueDirectory {
+    Pinned,
+    LiteralCommand,
+    LiteralPredecessor,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct QueuePermission {
+    pub confirmation: garcon_contract::permission_review::PermissionConfirmation,
+    pub durable_source: bool,
+    pub committed_epoch: Rc<std::cell::RefCell<Option<String>>>,
+}
+
+impl StoredQueueOwner {
+    pub(crate) fn literal_command(mut target: AgentHandoffTarget) -> Self {
+        target.project_path = None;
+        Self {
+            directory: QueueDirectory::LiteralCommand,
+            ..Self::from(target)
+        }
+    }
+}
+
+impl From<AgentHandoffTarget> for StoredQueueOwner {
+    fn from(target: AgentHandoffTarget) -> Self {
+        Self {
+            target: Box::new(target),
+            permission: None,
+            directory: QueueDirectory::Pinned,
+        }
+    }
+}
+
+impl std::ops::Deref for StoredQueueOwner {
+    type Target = AgentHandoffTarget;
+
+    fn deref(&self) -> &Self::Target {
+        &self.target
+    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct QueueOwnerPlan {
-    pub entry: AgentHandoffTarget,
-    pub pin_inherited: Option<AgentHandoffTarget>,
+    pub entry: StoredQueueOwner,
+    pub pin_inherited: Option<StoredQueueOwner>,
 }
 
 pub(crate) const MAX_QUEUED_ATTACHMENT_BYTES: u64 = 2 * MAX_CHAT_ATTACHMENT_TOTAL_BYTES;

@@ -983,6 +983,16 @@ impl ChatRegistry {
         id: &str,
         update: ChatRegistryProjectPathUpdate,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
+        self.update_project_path_and_permission(id, update, None)
+            .await
+    }
+
+    pub async fn update_project_path_and_permission(
+        self: &Rc<Self>,
+        id: &str,
+        update: ChatRegistryProjectPathUpdate,
+        permission_mode: Option<PermissionMode>,
+    ) -> Result<Option<ResolvedChat>, RegistryError> {
         if !self.has_chat(id) {
             return Ok(None);
         }
@@ -992,6 +1002,7 @@ impl ChatRegistry {
             )));
         }
         let patch = ChatRegistryPatch {
+            permission_mode,
             native_session: (!update.native_session.is_absent())
                 .then(|| update.native_session.as_option().cloned()),
             ..Default::default()

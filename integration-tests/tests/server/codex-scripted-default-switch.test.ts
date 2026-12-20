@@ -9,7 +9,7 @@ import {
 } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
-import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { type ChatRegistrySnapshot, restartWithSeededChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   startScriptedCodexTestEnvironment,
@@ -249,10 +249,17 @@ describe('Codex scripted default effort model switching', () => {
           }
           const binding = () => waitForPersistedNativeSession({ directories: fixture.dirs, chatId: source,
             agentId: operation === 'handoff' ? agent.agentId : 'codex' });
-          const before = await binding();
-          const history = await client.getMessages(source);
-          const turn = { command: 'Must not run.', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() };
           const override = inherited ? { model: invalid.model } : { thinkingMode: valid.thinkingMode };
+          if (operation === 'fork') {
+            await binding();
+            const registry: ChatRegistrySnapshot = await Bun.file(join(fixture.dirs.workspace, 'chats.json')).json();
+            await restartWithSeededChat(fixture, source, {
+              ...registry.sessions[source]!, ...override,
+            });
+          }
+          const before = await binding();
+          const history = await fixture.client.getMessages(source);
+          const turn = { command: 'Must not run.', clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID() };
           if (operation === 'handoff') {
             const { chat } = await client.getChatSnapshot(source);
             await rejected(client.runChat({ ...turn, chatId: source, handoff: {
@@ -260,13 +267,15 @@ describe('Codex scripted default effort model switching', () => {
             } }));
           } else if (operation === 'fork') {
             const forkId = fixture.newChatId();
-            await rejected(client.forkRunChat({ ...turn, ...override, sourceChatId: source, chatId: forkId }));
-            expect(await rejectionOf(client.getChatSnapshot(forkId))).toMatchObject({ status: 404 });
+            await rejected(fixture.client.forkRunChat({
+              ...turn, sourceChatId: source, chatId: forkId, expectedSource: await fixture.client.captureForkSource(source),
+            }));
+            expect(await rejectionOf(fixture.client.getChatSnapshot(forkId))).toMatchObject({ status: 404 });
           } else {
             await rejected(client.runChat({ ...turn, ...override, chatId: source }));
           }
           expect(await binding()).toEqual(before);
-          expect((await client.getMessages(source)).messages).toEqual(history.messages);
+          expect((await fixture.client.getMessages(source)).messages).toEqual(history.messages);
         }
         testEnvironment.model.assertSettled();
       }, {

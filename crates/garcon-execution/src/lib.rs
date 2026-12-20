@@ -54,6 +54,7 @@ pub mod listener_dispatch;
 pub mod managed_operation;
 pub mod model_catalog_cache;
 pub(crate) mod native_session_status;
+pub mod permission_review;
 pub mod preamble_selection;
 pub mod producer_bindings;
 pub mod project_admission;

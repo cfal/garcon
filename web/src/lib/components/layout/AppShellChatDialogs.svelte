@@ -1,7 +1,9 @@
 <script lang="ts">
+	import PermissionReviewDialog from '$lib/components/chat/PermissionReviewDialog.svelte';
 	import {
 		getAppShell,
 		getChatSessions,
+		getModelCatalog,
 		getExecutors,
 		getRemoteSettings,
 		getSidebarSearch,
@@ -30,6 +32,15 @@
 		isMobile: boolean;
 	} = $props();
 	const sessions = getChatSessions();
+
+	$effect(() => {
+		void sessions.selectedChatId;
+		void chatActionDialogs.chatProjectPathDialog;
+		const reviews = chatActionController.permissionReviews;
+		return () => reviews.invalidate();
+	});
+
+	const catalog = getModelCatalog();
 	const executors = getExecutors();
 	const appShell = getAppShell();
 	const remoteSettings = getRemoteSettings();
@@ -61,6 +72,11 @@
 	onCloseDetails={() => chatActionDialogs.closeDetails()}
 />
 
+<PermissionReviewDialog
+	reviews={chatActionController.permissionReviews}
+	agentLabel={(target) => catalog.forExecutor(target.executorId).getAgentLabel(target.agentId)}
+	executorLabel={(id) => executors.label(id)}
+/>
 <HandoffForkDialog
 	open={chatActionController.handoffForkConfirmation.isOpen}
 	onCancel={() => chatActionController.handoffForkConfirmation.cancel()}

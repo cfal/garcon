@@ -124,7 +124,7 @@ pub trait QueueDispatchCallbacks {
     fn queued_owner_differs(
         &self,
         _chat: &str,
-        _target: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+        _target: &crate::control_state::StoredQueueOwner,
     ) -> bool {
         false
     }
@@ -281,7 +281,7 @@ impl QueueDrainer {
     fn needs_handoff(&self, chat: &str, entry: &StoredQueueEntry) -> bool {
         entry
             .owner
-            .as_deref()
+            .as_ref()
             .is_some_and(|target| self.deps.callbacks.queued_owner_differs(chat, target))
     }
 

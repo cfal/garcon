@@ -257,6 +257,7 @@ async fn worker_keeps_its_lease_until_an_admitted_bulk_save_commits() {
 }
 
 struct HeldFork {
+    calls: Rc<std::cell::Cell<usize>>,
     definition: &'static dyn AgentIntegrationDefinition,
     data_dir: String,
     transform: Rc<TransformEntries>,
@@ -270,6 +271,7 @@ impl AgentNativeFork for HeldFork {
         _: Option<AgentInstanceCallOptions>,
     ) -> ExecutorResult<AgentNativeForkOutcome> {
         assert!(!request.signal.is_cancelled());
+        self.calls.set(self.calls.get() + 1);
         let target = format!("{}/fork.jsonl", self.data_dir);
         let outcome = fork_jsonl_transcript(ForkJsonlRequest {
             source_path: format!("{}/source.jsonl", self.data_dir),
@@ -316,6 +318,7 @@ impl AgentIntegrationDefinition for HeldFork {
     fn create(&self, host: AgentHost) -> AgentIntegration {
         let mut integration = self.definition.create(host);
         integration.forking = Some(Rc::new(Self {
+            calls: self.calls.clone(),
             definition: self.definition,
             data_dir: self.data_dir.clone(),
             transform: Rc::clone(&self.transform),
@@ -324,25 +327,114 @@ impl AgentIntegrationDefinition for HeldFork {
     }
 }
 
+async fn fork_worker(
+    root: &Path,
+    calls: Rc<std::cell::Cell<usize>>,
+    transform: Rc<TransformEntries>,
+) -> (HeldWorker, &'static str) {
+    let provider = default_agent_integrations()
+        .into_iter()
+        .find(|definition| definition.integration_id() == "pi")
+        .unwrap();
+    let worker = HeldWorker::start(root, move |worker, data_dir| {
+        let definition = HeldFork {
+            calls,
+            definition: provider,
+            data_dir: data_dir.to_owned(),
+            transform,
+        };
+        let executor = Executor::build_unstarted(
+            ExecutorOptions {
+                executor_id: HELD_EXECUTOR.into(),
+                ..local_options(data_dir)
+            },
+            &[&definition],
+            &worker.coordination,
+        )?;
+        worker.executor.replace(Some(executor));
+        Ok(())
+    })
+    .await;
+    let id = provider.integration_id();
+    (worker, id)
+}
+
+fn fork_request(id: &str, project_path: &str) -> Opaque {
+    let settings = json!({ "ownerId": id, "schemaVersion": 1, "values": {} });
+    Opaque::from_value(json!({
+        "chatId": "fork", "expectedProjectPath": project_path, "projectPath": project_path, "model": "synthetic",
+        "permissionMode": "default", "thinkingMode": "none",
+        "settings": settings, "atUserInput": false, "providerMeta": null,
+        "source": {
+            "chatId": "source", "agentId": id, "agentSessionId": "source",
+            "projectPath": project_path, "model": "synthetic", "carryOverRevision": "", "settings": settings,
+        },
+    }))
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn worker_rejects_redirected_and_missing_projects_before_native_fork() {
+    timeout(
+        Duration::from_secs(10),
+        LocalSet::new().run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("executor");
+            fs::create_dir(&data).await.unwrap();
+            let calls = Rc::new(std::cell::Cell::new(0));
+            let (worker, id) =
+                fork_worker(root.path(), calls.clone(), Rc::new(|_| unreachable!())).await;
+            let project = data.join("project");
+            fs::symlink(&data, &project).await.unwrap();
+            for code in [
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                ErrorCode::PROJECT_UNAVAILABLE,
+            ] {
+                let error = worker
+                    .connection
+                    .primary
+                    .call(
+                        id,
+                        RpcMethod::ForkingFork,
+                        fork_request(id, project.to_str().unwrap()),
+                        Default::default(),
+                    )
+                    .await
+                    .unwrap_err();
+                let error = error.downcast_ref::<DomainError>().unwrap();
+                assert_eq!((error.status, error.code), (409, code));
+                assert_eq!(calls.get(), 0);
+                if code == ErrorCode::STALE_CHAT_OWNERSHIP {
+                    fs::remove_file(&project).await.unwrap();
+                }
+            }
+            worker.stop.cancel();
+            worker.result.await.unwrap().unwrap();
+            worker.controller.dispose().await;
+        }),
+    )
+    .await
+    .unwrap();
+}
+
 #[tokio::test]
 async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
-    timeout(Duration::from_secs(10), LocalSet::new().run_until(async {
-        const SOURCE: &str = "{\"type\":\"message\",\"content\":\"held\"}\n";
-        let root = tempfile::tempdir().unwrap();
-        let data = root.path().join("executor");
-        let target = data.join("fork.jsonl");
-        fs::create_dir(&data).await.unwrap();
-        fs::write(data.join("source.jsonl"), SOURCE).await.unwrap();
-        let (entered, admitted) = oneshot::channel();
-        let (release, resume) = oneshot::channel();
-        let provider = default_agent_integrations().into_iter()
-            .find(|definition| definition.integration_id() == "pi").unwrap();
-        let mut worker = HeldWorker::start(root.path(), move |worker, data_dir| {
+    timeout(
+        Duration::from_secs(10),
+        LocalSet::new().run_until(async {
+            const SOURCE: &str = "{\"type\":\"message\",\"content\":\"held\"}\n";
+            let root = tempfile::tempdir().unwrap();
+            let data = root.path().join("executor");
+            let target = data.join("fork.jsonl");
+            fs::create_dir(&data).await.unwrap();
+            fs::write(data.join("source.jsonl"), SOURCE).await.unwrap();
+            let (entered, admitted) = oneshot::channel();
+            let (release, resume) = oneshot::channel();
             let barrier = RefCell::new(Some((entered, resume)));
-            let definition = HeldFork {
-                definition: provider,
-                data_dir: data_dir.to_owned(),
-                transform: Rc::new(move |input| {
+            let (mut worker, id) = fork_worker(
+                root.path(),
+                Default::default(),
+                Rc::new(move |input| {
                     let (entered, resume) = barrier.take().expect("one admitted native fork");
                     Box::pin(async move {
                         entered.send(()).unwrap();
@@ -353,32 +445,38 @@ async fn worker_keeps_its_lease_until_an_admitted_native_fork_commits() {
                         })
                     })
                 }),
-            };
-            let executor = Executor::build_unstarted(
-                ExecutorOptions { executor_id: HELD_EXECUTOR.into(), ..local_options(data_dir) },
-                &[&definition],
-                &worker.coordination,
-            )?;
-            worker.executor.replace(Some(executor));
-            Ok(())
-        }).await;
-        let id = provider.integration_id();
-        let settings = json!({ "ownerId": id, "schemaVersion": 1, "values": {} });
-        let fork = worker.connection.primary.call(id, RpcMethod::ForkingFork, Opaque::from_value(json!({
-            "chatId": "fork", "projectPath": data, "model": "synthetic",
-            "permissionMode": "default", "thinkingMode": "none",
-            "settings": settings, "atUserInput": false, "providerMeta": null,
-            "source": {
-                "chatId": "source", "agentId": id, "agentSessionId": "source",
-                "projectPath": data, "model": "synthetic", "carryOverRevision": "", "settings": settings,
-            },
-        })), Default::default());
-        admitted.await.unwrap();
-        worker.stop_while_parked(&data, fork, "native fork").await;
-        assert!(!target.exists());
-        release.send(()).unwrap();
-        worker.finish(&data, &target, SOURCE).await;
-    })).await.unwrap();
+            )
+            .await;
+            let inspection = worker
+                .connection
+                .primary
+                .call(
+                    "",
+                    RpcMethod::ProjectsInspect,
+                    Opaque::from_value(json!({ "projectPath": data })),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let effective_project_key = inspection["resolution"]["effectiveProjectKey"]
+                .as_str()
+                .unwrap();
+            let fork = worker.connection.primary.call(
+                id,
+                RpcMethod::ForkingFork,
+                fork_request(id, effective_project_key),
+                Default::default(),
+            );
+            admitted.await.unwrap();
+            worker.stop_while_parked(&data, fork, "native fork").await;
+            assert!(!target.exists());
+            release.send(()).unwrap();
+            worker.finish(&data, &target, SOURCE).await;
+        }),
+    )
+    .await
+    .unwrap();
 }
 
 #[tokio::test]

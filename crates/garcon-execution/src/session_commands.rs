@@ -2,10 +2,12 @@ mod compact;
 mod delete;
 mod permission;
 mod project_path;
+pub(crate) mod run_dispatch;
 mod stop;
 
 pub use delete::DeleteChatCommandResponse;
 pub use permission::PermissionCommandRouter;
+pub use run_dispatch::RunDispatchFence;
 pub use stop::StopCommandResponse;
 
 use std::{error::Error, rc::Rc};
@@ -27,6 +29,7 @@ use garcon_contract::{
     },
     error_codes::ErrorCode,
     execution_defaults::{is_permission_mode_supported, is_thinking_mode_supported},
+    permission_review::PermissionDestination,
     user_message_presentation::UserMessagePresentation,
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
@@ -277,18 +280,51 @@ impl SessionCommands {
             DirectRunOrigin::Script(guard, _) => guard.check()?,
             DirectRunOrigin::Interactive | DirectRunOrigin::Unattended => {}
         }
-        let accepted = if let Some(record) = replay_direct(&self.support, existing, &payload)? {
-            if record.status == CommandLedgerStatus::Accepted
-                && self.persistent_run_chat(&input).is_some()
-            {
-                self.assert_run_selection(&input, &origin)?;
+        let replay = replay_direct(&self.support, existing, &payload)?;
+        let browser_admission = matches!(&origin, DirectRunOrigin::Interactive)
+            && replay
+                .as_ref()
+                .is_none_or(|record| record.status == CommandLedgerStatus::Accepted);
+        if replay.is_none()
+            || browser_admission
+            || replay.as_ref().is_some_and(|record| {
+                record.status == CommandLedgerStatus::Accepted
+                    && self.persistent_run_chat(&input).is_some()
+            })
+        {
+            self.assert_run_selection(&input, &origin)?;
+        }
+        let mut run = direct_http_run(&input, message, Some(deadline));
+        if browser_admission {
+            match self.review_browser_run(&input, request) {
+                Ok(guard) => run.options.run_dispatch_fence = Some(guard),
+                Err(error) => {
+                    if error.is::<crate::permission_review::PermissionReviewRequired>()
+                        && self.queue.owns_execution(chat_id)
+                    {
+                        let busy = DomainError::new(
+                            ErrorCode::SESSION_BUSY,
+                            "Another chat turn already owns execution",
+                            409,
+                            true,
+                        );
+                        return Err(with_current_execution_control(
+                            self.queue.as_ref(),
+                            chat_id,
+                            busy.into(),
+                            false,
+                        )
+                        .await);
+                    }
+                    return Err(error);
+                }
             }
+        }
+        let accepted = if let Some(record) = replay {
             LedgerAcceptResult::Duplicate { record }
         } else {
-            self.assert_run_selection(&input, &origin)?;
             self.accept_http_run(&input, request, payload).await?
         };
-        let mut run = direct_http_run(&input, message, Some(deadline));
         let cli_authority = match &origin {
             DirectRunOrigin::Cli(check) => Some((*check).clone()),
             _ => None,
@@ -574,6 +610,72 @@ impl SessionCommands {
             .into());
         }
         self.assert_execution_effort(&chat, &options)
+    }
+
+    fn review_browser_run(
+        &self,
+        input: &AgentRunCommandRequest,
+        request: &str,
+    ) -> ExecutionOperationResult<RunDispatchFence> {
+        let chat_id = input.chat_id.as_str();
+        let chat =
+            self.support.chats.get_chat(chat_id).ok_or_else(|| {
+                validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
+            })?;
+        let options = run_options_for_command(input);
+        let selection = options.model_selection(&chat);
+        let source = crate::permission_review::from_chat(&chat, None);
+        let target = PermissionDestination {
+            model: selection.model.to_owned(),
+            api_provider_id: selection.api_provider_id.map(str::to_owned),
+            model_endpoint_id: selection.model_endpoint_id.map(str::to_owned),
+            model_protocol: if input.routing.model_protocol.is_absent() {
+                chat.model_protocol
+            } else {
+                input.routing.model_protocol.as_option().copied()
+            },
+            permission_mode: options.permission_mode.unwrap_or(chat.permission_mode),
+            ..source.clone()
+        };
+        if input.permission_confirmation.is_none()
+            && !crate::permission_review::needs_review(&source, &target)
+        {
+            if let Some(integration) = self
+                .directory
+                .get(&chat.agent_id, chat.executor_id.as_deref())
+                && !is_permission_mode_supported(
+                    target.permission_mode,
+                    &integration.descriptor.supported_permission_modes,
+                )
+            {
+                return Err(DomainError::new(
+                    ErrorCode::VALIDATION_FAILED,
+                    format!(
+                        "Permission mode {} is not supported by {}",
+                        target.permission_mode.as_str(),
+                        chat.agent_id
+                    ),
+                    422,
+                    false,
+                )
+                .into());
+            }
+            return Ok(self.continuation_run_fence(chat_id, &chat, request, options));
+        }
+        let integration = self
+            .directory
+            .require(&chat.agent_id, chat.executor_id.as_deref())?;
+        let confirmation =
+            run_dispatch::resolve_run(&self.endpoints, chat_id, &chat, &options, request)?;
+        crate::permission_review::require_review(
+            confirmation.clone(),
+            &integration.descriptor.supported_permission_modes,
+            input.permission_confirmation.as_deref(),
+        )?;
+        Ok(RunDispatchFence::direct(
+            confirmation,
+            self.live_run_selection(chat_id.into(), request.into(), options),
+        ))
     }
 
     pub(crate) fn assert_execution_effort(

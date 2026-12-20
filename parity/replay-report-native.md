@@ -2,8 +2,8 @@
 
 Build: `native`
 
-Passed: 13541/13541 cases
-Mismatching: 0/13541 cases
+Passed: 13542/13542 cases
+Mismatching: 0/13542 cases
 Disk snapshots matched: 133/133 scenarios
 
 ## Scenarios
@@ -115,7 +115,7 @@ Disk snapshots matched: 133/133 scenarios
 | shared-representations | 12/12 | 0 |
 | shares-export | 33/33 | 0 |
 | shell-command-surrogate | 4/4 | 0 |
-| shell-fork-run-surrogate | 10/10 | 0 |
+| shell-fork-run-surrogate | 11/11 | 0 |
 | shell-handoff-surrogate | 10/10 | 0 |
 | shell-queue-surrogates | 14/14 | 0 |
 | shell-reload-frozen-prefix | 16/16 | 0 |

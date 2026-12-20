@@ -1,16 +1,21 @@
 import { ApiError } from '$lib/api/client.js';
 import type { ChatImage } from '$shared/chat-types';
 import type { ChatListEntry } from '$shared/chat-list';
-import { effectiveExecutorId } from '$shared/executors';
+import { effectiveExecutorId, isExecutorId } from '$shared/executors';
 import { createClientChatId } from '$shared/client-chat-id';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import * as m from '$lib/paraglide/messages.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
-import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { errorDetail, prepareChatImages } from './conversation-submission-helpers.js';
-import type { AcceptedInputSubmissionService, PreparedForkInput } from './accepted-input-submission-service.js';
+import type {
+	AcceptedInputSubmissionService,
+	PreparedForkInput,
+} from './accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
-import type { ConversationForkSource, ConversationSlashCommandDeps } from './conversation-slash-command-service.js';
+import type {
+	ConversationForkSource,
+	ConversationSlashCommandDeps,
+} from './conversation-slash-command-service.js';
 import {
 	remapForkAtMessage,
 	selectForkAtMessage,
@@ -21,11 +26,20 @@ import {
 	isHandoffForkConfirmationError,
 	requestChatFork,
 } from '$lib/chat/actions/fork-chat-request.js';
-import type { ForkChatResponse } from '$shared/chat-command-contracts';
+import type { ForkChatResponse, ForkSourceExpectation } from '$shared/chat-command-contracts';
 
-type ForkHandoffDeps = Pick<ConversationSlashCommandDeps,
-	'sessions' | 'chatState' | 'composerState' | 'agentState' | 'trackTurnReply' | 'modelCatalogForExecutor'
-	| 'navigation' | 'refetchTranscript' | 'confirmHandoffFork'>;
+type ForkHandoffDeps = Pick<
+	ConversationSlashCommandDeps,
+	| 'sessions'
+	| 'chatState'
+	| 'composerState'
+	| 'refreshForkSource'
+	| 'trackTurnReply'
+	| 'modelCatalogForExecutor'
+	| 'navigation'
+	| 'refetchTranscript'
+	| 'confirmHandoffFork'
+>;
 
 export class ConversationForkHandoffService {
 	constructor(
@@ -46,17 +60,29 @@ export class ConversationForkHandoffService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (sourceChat.status !== 'running') {
-			deps.chatState.appendLocalNoticeForChat(sourceChatId, 'error', m.chat_notice_cannot_handoff_draft());
+			deps.chatState.appendLocalNoticeForChat(
+				sourceChatId,
+				'error',
+				m.chat_notice_cannot_handoff_draft(),
+			);
 			return 'rejected';
 		}
 		if (!message.trim()) {
-			deps.chatState.appendLocalNoticeForChat(sourceChatId, 'error', m.chat_notice_handoff_requires_message());
+			deps.chatState.appendLocalNoticeForChat(
+				sourceChatId,
+				'error',
+				m.chat_notice_handoff_requires_message(),
+			);
 			return 'rejected';
 		}
 
 		const previousText = deps.composerState.inputText;
 		const previousImages = [...deps.composerState.images];
-		deps.chatState.appendLocalNoticeForChat(sourceChatId, 'progress', m.chat_notice_handing_off_chat());
+		deps.chatState.appendLocalNoticeForChat(
+			sourceChatId,
+			'progress',
+			m.chat_notice_handing_off_chat(),
+		);
 		const progressNoticeRevision = deps.chatState.noticeRevisionForChat(sourceChatId);
 		deps.chatState.isUserScrolledUp = false;
 		const clearedRevision = clearComposer
@@ -127,6 +153,59 @@ export class ConversationForkHandoffService {
 		}
 	}
 
+	#forkSource(chatId: string, chat: ChatSessionRecord): ForkSourceExpectation | null {
+		const { agentId, agentOwnershipEpoch, projectPath, permissionMode } = chat;
+		const model = chat.model ?? '';
+		const { transcriptViewId } = this.deps.chatState.getCursorForChat(chatId);
+		const executorId = effectiveExecutorId(chat.executorId);
+		if (
+			chat.id !== chatId ||
+			!agentId?.trim() ||
+			!agentOwnershipEpoch?.trim() ||
+			!transcriptViewId?.trim() ||
+			!isExecutorId(executorId) ||
+			!projectPath?.trim() ||
+			!permissionMode
+		)
+			return null;
+
+		const apiProviderId = chat.apiProviderId ?? null;
+		const modelEndpointId = chat.modelEndpointId ?? null;
+		const modelProtocol = chat.modelProtocol ?? null;
+		let providerRevision: number | null = null;
+		if (apiProviderId !== null || modelEndpointId !== null || modelProtocol !== null) {
+			if (!apiProviderId?.trim() || !modelEndpointId?.trim() || !modelProtocol) return null;
+			const catalog = this.deps.modelCatalogForExecutor(executorId);
+			if (!catalog.isValidated) return null;
+			const provider = catalog.apiProviderCatalog.find(({ id }) => id === apiProviderId);
+			if (!provider || !Number.isSafeInteger(provider.revision) || provider.revision < 1)
+				return null;
+			providerRevision = provider.revision;
+		}
+		return {
+			agentId,
+			agentOwnershipEpoch,
+			transcriptViewId,
+			executorId,
+			projectPath,
+			permissionMode,
+			model,
+			apiProviderId,
+			modelEndpointId,
+			modelProtocol,
+			providerRevision,
+		};
+	}
+
+	async #sourceUnavailable(chatId: string, executorId: string): Promise<void> {
+		await this.deps.refreshForkSource(chatId, executorId);
+		this.deps.chatState.appendLocalNoticeForChat(
+			chatId,
+			'error',
+			m.chat_notice_fork_source_stale(),
+		);
+	}
+
 	async submitForkCommand(
 		sourceChatId: string,
 		sourceChat: ChatSessionRecord,
@@ -136,11 +215,19 @@ export class ConversationForkHandoffService {
 	): Promise<ConversationSubmissionOutcome> {
 		const { deps } = this;
 		if (sourceChat.status !== 'running') {
-			deps.chatState.appendLocalNoticeForChat(sourceChatId, 'error', m.chat_notice_cannot_fork_draft());
+			deps.chatState.appendLocalNoticeForChat(
+				sourceChatId,
+				'error',
+				m.chat_notice_cannot_fork_draft(),
+			);
 			return 'rejected';
 		}
 
-		const model = sourceChat.model ?? deps.agentState.model;
+		const expectedSource = message.trim() ? this.#forkSource(sourceChatId, sourceChat) : null;
+		if (message.trim() && !expectedSource) {
+			await this.#sourceUnavailable(sourceChatId, effectiveExecutorId(sourceChat.executorId));
+			return 'rejected';
+		}
 		const previousText = deps.composerState.inputText;
 		const previousImages = [...deps.composerState.images];
 		deps.chatState.appendLocalNoticeForChat(sourceChatId, 'progress', m.chat_notice_forking_chat());
@@ -151,7 +238,7 @@ export class ConversationForkHandoffService {
 			: null;
 
 		try {
-			if (!message.trim()) {
+			if (!expectedSource) {
 				return await this.#submitForkOnlyCommand(
 					sourceChatId,
 					previousText,
@@ -176,28 +263,12 @@ export class ConversationForkHandoffService {
 			}
 
 			const forkChatId = createClientChatId();
-			const selection = resolveConversationModelSelection(
-				{
-					agentId: sourceChat.agentId,
-					model,
-					apiProviderId: sourceChat.apiProviderId ?? null,
-					modelEndpointId: sourceChat.modelEndpointId ?? null,
-					modelProtocol: sourceChat.modelProtocol ?? null,
-				},
-				deps.modelCatalogForExecutor(effectiveExecutorId(sourceChat.executorId)),
-			);
 			const submission = this.acceptedInputs.fork({
 				sourceChatId,
 				chatId: forkChatId,
 				command: message.trim(),
-				permissionMode: sourceChat.permissionMode,
-				thinkingMode: sourceChat.thinkingMode,
-				agentSettings: sourceChat.agentSettings,
+				expectedSource,
 				images: imagePayload.length > 0 ? imagePayload : undefined,
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
 			});
 			const pendingReply = deps.trackTurnReply(forkChatId);
 			try {
@@ -214,6 +285,16 @@ export class ConversationForkHandoffService {
 				const outcomeUnknown = error instanceof CommandOutcomeUnknownError;
 				if (!outcomeUnknown) {
 					this.#restoreComposer(sourceChatId, previousText, previousImages, clearedRevision);
+				}
+				if (
+					error instanceof ApiError &&
+					error.status === 409 &&
+					(error.errorCode === 'STALE_CHAT_OWNERSHIP' ||
+						error.errorCode === 'STALE_TRANSCRIPT_VIEW' ||
+						error.errorCode === 'API_PROVIDER_CONFIGURATION_CHANGED')
+				) {
+					await this.#sourceUnavailable(sourceChatId, expectedSource.executorId);
+					return 'rejected';
 				}
 				deps.chatState.appendLocalNoticeForChat(
 					sourceChatId,

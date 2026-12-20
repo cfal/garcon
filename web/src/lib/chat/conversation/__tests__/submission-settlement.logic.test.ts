@@ -150,3 +150,30 @@ describe('settleSubmissionFailure', () => {
 		expect(deps.composerState.restoreDraftIfRevision).toHaveReturnedWith(false);
 	});
 });
+
+it('restores the draft and attachments without reporting cancellation as a failure', async () => {
+	const deps = createDeps();
+	const images = [new File(['synthetic'], 'image.png')];
+	await settleSubmissionFailure(
+		deps,
+		{
+			chatId: 'chat',
+			previousText: 'draft',
+			previousImages: images,
+			ownsComposer: true,
+		},
+		new ApiError(409, 'Cancel', 'PERMISSION_REVIEW_CANCELLED'),
+		{
+			unknownNotice: 'unknown',
+			rejectedNotice: () => 'error',
+			composerRevisionAfterClear: 1,
+		},
+	);
+	expect(deps.composerState.restoreDraftIfRevision).toHaveBeenCalledWith(
+		'chat',
+		1,
+		'draft',
+		images,
+	);
+	expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
+});

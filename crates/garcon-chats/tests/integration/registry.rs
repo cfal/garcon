@@ -24,6 +24,7 @@ use garcon_chats::{
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope,
     chat_id::{ChatId, parse_chat_id},
+    chat_modes::PermissionMode,
     error_codes::ErrorCode,
     script_permissions::{ScriptPermissionMode, ScriptPermissions},
     trimmed_string::NonEmptyTrimmedString,
@@ -872,6 +873,68 @@ async fn project_path_updates_must_name_their_chat_and_are_saved_before_they_ret
             let disk: Value =
                 from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
             assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/workspace/next");
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn project_and_permission_changes_are_flushed_or_restored_together() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            let mut entry = fixture(LOCAL);
+            entry.permission_mode = PermissionMode::ManualBypass;
+            assert!(
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: id(LOCAL),
+                        entry
+                    })
+                    .unwrap()
+            );
+            registry.flush().await.unwrap();
+            let update = || ChatRegistryProjectPathUpdate {
+                path: ChatProjectPathUpdatedPayload {
+                    chat_id: LOCAL.into(),
+                    project_path: "/next".into(),
+                    effective_project_key: "/next".into(),
+                    previous_project_path: "/workspace/project".into(),
+                },
+                native_session: OptionalNullable::ABSENT,
+            };
+            writer.0.set(Fault::BeforeRename);
+            assert!(
+                registry
+                    .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
+                    .await
+                    .is_err()
+            );
+            let current = registry.get_chat(LOCAL).unwrap();
+            assert_eq!(current.project_path, "/workspace/project");
+            assert_eq!(current.permission_mode, PermissionMode::ManualBypass);
+            let disk = on_disk(&registry).await;
+            assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/workspace/project");
+            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "manualBypass");
+            let saved = registry
+                .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(saved.entry.permission_mode, PermissionMode::Plan);
+            assert_eq!(saved.entry.project_path, "/next");
+            let disk = on_disk(&registry).await;
+            assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/next");
+            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "plan");
         })
         .await;
 }

@@ -648,6 +648,7 @@ async fn keeps_unsettled_and_fork_preparation_records_while_trimming_old_termina
         panic!("fresh fork receipt expected");
     };
     let preparation = ForkPreparationState {
+        child_ownership_epoch: None,
         phase: ForkPreparationPhase::Created,
         source_chat_id: "source".into(),
         native_cleanup: garcon_js::OptionalNullable::ABSENT,
