@@ -32,6 +32,21 @@ type EventHandler = Rc<dyn Fn(CdpEvent)>;
 type CloseHandler = Rc<dyn Fn()>;
 type Reply = Result<Value, CdpError>;
 
+struct UnansweredCall<'a> {
+    connection: &'a CdpConnection,
+    id: u64,
+    answered: bool,
+}
+
+impl Drop for UnansweredCall<'_> {
+    fn drop(&mut self) {
+        if !self.answered {
+            let removed = self.connection.state.borrow_mut().pending.remove(&self.id);
+            drop(removed);
+        }
+    }
+}
+
 struct PendingCall {
     sender: oneshot::Sender<Reply>,
     execution: Option<String>,
@@ -182,6 +197,21 @@ impl CdpConnection {
             .await
     }
 
+    pub(super) fn send_until_reply(
+        self: &Rc<Self>,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+    ) -> impl Future<Output = Reply> + 'static {
+        let sent = self
+            .enqueue(session_id, method, params, CallOwner::Browser)
+            .map(|(id, receiver, _)| (Rc::clone(self), id, receiver));
+        async move {
+            let (connection, id, receiver) = sent?;
+            connection.until_reply(id, receiver).await
+        }
+    }
+
     pub(super) fn answering(&self, dialog: &str) -> bool {
         self.state
             .borrow()
@@ -256,14 +286,13 @@ impl CdpConnection {
         .await
     }
 
-    async fn dispatch(
+    fn enqueue(
         &self,
         session_id: Option<&str>,
         method: &str,
         params: Value,
-        timeout: Duration,
         owner: CallOwner<'_>,
-    ) -> Reply {
+    ) -> Result<(u64, oneshot::Receiver<Reply>, bool), CdpError> {
         let id = self.reserve_id()?;
         let mut message = json!({"id": id, "method": method, "params": params});
         if let Some(session_id) = session_id {
@@ -301,20 +330,48 @@ impl CdpConnection {
             drop(removed);
             return Err(CdpError::Closed);
         }
+        Ok((id, receiver, tracked))
+    }
+
+    async fn dispatch(
+        &self,
+        session_id: Option<&str>,
+        method: &str,
+        params: Value,
+        timeout: Duration,
+        owner: CallOwner<'_>,
+    ) -> Reply {
+        let (id, receiver, tracked) = self.enqueue(session_id, method, params, owner)?;
         if method == "Target.createTarget" {
-            return receiver.await.unwrap_or(Err(CdpError::Closed));
+            return self.until_reply(id, receiver).await;
         }
+        let mut waiting = UnansweredCall {
+            connection: self,
+            id,
+            answered: tracked,
+        };
         match tokio::time::timeout(timeout, receiver).await {
-            Ok(Ok(reply)) => reply,
-            Ok(Err(_)) => Err(CdpError::Closed),
-            Err(_) => {
-                if !tracked {
-                    let removed = self.state.borrow_mut().pending.remove(&id);
-                    drop(removed);
-                }
-                Err(CdpError::Timeout(method.to_owned()))
+            Ok(Ok(reply)) => {
+                waiting.answered = true;
+                reply
             }
+            Ok(Err(_)) => {
+                waiting.answered = true;
+                Err(CdpError::Closed)
+            }
+            Err(_) => Err(CdpError::Timeout(method.to_owned())),
         }
+    }
+
+    async fn until_reply(&self, id: u64, receiver: oneshot::Receiver<Reply>) -> Reply {
+        let mut waiting = UnansweredCall {
+            connection: self,
+            id,
+            answered: false,
+        };
+        let reply = receiver.await.unwrap_or(Err(CdpError::Closed));
+        waiting.answered = true;
+        reply
     }
 
     pub(super) fn notify(&self, session_id: Option<&str>, method: &str, params: Value) {
@@ -491,6 +548,10 @@ fn reply_id(message: &[u8]) -> Option<u64> {
 #[cfg(test)]
 pub(super) mod testing {
     use super::*;
+
+    pub(crate) fn pending_calls(connection: &CdpConnection) -> usize {
+        connection.state.borrow().pending.len()
+    }
 
     pub(crate) fn connected() -> (
         Rc<CdpConnection>,

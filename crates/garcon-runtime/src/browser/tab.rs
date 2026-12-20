@@ -25,11 +25,22 @@ pub(super) struct RefTarget {
     pub frame_url: Rc<str>,
 }
 
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) enum PickerRegistration {
+    #[default]
+    Absent,
+    Pending,
+    Registered,
+}
+
 pub(super) struct IsolatedFrame {
     pub origins: HashMap<String, String>,
     pub parent_session: String,
     pub frame_id: String,
     pub ready: bool,
+    pub renderer: u64,
+    pub registration: PickerRegistration,
+    pub registration_attempts: u32,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -58,6 +69,22 @@ pub(super) struct DocumentState {
     pub isolated_sessions: IndexMap<String, IsolatedFrame>,
     pub inherited_origin: Option<String>,
     pub frames: HashMap<String, String>,
+    pub picker_installs: HashMap<String, PickerInstall>,
+    pub picker_passes: u64,
+    pub worlds: HashMap<String, HashMap<String, GarconWorld>>,
+}
+
+pub(super) struct GarconWorld {
+    pub number: Option<i64>,
+    pub unique: String,
+}
+
+#[derive(Default)]
+pub(super) struct PickerInstall {
+    pub pass: u64,
+    pub frames: IndexMap<String, Option<String>>,
+    pub batch: IndexMap<String, Option<String>>,
+    pub running: bool,
 }
 
 #[derive(Default, PartialEq, Eq)]

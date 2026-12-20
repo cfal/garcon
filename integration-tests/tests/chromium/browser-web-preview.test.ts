@@ -2,6 +2,10 @@ import { expect, test } from 'bun:test';
 import { chromium, expect as visible, type WebSocket as ObservedSocket } from 'playwright/test';
 import type { BrowserTabResponse } from '../../../contract/browser.js';
 import { browserEnvironment, browserEvent, browserExecutablePath } from '../../support/browser-fixture.js';
+import {
+  SELECT_CLOSED_ALPHA, SELECT_COMMITTED_BETA, SELECT_COMMITTED_COLOR, SELECT_PAGE_COLOR, nearColor, pixelAt,
+  openBetaCenter, regionCenterInElement, selectRegions, serveSelectFixture, waitForCanvas, type ImageRegion, type PixelImage,
+} from '../../support/browser-select.js';
 import { withTimeout } from '../../support/deferred.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
@@ -144,6 +148,84 @@ test.skipIf(!browserExecutablePath)('browser viewer repaints static page on auto
     }, undefined, { serverEnvironment: { ...browserEnvironment(), GARCON_BASE_PATH: '/tools/preview' } }, browser);
   } finally {
     await proxy?.close();
+    server.stop(true);
+    await browser.close();
+  }
+}, 120_000);
+
+test.skipIf(!browserExecutablePath)('browser viewer paints native select options and commits a mouse selection', async () => {
+  const browser = await chromium.launch({ executablePath: browserExecutablePath });
+  const server = serveSelectFixture();
+  try {
+    await withChromiumFixture('browser-select-preview', async ({ page, integration }) => {
+      const { client } = integration;
+      const executorId = client.executorId;
+      const afterOpen = client.markEvents();
+      const { runtimeId, tab } = await client.post<BrowserTabResponse>('/api/v1/browser/tabs', {
+        executorId, url: `http://127.0.0.1:${server.port}/`, viewport: { width: 800, height: 600, deviceScaleFactor: 2 },
+      });
+      const titledWhen = (description: string, afterIndex: number, matches: (title: string) => boolean) =>
+        client.waitForEvent(browserEvent('browser-tab-updated', event =>
+          event.executorId === executorId && event.runtimeId === runtimeId && event.tab.tabId === tab.tabId && matches(event.tab.title)),
+        description, { afterIndex });
+      const titled = (title: string, afterIndex: number) => titledWhen(title, afterIndex, candidate => candidate === title);
+      await titled(SELECT_CLOSED_ALPHA, afterOpen);
+      const beforeViewer = client.markEvents();
+      await page.goto(`${integration.garcon.baseUrl}/`);
+      await page.getByRole('button', { name: 'Browser tab actions', exact: true }).first().click();
+      await page.getByRole('menuitem', { name: /Select closed/ }).click();
+      const resized = await client.waitForEvent(browserEvent('browser-tab-updated', event =>
+        event.executorId === executorId && event.runtimeId === runtimeId && event.tab.tabId === tab.tabId
+        && event.tab.viewport.deviceScaleFactor !== tab.viewport.deviceScaleFactor),
+      'the viewer viewport', { afterIndex: beforeViewer });
+      const { width, height, deviceScaleFactor } = resized.tab.viewport;
+      const expected = { width: Math.round(width * deviceScaleFactor), height: Math.round(height * deviceScaleFactor) };
+      const canvas = page.locator('canvas:visible').first();
+      const viewerSized = (image: PixelImage) =>
+        Math.abs(image.width - expected.width) <= 1 && Math.abs(image.height - expected.height) <= 1;
+      const findClosed = (committed: boolean) => (image: PixelImage) => {
+        const { control, beta } = selectRegions(image);
+        const background = committed ? SELECT_COMMITTED_COLOR : SELECT_PAGE_COLOR;
+        return viewerSized(image) && control && !beta && nearColor(pixelAt(image, 4, 4), background, 40) ? control : null;
+      };
+      const findOpen = (image: PixelImage) => {
+        const { control, beta } = selectRegions(image);
+        return viewerSized(image) && control && beta ? { control, beta } : null;
+      };
+      const press = async <T>(description: string, read: (image: PixelImage) => T | null, region: (found: T) => ImageRegion) => {
+        for (let attempt = 0; attempt < 10; attempt += 1) {
+          const found = await waitForCanvas(canvas, read, description);
+          const target = region(found);
+          const box = await canvas.boundingBox();
+          const size = await canvas.evaluate((node: HTMLCanvasElement) => [node.width, node.height]);
+          if (!box || size[0] !== target.imageWidth || size[1] !== target.imageHeight) continue;
+          const { x, y } = regionCenterInElement(target, box);
+          await page.mouse.click(x, y);
+          return found;
+        }
+        throw new Error(`The preview canvas kept resizing before ${description} could be pressed`);
+      };
+      const painted = () => waitForCanvas(canvas, findOpen, 'the Beta option row');
+      const dismissed = () => waitForCanvas(canvas, findClosed(true), 'a dismissed picker over the committed page');
+
+      await press('the closed select', findClosed(false), control => control);
+      const opened = await painted();
+      expect(opened.beta.right - opened.beta.left).toBeGreaterThan(opened.control.right - opened.control.left - 24);
+      let afterIndex = client.markEvents();
+      await press('the Beta option row', findOpen, ({ beta }) => beta);
+      await titled(SELECT_COMMITTED_BETA, afterIndex);
+      await dismissed();
+
+      afterIndex = client.markEvents();
+      await page.keyboard.press('Space');
+      await titledWhen('keyboard-opened picker', afterIndex, title => openBetaCenter(title) !== null);
+      await painted();
+      afterIndex = client.markEvents();
+      await page.keyboard.press('Escape');
+      await dismissed();
+      await titled(SELECT_COMMITTED_BETA, afterIndex);
+    }, undefined, { serverEnvironment: browserEnvironment() }, browser);
+  } finally {
     server.stop(true);
     await browser.close();
   }
