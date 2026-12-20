@@ -51,6 +51,23 @@ const AT: &str = "2026-11-28T09:00:00.000Z";
 const VIEW: &str = "handoff-view";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
 
+impl AgentHandoffService {
+    async fn apply_ledger_boundary(
+        &self,
+        intent: &AgentHandoffIntent,
+    ) -> ExecutionOperationResult<()> {
+        let recovery = self.capture_recovery(intent, RecoveryStep::LedgerBoundary)?;
+        self.install_boundary(&recovery).await
+    }
+
+    fn is_pending(&self, intent: &AgentHandoffIntent) -> bool {
+        self.deps
+            .ownership
+            .find_handoff(&intent.chat_id, &intent.client_request_id)
+            .is_some_and(|current| current.operation_id == intent.operation_id)
+    }
+}
+
 #[test]
 fn handoff_target_hash_input_retains_lexical_keys_at_the_depth_limit_on_a_small_stack() {
     std::thread::Builder::new()

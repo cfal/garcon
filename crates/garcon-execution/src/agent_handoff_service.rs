@@ -584,15 +584,7 @@ impl AgentHandoffService {
             .ownership
             .find_handoff(chat_id, client_request_id)
             .ok_or("No persisted handoff intent for the boundary test")?;
-        self.apply_ledger_boundary(&intent).await
-    }
-
-    #[cfg(any(test, feature = "test-support"))]
-    async fn apply_ledger_boundary(
-        &self,
-        intent: &AgentHandoffIntent,
-    ) -> ExecutionOperationResult<()> {
-        let recovery = self.capture_recovery(intent, RecoveryStep::LedgerBoundary)?;
+        let recovery = self.capture_recovery(&intent, RecoveryStep::LedgerBoundary)?;
         self.install_boundary(&recovery).await
     }
 
@@ -669,14 +661,6 @@ impl AgentHandoffService {
             .store
             .advance_content_start(chat, &view, marker + 1)?;
         Ok(())
-    }
-
-    #[cfg(test)]
-    fn is_pending(&self, intent: &AgentHandoffIntent) -> bool {
-        self.deps
-            .ownership
-            .find_handoff(&intent.chat_id, &intent.client_request_id)
-            .is_some_and(|current| current.operation_id == intent.operation_id)
     }
 
     async fn pin_handoff_writer(
