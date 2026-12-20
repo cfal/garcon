@@ -32,8 +32,15 @@ pub enum AcpResumeStrategy {
 pub type AcpPrompt = Vec<Value>;
 pub type AcpChildEnv = BTreeMap<String, Option<String>>;
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum AcpPredecessorOutcome {
+    Superseded,
+    Completed,
+    Inconclusive,
+}
+
 pub trait AcpSteeringProtocol {
-    fn likely_superseded(&self, result: &AcpSessionPromptResult) -> bool;
+    fn predecessor_outcome(&self, result: &AcpSessionPromptResult) -> AcpPredecessorOutcome;
     fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason>;
 }
 

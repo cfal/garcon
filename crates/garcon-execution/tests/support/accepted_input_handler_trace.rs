@@ -383,7 +383,9 @@ impl AcceptedInputCoordinator for HandlerFake {
         (input.after_pending_registered)(input.target.turn_id.clone()).await?;
         Ok(AcceptedSteerOutcome {
             turn_id: input.target.turn_id.clone(),
-            duplicate: self.spec["steerDuplicate"] == true,
+            acknowledgement: (self.spec["steerDuplicate"] != true).then_some(
+                garcon_contract::chat_command_contracts::SteerAcknowledgement::Confirmed,
+            ),
         })
     }
 }
@@ -467,6 +469,7 @@ impl CommandSettlementPort for HandlerFake {
         &self,
         _: &AcceptedExecutionCommand,
         turn: &str,
+        _: garcon_contract::chat_command_contracts::SteerAcknowledgement,
     ) -> ExecutionOperationResult<()> {
         self.record("steer-done", vec![json!(turn)])
     }

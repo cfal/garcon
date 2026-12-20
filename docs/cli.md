@@ -1253,9 +1253,12 @@ garcon-cli --runtime controller resume-async 1785337200123456 \
 
 Successful output identifies `delivery: new-turn|steer` and the accepted turn
 ID. `--json` emits one versioned envelope with the exact receipt, delivery,
-delegation parent, lineage, server instance, and workspace. Garcon bounds
-run/steer race retries and reports ambiguity rather than risking duplicate
-delivery.
+delegation parent, lineage, server instance, and workspace. For steers,
+`steerAcknowledgement` reports `submitted` when Garcon wrote the guidance
+without a provider receipt, or `confirmed` when the provider acknowledged
+it. Plain output flags unconfirmed submissions. Neither acknowledgment
+guarantees the model followed the guidance. Garcon bounds run/steer race
+retries. Check the response before resending unconfirmed guidance.
 
 Through an executor gateway, both resume commands first read a one-message
 snapshot. The chat must be in scope and the caller needs **Chat metadata**

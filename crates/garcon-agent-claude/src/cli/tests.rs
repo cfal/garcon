@@ -164,7 +164,7 @@ async fn an_interrupt_receipt_replaces_the_receipt_deadline_with_a_completion_de
         session.attach_process(process);
         assert_eq!(
             runtime.steering.steer(steer_request(Rc::new(|| Box::pin(async { Ok(()) })))).await.unwrap(),
-            AgentSteerResult::Accepted,
+            AgentSteerResult::Submitted,
         );
         let steer = garcon_js::json::parse(&peer.next_line().await.unwrap().unwrap()).unwrap();
         assert_eq!(steer["priority"], "next");

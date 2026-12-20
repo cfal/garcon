@@ -247,6 +247,7 @@ pub enum AgentSteerFailureOutcome {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub enum AgentSteerResult {
+    Submitted,
     Accepted,
     Rejected {
         reason: AgentSteerRejectionReason,

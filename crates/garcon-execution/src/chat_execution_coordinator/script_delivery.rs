@@ -65,7 +65,7 @@ impl ChatExecutionCoordinator {
                     Unknown
                 }
             })?;
-        if outcome.duplicate {
+        if outcome.acknowledgement.is_none() {
             return Err(Unknown);
         }
         Ok(outcome.turn_id)

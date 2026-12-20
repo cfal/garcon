@@ -4,7 +4,10 @@ use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
 };
-use garcon_contract::{error_codes::ErrorCode, queue_state::AutomaticQueuePauseKind};
+use garcon_contract::{
+    error_codes::ErrorCode,
+    queue_state::{AutomaticQueuePauseKind, PendingSteerOutcome},
+};
 use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::{Clock, to_iso_string};
 use serde::Serialize;
@@ -161,7 +164,6 @@ pub(crate) enum ControlAdmission {
     },
     ScriptReply(crate::control_state::ScriptControlCheck),
 }
-type EntryTransition = fn(&Control, &str, &TransitionContext<'_>) -> ControlTransition<()>;
 type ReserveTransition = fn(
     &Control,
     &ObservedQueueEntry,
@@ -914,16 +916,22 @@ impl ChatExecutionControlOperations {
         &self,
         chat_id: &str,
         entry_id: &str,
+        outcome: Option<PendingSteerOutcome>,
     ) -> ExecutionOperationResult<Control> {
-        self.settle_steer(chat_id, entry_id, consume_queue_steer, "steer-consume")
-            .await
+        self.settle_steer(
+            chat_id,
+            entry_id,
+            |current, entry, context| consume_queue_steer(current, entry, outcome, context),
+            "steer-consume",
+        )
+        .await
     }
 
     async fn settle_steer(
         &self,
         chat_id: &str,
         entry_id: &str,
-        settle: EntryTransition,
+        settle: impl FnOnce(&Control, &str, &TransitionContext<'_>) -> ControlTransition<()>,
         operation: &str,
     ) -> ExecutionOperationResult<Control> {
         self.exclusive(chat_id, || async {

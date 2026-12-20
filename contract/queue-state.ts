@@ -26,7 +26,10 @@ export interface QueueEntry {
   updatedAt: string;
 }
 
+export type PendingSteerOutcome = 'submitted' | 'confirmed' | 'not-sent' | 'unknown';
+
 export interface RecentlyDispatchedQueueEntry {
+  steerOutcome?: PendingSteerOutcome;
   handoffMessageId?: string;
   entryId: string;
   revision: number;
@@ -150,12 +153,16 @@ function parseRecentlyDispatched(value: unknown): RecentlyDispatchedQueueEntry |
     && item.revision > 0
     ? item.revision
     : null;
+  const { steerOutcome } = item;
+  if (steerOutcome !== undefined && steerOutcome !== 'submitted' && steerOutcome !== 'confirmed'
+    && steerOutcome !== 'not-sent' && steerOutcome !== 'unknown') return null;
   const dispatchedAt = typeof item.dispatchedAt === 'string' ? item.dispatchedAt : '';
   return entryId && revision !== null && dispatchedAt && hasValidHandoffMessageId(item)
     ? {
         entryId,
         revision,
         dispatchedAt,
+        ...(steerOutcome === undefined ? {} : { steerOutcome }),
         ...(item.handoffMessageId === undefined ? {} : { handoffMessageId: item.handoffMessageId }),
       }
     : null;

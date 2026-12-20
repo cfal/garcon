@@ -19,7 +19,7 @@ fn fixtures() -> &'static [String] {
     FIXTURES.get_or_init(|| {
         let fixtures = include_str!("../fixtures/execution-wire.jsonl");
         let lines: Vec<_> = fixtures.lines().map(str::to_owned).collect();
-        assert_eq!(lines.len(), 31);
+        assert_eq!(lines.len(), 32);
         lines
     })
 }
@@ -70,7 +70,7 @@ fn transcript_dtos_round_trip_bun_json() {
     let lines = fixtures();
     let raw = r#"{"ownerId":"codex","schemaVersion":1,"value":{"10":10,"2":2,"n":1.0,"big":9007199254740993,"exp21":1e21,"zero":-0}}"#;
     let native_session = from_str::<AgentNativeSessionRef>(raw).unwrap();
-    assert_eq!(serde_json::to_string(&native_session).unwrap(), lines[30]);
+    assert_eq!(serde_json::to_string(&native_session).unwrap(), lines[31]);
     round_trip::<AgentTranscriptSourceLocation>(&lines[11]);
 }
 
@@ -103,11 +103,11 @@ fn service_dtos_round_trip_bun_json() {
     round_trip::<AgentSteerTargetRequest>(&lines[22]);
     round_trip::<Option<AgentSteerTarget>>(&lines[23]);
     round_trip::<AgentSteerRequest>(&lines[24]);
-    for reply in &lines[25..28] {
+    for reply in &lines[25..29] {
         round_trip::<AgentSteerResult>(reply);
     }
-    round_trip::<AgentEndpointSelection>(&lines[28]);
-    round_trip::<AgentSingleQueryRequest>(&lines[29]);
+    round_trip::<AgentEndpointSelection>(&lines[29]);
+    round_trip::<AgentSingleQueryRequest>(&lines[30]);
 }
 
 fn start_with_workflow_input(workflow_input: serde_json::Value) -> String {

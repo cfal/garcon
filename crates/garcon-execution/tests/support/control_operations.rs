@@ -336,7 +336,7 @@ async fn trace(steps: &Value) -> Result<Value, CaseError> {
                 operation_result(ops.release_steer(chat, &typed::<String>(arg)?).await)
             }
             "consumeSteer" => {
-                operation_result(ops.consume_steer(chat, &typed::<String>(arg)?).await)
+                operation_result(ops.consume_steer(chat, &typed::<String>(arg)?, None).await)
             }
             "dequeueNextTurn" => {
                 let admission = if arg == "throw" {

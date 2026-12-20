@@ -326,6 +326,7 @@ export class ConversationQueueController {
 					chatId,
 					'error',
 					m.chat_notice_steer_outcome_unconfirmed(),
+					'steer',
 				);
 			}
 		} catch (error) {
@@ -348,6 +349,7 @@ export class ConversationQueueController {
 				!instanceConfirmed || failure.deliveryOutcome === 'unknown' || !failure.structured
 					? m.chat_notice_steer_outcome_unconfirmed()
 					: steerFailureNotice(error),
+				'steer',
 			);
 			throw error;
 		}

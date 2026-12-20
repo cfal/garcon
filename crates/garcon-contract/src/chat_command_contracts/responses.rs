@@ -201,8 +201,18 @@ pub enum SteerCommandType {
     Steer,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SteerAcknowledgement {
+    Submitted,
+    Confirmed,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[serde(rename_all = "camelCase")]
 pub struct SteerCommandResponse {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub steer_acknowledgement: Option<SteerAcknowledgement>,
     #[serde(flatten)]
     pub accepted: AgentTurnAcknowledgement<SteerCommandType>,
     #[serde(flatten)]

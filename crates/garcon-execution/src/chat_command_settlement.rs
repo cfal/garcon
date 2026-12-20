@@ -1,7 +1,10 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use garcon_contract::{chat_command_contracts::SteerDeliveryOutcome, error_codes::ErrorCode};
+use garcon_contract::{
+    chat_command_contracts::{SteerAcknowledgement, SteerDeliveryOutcome},
+    error_codes::ErrorCode,
+};
 use garcon_js::json::Opaque;
 use serde_json::{Map, Value};
 
@@ -122,6 +125,7 @@ impl CommandSettlementPort for ChatCommandSettlement {
         &self,
         command: &AcceptedExecutionCommand,
         turn_id: &str,
+        acknowledgement: SteerAcknowledgement,
     ) -> ExecutionOperationResult<()> {
         self.ledger
             .update(
@@ -133,6 +137,7 @@ impl CommandSettlementPort for ChatCommandSettlement {
                     Change::Detail(Detail::Error(None)),
                     Change::Detail(Detail::ErrorCode(None)),
                     Change::Detail(Detail::DeliveryOutcome(None)),
+                    Change::Detail(Detail::SteerAcknowledgement(Some(acknowledgement))),
                 ],
             )
             .await?;

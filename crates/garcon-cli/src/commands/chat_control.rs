@@ -81,8 +81,16 @@ pub(crate) async fn resume_chat_async(
     let mut route = RunOrSteerRoute::Run;
     let mut last_state_flip = None;
     for attempt in 0..RUN_OR_STEER_MAX_ATTEMPTS {
-        let (delivery, result) = match route {
-            RunOrSteerRoute::Run => (AsyncDelivery::NewTurn, client.run_chat(&run, signal).await),
+        let result = match route {
+            RunOrSteerRoute::Run => {
+                client
+                    .run_chat(&run, signal)
+                    .await
+                    .map(|response| ResumeChatAsyncResult {
+                        delivery: AsyncDelivery::NewTurn,
+                        response,
+                    })
+            }
             RunOrSteerRoute::Steer => {
                 let steer = SteerCommandRequest {
                     client_request_id: create_id(),
@@ -96,14 +104,17 @@ pub(crate) async fn resume_chat_async(
                     user_message_presentation: run.user_message_presentation.clone(),
                     when_turn_unavailable: None,
                 };
-                (
-                    AsyncDelivery::Steer,
-                    client.steer_chat(&steer, signal).await,
-                )
+                client
+                    .steer_chat(&steer, signal)
+                    .await
+                    .map(|(response, acknowledgement)| ResumeChatAsyncResult {
+                        delivery: AsyncDelivery::Steer(acknowledgement),
+                        response,
+                    })
             }
         };
         let error = match result {
-            Ok(response) => return Ok(ResumeChatAsyncResult { delivery, response }),
+            Ok(response) => return Ok(response),
             Err(GarconClientError::Http(error)) => error,
             Err(error) => return Err(error),
         };

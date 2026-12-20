@@ -193,7 +193,7 @@ pub fn resume_async_json_envelope(
     response: &AgentTurnCommandResponse,
     delivery: crate::output::AsyncDelivery,
 ) -> Value {
-    json!({
+    let mut envelope = json!({
         "schemaVersion": CLI_AUTOMATION_SCHEMA_VERSION,
         "command": "resume-async",
         "workspace": context.workspace,
@@ -201,11 +201,12 @@ pub fn resume_async_json_envelope(
         "receipt": turn_receipt(&response.accepted),
         "parentChatId": response.relationships.parent_chat_id.as_option(),
         "lineage": response.relationships.lineage.as_option(),
-        "delivery": match delivery {
-            crate::output::AsyncDelivery::NewTurn => "new-turn",
-            crate::output::AsyncDelivery::Steer => "steer",
-        },
-    })
+        "delivery": delivery.label(),
+    });
+    if let crate::output::AsyncDelivery::Steer(Some(acknowledgement)) = delivery {
+        envelope["steerAcknowledgement"] = json!(acknowledgement);
+    }
+    envelope
 }
 
 pub fn fork_json_envelope(
