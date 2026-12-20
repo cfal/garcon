@@ -679,6 +679,11 @@ impl ChatExecutionCoordinator {
     }
 
     pub fn settings_refreshed(&self, chat_id: &str) {
+        if let Err(error) = self.retry_queued_steers(chat_id) {
+            self.logger.error(&format!(
+                "queued steer retry after settings refresh failed ({chat_id}): {error}"
+            ));
+        }
         if has_pending_turn_input(&self.query_state.repository.load(chat_id))
             && let Err(error) = self.request_drain(chat_id, "settings refresh")
         {

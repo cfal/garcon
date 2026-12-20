@@ -236,10 +236,15 @@ impl QueuedSteerDelivery {
                 Some(SteerAcknowledgement::Confirmed) => PendingSteerOutcome::Confirmed,
                 None => PendingSteerOutcome::Unknown,
             },
-            Err(_) if !admitted.get() => {
-                self.refusing_turn_ids
-                    .borrow_mut()
-                    .insert(chat_id.into(), target.turn_id);
+            Err(error) if !admitted.get() => {
+                let blocked = execution_domain_error(error.as_ref())
+                    .is_some_and(|domain| domain.code == ErrorCode::SESSION_BUSY)
+                    && !self.options.host.can_deliver(chat_id);
+                if !blocked {
+                    self.refusing_turn_ids
+                        .borrow_mut()
+                        .insert(chat_id.into(), target.turn_id);
+                }
                 self.options
                     .controls
                     .release_steer(chat_id, &entry.id)
