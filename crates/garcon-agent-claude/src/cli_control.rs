@@ -10,11 +10,15 @@ use serde_json::{Map, Value};
 use tokio::{sync::oneshot, task::AbortHandle};
 use tokio_util::sync::CancellationToken;
 
-const DEFAULT_CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const DEFAULT_CONTROL_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub(crate) type ControlWriter =
     dyn Fn(String, String) -> LocalBoxFuture<'static, ExecutorResult<()>>;
 pub(crate) type CancellationError = dyn Fn() -> Box<dyn Error>;
+
+#[derive(Debug, thiserror::Error)]
+#[error("{0}")]
+pub(crate) struct ClaudeControlRefusal(String);
 
 #[derive(Default)]
 pub(crate) struct ClaudeControlRequestOptions {
@@ -194,12 +198,16 @@ impl ClaudeControlBroker {
                 .cloned()
                 .unwrap_or_else(|| Value::Object(Map::new()))
                 .into()),
-            Some("error") => Err(response["error"]
-                .as_str()
-                .filter(|message| !message.is_empty())
-                .map(str::to_owned)
-                .unwrap_or_else(|| format!("Claude CLI {} control request failed", pending.subtype))
-                .into()),
+            Some("error") => Err(ClaudeControlRefusal(
+                response["error"]
+                    .as_str()
+                    .filter(|message| !message.is_empty())
+                    .map(str::to_owned)
+                    .unwrap_or_else(|| {
+                        format!("Claude CLI {} control request failed", pending.subtype)
+                    }),
+            )
+            .into()),
             _ => Err(format!(
                 "Claude CLI {} control request returned an invalid response",
                 pending.subtype

@@ -1,0 +1,252 @@
+use std::time::Duration;
+
+use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
+use garcon_interface::{
+    errors::{AgentIntegrationError, AgentIntegrationErrorCode},
+    resources::ExecutorResult,
+};
+use tokio::task::JoinHandle;
+
+use super::*;
+
+fn permission_update(
+    mode: PermissionMode,
+) -> garcon_interface::execution::AgentSessionConfigurationUpdate {
+    use garcon_contract::agent_integration::AgentSettingsEnvelope;
+    use garcon_interface::execution::{AgentSessionConfiguration, AgentSessionConfigurationUpdate};
+
+    AgentSessionConfigurationUpdate {
+        configuration: AgentSessionConfiguration {
+            model: "sonnet".into(),
+            permission_mode: mode,
+            thinking_mode: ThinkingMode::None,
+            settings: AgentSettingsEnvelope {
+                owner_id: "claude".into(),
+                schema_version: 1,
+                values: json!({}).into(),
+            },
+            endpoint: None,
+        },
+        permission_mode_explicit: true,
+    }
+}
+
+async fn permission_request(fake: &FakeClaude) -> serde_json::Value {
+    let request = || {
+        fake.writes()
+            .into_iter()
+            .find(|frame| frame["request"]["subtype"] == "set_permission_mode")
+    };
+    until(|| request().is_some()).await;
+    request().unwrap()
+}
+
+async fn pending_permission_update(
+    fixture: &Fixture,
+) -> (JoinHandle<ExecutorResult<()>>, serde_json::Value) {
+    let turn = start(&fixture.runtime, start_request(SESSION, quiet()));
+    enqueue_result(&fixture.fake).await;
+    turn.await.unwrap().unwrap();
+    let runtime = fixture.runtime.clone();
+    let pending = tokio::task::spawn_local(async move {
+        runtime
+            .apply_configuration(
+                SESSION,
+                permission_update(PermissionMode::ManualBypass),
+                None,
+            )
+            .await
+    });
+    let request = permission_request(&fixture.fake).await;
+    assert_eq!(request["request"]["mode"], "default");
+    assert!(!pending.is_finished());
+    let session = fixture.runtime.session(SESSION).unwrap();
+    assert_eq!(session.current_permission_mode(), PermissionMode::Default);
+    assert_eq!(session.options().permission_mode, PermissionMode::Default);
+    (pending, request["request_id"].clone())
+}
+
+#[tokio::test(start_paused = true)]
+async fn confirms_manual_bypass_and_preserves_it_across_implicit_edits() {
+    let fixture = fixture();
+    run(fixture.spawner.clone(), async {
+        let (pending, id) = pending_permission_update(&fixture).await;
+        fixture
+            .fake
+            .push(json!({"type":"control_response","response":{
+                "request_id":id,"subtype":"success","response":{"mode":"manual"}
+            }}));
+        pending.await.unwrap().unwrap();
+        let mut update = permission_update(PermissionMode::Default);
+        update.permission_mode_explicit = false;
+        let writes = fixture.fake.writes().len();
+        fixture
+            .runtime
+            .apply_configuration(SESSION, update, None)
+            .await
+            .unwrap();
+        assert_eq!(fixture.fake.writes().len(), writes);
+        let session = fixture.runtime.session(SESSION).unwrap();
+        assert_eq!(
+            session.current_permission_mode(),
+            PermissionMode::ManualBypass
+        );
+        assert_eq!(
+            session.options().permission_mode,
+            PermissionMode::ManualBypass
+        );
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refuses_or_fences_unconfirmed_permission_changes_without_widening() {
+    for (reply, expected) in [
+        (
+            Some(json!({"subtype":"error","error":"denied"})),
+            AgentIntegrationErrorCode::INVALID_SETTINGS,
+        ),
+        (
+            Some(json!({"subtype":"success","response":{"mode":"plan"}})),
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+        ),
+        (
+            Some(json!({"subtype":"success","response":{}})),
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+        ),
+        (None, AgentIntegrationErrorCode::OUTCOME_UNKNOWN),
+    ] {
+        let fixture = fixture();
+        run(fixture.spawner.clone(), async {
+            let (pending, id) = pending_permission_update(&fixture).await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            if let Some(mut response) = reply {
+                response["request_id"] = id;
+                fixture
+                    .fake
+                    .push(json!({"type":"control_response","response":response}));
+            } else {
+                tokio::time::advance(Duration::from_secs(10)).await;
+            }
+            let error = pending.await.unwrap().unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+                expected
+            );
+            assert_eq!(
+                session.has_process(),
+                expected == AgentIntegrationErrorCode::INVALID_SETTINGS
+            );
+            assert_eq!(session.current_permission_mode(), PermissionMode::Default);
+            assert_eq!(session.options().permission_mode, PermissionMode::Default);
+        })
+        .await;
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_late_permission_reply_cannot_update_a_replacement_session() {
+    let fixture = fixture();
+    run(fixture.spawner.clone(), async {
+        let (pending, id) = pending_permission_update(&fixture).await;
+        let original = fixture.runtime.session(SESSION).unwrap();
+        let successor = Rc::new(crate::runtime_state::ClaudeRunningSession::new(
+            original.options(),
+        ));
+        assert!(fixture.runtime.control.handle_response(
+            SESSION,
+            &json!({"type":"control_response","response":{
+                "request_id":id,"subtype":"success","response":{"mode":"default"}
+            }})
+        ));
+        fixture.runtime.register_session(successor.clone());
+        let error = pending.await.unwrap().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN
+        );
+        assert_eq!(successor.current_permission_mode(), PermissionMode::Default);
+        assert_eq!(successor.options().permission_mode, PermissionMode::Default);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn disconnect_is_uncertain_and_a_processless_update_needs_no_reply() {
+    let fixture = fixture();
+    run(fixture.spawner.clone(), async {
+        let (pending, _) = pending_permission_update(&fixture).await;
+        fixture.fake.exit(1);
+        let error = pending.await.unwrap().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN
+        );
+        let session = fixture.runtime.session(SESSION).unwrap();
+        assert_eq!(session.current_permission_mode(), PermissionMode::Default);
+        assert!(!session.has_process());
+        fixture
+            .runtime
+            .apply_configuration(SESSION, permission_update(PermissionMode::Plan), None)
+            .await
+            .unwrap();
+        assert_eq!(session.current_permission_mode(), PermissionMode::Plan);
+        assert_eq!(session.options().permission_mode, PermissionMode::Plan);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn resume_does_not_submit_a_prompt_after_permission_refusal() {
+    let fixture = fixture();
+    run(fixture.spawner.clone(), async {
+        let turn = start(&fixture.runtime, start_request(SESSION, quiet()));
+        enqueue_result(&fixture.fake).await;
+        turn.await.unwrap().unwrap();
+        let mut request = resume_request(SESSION, quiet());
+        request.execution.permission_mode = PermissionMode::AcceptEdits;
+        let resumed = resume(&fixture.runtime, request);
+        let control = permission_request(&fixture.fake).await;
+        assert_eq!(control["request"]["mode"], "acceptEdits");
+        fixture
+            .fake
+            .push(json!({"type":"control_response","response":{
+                "request_id":control["request_id"],"subtype":"error","error":"denied"
+            }}));
+        let error = resumed.await.unwrap().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::INVALID_SETTINGS
+        );
+        assert_eq!(fixture.fake.user_messages().len(), 1);
+        let session = fixture.runtime.session(SESSION).unwrap();
+        assert_eq!(session.options().permission_mode, PermissionMode::Default);
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_confirmed_reply_cannot_change_a_successor_process_in_the_same_session() {
+    let fixture = fixture();
+    run(fixture.spawner.clone(), async {
+        let (pending, id) = pending_permission_update(&fixture).await;
+        let session = fixture.runtime.session(SESSION).unwrap();
+        assert!(fixture.runtime.control.handle_response(
+            SESSION,
+            &json!({"response":{"request_id":id,"subtype":"success","response":{"mode":"default"}}})
+        ));
+        let mut process = session.take_process().unwrap();
+        let identity = Rc::new(());
+        process.identity = identity.clone();
+        session.attach_process(process);
+        let error = pending.await.unwrap().unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<AgentIntegrationError>().unwrap().code,
+            AgentIntegrationErrorCode::OUTCOME_UNKNOWN
+        );
+        assert!(session.is_current_process(&identity));
+        assert_eq!(session.current_permission_mode(), PermissionMode::Default);
+        assert_eq!(session.options().permission_mode, PermissionMode::Default);
+    })
+    .await;
+}

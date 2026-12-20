@@ -1,4 +1,7 @@
+use garcon_interface::resources::ExecutorCallOptions;
+
 use super::*;
+use crate::cli_control::{ClaudeControlRefusal, DEFAULT_CONTROL_TIMEOUT};
 
 impl ClaudeCli {
     pub(crate) async fn run_claude_turn(
@@ -67,7 +70,9 @@ impl ClaudeCli {
             }
             let desired_options = merge_claude_session_options(&session.options(), options);
             resolve_claude_model(&desired_options.model)?;
-            session.set_options(desired_options.clone());
+            let mut pending_options = desired_options.clone();
+            pending_options.permission_mode = session.current_permission_mode();
+            session.set_options(pending_options);
             session.touch(Instant::now());
 
             let permission_mode = desired_options.permission_mode;
@@ -129,9 +134,16 @@ impl ClaudeCli {
             .await?;
 
             if permission_mode != session.current_permission_mode() {
-                self.set_internal_permission_mode(&agent_session_id, permission_mode);
+                self.set_internal_permission_mode(
+                    &session,
+                    permission_mode,
+                    admission.map(|admission| ExecutorCallOptions {
+                        signal: Some(admission.signal().clone()),
+                        ..Default::default()
+                    }),
+                )
+                .await?;
             }
-            session.set_current_permission_mode(permission_mode);
 
             assert_claude_execution_open(admission)?;
             let turn = owned_turn.insert(self.begin_turn(&session, execution.operation)?);
@@ -254,31 +266,84 @@ impl ClaudeCli {
         self.retirements.wait(id, &request.chat_id).await
     }
 
-    pub(crate) fn set_internal_permission_mode(&self, id: &str, mode: PermissionMode) {
-        let Some(session) = self.session(id) else {
-            return;
+    pub(crate) async fn set_internal_permission_mode(
+        self: &Rc<Self>,
+        session: &Rc<ClaudeRunningSession>,
+        mode: PermissionMode,
+        options: Option<ExecutorCallOptions>,
+    ) -> ExecutorResult<()> {
+        let unknown = |message| {
+            AgentIntegrationError::new(
+                AgentIntegrationErrorCode::OUTCOME_UNKNOWN,
+                message,
+                false,
+                None,
+            )
         };
+        if !self.is_current_session(session) || self.shutting_down.get() {
+            return Err(
+                unknown("Claude session changed before permission update".to_owned()).into(),
+            );
+        }
+        let signal = options.as_ref().and_then(|options| options.signal.clone());
+        if let Some(signal) = &signal {
+            crate::execution::check_signal(signal)?;
+        }
+        if let Some(process) = session.process() {
+            let provider_mode = provider_startup_permission_mode(Some(mode));
+            let timeout = options
+                .and_then(|options| options.timeout_ms)
+                .and_then(|ms| Duration::try_from_secs_f64(ms / 1000.0).ok())
+                .map(|timeout| timeout.min(DEFAULT_CONTROL_TIMEOUT));
+            let reply = self
+                .control
+                .request(
+                    &session.id,
+                    json!({"subtype":"set_permission_mode", "mode":provider_mode}).into(),
+                    ClaudeControlRequestOptions {
+                        signal,
+                        timeout,
+                        ..Default::default()
+                    },
+                )
+                .await;
+            if !self.is_current_session(session)
+                || !session.is_current_process(&process.identity)
+                || self.shutting_down.get()
+            {
+                return Err(
+                    unknown("Claude process changed during permission update".to_owned()).into(),
+                );
+            }
+            let failure = match reply {
+                Ok(response)
+                    if response["mode"] == json!(provider_mode)
+                        || (provider_mode == PermissionMode::Default
+                            && response["mode"] == "manual") =>
+                {
+                    None
+                }
+                Ok(_) => Some("Claude did not confirm the requested permission mode".to_owned()),
+                Err(error) if error.is::<ClaudeControlRefusal>() => {
+                    return Err(AgentIntegrationError::new(
+                        AgentIntegrationErrorCode::INVALID_SETTINGS,
+                        error.to_string(),
+                        false,
+                        None,
+                    )
+                    .into());
+                }
+                Err(error) => Some(error.to_string()),
+            };
+            if let Some(message) = failure {
+                self.retire_process_in_background(session);
+                self.fail_session(session, message.clone());
+                return Err(unknown(message).into());
+            }
+        }
         session.set_current_permission_mode(mode);
         session.update_options(|options| options.permission_mode = mode);
-        if session.has_process() {
-            let provider_mode = provider_startup_permission_mode(Some(mode));
-            let update = self.control.request(
-                id,
-                json!({"subtype":"set_permission_mode", "mode":provider_mode}).into(),
-                Default::default(),
-            );
-            let logger = self.logger.clone();
-            let session_id = session_log_id(id);
-            tokio::task::spawn_local(async move {
-                if let Err(error) = update.await {
-                    let fields = cli_log_fields([
-                        ("sessionId", json!(session_id)),
-                        ("error", json!(error.to_string())),
-                    ]);
-                    logger.warn("Claude CLI permission-mode update failed", Some(&fields));
-                }
-            });
-        }
+        Ok(())
     }
 
     pub(crate) fn set_internal_thinking_mode(self: &Rc<Self>, id: &str, mode: ThinkingMode) {
