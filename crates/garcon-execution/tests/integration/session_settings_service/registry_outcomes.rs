@@ -544,7 +544,14 @@ async fn failed_provider(phase: &'static str, from: PermissionMode, to: Permissi
             .is_err()
     );
     request(None, None).await.unwrap_err();
-    request(Some(from), None).await.unwrap_err();
+    if from.is_bypass() {
+        request(
+            Some(from),
+            Some(BrowserSettingsReview { confirmation: None }),
+        )
+        .await
+        .unwrap_err();
+    }
     let mut review = BrowserSettingsReview { confirmation: None };
     if to.is_bypass() {
         let error = request(Some(to), Some(review.clone())).await.unwrap_err();
@@ -774,6 +781,221 @@ async fn rejected_model_save_keeps_the_applied_configuration_for_refresh() {
             .recovery
             .assert_registry_current(ID, &store.registry)
             .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn session_refusal_preserves_the_saved_binding_and_allows_reuse() {
+    run_case(async {
+        for mode in [Normal, ManualBypass] {
+            let store = Store::new(Normal).await;
+            let host = store.admitted_host(Normal);
+            let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+            host.failure.set(Some("session"));
+            fixture
+                .service
+                .update_session_settings(
+                    ID,
+                    AgentSessionSettingsPatch {
+                        model: Some("next".into()),
+                        permission_mode: Some(mode),
+                        ..Default::default()
+                    },
+                    Some("owner"),
+                    None,
+                )
+                .await
+                .unwrap_err();
+            assert!(host.effects.borrow().contains(&"validate"));
+            assert!(host.configurations.borrow().is_empty());
+            assert_eq!(store.live().model, "medium");
+            assert_eq!(store.disk().await.permission_mode, Normal);
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn refresh_after_a_lost_reply_reapplies_the_original_settings() {
+    run_case(async {
+        for patch in [
+            AgentSessionSettingsPatch {
+                model: Some("next".into()),
+                ..Default::default()
+            },
+            AgentSessionSettingsPatch {
+                permission_mode: Some(ManualBypass),
+                ..Default::default()
+            },
+        ] {
+            let store = Store::new(Normal).await;
+            let host = store.admitted_host(Normal);
+            let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+            let request = |patch| {
+                fixture
+                    .service
+                    .update_session_settings(ID, patch, Some("owner"), None)
+            };
+            host.failure.set(Some("reply"));
+            request(patch).await.unwrap_err();
+            assert!(
+                fixture
+                    .recovery
+                    .assert_registry_current(ID, &store.registry)
+                    .is_err()
+            );
+            host.failure.set(None);
+            request(AgentSessionSettingsPatch {
+                permission_mode: Some(Normal),
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+            let applied = host.configurations.borrow();
+            assert_eq!(applied.len(), 2);
+            assert_eq!(applied[1].1, applied[0].0.configuration);
+            assert_ne!(applied[1].1, applied[1].0.configuration);
+            assert_eq!(applied[1].0.configuration.model, "medium");
+            assert_eq!(host.provider_mode.get(), Some(Normal));
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .unwrap();
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn explicit_plan_retry_reconciles_an_uncertain_save_before_dispatch() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        let host = store.admitted_host(Normal);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = || {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(PermissionMode::Plan),
+                    browser_review: Some(garcon_execution::session_types::BrowserSettingsReview {
+                        confirmation: None,
+                    }),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        store.writer.failure.set(Some(Renamed));
+        request().await.unwrap_err();
+        assert_eq!(
+            store.registry.chat_mutation_durability(ID),
+            ChatMutationDurability::Unknown
+        );
+        assert!(host.configurations.borrow().is_empty());
+        request().await.unwrap();
+        assert_eq!(
+            store.registry.chat_mutation_durability(ID),
+            ChatMutationDurability::Confirmed
+        );
+        assert_eq!(host.provider_mode.get(), Some(PermissionMode::Plan));
+        fixture
+            .recovery
+            .assert_registry_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+struct MetadataAfterInstall(Rc<garcon_chats::store::ChatRegistry>);
+
+#[async_trait(?Send)]
+impl SettingsChatRegistry for MetadataAfterInstall {
+    fn incarnation(&self, id: &str) -> Option<ChatIncarnationToken> {
+        self.0.chat_incarnation(id)
+    }
+
+    fn confirmed(&self, id: &str) -> bool {
+        self.0.confirmed(id)
+    }
+
+    async fn reconcile(self: Rc<Self>, id: &str) {
+        self.0.clone().reconcile(id).await;
+    }
+
+    fn get_chat(&self, id: &str) -> Option<ChatRegistryEntry> {
+        self.0.get_chat(id)
+    }
+
+    async fn update_chat_flushed(
+        self: Rc<Self>,
+        id: &str,
+        patch: ChatRegistryPatch,
+    ) -> WriteOutcome {
+        let mut write = std::pin::pin!(self.0.update_chat_outcome(id, patch));
+        std::future::poll_fn(|cx| {
+            let current = self.0.get_chat(id).unwrap();
+            if current.permission_mode == Normal && current.native_session.is_none() {
+                self.0
+                    .update_chat(
+                        id,
+                        ChatRegistryPatch {
+                            native_session: Some(Some(
+                                garcon_interface::transcript::AgentNativeSessionRef {
+                                    owner_id: "test".into(),
+                                    schema_version: 1,
+                                    value: Opaque::from_value(json!({"file":"later"})),
+                                },
+                            )),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap()
+                    .unwrap();
+            }
+            write.as_mut().poll(cx)
+        })
+        .await
+    }
+}
+
+#[tokio::test]
+async fn installed_narrowing_superseded_by_native_metadata_stays_fenced() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let host = store.admitted_host(ManualBypass);
+        let fixture = Fixture::with_registry(
+            host.clone(),
+            Rc::new(MetadataAfterInstall(store.registry.clone())),
+            || DEADLINE,
+        );
+        fixture
+            .service
+            .update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(Normal),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+            .await
+            .unwrap_err();
+        assert_eq!(store.live().permission_mode, Normal);
+        assert!(store.live().native_session.is_some());
+        assert_eq!(host.provider_mode.get(), Some(ManualBypass));
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
     })
     .await;
 }

@@ -190,6 +190,7 @@ pub enum WriteOutcome {
     },
     Replaced {
         written: Option<RegistryDurability>,
+        installed: bool,
         error: Option<RegistryError>,
     },
 }
@@ -245,10 +246,12 @@ impl WriteTarget {
             return match outcome {
                 WriteOutcome::Installed { update, .. } => WriteOutcome::Replaced {
                     written: Some(update.durability),
+                    installed: true,
                     error: Some(error),
                 },
                 WriteOutcome::Rejected(reason) => WriteOutcome::Replaced {
                     written: None,
+                    installed: false,
                     error: Some(reason),
                 },
                 other => other,
@@ -1313,6 +1316,7 @@ impl ChatRegistry {
             Err(error) => {
                 return WriteOutcome::Replaced {
                     written: None,
+                    installed: false,
                     error: Some(error),
                 };
             }
@@ -1393,6 +1397,7 @@ impl ChatRegistry {
                 self.schedule_save();
                 return Ok(WriteOutcome::Replaced {
                     written: Some(durability),
+                    installed: false,
                     error: Some(error),
                 });
             }

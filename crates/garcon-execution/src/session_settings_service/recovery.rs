@@ -33,10 +33,35 @@ pub(super) struct PendingSettings {
     pub source: PermissionDestination,
     pub previous: Option<AgentSessionConfiguration>,
     provider: Option<Weak<dyn AgentSessionConfigurationUpdates>>,
-    pub uncertain_permission: bool,
+    attempted: Option<AgentSessionConfiguration>,
 }
 
 impl PendingSettings {
+    pub(super) fn previous_for(
+        &self,
+        configuration: &AgentSessionConfiguration,
+    ) -> Option<AgentSessionConfiguration> {
+        let mut prior = self.previous.clone()?;
+        if let Some(attempted) = &self.attempted {
+            if prior.permission_mode == configuration.permission_mode {
+                prior.permission_mode = attempted.permission_mode;
+            }
+            if prior.model == configuration.model
+                && prior.thinking_mode == configuration.thinking_mode
+            {
+                prior.model.clone_from(&attempted.model);
+                prior.thinking_mode = attempted.thinking_mode;
+            }
+            if prior.settings == configuration.settings {
+                prior.settings.clone_from(&attempted.settings);
+            }
+            if prior.endpoint == configuration.endpoint {
+                prior.endpoint.clone_from(&attempted.endpoint);
+            }
+        }
+        Some(prior)
+    }
+
     pub(super) fn verify_provider(
         &self,
         current: Option<&Rc<dyn AgentSessionConfigurationUpdates>>,
@@ -112,7 +137,7 @@ impl SessionSettingsRecovery {
             entry,
             source,
             None,
-            false,
+            None,
         );
     }
 
@@ -126,7 +151,7 @@ impl SessionSettingsRecovery {
             &Rc<dyn AgentSessionConfigurationUpdates>,
             &AgentSessionConfiguration,
         )>,
-        uncertain_permission: bool,
+        attempted: Option<AgentSessionConfiguration>,
     ) {
         self.pending.borrow_mut().insert(
             chat_id.into(),
@@ -137,7 +162,7 @@ impl SessionSettingsRecovery {
                 source,
                 provider: live.map(|(provider, _)| Rc::downgrade(provider)),
                 previous: live.map(|(_, configuration)| configuration.clone()),
-                uncertain_permission,
+                attempted,
             }),
         );
     }

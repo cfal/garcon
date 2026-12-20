@@ -362,7 +362,7 @@ impl SessionCommands {
             ),
             async |native| {
                 if !owns_binding(chat) || !same_integration() {
-                    return WriteOutcome::Replaced { written: None, error: None };
+                    return WriteOutcome::Replaced { written: None, installed: false, error: None };
                 }
                 match self.review_project_path(&chat_id, chat, &event.project_path, supplied) {
                     Ok(review) if review == approved => {}
@@ -387,7 +387,7 @@ impl SessionCommands {
                     .await;
                 match outcome {
                     WriteOutcome::Rejected(error) if !owns_binding(chat) || !same_integration() => {
-                        WriteOutcome::Replaced { written: None, error: Some(error) }
+                        WriteOutcome::Replaced { written: None, installed: false, error: Some(error) }
                     }
                     outcome => outcome,
                 }

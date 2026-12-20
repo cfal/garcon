@@ -239,6 +239,9 @@ impl SettingsChatRegistry for Host {
     fn incarnation(&self, _: &str) -> Option<ChatIncarnationToken> {
         None
     }
+    async fn reconcile(self: Rc<Self>, _: &str) {
+        unreachable!()
+    }
     fn confirmed(&self, _: &str) -> bool {
         true
     }
@@ -516,10 +519,13 @@ impl AgentConfigurationValidation for Host {
     async fn validate(
         &self,
         configuration: AgentSessionConfiguration,
-        _: Option<&str>,
+        session_id: Option<&str>,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         self.effect("validate");
+        if session_id == Some("native") {
+            self.fail("session")?;
+        }
         if let Some(deadline) = options
             .as_ref()
             .and_then(|options| options.dispatch_deadline)

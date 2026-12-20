@@ -142,6 +142,7 @@ impl SettingsEndpointResolver for ApiProviderEndpointResolver {
 pub trait SettingsChatRegistry {
     fn incarnation(&self, chat_id: &str) -> Option<ChatIncarnationToken>;
     fn confirmed(&self, chat_id: &str) -> bool;
+    async fn reconcile(self: Rc<Self>, chat_id: &str);
     fn get_chat(&self, chat_id: &str) -> Option<ChatRegistryEntry>;
     async fn update_chat_flushed(
         self: Rc<Self>,
@@ -154,6 +155,9 @@ pub trait SettingsChatRegistry {
 impl SettingsChatRegistry for ChatRegistry {
     fn incarnation(&self, chat_id: &str) -> Option<ChatIncarnationToken> {
         self.chat_incarnation(chat_id)
+    }
+    async fn reconcile(self: Rc<Self>, chat_id: &str) {
+        self.reconcile_unknown_durability(chat_id).await;
     }
     fn confirmed(&self, chat_id: &str) -> bool {
         self.chat_mutation_durability(chat_id) == ChatMutationDurability::Confirmed
@@ -711,6 +715,12 @@ impl AgentSessionSettingsService {
                 .directory
                 .check_session_configuration(&current, &integration)
         };
+        if patch.permission_mode.is_some()
+            && !registry.confirmed(chat_id)
+            && incarnation == registry.incarnation(chat_id)
+        {
+            self.options.registry.clone().reconcile(chat_id).await;
+        }
         check(&entry)?;
         let pending = recovery.get(chat_id, &entry, registry);
         let session_id = entry
@@ -779,14 +789,14 @@ impl AgentSessionSettingsService {
             }
             let supplied = review.confirmation.as_deref();
             if pending.is_some() {
-                require_review(confirmation.clone(), &modes, supplied)?;
+                review_stored_mode(confirmation.clone(), &modes, supplied)?;
             } else {
                 review_settings(&entry, confirmation.clone(), &modes, supplied)?;
             }
         }
         let prior = pending
             .as_ref()
-            .and_then(|record| record.previous.clone())
+            .and_then(|record| record.previous_for(&configuration))
             .unwrap_or_else(|| AgentSessionConfiguration {
                 model: previous.model,
                 permission_mode: pending.as_ref().map_or(entry.permission_mode, |record| {
@@ -797,14 +807,6 @@ impl AgentSessionSettingsService {
                 endpoint: previous.endpoint,
             });
         let live = integration.session_configuration.as_ref().zip(session_id);
-        if pending
-            .as_ref()
-            .is_some_and(|record| record.uncertain_permission)
-            && prior.permission_mode == permission_mode
-            && live.is_some()
-        {
-            return Err(refresh_required());
-        }
         let save_first = pending.is_some()
             || (permission_mode_explicit && patch.model.is_none())
             || needs_review(&confirmation.source, &confirmation.target)
@@ -820,7 +822,7 @@ impl AgentSessionSettingsService {
                         |record| record.source.clone(),
                     ),
                     Some((provider, &prior)),
-                    prior.permission_mode != permission_mode,
+                    Some(configuration.clone()),
                 );
                 provider
                     .apply(
@@ -848,7 +850,7 @@ impl AgentSessionSettingsService {
                 &entry,
                 confirmation.target.clone(),
                 live.map(|(provider, _)| (provider, &configuration)),
-                false,
+                None,
             );
         }
         let mut settings_by_id = entry.agent_settings_by_id.clone();
@@ -879,6 +881,27 @@ impl AgentSessionSettingsService {
                 },
             )
             .await;
+        if (save_first || live.is_none())
+            && pending.is_none()
+            && incarnation == registry.incarnation(chat_id)
+            && matches!(
+                &updated,
+                WriteOutcome::Installed { .. }
+                    | WriteOutcome::Replaced {
+                        installed: true,
+                        ..
+                    }
+            )
+        {
+            recovery.record(
+                chat_id,
+                incarnation.clone(),
+                &entry,
+                confirmation.source.clone(),
+                live.map(|(provider, _)| (provider, &prior)),
+                None,
+            );
+        }
         let (updated, observer_error) = match updated {
             WriteOutcome::Missing => return Err(missing_chat(chat_id)),
             WriteOutcome::Rejected(error) => return Err(error.into()),
@@ -892,16 +915,6 @@ impl AgentSessionSettingsService {
             } => {
                 if incarnation != registry.incarnation(chat_id) {
                     return Err(stale_settings());
-                }
-                if (save_first || live.is_none()) && pending.is_none() {
-                    recovery.record(
-                        chat_id,
-                        incarnation.clone(),
-                        &entry,
-                        confirmation.source.clone(),
-                        live.map(|(provider, _)| (provider, &prior)),
-                        false,
-                    );
                 }
                 if let Some(error) = sync_error {
                     return Err(error.into());
@@ -1001,8 +1014,19 @@ fn review_settings(
 ) -> ExecutionOperationResult<()> {
     if current.agent_ownership_epoch != confirmation.agent_ownership_epoch
         || from_chat(current, confirmation.source.provider_revision) != confirmation.source
-        || (confirmation.target.permission_mode == PermissionMode::Plan
-            && supplied.is_some_and(|evidence| evidence != &confirmation))
+    {
+        return Err(stale_settings());
+    }
+    review_stored_mode(confirmation, modes, supplied)
+}
+
+fn review_stored_mode(
+    confirmation: PermissionConfirmation,
+    modes: &[PermissionMode],
+    supplied: Option<&PermissionConfirmation>,
+) -> ExecutionOperationResult<()> {
+    if confirmation.target.permission_mode == PermissionMode::Plan
+        && supplied.is_some_and(|evidence| evidence != &confirmation)
     {
         return Err(DomainError::new(
             ErrorCode::STALE_CHAT_OWNERSHIP,
