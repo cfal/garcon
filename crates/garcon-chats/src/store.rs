@@ -106,6 +106,7 @@ pub enum ChatRemovalReason {
 #[derive(Debug, Clone)]
 pub enum RegistryEvent {
     ChatAdded(ChatId),
+    ChatDurabilityConfirmed(ChatId),
     ChatRemoved(ChatId, ChatRemovalReason),
     ChatReadUpdated(ChatId, OptionalNullable<String>),
     ChatProjectPathUpdated(ChatProjectPathUpdatedPayload),
@@ -497,8 +498,8 @@ impl ChatRegistry {
         first
     }
 
-    fn notify_live(&self, events: impl IntoIterator<Item = RegistryEvent>) {
-        if let Some(error) = self.notify_while(events, || true) {
+    fn notify_live(&self, event: RegistryEvent, current: impl Fn() -> bool) {
+        if let Some(error) = self.notify_while([event], current) {
             self.report_observer_error(error);
         }
     }
@@ -508,7 +509,7 @@ impl ChatRegistry {
     }
 }
 
-fn provider_ids<'a>(entries: impl Iterator<Item = &'a StoredEntry>) -> HashSet<String> {
+fn provider_ids<'a>(entries: impl Iterator<Item = &'a Rc<StoredEntry>>) -> HashSet<String> {
     entries
         .filter_map(|stored| stored.entry.api_provider_id.as_deref())
         .map(str::to_owned)

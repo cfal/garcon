@@ -1,12 +1,22 @@
-use std::{cell::RefCell, future::Future, path::Path, rc::Rc, time::Duration};
+use std::{
+    cell::{Cell, RefCell},
+    future::Future,
+    path::Path,
+    rc::Rc,
+    time::Duration,
+};
 
+use async_trait::async_trait;
+use garcon_base::json_file_store::JsonFileStore;
 use garcon_base::{
     json_file_store::testing::{fail_directory_sync, hold_rename},
     subscription::Subscription,
 };
+use garcon_chats::registry_contracts::ChatRegistrySnapshot;
 use garcon_chats::store::{
     ChatIncarnationToken, ChatMutationDurability, ChatOwnership, ChatRegistry, ChatRegistryOptions,
     ChatRegistryPatch, ChatRemovalReason, NewChatRegistryEntry, RegistryError, RegistryEvent,
+    RegistryWriteFailure, RegistryWriter,
 };
 use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
@@ -55,9 +65,33 @@ fn stale_patch() -> ChatRegistryPatch {
 }
 
 async fn settled_registry(root: &Path) -> Rc<ChatRegistry> {
+    registry_with_writer(root, Rc::new(JsonFileStore::default())).await
+}
+
+#[derive(Default)]
+struct RecordingWriter {
+    renamed_failure: Cell<bool>,
+}
+
+#[async_trait(?Send)]
+impl RegistryWriter for RecordingWriter {
+    async fn write(
+        &self,
+        path: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        let result = JsonFileStore::default().write(path, snapshot).await;
+        self.renamed_failure
+            .set(result.as_ref().is_err_and(|error| error.renamed));
+        result
+    }
+}
+
+async fn registry_with_writer(root: &Path, writer: Rc<dyn RegistryWriter>) -> Rc<ChatRegistry> {
     let registry = ChatRegistry::open_with_options(
         root,
         ChatRegistryOptions {
+            writer,
             save_delay: Duration::from_secs(3600),
             ..Default::default()
         },
@@ -80,6 +114,7 @@ fn event_log(registry: &Rc<ChatRegistry>) -> (Rc<RefCell<Vec<RegistryEvent>>>, S
 }
 
 struct Successor {
+    epoch: String,
     incarnation: ChatIncarnationToken,
     owner: ChatOwnership,
     permissions: ScriptPermissions,
@@ -95,6 +130,7 @@ fn replace_with_successor(registry: &Rc<ChatRegistry>) -> Successor {
     add(registry);
     let policy = registry.script_policy(LOCAL).unwrap();
     Successor {
+        epoch: registry.get_chat(LOCAL).unwrap().agent_ownership_epoch,
         incarnation: registry.chat_incarnation(LOCAL).unwrap(),
         owner: registry.chat_ownership(LOCAL, LOCAL_EXECUTOR_ID).unwrap(),
         permissions: policy.script_permissions,
@@ -122,6 +158,10 @@ fn assert_untouched(registry: &ChatRegistry, successor: &Successor) {
 }
 
 fn assert_reopened(registry: &ChatRegistry, successor: &Successor) {
+    assert_eq!(
+        registry.get_chat(LOCAL).unwrap().agent_ownership_epoch,
+        successor.epoch
+    );
     assert!(registry.get_chat(LOCAL).unwrap().tags.is_empty());
     let policy = registry.script_policy(LOCAL).unwrap();
     assert_eq!(policy.script_permissions, successor.permissions);
@@ -182,7 +222,9 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
         .run_until(bounded(async {
             for policy_write in [false, true] {
                 let root = directory();
-                let registry = settled_registry(root.path()).await;
+                let writer = Rc::new(RecordingWriter::default());
+                let registry = registry_with_writer(root.path(), writer.clone()).await;
+                let original = registry.get_chat(LOCAL).unwrap();
                 let (events, _subscription) = event_log(&registry);
                 let fault = fail_directory_sync(registry.path().parent().unwrap());
                 let gate = hold_rename(registry.path(), 0);
@@ -209,6 +251,20 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                 gate.release.send(Ok(())).unwrap();
                 assert_eq!(pending.await.unwrap(), ErrorCode::STALE_CHAT_OWNERSHIP);
                 drop(fault);
+                assert!(writer.renamed_failure.get());
+                let intermediate = ChatRegistry::open(root.path()).await.unwrap();
+                let candidate = intermediate.get_chat(LOCAL).unwrap();
+                assert_eq!(
+                    candidate.agent_ownership_epoch,
+                    original.agent_ownership_epoch
+                );
+                assert_ne!(candidate.agent_ownership_epoch, replacement.epoch);
+                if policy_write {
+                    assert_eq!(candidate.script_permissions, ScriptPermissions::OFF);
+                } else {
+                    assert_eq!(candidate.tags, ["stale"]);
+                }
+                intermediate.drain().await;
                 assert_untouched(&registry, &replacement);
                 assert_eq!(
                     registry

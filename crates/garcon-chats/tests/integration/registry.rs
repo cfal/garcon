@@ -520,7 +520,10 @@ async fn phased_faults_separate_rejected_intents_from_renamed_uncertain_candidat
         assert_eq!(registry.get_chat(REMOTE).unwrap().project_path, "/workspace/project");
         let disk: Value = from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
         assert_eq!(disk["sessions"][REMOTE]["projectPath"], "/workspace/next");
-        assert_eq!(events.borrow().len(), 1);
+        assert!(matches!(&events.borrow()[..], [
+            RegistryEvent::ChatTagsUpdated(_),
+            RegistryEvent::ChatDurabilityConfirmed(chat)
+        ] if chat.as_str() == REMOTE));
         assert_eq!(registry.reconcile_unknown_durability(REMOTE).await, ReconciledDurability::Confirmed);
         registry.remove_chat(REMOTE, ChatRemovalReason::UserDeletion).unwrap();
         assert!(registry.references_api_provider("candidate-provider"));
@@ -1868,6 +1871,181 @@ async fn registry_outcomes_live_observer_errors_preserve_registration_and_edits(
         let disk = ChatRegistry::open(root.path()).await.unwrap();
         assert_eq!(disk.get_chat(LOCAL).unwrap().tags, ["edited"]);
         assert_eq!(calls.get(), 2);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn failing_live_listener_cannot_forward_a_read_to_a_successor_or_supersede_a_newer_read() {
+    run_registry_case(async {
+        for replace in [false, true] {
+            let root = directory();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add(&registry, LOCAL);
+            let read = |time: &str| ChatRegistryPatch {
+                last_read_at: Some(OptionalNullable::some(time.into())),
+                ..Default::default()
+            };
+            let newer = "2026-01-02T00:00:00.000Z";
+            let owner = registry.clone();
+            let _first = registry.subscribe(Rc::new(move |event| {
+                if let RegistryEvent::ChatReadUpdated(_, value) = event
+                    && value.as_deref() == Some(TIME)
+                {
+                    if replace {
+                        owner
+                            .remove_chat(LOCAL, ChatRemovalReason::UserDeletion)
+                            .unwrap();
+                        add(&owner, LOCAL);
+                    } else {
+                        owner.update_chat(LOCAL, read(newer)).unwrap();
+                    }
+                    return Err(io::Error::other("observer failure").into());
+                }
+                Ok(())
+            }));
+            let reads = Rc::new(RefCell::new(Vec::new()));
+            let sink = reads.clone();
+            let _second = registry.subscribe(Rc::new(move |event| {
+                if let RegistryEvent::ChatReadUpdated(_, value) = event {
+                    sink.borrow_mut().push(value.clone());
+                }
+                Ok(())
+            }));
+            registry.update_chat(LOCAL, read(TIME)).unwrap().unwrap();
+            if replace {
+                assert!(reads.borrow().is_empty());
+            } else {
+                assert_eq!(
+                    reads.borrow().as_slice(),
+                    [OptionalNullable::some(newer.to_owned())]
+                );
+            }
+            registry.drain().await;
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn covering_save_confirms_once_and_stops_delivery_on_replacement() {
+    run_registry_case(async {
+        let root = directory();
+        let registry = provider_registry(root.path()).await;
+        let fault = fail_directory_sync(registry.path().parent().unwrap());
+        assert!(
+            registry
+                .update_chat_flushed(REMOTE, provider_patch())
+                .await
+                .is_err()
+        );
+        drop(fault);
+        assert_eq!(
+            registry.chat_mutation_durability(REMOTE),
+            ChatMutationDurability::Unknown
+        );
+        let calls = Rc::new(Cell::new(0));
+        let first = calls.clone();
+        let owner = registry.clone();
+        let _first = registry.subscribe(Rc::new(move |event| {
+            if let RegistryEvent::ChatDurabilityConfirmed(chat) = event {
+                assert_eq!(chat.as_str(), REMOTE);
+                assert_eq!(
+                    owner.chat_mutation_durability(REMOTE),
+                    ChatMutationDurability::Confirmed
+                );
+                first.set(first.get() + 1);
+                owner
+                    .remove_chat(REMOTE, ChatRemovalReason::UserDeletion)
+                    .unwrap();
+                add(&owner, REMOTE);
+                return Err(io::Error::other("confirmation observer failed").into());
+            }
+            Ok(())
+        }));
+        let _second = registry.subscribe(Rc::new(|event| {
+            assert!(!matches!(event, RegistryEvent::ChatDurabilityConfirmed(_)));
+            Ok(())
+        }));
+        registry.flush().await.unwrap();
+        registry.flush().await.unwrap();
+        assert_eq!(calls.get(), 1);
+    })
+    .await;
+}
+
+#[derive(Default)]
+struct SnapshotWriter(RefCell<Option<ChatRegistrySnapshot>>);
+
+#[async_trait(?Send)]
+impl RegistryWriter for SnapshotWriter {
+    async fn write(
+        &self,
+        _: &Path,
+        snapshot: &ChatRegistrySnapshot,
+    ) -> Result<(), RegistryWriteFailure> {
+        self.0.replace(Some(snapshot.clone()));
+        Ok(())
+    }
+}
+
+#[tokio::test]
+async fn flushed_edits_share_unchanged_registry_entries_with_captured_snapshots() {
+    run_registry_case(async {
+        let root = directory();
+        let writer = Rc::new(SnapshotWriter::default());
+        let registry = ChatRegistry::open_with_options(
+            root.path(),
+            ChatRegistryOptions {
+                writer: writer.clone(),
+                save_delay: std::time::Duration::from_secs(3600),
+                ..Default::default()
+            },
+        )
+        .await
+        .unwrap();
+        let entry = fixture(LOCAL);
+        for offset in 0..1024 {
+            let chat = (1_783_725_900_000_200_u64 + offset).to_string();
+            assert!(
+                registry
+                    .add_chat(NewChatRegistryEntry {
+                        id: id(&chat),
+                        entry: entry.clone()
+                    })
+                    .unwrap()
+            );
+        }
+        let captured = registry.snapshot();
+        registry
+            .update_chat_flushed(
+                LOCAL,
+                ChatRegistryPatch {
+                    tags: Some(vec!["edited".into()]),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap()
+            .unwrap();
+        let staged = writer.0.take().unwrap();
+        let live = registry.snapshot();
+        assert!(captured.lookup(LOCAL).unwrap().1.tags.is_empty());
+        assert_eq!(staged.lookup(LOCAL).unwrap().1.tags, ["edited"]);
+        assert_eq!(live.lookup(LOCAL).unwrap().1.tags, ["edited"]);
+        for (chat, old) in captured.iter() {
+            if chat.as_str() != LOCAL {
+                assert!(std::ptr::eq(old, staged.lookup(chat.as_str()).unwrap().1));
+                assert!(std::ptr::eq(old, live.lookup(chat.as_str()).unwrap().1));
+            }
+        }
+        registry
+            .update_chat_flushed(LOCAL, ChatRegistryPatch::default())
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(Rc::ptr_eq(&live, &registry.snapshot()));
+        registry.drain().await;
     })
     .await;
 }

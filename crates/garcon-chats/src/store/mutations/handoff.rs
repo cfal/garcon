@@ -333,7 +333,7 @@ impl ChatRegistry {
                 .ok_or_else(stale_handoff)?;
             let mut update = pending.update(&candidate.entry)?;
             normalize_update(id, &candidate.entry, &mut update)?;
-            update.apply(candidate);
+            update.apply(Rc::make_mut(candidate));
             check_binding(&candidate.entry)?;
             if !pending.covers(candidate) {
                 return Err(stale_handoff().into());
@@ -397,6 +397,7 @@ impl ChatRegistry {
             .take()
             .and_then(|mut settings| settings.shift_remove(agent))
             .ok_or_else(stale_handoff)?;
+        let current = Rc::make_mut(current);
         update.apply(current);
         current
             .entry
