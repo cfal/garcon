@@ -794,6 +794,57 @@ async fn patches_with_a_foreign_native_session_or_malformed_settings_are_refused
 }
 
 #[tokio::test]
+async fn an_ownership_install_inherits_its_provider_without_authorizing_new_selections() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let retain: RetainReferences = Rc::new(|next, current| {
+                if next
+                    .iter()
+                    .any(|id| id == "candidate" && !current.contains(id))
+                {
+                    return Err("provider unavailable for new selections".into());
+                }
+                Ok(ReferenceLease::new(|| {}))
+            });
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    retain_provider_references: Some(retain),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            registry
+                .update_chat_flushed(LOCAL, provider_patch())
+                .await
+                .unwrap_err();
+            assert!(!registry.references_api_provider("candidate"));
+            registry
+                .install_agent_ownership(
+                    LOCAL,
+                    Some(EXECUTOR.into()),
+                    "/workspace/next".into(),
+                    provider_patch(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            for store in [registry, reopened] {
+                let entry = store.get_chat(LOCAL).unwrap();
+                assert_eq!(entry.executor_id.as_deref(), Some(EXECUTOR));
+                assert_eq!(entry.api_provider_id.as_deref(), Some("candidate"));
+                assert!(store.references_api_provider("candidate"));
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn an_execution_target_needs_an_executor_id_and_a_project_path() {
     LocalSet::new()
         .run_until(async {

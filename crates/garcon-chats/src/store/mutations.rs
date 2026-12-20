@@ -1655,7 +1655,11 @@ impl ChatRegistry {
             (snapshot, state.revision, changed)
         };
         let sync_error = if let Some(snapshot) = candidate_snapshot {
-            match self.write_snapshot(&snapshot, None, None).await {
+            let inherited = update
+                .executor_id
+                .as_ref()
+                .and(snapshot.sessions[id].entry.api_provider_id.as_deref());
+            match self.write_snapshot(&snapshot, None, inherited).await {
                 Ok(()) => None,
                 Err(error) if matches!(&error, RegistryError::Write(failure) if failure.renamed) => {
                     Some(error)
