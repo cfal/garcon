@@ -198,8 +198,12 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                                 Some(confirmation.clone()),
                                 Some(Rc::new({
                                     let notifications = notifications.clone();
+                                    let store = store.clone();
+                                    let to = to.clone();
                                     move |id| {
                                         assert_eq!(id, CHAT);
+                                        assert!(matches!(store.current_session(CHAT)?.unwrap().data,
+                                            LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&to)));
                                         notifications.set(notifications.get() + 1);
                                         Err("Synthetic settings notification failure".into())
                                     }
@@ -209,15 +213,46 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     },
                     |updated, _| {
                         assert!(!matches!(phase, Publication::DuringCoveringSave));
-                        registry.publish_project_session(
-                            &owner,
-                            updated,
-                            path.clone(),
-                            confirmation.clone(),
-                        )
+                        registry.publish_project_session(&owner, updated)
                     },
                 )
                 .await;
+                let dispatch_blocked = || {
+                    controller
+                        .chats()
+                        .execution
+                        .runtime
+                        .registry
+                        .settings_recovery()
+                        .assert_dispatch_current(CHAT, &registry)
+                        .is_err()
+                };
+                let recorded_native = || {
+                    let row = store.current_session(CHAT).unwrap().unwrap();
+                    let LedgerRowData::Session { detail } = row.data else {
+                        panic!("expected a session row");
+                    };
+                    detail.native_session.unwrap()
+                };
+                if matches!(
+                    phase,
+                    Publication::Retry
+                        | Publication::AfterCoveringCommit
+                        | Publication::DuringCoveringSave
+                        | Publication::BeforeCommit
+                ) {
+                    assert!(dispatch_blocked());
+                    let key = store.capture_chat_key(CHAT).unwrap();
+                    let adoption = controller.chats().execution.runtime.adoption.as_ref();
+                    TranscriptViewAdoption::ensure(adoption, &key, None)
+                        .await
+                        .unwrap();
+                    assert_eq!(recorded_native(), native(&source));
+                    assert_eq!(registry.get_chat(CHAT).unwrap().native_session, Some(to.clone()));
+                    assert!(registry.pending_project_move(CHAT).is_some());
+                    assert!(dispatch_blocked());
+                    assert_eq!(notifications.get(), 0);
+                }
                 if matches!(phase, Publication::Success) {
                     assert_eq!(outcome.unwrap().entry.project_path, next);
                 } else if matches!(phase, Publication::AfterCoveringCommit) {
@@ -229,6 +264,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     registry.flush().await.unwrap();
                     assert_eq!(attempts.get(), 1);
                     assert_eq!(notifications.get(), 1);
+                    assert_eq!(recorded_native(), to);
                 } else if matches!(phase, Publication::DuringCoveringSave) {
                     assert_eq!(
                         outcome.unwrap_err().to_string(),
@@ -267,16 +303,6 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         | Publication::Retry
                         | Publication::DuringCoveringSave
                 );
-                let dispatch_blocked = || {
-                    controller
-                        .chats()
-                        .execution
-                        .runtime
-                        .registry
-                        .settings_recovery()
-                        .assert_dispatch_current(CHAT, &registry)
-                        .is_err()
-                };
                 assert_eq!(dispatch_blocked(), blocked, "{phase:?}");
                 assert_eq!(registry.chat_ownership(CHAT, "local").is_none(), blocked);
                 if matches!(phase, Publication::BeforeCommit | Publication::Retry) {
@@ -294,6 +320,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     );
                     assert_eq!(attempts.get(), 2);
                     assert_eq!(dispatch_blocked(), !recovered);
+                    assert_eq!(recorded_native(), if recovered { to.clone() } else { native(&source) });
                     assert!(source.exists() && destination.exists());
                 }
                 drop(pin);

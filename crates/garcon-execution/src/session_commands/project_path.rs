@@ -522,9 +522,7 @@ impl SessionCommands {
                     }
                 }
                 if publish_session {
-                    chats.publish_project_session(
-                        &source.owner, updated, event.clone(), confirmation(Some(key.clone())),
-                    )?;
+                    chats.publish_project_session(&source.owner, updated)?;
                 }
                 if !owns_binding(entry) || ((prepared.get() || publish_session) && !same_integration()) {
                     return Err("Project path owner changed during session publication".into());

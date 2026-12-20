@@ -239,6 +239,7 @@ pub enum ProjectMoveRetry {
 
 #[derive(Clone)]
 pub struct ProjectMoveReceipt {
+    source_native: Option<AgentNativeSessionRef>,
     notify_path: bool,
     notify_settings: Option<ProjectSettingsNotification>,
     published: Rc<std::cell::Cell<bool>>,
@@ -1374,48 +1375,60 @@ impl ChatRegistry {
         &self,
         owner: &super::ChatOwnership,
         updated: &ResolvedChat,
-        event: ChatProjectPathUpdatedPayload,
-        confirmation: ProjectPathConfirmation,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let id = &updated.id;
-        let mut receipt = {
-            let state = self.state.borrow();
-            let current = state
+        let receipt = self
+            .pending_project_move(id)
+            .ok_or("Project move replaced")?;
+        if receipt.notify_path
+            || !Rc::ptr_eq(&owner.0, &receipt.owner.ownership)
+            || !receipt.matches_entry(&updated.entry)
+            || !self
+                .state
+                .borrow()
                 .snapshot
                 .sessions
                 .get(id)
-                .ok_or("Project chat missing")?;
-            if !Rc::ptr_eq(&owner.0, &current.ownership) || state.unknown.contains(id) {
-                return Err("Project path owner replaced".into());
-            }
-            ProjectMoveReceipt {
-                notify_path: false,
-                notify_settings: None,
-                published: Rc::default(),
-                owner: current.clone(),
-                event,
-                confirmation: Some(confirmation.clone()),
-            }
-        };
-        if !receipt.matches_entry(&updated.entry) {
+                .is_some_and(|live| receipt.matches(live))
+        {
             return Err("Project session replaced".into());
         }
+        let confirmation = receipt
+            .confirmation
+            .as_ref()
+            .ok_or("Project confirmation missing")?;
         let result = confirmation.publish_for_binding(id, &updated.entry);
-        if result.is_err() && !confirmation.committed(id, &updated.entry).unwrap_or(false) {
-            let mut state = self.state.borrow_mut();
-            if let Some(current) = state.snapshot.sessions.get(id)
-                && receipt.matches(current)
-            {
-                receipt.owner = current.clone();
-                Rc::make_mut(&mut receipt.owner).ownership = Rc::new(());
-                Rc::make_mut(&mut state.snapshot)
-                    .sessions
-                    .insert(id.clone(), receipt.owner.clone());
-                state.ownership_revision += 1;
-                state.unknown.insert(id.clone());
-                state.pending_paths.insert(id.clone(), receipt);
-            }
+        let committed =
+            result.is_ok() || confirmation.committed(id, &updated.entry).unwrap_or(false);
+        let mut state = self.state.borrow_mut();
+        if !state
+            .pending_paths
+            .get(id)
+            .is_some_and(|active| Rc::ptr_eq(&active.published, &receipt.published))
+            || !state
+                .snapshot
+                .sessions
+                .get(id)
+                .is_some_and(|live| receipt.matches(live))
+        {
+            return Err("Project session replaced during publication".into());
         }
+        if committed {
+            receipt.published.set(true);
+            state.pending_paths.remove(id);
+            state.unknown.remove(id);
+        } else {
+            let current = state.snapshot.sessions[id].clone();
+            let mut pending = receipt;
+            pending.notify_settings = None;
+            pending.owner = current;
+            Rc::make_mut(&mut pending.owner).ownership = Rc::new(());
+            Rc::make_mut(&mut state.snapshot)
+                .sessions
+                .insert(id.clone(), pending.owner.clone());
+            state.pending_paths.insert(id.clone(), pending);
+        }
+        state.ownership_revision += 1;
         result
     }
 
@@ -1826,6 +1839,10 @@ impl ChatRegistry {
         } else {
             RegistryDurability::Durable
         };
+        let source_native = update
+            .path_event
+            .as_ref()
+            .and_then(|_| target.original.entry.native_session.clone());
         let installed = self.install_write(target, update, mode, durability, base, changed);
         drop(lock);
         if installed.is_ok() && durability == RegistryDurability::Unknown {
@@ -1844,20 +1861,31 @@ impl ChatRegistry {
             }
         };
         if let Some(path) = update.path_event.take() {
-            if durability == RegistryDurability::Durable {
-                events.push(RegistryEvent::ChatProjectPathUpdated(path));
-            } else if matches!(mode, WriteMode::Ordinary) {
-                self.state.borrow_mut().pending_paths.insert(
+            let delayed = durability == RegistryDurability::Unknown;
+            let publish_session = update
+                .path_confirmation
+                .as_ref()
+                .is_some_and(|c| c.ledger.is_some());
+            if matches!(mode, WriteMode::Ordinary) && (delayed || publish_session) {
+                let mut state = self.state.borrow_mut();
+                if state.unknown.insert(target.id.clone()) {
+                    state.ownership_revision += 1;
+                }
+                state.pending_paths.insert(
                     target.id.clone(),
                     ProjectMoveReceipt {
-                        notify_path: true,
+                        source_native,
+                        notify_path: delayed,
                         notify_settings: update.notify_settings.take(),
                         published: Rc::default(),
                         owner: target.original.clone(),
-                        event: path,
+                        event: path.clone(),
                         confirmation: update.path_confirmation.take(),
                     },
                 );
+            }
+            if !delayed {
+                events.push(RegistryEvent::ChatProjectPathUpdated(path));
             }
         }
         let observer_error = self.notify_while(events, || {

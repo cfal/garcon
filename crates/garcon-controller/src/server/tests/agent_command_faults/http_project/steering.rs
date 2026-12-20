@@ -685,6 +685,9 @@ async fn project_listener_supersession_only_clears_the_original_session_queue() 
             f.enqueue().await;
             let before = f.control().await;
             let registry = fixture.controller.chats().registry();
+            let mut target = session().native_session.unwrap();
+            target.value = json!({"id": "synthetic-relocated"}).into();
+            fixture.provider.relocated_session.replace(Some(target.clone()));
             let _listener = registry.subscribe(Rc::new({
                 let registry = registry.clone();
                 move |event| {
@@ -703,9 +706,30 @@ async fn project_listener_supersession_only_clears_the_original_session_queue() 
             let current = registry.get_chat(CHAT).unwrap();
             assert_eq!(current.project_path, next);
             assert_eq!(current.model, "changed-model");
+            if registry.pending_project_move(CHAT).is_some() {
+                assert!(!replace_session);
+                assert!(fixture.controller.chats().execution.runtime.registry.settings_recovery()
+                    .assert_dispatch_current(CHAT, &registry).is_err());
+            }
+            registry.flush().await.unwrap();
+            assert!(registry.pending_project_move(CHAT).is_none());
+            let rows = fixture.rows(CHAT).unwrap();
             if replace_session {
+                assert_eq!(current.agent_session_id.as_deref(), Some("replacement"));
+                assert!(!rows.iter().any(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&target))));
                 assert_eq!(f.control().await, before);
             } else {
+                assert_eq!(current.agent_session_id, Some(session().agent_session_id));
+                assert_eq!(current.native_session.as_ref(), Some(&target));
+                let recorded = rows.iter().rev().find_map(|row| match &row.data {
+                    LedgerRowData::Session { detail } => Some(detail),
+                    _ => None,
+                }).unwrap();
+                fixture.controller.chats().execution.runtime.registry.settings_recovery()
+                    .assert_dispatch_current(CHAT, &registry).unwrap();
+                assert_eq!(recorded.agent_session_id, session().agent_session_id);
+                assert_eq!(recorded.native_session.as_ref(), Some(&target));
+                assert_eq!(rows.iter().filter(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&target))).count(), 1);
                 assert!(f.control().await.entries.is_empty());
             }
         }).await;

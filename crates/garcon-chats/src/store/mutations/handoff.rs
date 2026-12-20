@@ -242,6 +242,22 @@ impl ChatRegistry {
         value: TranscriptSessionCache,
     ) -> Result<(), RegistryError> {
         self.persistence.check()?;
+        {
+            let state = self.state.borrow();
+            if let Some(receipt) = state.pending_paths.get(chat_id)
+                && let Some(stored) = state.snapshot.sessions.get(chat_id)
+                && receipt.matches(stored)
+                && receipt
+                    .confirmation
+                    .as_ref()
+                    .is_some_and(|c| c.ledger.is_some())
+                && stored.entry.agent_session_id == value.agent_session_id
+                && stored.entry.native_seed_receipt == value.native_seed_receipt
+                && receipt.source_native == value.native_session
+            {
+                return Ok(());
+            }
+        }
         if let Some(stored) = self.state.borrow().snapshot.sessions.get(chat_id)
             && let Some(pending) = stored.incarnation.borrow().upgrade()
             && !pending.discharged()
