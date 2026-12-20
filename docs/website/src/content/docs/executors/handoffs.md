@@ -13,7 +13,7 @@ To continue in the same checkout with a different agent, [switch agents in the c
 4. Keep the existing agent/model if supported there, or choose an explicit replacement.
 5. Confirm **Use This Executor** after the destination folder validates.
 
-Selection opens a configuration dialog; it does not move the chat immediately. Cancel keeps the original configuration. Confirmation performs a promptless handoff without sending or consuming the draft in your composer.
+Selection opens a configuration dialog; it does not move the chat immediately. Cancel keeps the original configuration. Confirmation performs a promptless handoff without sending or consuming the draft in your composer. If moving to the target widens the permission mode or enters or retains **Manual Bypass** or **Bypass Permissions** without an explicit mode choice for that target, Garcon asks you to **Review permissions**—offering supported safer modes alongside continuing in the proposed mode—before moving the chat.
 
 Changing only the model leaves the executor and folder in place. For an executor change, the destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
 
@@ -23,7 +23,7 @@ Use `/handoff` with a continuation prompt when you want a new chat with compacte
 
 ## Fork instead
 
-Fork when both lines of investigation should remain available. Integration capabilities determine whether native forking, forking at a selected message or forking during a running turn is available. Forking is not a repository snapshot. Use separate Git worktrees for concurrent editing.
+Fork when both lines of investigation should remain available. Integration capabilities determine whether native forking, forking at a selected message or forking during a running turn is available. Forking is not a repository snapshot. Use separate Git worktrees for concurrent editing. Browser and CLI forks inherit the source chat's saved settings and permission mode, and prompted browser forks verify the displayed source settings have not changed before starting. When the agent has not written the fork point to native history yet, **Fork without native history?** (**Continue in a fresh session if needed**) asks about session history separately without changing permissions.
 
 In Garcon Script, `start_chat("Review the changes", copy_history=True)` starts a delegated child with the parent’s conversation through the request that starts it. This requires the `copy_history` permission and records a fork in Chat Map. Later messages stay in their respective chats.
 

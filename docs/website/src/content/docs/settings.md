@@ -22,11 +22,12 @@ Changing an App preference on your laptop does not configure a phone or another 
 | Providers | Claude Code, Codex and Google Antigravity sign-in, custom profiles, [proxies](/providers/#provider-proxies), models and executor assignments |
 | Authentication | Log out, change username or password |
 | Other Agents | Executor-specific status and configuration for other native integrations |
-| General | Transcript search, agent-command gates, pinned insertion behavior, hidden Bash display patterns and app title |
+| General | Transcript search, pinned insertion behavior, hidden Bash display patterns and app title |
 | Automation | Automatic titles, agent-switch compaction, commit messages, prompt refinement and ticket-chat template |
 | Notifications | [Browser notifications](/notifications/#browser-notifications) for this browser and Telegram setup |
 | GitHub | Executor GitHub CLI status and connected PR-review repositories |
-| Executors | Machine connections, availability and CLI access grants |
+| Executors | Machine connections, availability and links to host permissions |
+| Permissions | [Script permissions](/permissions/#script-permissions) and profiles, per-executor workspace reads, CLI access and management, and remote CLI defaults |
 | Browser | Defaults and site rules for agent access, uploads and downloads in executor browser tabs |
 
 Preambles, Snippets and Scheduled prompts are separate entries in the sidebar's More actions menu, not hidden Settings tabs.

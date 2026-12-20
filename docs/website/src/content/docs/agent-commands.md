@@ -7,7 +7,7 @@ Use [Garcon Script](/garcon-script/) for new assistant requests. Existing integr
 
 ## Placement and controls
 
-Ask the assistant to emit one complete `<garcon-script>` block at a message edge, outside Markdown fences. Keep legacy requests in separate messages. Applying **Script defaults** replaces legacy category switches permanently, including when Python blocks are disabled. Check [permissions](/permissions/#script-permissions) before troubleshooting an older preamble.
+Ask the assistant to emit one complete `<garcon-script>` block at a message edge, outside Markdown fences. Keep legacy requests in separate messages. Completing script setup in **Settings > Server > Permissions** replaces legacy category switches permanently, including when Python blocks are disabled. Check [permissions](/permissions/#script-permissions) before troubleshooting an older preamble.
 
 ## Identity and messages
 
