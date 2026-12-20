@@ -49,17 +49,23 @@ pub struct QueuedSteerDeliveryOptions {
 
 pub struct QueuedSteerDelivery {
     options: QueuedSteerDeliveryOptions,
-    passes: RefCell<IndexMap<String, Rc<Cell<bool>>>>,
+    passes: RefCell<IndexMap<String, Rc<PassSignals>>>,
     chats_with_steers: RefCell<IndexSet<String>>,
     refusing_turn_ids: RefCell<IndexMap<String, String>>,
     new_id: Box<dyn Fn() -> String>,
     logger: ScopedLogger,
 }
 
+#[derive(Default)]
+struct PassSignals {
+    rerun: Cell<bool>,
+    settings_refreshed: Cell<bool>,
+}
+
 struct Pass {
     delivery: Rc<QueuedSteerDelivery>,
     chat_id: String,
-    rerun: Rc<Cell<bool>>,
+    signals: Rc<PassSignals>,
 }
 
 impl Drop for Pass {
@@ -98,6 +104,18 @@ impl QueuedSteerDelivery {
         self.request(chat_id)
     }
 
+    pub(crate) fn settings_refreshed(
+        self: &Rc<Self>,
+        chat_id: &str,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(signals) = self.passes.borrow().get(chat_id) {
+            signals.settings_refreshed.set(true);
+            signals.rerun.set(true);
+            return Ok(());
+        }
+        self.retry(chat_id)
+    }
+
     pub fn retry(self: &Rc<Self>, chat_id: &str) -> ExecutionOperationResult<()> {
         let queued = self.chats_with_steers.borrow().contains(chat_id);
         if queued {
@@ -113,34 +131,36 @@ impl QueuedSteerDelivery {
     }
 
     pub fn request(self: &Rc<Self>, chat_id: &str) -> ExecutionOperationResult<()> {
-        let rerun = {
+        let signals = {
             let mut passes = self.passes.borrow_mut();
-            if let Some(rerun) = passes.get(chat_id) {
-                rerun.set(true);
+            if let Some(signals) = passes.get(chat_id) {
+                signals.rerun.set(true);
                 return Ok(());
             }
-            let rerun = Rc::new(Cell::new(false));
-            passes.insert(chat_id.into(), Rc::clone(&rerun));
-            rerun
+            let signals = Rc::new(PassSignals::default());
+            passes.insert(chat_id.into(), Rc::clone(&signals));
+            signals
         };
         let pass = Pass {
             delivery: Rc::clone(self),
             chat_id: chat_id.into(),
-            rerun,
+            signals,
         };
         self.options.host.track_task(Box::pin(async move {
             loop {
-                pass.delivery.deliver_heads(&pass.chat_id).await;
-                if !pass.rerun.replace(false) {
+                pass.delivery
+                    .deliver_heads(&pass.chat_id, &pass.signals)
+                    .await;
+                if !pass.signals.rerun.replace(false) {
                     return Ok(());
                 }
             }
         }))
     }
 
-    async fn deliver_heads(&self, chat_id: &str) {
+    async fn deliver_heads(&self, chat_id: &str, signals: &PassSignals) {
         loop {
-            match self.deliver_head(chat_id).await {
+            match self.deliver_head(chat_id, signals).await {
                 Ok(true) => {}
                 Ok(false) => return,
                 Err(error) => {
@@ -152,7 +172,11 @@ impl QueuedSteerDelivery {
         }
     }
 
-    async fn deliver_head(&self, chat_id: &str) -> ExecutionOperationResult<bool> {
+    async fn deliver_head(
+        &self,
+        chat_id: &str,
+        signals: &PassSignals,
+    ) -> ExecutionOperationResult<bool> {
         if !self.options.host.can_deliver(chat_id) {
             return Ok(false);
         }
@@ -206,6 +230,7 @@ impl QueuedSteerDelivery {
         else {
             return Ok(true);
         };
+        signals.settings_refreshed.set(false);
         let admitted = Cell::new(false);
         let result = self
             .options
@@ -239,7 +264,8 @@ impl QueuedSteerDelivery {
             Err(error) if !admitted.get() => {
                 let blocked = execution_domain_error(error.as_ref())
                     .is_some_and(|domain| domain.code == ErrorCode::SESSION_BUSY)
-                    && !self.options.host.can_deliver(chat_id);
+                    && (signals.settings_refreshed.get()
+                        || !self.options.host.can_deliver(chat_id));
                 if !blocked {
                     self.refusing_turn_ids
                         .borrow_mut()
@@ -249,6 +275,9 @@ impl QueuedSteerDelivery {
                     .controls
                     .release_steer(chat_id, &entry.id)
                     .await?;
+                if blocked {
+                    signals.rerun.set(signals.settings_refreshed.get());
+                }
                 self.options
                     .host
                     .request_drain(chat_id, "queued steer released")?;
