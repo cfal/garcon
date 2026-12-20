@@ -367,6 +367,40 @@ async fn observed_path_cannot_overwrite_a_competing_path_change() {
 }
 
 #[tokio::test]
+async fn an_uncertain_rename_schedules_its_own_covering_save() {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(Duration::from_secs(3616), async {
+            let root = directory();
+            let writer = Rc::new(RecordingWriter::default());
+            let registry = registry_with_writer(root.path(), writer.clone()).await;
+            let (events, _subscription) = event_log(&registry);
+            let before = writer.writes.get();
+            let fault = fail_directory_sync(registry.path().parent().unwrap());
+            let error = registry.update_chat_flushed(LOCAL, stale_patch()).await.unwrap_err();
+            assert!(matches!(error, RegistryError::Write(ref failure) if failure.renamed));
+            assert_eq!(registry.chat_mutation_durability(LOCAL), ChatMutationDurability::Unknown);
+            assert!(registry.chat_ownership(LOCAL, LOCAL_EXECUTOR_ID).is_none());
+            drop(fault);
+            let gate = hold_rename(registry.path(), 0);
+            tokio::time::pause();
+            tokio::task::yield_now().await;
+            tokio::time::advance(Duration::from_secs(3601)).await;
+            gate.entered.await.unwrap();
+            tokio::time::resume();
+            gate.release.send(Ok(())).unwrap();
+            registry.drain().await;
+            assert_eq!(writer.writes.get(), before + 2);
+            assert_eq!(registry.chat_mutation_durability(LOCAL), ChatMutationDurability::Confirmed);
+            assert!(registry.chat_ownership(LOCAL, LOCAL_EXECUTOR_ID).is_some());
+            assert!(matches!(&events.borrow()[..], [RegistryEvent::ChatDurabilityConfirmed(chat)] if chat.as_str() == LOCAL));
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(reopened.get_chat(LOCAL).unwrap().tags, ["stale"]);
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
 async fn a_scheduled_save_waiting_for_a_covering_write_skips_the_duplicate() {
     LocalSet::new()
         .run_until(tokio::time::timeout(Duration::from_secs(3616), async {

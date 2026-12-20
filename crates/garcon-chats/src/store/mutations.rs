@@ -1660,6 +1660,9 @@ impl ChatRegistry {
         };
         let installed = self.install_write(target, update, mode, durability, base, changed);
         drop(lock);
+        if installed.is_ok() && durability == RegistryDurability::Unknown {
+            self.schedule_save();
+        }
         let (result, mut events) = match installed {
             Ok(result) => result,
             Err(error) => {
@@ -1740,6 +1743,7 @@ impl ChatRegistry {
             }
             Rc::make_mut(&mut candidate).ownership = Rc::new(());
             state.unknown.insert(id.clone());
+            state.dirty = true;
         }
         state.ownership_revision += u64::from(!Rc::ptr_eq(
             &target.original.ownership,
