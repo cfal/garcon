@@ -182,7 +182,7 @@ impl RegisteredInputTranscript {
         }
         self.registry
             .settings_recovery()
-            .assert_registry_current(chat_id, &self.chats)?;
+            .assert_dispatch_current(chat_id, &self.chats)?;
         match options.command_type {
             Some(UserInputCommandType::AgentCompact) => {
                 return Err(type_error("Compaction does not admit a transcript input"));

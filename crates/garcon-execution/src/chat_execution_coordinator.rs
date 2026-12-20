@@ -99,6 +99,9 @@ use tracked_task::{TrackedTask, TrackedTaskGuard};
 #[async_trait(?Send)]
 pub trait ChatExecutionCoordinatorHost {
     fn chat_exists(&self, chat_id: &str) -> bool;
+    fn queue_settings_current(&self, _chat_id: &str) -> bool {
+        true
+    }
     fn can_dispatch(&self, chat_id: &str) -> bool;
     fn capture_queue_drain(
         &self,

@@ -677,6 +677,16 @@ impl ChatExecutionCoordinator {
         Ok(())
     }
 
+    pub fn settings_refreshed(&self, chat_id: &str) {
+        if has_pending_turn_input(&self.query_state.repository.load(chat_id))
+            && let Err(error) = self.request_drain(chat_id, "settings refresh")
+        {
+            self.logger.error(&format!(
+                "queue: settings refresh failed ({chat_id}): {error}"
+            ));
+        }
+    }
+
     pub async fn trigger_drain(&self, chat_id: &str) -> ExecutionOperationResult<()> {
         if let Some(task) = self.prepare_drain(chat_id)? {
             self.owned_operation(task).await?;

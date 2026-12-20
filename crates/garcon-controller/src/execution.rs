@@ -383,9 +383,16 @@ impl ExecutionFoundation {
             coordinator.subscribe_run_ended_committed(stores.ledger.as_ref());
         let unsubscribe_settings = chats.subscribe(Rc::new({
             let recovery = registry.settings_recovery().clone();
+            let coordinator = Rc::downgrade(&coordinator);
             move |event| {
-                if let RegistryEvent::ChatRemoved(chat, _) = event {
-                    recovery.clear(chat.as_str());
+                match event {
+                    RegistryEvent::ChatRemoved(chat, _) => recovery.clear(chat.as_str()),
+                    RegistryEvent::ChatDurabilityConfirmed(chat) => {
+                        if let Some(owner) = coordinator.upgrade() {
+                            owner.settings_refreshed(chat.as_str());
+                        }
+                    }
+                    _ => {}
                 }
                 Ok(())
             }
@@ -407,7 +414,16 @@ impl ExecutionFoundation {
                 }),
                 chat_mutation_lock,
                 selection_admission_lock,
-                on_committed: runtime.on_settings_committed,
+                on_committed: Some(Rc::new({
+                    let coordinator = Rc::downgrade(&coordinator);
+                    let notify = runtime.on_settings_committed;
+                    move |chat| {
+                        if let Some(owner) = coordinator.upgrade() {
+                            owner.settings_refreshed(chat);
+                        }
+                        notify.as_ref().map_or(Ok(()), |callback| callback(chat))
+                    }
+                })),
                 detached_failures,
             },
         ));
@@ -519,6 +535,13 @@ impl ChatExecutionCoordinatorHost for CoordinatorHost {
         self.agents
             .wait_for_terminal_enqueue(&self.transcript, chat_id, run_id)
             .await;
+    }
+
+    fn queue_settings_current(&self, chat_id: &str) -> bool {
+        self.agents
+            .settings_recovery()
+            .assert_dispatch_current(chat_id, &self.chats)
+            .is_ok()
     }
 
     fn can_dispatch(&self, chat_id: &str) -> bool {

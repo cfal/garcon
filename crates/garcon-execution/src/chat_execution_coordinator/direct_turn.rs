@@ -377,6 +377,9 @@ impl ChatExecutionCoordinator {
         view: &str,
         on_reserved: ControlRunReserved<'_>,
     ) -> ExecutionOperationResult<()> {
+        if !self.options.host.queue_settings_current(chat) {
+            return Err(control_input_blocked_error().into());
+        }
         let client_request_id = (self.new_id)();
         let turn_id = (self.new_id)();
         let reservation = self.reserve_direct_turn(
@@ -411,7 +414,13 @@ impl ChatExecutionCoordinator {
                 .selection_admission_lock
                 .run_exclusive_with_abort_reason(
                     &format!("chat:{chat}"),
-                    || ready((self.get_drain_options)(chat)),
+                    || {
+                        ready(if self.options.host.queue_settings_current(chat) {
+                            (self.get_drain_options)(chat)
+                        } else {
+                            Err(control_input_blocked_error().into())
+                        })
+                    },
                     reservation.execution_admission.signal(),
                     || admission_error(&reservation),
                 )

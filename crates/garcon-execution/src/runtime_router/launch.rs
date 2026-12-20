@@ -444,7 +444,7 @@ impl RegisteredTurnRunner {
         self.options
             .registry
             .settings_recovery()
-            .assert_registry_current(chat, &self.options.chats)
+            .assert_dispatch_current(chat, &self.options.chats)
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {

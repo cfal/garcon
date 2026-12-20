@@ -345,7 +345,8 @@ impl SessionCommands {
             effective_project_key: next_path,
             previous_project_path: chat.project_path.clone(),
         };
-        let mut installed = None;
+        let incarnation = chats.chat_incarnation(&chat_id).ok_or_else(missing_chat)?;
+        let mut installed = false;
         let mut notification = Ok(());
         let result = run_project_path_update_transaction(
             ProjectPathTransaction {
@@ -395,6 +396,7 @@ impl SessionCommands {
                         permission_mode,
                     )
                     .await;
+                installed = matches!(&outcome, WriteOutcome::Installed { .. } | WriteOutcome::Replaced { installed: true, .. });
                 match outcome {
                     WriteOutcome::Rejected(error) if !owns_binding(chat) || !same_integration() => {
                         WriteOutcome::Replaced { written: None, installed: false, error: Some(error) }
@@ -404,7 +406,6 @@ impl SessionCommands {
             },
             |updated, publish_session| {
                 let entry = &updated.entry;
-                installed = Some(entry.clone());
                 if permission_mode.is_some()
                     && let Some(settings) = &services.settings
                 {
@@ -438,13 +439,26 @@ impl SessionCommands {
             },
         )
         .await;
-        if let Some(entry) = installed {
-            if !owns_binding(&entry) {
-                return Err(
-                    unknown("Project path owner changed before pending input cleanup").into(),
-                );
-            }
-            if let Err(error) = self.queue.discard_pending_chat_input(&chat_id).await {
+        if installed {
+            let check_binding = || -> ExecutionOperationResult<()> {
+                if chats.chat_incarnation(&chat_id).as_ref() == Some(&incarnation)
+                    && chats.get_chat(&chat_id).is_some_and(|current| {
+                        current.agent_ownership_epoch == chat.agent_ownership_epoch
+                            && current.agent_id == chat.agent_id
+                            && current.agent_session_id == chat.agent_session_id
+                            && effective_executor_id(current.executor_id.as_deref()) == executor_id
+                            && current.project_path == event.project_path
+                    })
+                {
+                    return Ok(());
+                }
+                Err(unknown("Project path owner changed before pending input cleanup").into())
+            };
+            if let Err(error) = self
+                .queue
+                .discard_pending_chat_input(&chat_id, &check_binding)
+                .await
+            {
                 logger.warn(&format!(
                     "Project path saved but pending input cleanup failed ({chat_id}): {error}"
                 ));
@@ -456,6 +470,8 @@ impl SessionCommands {
                     );
                 }
             }
+            check_binding()?;
+            let _ = chats.reconcile_unknown_durability(&chat_id).await;
         }
         let updated = result?;
         notification?;

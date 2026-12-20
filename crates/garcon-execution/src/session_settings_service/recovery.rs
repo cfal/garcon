@@ -7,7 +7,7 @@ use std::{
 
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
-    store::{ChatIncarnationToken, ChatRegistry},
+    store::{ChatIncarnationToken, ChatMutationDurability, ChatRegistry},
 };
 use garcon_contract::{
     chat_modes::PermissionMode, error_codes::ErrorCode, executors::effective_executor_id,
@@ -99,6 +99,24 @@ pub(super) fn refresh_required() -> Box<dyn Error> {
 impl SessionSettingsRecovery {
     pub fn clear(&self, chat_id: &str) {
         self.pending.borrow_mut().remove(chat_id);
+    }
+
+    pub fn assert_dispatch_current(
+        &self,
+        chat_id: &str,
+        registry: &ChatRegistry,
+    ) -> ExecutionOperationResult<()> {
+        self.assert_registry_current(chat_id, registry)?;
+        if registry.chat_mutation_durability(chat_id) == ChatMutationDurability::Unknown {
+            return Err(DomainError::new(
+                ErrorCode::SESSION_BUSY,
+                "Chat changes are awaiting confirmation",
+                409,
+                true,
+            )
+            .into());
+        }
+        Ok(())
     }
 
     pub fn assert_registry_current(

@@ -214,6 +214,8 @@ struct Harness {
     transcript: Rc<TranscriptLedgerService>,
     ownership: Rc<ExecutionOwnership>,
     locked: Cell<bool>,
+    recovery: Cell<bool>,
+    started: Cell<bool>,
     control: RefCell<StoredChatExecutionControlState>,
     replacement: RefCell<Option<ManagedStagedView>>,
     duplicate: bool,
@@ -321,6 +323,10 @@ impl QueueDispatchControls for Harness {
 
 #[async_trait(?Send)]
 impl QueueDispatchCallbacks for Harness {
+    fn queue_settings_current(&self, _: &str) -> bool {
+        !(self.locked.get() && self.recovery.get())
+    }
+
     fn is_shutting_down(&self) -> bool {
         false
     }
@@ -422,6 +428,7 @@ impl QueueDispatchCallbacks for Harness {
         Ok(())
     }
     fn publish_turn_started(&self, _: &str, _: &str) -> ExecutionOperationResult<()> {
+        self.started.set(true);
         Ok(())
     }
     fn retire_attempt(
@@ -513,7 +520,11 @@ enum Input {
     Control { receipt: bool, view: &'static str },
 }
 
-async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harness> {
+async fn managed_fixture(
+    input: Input,
+    rotate: bool,
+    duplicate: bool,
+) -> (Rc<Harness>, QueueDrainer, QueueDrainLedger) {
     let root = tempfile::tempdir().unwrap();
     let store = Rc::new(
         TranscriptLedgerStore::new_managed(root.path().to_str().unwrap(), Default::default())
@@ -600,6 +611,8 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         key,
         ownership: ownership.clone(),
         locked: Cell::default(),
+        recovery: Cell::default(),
+        started: Cell::default(),
         control: RefCell::new(control),
         replacement: RefCell::new(replacement),
         duplicate,
@@ -622,6 +635,40 @@ async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harnes
         || uuid::Uuid::new_v4().to_string(),
     );
     let ledger = QueueDrainLedger::capture(store, CHAT).unwrap();
+    (harness, drainer, ledger)
+}
+
+#[tokio::test]
+async fn recovery_at_selection_admission_preserves_users_and_controls_until_refresh() {
+    LocalSet::new()
+        .run_until(async {
+            for input in [
+                Input::User,
+                Input::Control {
+                    receipt: true,
+                    view: VIEW,
+                },
+            ] {
+                let (harness, drainer, ledger) = managed_fixture(input, false, false).await;
+                let before = harness.control.borrow().clone();
+                harness.recovery.set(true);
+                drainer.run(CHAT, Some(&ledger)).await.unwrap();
+                assert_eq!(*harness.control.borrow(), before);
+                assert!(!harness.started.get());
+                assert!(!harness.dispatched.get());
+                assert!(!harness.failed.get());
+                harness.recovery.set(false);
+                drainer.run(CHAT, Some(&ledger)).await.unwrap();
+                assert!(harness.started.get());
+                assert!(harness.dispatched.get());
+                assert!(!has_pending_turn_input(&harness.control.borrow()));
+            }
+        })
+        .await;
+}
+
+async fn managed_drain(input: Input, rotate: bool, duplicate: bool) -> Rc<Harness> {
+    let (harness, drainer, ledger) = managed_fixture(input, rotate, duplicate).await;
     drainer.run(CHAT, Some(&ledger)).await.unwrap();
     assert!(!has_pending_turn_input(&harness.control.borrow()));
     harness

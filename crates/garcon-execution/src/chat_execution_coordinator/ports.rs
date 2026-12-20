@@ -299,6 +299,12 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
         self.needs_dispatch_check(chat, owner)
     }
 
+    fn queue_settings_current(&self, chat: &str) -> bool {
+        self.0
+            .upgrade()
+            .is_some_and(|owner| owner.options.host.queue_settings_current(chat))
+    }
+
     fn can_dispatch(&self, chat: &str) -> bool {
         self.0
             .upgrade()

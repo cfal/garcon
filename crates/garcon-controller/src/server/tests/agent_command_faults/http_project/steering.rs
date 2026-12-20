@@ -461,3 +461,103 @@ async fn a_captured_steer_cannot_admit_after_the_project_path_snapshot_reservati
     })
     .await;
 }
+
+#[tokio::test]
+async fn renamed_project_discards_paused_input_before_a_covering_flush() {
+    use garcon_base::json_file_store::testing::fail_directory_sync;
+    use garcon_chats::store::ChatMutationDurability;
+    use garcon_execution::{
+        control_input_delivery::ControlInputSignal, control_state::StoredControlInput,
+    };
+
+    with_project(true, async |fixture, _, next, input| {
+        let f = ProjectSteering::new(fixture, input);
+        f.enqueue().await;
+        f.queue.pause_chat_queue(CHAT).await.unwrap();
+        f.queue
+            .queue_server_control_input(
+                CHAT,
+                &StoredControlInput {
+                    content: "Synthetic control".into(),
+                    transcript_view_id: fixture.view.to_string(),
+                    created_at: "2026-07-01T00:00:00.000Z".into(),
+                    receipt: None,
+                },
+                ControlInputSignal {
+                    token: &CancellationToken::new(),
+                    reason: &|| "cancelled".into(),
+                },
+            )
+            .await
+            .unwrap();
+        let before = f.control().await;
+        assert!(before.pause.is_some());
+        assert_eq!(before.entries.len(), 1);
+        assert_eq!(before.control_entries.len(), 1);
+        let registry = fixture.controller.chats().registry();
+        registry.flush().await.unwrap();
+        let fault = fail_directory_sync(registry.path().parent().unwrap());
+        let error = f.update().await.unwrap_err();
+        assert_eq!(
+            garcon_interface::domain_error::as_domain_error(error.as_ref())
+                .unwrap()
+                .code,
+            ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN
+        );
+        assert_eq!(registry.get_chat(CHAT).unwrap().project_path, next);
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            ChatMutationDurability::Unknown
+        );
+        let cleared = f.control().await;
+        assert!(cleared.entries.is_empty());
+        assert!(cleared.control_entries.is_empty());
+        assert!(cleared.pause.is_none());
+        drop(fault);
+        registry.flush().await.unwrap();
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            ChatMutationDurability::Confirmed
+        );
+        assert_eq!(f.control().await, cleared);
+        assert!(!f.queue.owns_execution(CHAT));
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn project_listener_supersession_only_clears_the_original_session_queue() {
+    use garcon_chats::store::{ChatRegistryPatch, RegistryEvent};
+
+    for replace_session in [false, true] {
+        with_project(true, async |fixture, _, next, input| {
+            let f = ProjectSteering::new(fixture, input);
+            f.enqueue().await;
+            let before = f.control().await;
+            let registry = fixture.controller.chats().registry();
+            let _listener = registry.subscribe(Rc::new({
+                let registry = registry.clone();
+                move |event| {
+                    if matches!(event, RegistryEvent::ChatProjectPathUpdated(path) if path.chat_id == CHAT) {
+                        registry.update_chat(CHAT, ChatRegistryPatch {
+                            agent_session_id: replace_session.then(|| Some("replacement".into())),
+                            model: Some("changed-model".into()),
+                            ..Default::default()
+                        })?;
+                    }
+                    Ok(())
+                }
+            }));
+            let error = f.update().await.unwrap_err();
+            assert_eq!(garcon_interface::domain_error::as_domain_error(error.as_ref()).unwrap().code, ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN);
+            let current = registry.get_chat(CHAT).unwrap();
+            assert_eq!(current.project_path, next);
+            assert_eq!(current.model, "changed-model");
+            if replace_session {
+                assert_eq!(f.control().await, before);
+            } else {
+                assert!(f.control().await.entries.is_empty());
+            }
+        }).await;
+    }
+}
