@@ -7,8 +7,8 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 
 ## Try a read-only request
 
-1. In **Settings > Server > General**, enable agent commands and open **Script defaults**. Review the rules before applying them. **Apply command rules** permanently replaces the legacy category switches even if scripts remain disabled.
-2. Turn on **Enable scripts**. After first enabling scripts, restart the controller to make the optional `Garcon: Script (overlap)` preamble available. Select it explicitly for guidance tailored to this chat.
+1. In **Settings > Server > Permissions**, turn on **Allow agent commands** and **Allow garcon-script** (confirming **Enable scripts** on first setup) under **Script permissions**, and review the **Workspace default** rules (you can also apply a built-in or custom profile). Enabling scripts, saving workspace defaults or changing Local **Script workspace reads** permanently completes script setup and replaces the legacy agent-command category switches, even if scripts are later turned off.
+2. After first enabling scripts, restart the controller to make the optional `Garcon: Script (overlap)` preamble available. Select it explicitly for guidance tailored to this chat.
 3. Open **Script permissions** beside the provider shield in a saved chat. Confirm that `chat_id` is allowed and the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.
 
@@ -61,4 +61,4 @@ For reusable functions and role-specific instructions, [import a Python preamble
 
 ## If a request stalls
 
-Check [script permissions](/permissions/#script-permissions), pending approvals and the executor's bulk connection. Unattended turns cannot answer Ask prompts. An unknown result can mean a change already happened. Check the target chat, ticket or schedule before repeating a write or switching to a legacy command.
+Check [script permissions](/permissions/#script-permissions), pending approvals and the executor's bulk connection. Unattended turns cannot answer Ask prompts. An unknown result can mean a change already happened. Check the target chat, ticket or schedule before repeating a write or switching to a legacy command. Validated blocks appear in the chat as **Execute garcon-script** rows paired with bounded outcome summaries; shared links, exports and CLI reads redact the script source.

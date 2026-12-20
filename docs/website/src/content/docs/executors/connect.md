@@ -75,13 +75,13 @@ To check a running app, [preview a remote change from your phone](/browser/#prev
 
 ## CLI grants
 
-In **Settings > Server > Executors**, select the terminal icon beside the remote worker to open **CLI permissions**. Leave it **Off** unless processes running under the worker account need to issue Garcon CLI commands.
+In **Settings > Server > Permissions**, expand the remote worker under **Executor permissions** (or follow its **Permissions** link from **Settings > Server > Executors**). Leave **CLI access** set to **Off** unless processes running under the worker account need to issue Garcon CLI commands.
 
 | Mode | Operations and targets |
 | --- | --- |
 | Off | Denies worker CLI access. New workers start here and can still run remote agents. |
-| Global | Uses **CLI defaults** for rules and scope. Initially all operations are denied and scope is **This executor only**. |
-| Custom | Allow, deny or inherit each rule from CLI defaults. Scope starts at **This executor only**. |
+| Global | Uses **Remote CLI defaults** for rules and scope. Initially all operations are denied and scope is **This executor only**. |
+| Custom | Allow or deny each rule, or keep **Global** to inherit **Remote CLI defaults**. Scope starts at **This executor only**. |
 | Full | Allows every ordinary CLI operation on **All executors**, including Local. |
 
 In **Custom**, **Start and resume** lets a worker start a turn on an in-scope chat through `resume-async` with the chat's saved `manualBypass` or `bypassPermissions` mode, even if **Answer provider permissions** and **Control running chats** are denied. Both resume commands also need **Chat metadata** and **Transcripts, search and exports**. **Control running chats** is required for steering and reading receipts. See [resuming through a gateway](/cli/#resuming-through-an-executor-gateway).
