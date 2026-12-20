@@ -302,16 +302,20 @@ async fn independent_reply(outcome: Overlap) {
         usage(outcome),
     );
     let steered = joined(steering).await.unwrap();
-    assert_eq!(
-        pick(&steer_json(&steered), &["kind", "outcome"]),
-        json!({ "kind": "failed", "outcome": "unknown" })
-    );
+    if outcome == Overlap::Completed {
+        assert_eq!(steered, AgentSteerResult::Submitted);
+    } else {
+        assert_eq!(
+            pick(&steer_json(&steered), &["kind", "outcome"]),
+            json!({ "kind": "failed", "outcome": "unknown" })
+        );
+    }
     gate.resolve(());
     wait_for(|| !h.runtime.is_running(&started.agent_session_id)).await;
     if outcome == Overlap::ExecutorError {
         assert_failed_run(&run_ended(&h.events), "model failed");
     } else if outcome == Overlap::Completed {
-        assert_eq!(outcomes(&h.events), ["finished"]);
+        assert_failed_run(&run_ended(&h.events), AGY_STEER_REFUSAL);
     }
     h.runtime.shutdown().await.unwrap();
 }
@@ -322,7 +326,7 @@ async fn does_not_acknowledge_a_steer_from_an_independent_cancelled_reply() {
 }
 
 #[tokio::test]
-async fn does_not_acknowledge_a_steer_from_an_independent_completed_reply() {
+async fn reports_a_written_steer_as_submitted_and_surfaces_a_late_refusal() {
     support::bounded(independent_reply(Overlap::Completed)).await;
 }
 
@@ -688,10 +692,14 @@ async fn keeps_the_rpc_failure_in_transcript_order(original: bool) {
         );
     });
     let steered = joined(steering).await.unwrap();
-    assert_eq!(
-        pick(&steer_json(&steered), &["kind", "outcome"]),
-        json!({ "kind": "failed", "outcome": "unknown" })
-    );
+    if original {
+        assert_eq!(
+            pick(&steer_json(&steered), &["kind", "outcome"]),
+            json!({ "kind": "failed", "outcome": "unknown" })
+        );
+    } else {
+        assert_eq!(steered, AgentSteerResult::Submitted);
+    }
     turn.wait_for_drain().await;
     let (first, second, error) = (
         json!(["assistant-message", "First."]),

@@ -136,7 +136,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     });
   }, 120_000);
 
-  test.each(['original success', 'before timeout', 'success without usage', 'original error', 'steer error'])('attributes a delayed steer: %s', async (outcome) => {
+  test.each(['original success', 'release on predecessor reply', 'success without usage', 'original error', 'steer error'])('attributes a delayed steer: %s', async (outcome) => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model, prepareWorkspace, serverEnvironment } = environment;
     const steer = marker('DELAYED_STEER');
@@ -164,15 +164,14 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       try {
         await waitForSteerProbeMarker(executionDirs.home, 'steer-written', LIVE_TURN_TIMEOUT_MS);
         held.release();
-        if (outcome === 'steer error' || outcome === 'before timeout') {
+        if (outcome === 'release on predecessor reply') {
           await waitForSteerProbeMarker(executionDirs.home, 'agy-original-reply', LIVE_TURN_TIMEOUT_MS);
           await release();
         }
-        if (outcome === 'success without usage' || outcome === 'before timeout') {
-          const steerAcknowledgement = outcome === 'before timeout' ? 'confirmed' : 'submitted';
-          expect(await result).toMatchObject({ ack: { status: 'accepted', steerAcknowledgement } });
-        } else {
+        if (outcome === 'original error') {
           expect(await result).toMatchObject({ error: { body: { errorCode: 'STEER_OUTCOME_UNKNOWN' } } });
+        } else {
+          expect(await result).toMatchObject({ ack: { status: 'accepted', steerAcknowledgement: 'submitted' } });
         }
       } finally {
         await release();
@@ -192,7 +191,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
       } else {
         expectFinished(terminal.type);
         const answers = assistantContents(transcript);
-        if (outcome === 'before timeout') {
+        if (outcome === 'release on predecessor reply') {
           const childId = fixture.newChatId();
           await forkAtMessageWhenPersisted(fixture, chatId, childId, transcript.at(-1)!.ordinal);
           const child = await client.getMessages(childId);
@@ -289,7 +288,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
     }).finally(() => model.reset());
   }, 120_000);
 
-  test('holds a steer while a command awaits approval and delivers it into the same turn', async () => {
+  test('holds a steer during approval and reports submission before the command finishes', async () => {
     if (!environment) throw new Error('Scripted Antigravity environment was not initialized.');
     const { model } = environment;
     const prompt = marker('APPROVAL_PROMPT');
@@ -329,6 +328,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
         content: steer,
         whenTurnUnavailable: 'queue',
       });
+      if (queued.delivery !== 'queued') throw new Error('Expected pending guidance.');
       const queueWhilePending = (await fixture.client.getExecutionControl(chatId)).queue.entries
         .map((entry) => [entry.content, entry.kind]);
       const usersWhilePending = userContents((await fixture.client.getMessages(chatId)).messages);
@@ -342,23 +342,22 @@ describe.skipIf(!ANTIGRAVITY_BINARY)('scripted Antigravity steering', () => {
           alwaysAllow: false,
         });
         await antigravityObservation(fixture, 'session/prompt', LIVE_TURN_TIMEOUT_MS, steer);
+        const consumed = await fixture.client.waitForEvent(
+          (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
+            && event.chatId === chatId && event.control.queue.entries.length === 0,
+          'pending steer consumed while the command is blocked', { afterIndex: beforeApproval, timeoutMs: 5_000 },
+        );
+        expect(consumed.control.queue.recentlyDispatched).toMatchObject([
+          { entryId: queued.entryId, steerOutcome: 'submitted' },
+        ]);
       } finally {
         await writeFile(join(fixture.executionDirs.project, 'steer-delivered'), '');
       }
-      const consumed = await fixture.client.waitForEvent(
-        (event): event is ChatExecutionControlUpdatedMessage => event.type === 'chat-execution-control-updated'
-          && event.chatId === chatId && event.control.queue.entries.length === 0,
-        'pending steer consumed', { afterIndex: beforeApproval, timeoutMs: LIVE_TURN_TIMEOUT_MS },
-      );
       expectFinished((await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
         afterIndex: cursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       })).type);
 
-      if (queued.delivery !== 'queued') throw new Error('Expected pending guidance.');
-      expect(consumed.control.queue.recentlyDispatched).toMatchObject([
-        { entryId: queued.entryId, steerOutcome: 'confirmed' },
-      ]);
       expect(queueWhilePending).toEqual([[steer, 'steer']]);
       expect(usersWhilePending).toEqual([prompt]);
       const transcript = (await fixture.client.getMessages(chatId)).messages;

@@ -12,8 +12,12 @@ use crate::errors::AcpRpcError;
 struct TestSteering;
 
 impl AcpSteeringProtocol for TestSteering {
-    fn likely_superseded(&self, result: &AcpSessionPromptResult) -> bool {
-        result.get("stopReason").and_then(Value::as_str) == Some("cancelled")
+    fn predecessor_outcome(&self, result: &AcpSessionPromptResult) -> AcpPredecessorOutcome {
+        match result.get("stopReason").and_then(Value::as_str) {
+            Some("cancelled") => AcpPredecessorOutcome::Superseded,
+            Some("end_turn") if result.get("usage").is_some() => AcpPredecessorOutcome::Completed,
+            _ => AcpPredecessorOutcome::Inconclusive,
+        }
     }
 
     fn rejection_reason(&self, error: &AcpRpcError) -> Option<AgentSteerRejectionReason> {
@@ -240,6 +244,57 @@ fn steer_in_slot(
             )
             .await)
     })
+}
+
+#[tokio::test]
+async fn a_completed_predecessor_keeps_its_boundary_and_requires_a_successful_steer_write() {
+    LocalSet::new()
+        .run_until(async {
+            for written_first in [true, false] {
+                let script = Rc::new(Script::default());
+                let turn = script.turn();
+                let drained = turn.run(|reply| script.capture(reply, None, None));
+                let mut decision = std::pin::pin!(steer_in_slot(&turn, &script));
+                if written_first {
+                    script.mark_sent(1);
+                }
+                script.reply(0, Ok(json!({"stopReason":"end_turn", "usage":{}})));
+                assert_eq!(script.succeeded.take(), [false]);
+                if !written_first {
+                    drain_tasks().await;
+                    assert!(futures::poll!(&mut decision).is_pending());
+                    script.mark_sent(1);
+                }
+                assert_eq!(decision.await.unwrap(), AgentSteerResult::Submitted);
+                script.reply(1, Ok(json!({"stopReason":"end_turn"})));
+                drained.await.unwrap();
+                assert_eq!(script.succeeded.take(), [true]);
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_refusal_before_write_confirmation_still_rejects_a_steer_after_its_predecessor_ends() {
+    LocalSet::new()
+        .run_until(async {
+            let script = Rc::new(Script::default());
+            let turn = script.turn();
+            let drained = turn.run(|reply| script.capture(reply, None, None));
+            let decision = steer_in_slot(&turn, &script);
+            script.reply(0, Ok(json!({"stopReason":"end_turn", "usage":{}})));
+            script.reply(
+                1,
+                Err(Box::new(AcpRpcError::new(None, Some(json!(-32001)), None))),
+            );
+            assert!(matches!(
+                decision.await.unwrap(),
+                AgentSteerResult::Rejected { .. }
+            ));
+            drained.await.unwrap();
+            assert_eq!(script.succeeded.take(), [false]);
+        })
+        .await;
 }
 
 #[tokio::test]

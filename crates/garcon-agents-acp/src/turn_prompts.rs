@@ -17,7 +17,8 @@ use tokio::task::{JoinHandle, spawn_local};
 
 use super::errors::{as_rpc_error, boxed, plain_error, shared_error};
 use super::policy::{
-    AcpSteerDelivery, AcpSteerRefusal, AcpSteeringProtocol, AcpTerminalStatus, AcpTurnSteering,
+    AcpPredecessorOutcome, AcpSteerDelivery, AcpSteerRefusal, AcpSteeringProtocol,
+    AcpTerminalStatus, AcpTurnSteering,
 };
 use super::protocol::{AcpJsonRpcId, AcpSessionPromptResult};
 use super::runtime_helpers::{await_microtask, humanize_error};
@@ -77,13 +78,17 @@ struct Overlap {
     predecessor: u64,
     written: Rc<Cell<bool>>,
     decision: Rc<Decision>,
-    acknowledged: Cell<bool>,
+    predecessor_ended: Cell<bool>,
     awaiting_late_reply: Cell<bool>,
 }
 
 impl Overlap {
-    fn acknowledge(&self) {
-        self.acknowledged.set(true);
+    fn submitted(&self) -> bool {
+        self.written.get() && self.predecessor_ended.get()
+    }
+
+    fn finish_predecessor(&self) {
+        self.predecessor_ended.set(true);
         if self.written.get() {
             self.decision.resolve(AgentSteerResult::Submitted);
         }
@@ -357,7 +362,7 @@ impl AcpTurnPrompts {
                     predecessor,
                     written: Rc::clone(&written),
                     decision: Rc::clone(decision),
-                    acknowledged: Cell::new(false),
+                    predecessor_ended: Cell::new(false),
                     awaiting_late_reply: Cell::new(false),
                 })
             });
@@ -371,7 +376,7 @@ impl AcpTurnPrompts {
                 written.set(true);
                 if overlap
                     .as_ref()
-                    .is_none_or(|overlap| overlap.acknowledged.get())
+                    .is_none_or(|overlap| overlap.predecessor_ended.get())
                 {
                     decision.resolve(AgentSteerResult::Submitted);
                 }
@@ -628,7 +633,7 @@ impl AcpTurnPrompts {
     ) -> ExecutorResult<AgentSteerResult> {
         let steering = self.0.events.steering.as_deref();
         if let AcpReply::Error(error) = reply
-            && at_send.is_some_and(|overlap| !overlap.acknowledged.get())
+            && at_send.is_some_and(|overlap| !overlap.submitted())
             && let Some(rpc) = as_rpc_error(error)
             && let Some(reason) = steering.and_then(|steering| steering.rejection_reason(rpc))
         {
@@ -644,13 +649,13 @@ impl AcpTurnPrompts {
             AcpReply::Result(result) => candidate.or_else(|| self.terminal_failure(result)),
         };
         let has_error = error.as_ref().is_some_and(|error| !error.is_empty());
-        if let Some(successor) = successor
-            && !has_error
-            && let AcpReply::Result(result) = reply
-            && steering.is_some_and(|steering| steering.likely_superseded(result))
-        {
-            successor.acknowledge();
-        } else {
+        let predecessor = match (successor, steering, reply) {
+            (Some(_), Some(protocol), AcpReply::Result(result)) if !has_error => {
+                protocol.predecessor_outcome(result)
+            }
+            _ => AcpPredecessorOutcome::Inconclusive,
+        };
+        if predecessor != AcpPredecessorOutcome::Superseded {
             let state = self.0.state.borrow();
             let publishes_boundary = successor.is_none() || !state.open.is_empty() || has_error;
             let boundary_error = if state.failure.is_none() {
@@ -670,6 +675,12 @@ impl AcpTurnPrompts {
         let mut state = self.0.state.borrow_mut();
         if has_error && state.failure.is_none() {
             state.failure.clone_from(&error);
+        }
+        if let Some(successor) = successor
+            && state.failure.is_none()
+            && predecessor != AcpPredecessorOutcome::Inconclusive
+        {
+            successor.finish_predecessor();
         }
         if state.failure.is_none()
             && let AcpReply::Result(result) = reply
