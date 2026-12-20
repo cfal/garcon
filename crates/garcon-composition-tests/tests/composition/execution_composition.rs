@@ -56,6 +56,7 @@ mod claude_admission;
 #[cfg(unix)]
 mod controller_crash;
 mod opencode_admission;
+mod project_path_relocation;
 #[cfg(unix)]
 mod provider_admission_receipts;
 #[cfg(unix)]
