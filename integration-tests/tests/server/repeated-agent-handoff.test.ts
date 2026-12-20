@@ -250,19 +250,24 @@ describe('repeated agent handoff lifecycle', () => {
       })];
       await rename(registry, heldRegistry);
       await mkdir(registry);
-      let decided: HandoffIntent[] = [];
+      let targetEpoch: string;
       try {
         expect(await rejectionOf(select(selection))).toMatchObject(PENDING_HANDOFF);
-        decided = await pendingHandoffs(fixture, chatId);
+        const decided = await pendingHandoffs(fixture, chatId);
         expect(decided).toHaveLength(1);
-        expect(decided[0]).toMatchObject({
+        const decision = decided[0]!;
+        targetEpoch = decision.target.agentOwnershipEpoch;
+        expect(targetEpoch).toBeString();
+        expect(targetEpoch.length).toBeGreaterThan(0);
+        expect(targetEpoch).not.toBe(source.agentOwnershipEpoch);
+        expect(structuredClone(decision)).toMatchObject({
           kind: 'handoff',
           chatId,
           clientRequestId: selection.clientRequestId,
           phase: 'commit-decided',
           source: { agentId: sourceAgent.agentId, agentOwnershipEpoch: source.agentOwnershipEpoch },
           target: {
-            execution: expect.objectContaining(selection.handoff.target),
+            execution: selection.handoff.target,
             agentOwnershipEpoch: expect.any(String),
           },
         });
@@ -278,7 +283,6 @@ describe('repeated agent handoff lifecycle', () => {
       } finally {
         await rmdir(registry);
       }
-      const targetEpoch = decided[0]!.target.agentOwnershipEpoch;
       await waitForHandoffRecovery(fixture, chatId, targetAgent.agentId, targetEpoch);
       expect((await fixture.client.getExecutionControl(chatId)).serverInstanceId).toBe(instance);
       expect(probeTranscriptLedger(ledger)).toEqual(oneSwitch);
