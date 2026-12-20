@@ -33,11 +33,11 @@ Native logins, Git credentials, SSH keys and toolchains remain executor-local. A
 
 ## CLI grants
 
-A worker's connection credential authenticates its link to the controller. Ordinary remote execution works with **CLI permissions** set to **Off**, the default. Grants apply to the worker's OS account. Shell commands can use them even when chat scripts are disabled. See [permission boundaries](/permissions/#keep-boundaries-explicit).
+A worker's connection credential authenticates its link to the controller. Ordinary remote execution works with **CLI access** set to **Off**, the default under **Settings > Server > Permissions** (**Executor permissions**). Grants apply to the worker's OS account. Shell commands can use them even when chat scripts are disabled. See [permission boundaries](/permissions/#keep-boundaries-explicit).
 
-Review both the [operation rules and target scope](/executors/connect/#cli-grants). **Global** follows CLI defaults. **Custom** lets you grant specific operations on this executor or across executors. **Full** allows all ordinary operations across executors, including starting work on Local and answering provider approvals.
+Review both the [operation rules and target scope](/executors/connect/#cli-grants). **Global** follows **Remote CLI defaults**. **Custom** lets you grant specific operations on this executor or across executors. **Full** allows all ordinary operations across executors, including starting work on Local and answering provider approvals.
 
-**Allow executor management via CLI** is a separate opt-in, disabled by default and ineffective in **Off** mode. It permits executor administration, revealing connection secrets and assigning existing provider profiles to other machines. Those machines can receive provider credentials. Only the controller operator can change CLI grants.
+The **Management** switch (**Allow executor management**) is a separate opt-in per remote worker, disabled by default and inactive while **CLI access** is **Off**. It permits executor administration, revealing connection secrets and assigning existing provider profiles to other machines. Those machines can receive provider credentials. Only the controller operator can change CLI grants.
 
 Revoking a grant invalidates old authorization leases and cancels bridge waits best effort. It does not roll back admitted operations or stop unrelated running work.
 
@@ -53,7 +53,7 @@ Listener credentials live in `<config-dir>/executor/executor-secret.json`; contr
 
 ## Compromise response
 
-1. Contain network access and set the worker's **CLI permissions** to **Off**.
+1. Contain network access and set the worker's **CLI access** to **Off** under **Settings > Server > Permissions**.
 2. Stop native work on the worker as needed. Disabling an in-use executor or editing its connection can be refused; these controls are not an emergency process kill switch.
 3. Disable the executor and replace its shared secret on both endpoints, retaining its ID when saved chats still reference it.
 4. Rotate any provider, Git or other credentials disclosed to the compromised account.
