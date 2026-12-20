@@ -1,9 +1,4 @@
-use std::{
-    cell::RefCell,
-    collections::HashMap,
-    error::Error,
-    rc::{Rc, Weak},
-};
+use std::{cell::RefCell, collections::HashMap, error::Error, rc::Rc};
 
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
@@ -14,9 +9,7 @@ use garcon_contract::{
     permission_review::PermissionDestination,
 };
 use garcon_interface::{
-    domain_error::DomainError,
-    execution::{AgentSessionConfiguration, AgentSessionConfigurationUpdates},
-    resources::AgentResourceScope,
+    domain_error::DomainError, execution::AgentSessionConfiguration, resources::AgentResourceScope,
 };
 
 use super::{SettingsChatRegistry, SettingsIntegration};
@@ -27,18 +20,13 @@ pub struct SessionSettingsRecovery {
     pending: RefCell<HashMap<String, Rc<PendingSettings>>>,
 }
 
-struct ProviderBinding {
-    scope: AgentResourceScope,
-    facet: Weak<dyn AgentSessionConfigurationUpdates>,
-}
-
 pub(super) struct PendingSettings {
     incarnation: Option<ChatIncarnationToken>,
     epoch: String,
     session: Option<String>,
     pub source: PermissionDestination,
     pub previous: Option<AgentSessionConfiguration>,
-    provider: Option<ProviderBinding>,
+    provider: Option<AgentResourceScope>,
     attempted: Option<AgentSessionConfiguration>,
 }
 
@@ -75,20 +63,17 @@ impl PendingSettings {
         let Some(provider) = &self.provider else {
             return Ok(false);
         };
-        if provider.scope.executor_id != current.scope.executor_id
-            || provider.scope.integration_id != current.scope.integration_id
+        if provider.executor_id != current.scope.executor_id
+            || provider.integration_id != current.scope.integration_id
+            || provider.instance_id.is_empty()
             || current.scope.instance_id.is_empty()
         {
             return Err(refresh_required());
         }
-        if provider.scope.instance_id != current.scope.instance_id {
+        if provider.instance_id != current.scope.instance_id {
             return Ok(true);
         }
-        if !current
-            .session_configuration
-            .as_ref()
-            .is_some_and(|facet| provider.facet.ptr_eq(&Rc::downgrade(facet)))
-        {
+        if current.session_configuration.is_none() {
             return Err(refresh_required());
         }
         Ok(false)
@@ -195,15 +180,7 @@ impl SessionSettingsRecovery {
                 epoch: entry.agent_ownership_epoch.clone(),
                 session: entry.agent_session_id.clone(),
                 source,
-                provider: live.and_then(|(integration, _)| {
-                    integration
-                        .session_configuration
-                        .as_ref()
-                        .map(|provider| ProviderBinding {
-                            scope: integration.scope.clone(),
-                            facet: Rc::downgrade(provider),
-                        })
-                }),
+                provider: live.map(|(integration, _)| integration.scope.clone()),
                 previous: live.map(|(_, configuration)| configuration.clone()),
                 attempted,
             }),

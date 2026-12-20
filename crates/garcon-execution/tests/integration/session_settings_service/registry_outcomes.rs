@@ -664,6 +664,56 @@ async fn reviewed_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
 }
 
 #[tokio::test]
+async fn reconnecting_to_the_same_worker_allows_an_explicit_refresh_with_a_new_client() {
+    run_case(async {
+        let store = Store::new(ManualBypass).await;
+        let first = store.admitted_host(ManualBypass);
+        let fixture = Fixture::with_registry(first.clone(), store.registry.clone(), || DEADLINE);
+        first.failure.set(Some("reply"));
+        let request = || AgentSessionSettingsPatch {
+            permission_mode: Some(Normal),
+            ..Default::default()
+        };
+        fixture
+            .service
+            .update_session_settings(ID, request(), Some("owner"), None)
+            .await
+            .unwrap_err();
+        let recovery = fixture.recovery.clone();
+        fixture.service.drain().await;
+        drop(fixture);
+        let reconnected = store.admitted_host(first.provider_mode.get().unwrap());
+        assert_eq!(
+            reconnected.worker_instance.get(),
+            first.worker_instance.get()
+        );
+        drop(first);
+        let fixture = Fixture::with_recovery(
+            reconnected.clone(),
+            store.registry.clone(),
+            || DEADLINE,
+            recovery.clone(),
+        );
+        assert!(
+            recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .is_err()
+        );
+        fixture
+            .service
+            .update_session_settings(ID, request(), Some("owner"), None)
+            .await
+            .unwrap();
+        assert_eq!(reconnected.configurations.borrow().len(), 1);
+        assert_eq!(reconnected.provider_mode.get(), Some(Normal));
+        recovery
+            .assert_dispatch_current(ID, &store.registry)
+            .unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
     run_case(async {
         let store = Store::new(Normal).await;

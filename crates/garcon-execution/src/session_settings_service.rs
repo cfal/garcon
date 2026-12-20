@@ -914,6 +914,9 @@ impl AgentSessionSettingsService {
                 live.map(|_| (&integration, &configuration)),
                 None,
             );
+            if patch.browser_review.is_some() {
+                resolver.assert_endpoint_reference(&next)?;
+            }
         }
         let mut settings_by_id = entry.agent_settings_by_id.clone();
         settings_by_id.insert(entry.agent_id.clone(), configuration.settings.clone());
@@ -1002,9 +1005,6 @@ impl AgentSessionSettingsService {
             check_admission()?;
             resolver.assert_endpoint_reference(&next)?;
             apply(&updated).await?;
-        }
-        if patch.browser_review.is_some() {
-            resolver.assert_endpoint_reference(&next)?;
         }
         recovery.clear(chat_id);
         (self.options.get_execution)().settings_refreshed(chat_id);

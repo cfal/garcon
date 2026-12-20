@@ -642,10 +642,17 @@ impl Fixture {
         registry: Rc<dyn SettingsChatRegistry>,
         deadline: impl Fn() -> f64 + 'static,
     ) -> Self {
+        Self::with_recovery(host, registry, deadline, Rc::default())
+    }
+
+    fn with_recovery(
+        host: Rc<Host>,
+        registry: Rc<dyn SettingsChatRegistry>,
+        deadline: impl Fn() -> f64 + 'static,
+        recovery: Rc<garcon_execution::session_settings_service::SessionSettingsRecovery>,
+    ) -> Self {
         let selection_admission = Rc::new(KeyedLock::new());
         let chat_mutation = Rc::new(KeyedLock::new());
-        let recovery =
-            Rc::new(garcon_execution::session_settings_service::SessionSettingsRecovery::default());
         let service = Rc::new(AgentSessionSettingsService::with_deadline(
             AgentSessionSettingsServiceOptions {
                 recovery: recovery.clone(),
