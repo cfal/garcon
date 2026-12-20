@@ -138,6 +138,14 @@ impl AgentTurnRunnerPort for Fake {
         prepare: PrepareSteerDelivery<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<AgentSteerResult> {
+        if let Some(code) = self.spec["beforeDispatchError"].as_str() {
+            return Err(Box::new(DomainError::new(
+                garcon_contract::error_codes::registered_error_code(code).unwrap(),
+                "Steering unavailable",
+                503,
+                false,
+            )));
+        }
         prepare().await?;
         self.log(json!(["provider", content, deadline]));
         if self.spec["clearDuring"] == "provider" {
@@ -145,9 +153,16 @@ impl AgentTurnRunnerPort for Fake {
         }
         Ok(if self.spec["rejectAfterAdmission"] == true {
             AgentSteerResult::Rejected {
-                reason: garcon_interface::services::AgentSteerRejectionReason::TurnNotSteerable,
-                message: "not steerable".into(),
+                reason: garcon_interface::services::AgentSteerRejectionReason::ProviderRejected,
+                message: "steer rejected".into(),
             }
+        } else if self.spec["unknownAfterAdmission"] == true {
+            AgentSteerResult::Failed {
+                outcome: garcon_interface::services::AgentSteerFailureOutcome::Unknown,
+                message: "no receipt".into(),
+            }
+        } else if self.spec["submitted"] == true {
+            AgentSteerResult::Submitted
         } else {
             AgentSteerResult::Accepted
         })
@@ -164,7 +179,7 @@ impl AgentTurnRunnerPort for Fake {
 #[async_trait(?Send)]
 impl SteerInputDeliveryHost for Fake {
     fn is_shutting_down(&self) -> bool {
-        false
+        self.spec["shutdownAfterAdmission"] == true && self.admit_calls.get() > 0
     }
 
     async fn admit_input(
@@ -256,6 +271,7 @@ async fn run_pass(fake: &Fake, delivery: &Rc<QueuedSteerDelivery>) {
 fn snapshot(control: StoredChatExecutionControlState) -> Value {
     json!({
         "entries": control.entries.into_iter().map(|entry| json!([entry.content, entry.kind, entry.status, entry.images])).collect::<Vec<_>>(),
+        "outcomes": control.recently_dispatched.iter().map(|entry| entry.steer_outcome).collect::<Vec<_>>(),
         "dispatched": control.recently_dispatched.into_iter().map(|entry| entry.entry_id).collect::<Vec<_>>(),
         "pause": control.pause.map(|pause| serialized(pause.kind)["kind"].clone()),
     })
@@ -506,9 +522,43 @@ async fn does_not_offer_steers_again_to_a_turn_that_refused_one_before_recording
 }
 
 #[tokio::test]
-async fn consumes_a_steer_that_was_recorded_but_not_delivered() {
-    let trace = trace(&json!({"entries":2,"rejectAfterAdmission":true})).await;
-    assert_eq!(trace["after"]["dispatched"], json!(["steer-1", "steer-2"]));
+async fn consumes_admitted_steers_as_not_sent_when_dispatch_cannot_start() {
+    for failure in [
+        json!({"beforeDispatchError":"EXECUTOR_UNAVAILABLE"}),
+        json!({"beforeDispatchError":"OPERATION_UNSUPPORTED"}),
+        json!({"beforeDispatchError":"VALIDATION_FAILED"}),
+        json!({"beforeDispatchError":"STEER_TURN_NOT_STEERABLE"}),
+        json!({"shutdownAfterAdmission":true}),
+    ] {
+        let trace = trace(&failure).await;
+        assert_eq!(
+            effect_names(&trace),
+            ["capture", "resolve", "admit", "drain"]
+        );
+        assert_eq!(trace["after"]["dispatched"], json!(["steer-1"]));
+        assert_eq!(trace["after"]["outcomes"], json!(["not-sent"]));
+    }
+}
+
+#[tokio::test]
+async fn consumes_recorded_steers_once_and_reports_each_delivery_outcome() {
+    for (mode, outcome) in [
+        ("rejectAfterAdmission", "not-sent"),
+        ("unknownAfterAdmission", "unknown"),
+        ("submitted", "submitted"),
+        ("accepted", "confirmed"),
+    ] {
+        let trace = trace(&json!({"entries":2, (mode):true})).await;
+        assert_eq!(trace["after"]["dispatched"], json!(["steer-1", "steer-2"]));
+        assert_eq!(trace["after"]["outcomes"], json!([outcome, outcome]));
+        assert_eq!(
+            effect_names(&trace)
+                .iter()
+                .filter(|name| **name == "provider")
+                .count(),
+            2
+        );
+    }
 }
 
 #[tokio::test]

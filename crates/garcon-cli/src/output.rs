@@ -10,12 +10,23 @@ pub(crate) mod transcript_message;
 
 use std::io::{self, IsTerminal, Write};
 
+use garcon_contract::chat_command_contracts::SteerAcknowledgement;
+
 use crate::output::terminal::{terminal_body, terminal_line};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AsyncDelivery {
     NewTurn,
-    Steer,
+    Steer(Option<SteerAcknowledgement>),
+}
+
+impl AsyncDelivery {
+    fn label(self) -> &'static str {
+        match self {
+            Self::NewTurn => "new-turn",
+            Self::Steer(_) => "steer",
+        }
+    }
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -81,16 +92,17 @@ impl<Stdout: Write, Stderr: Write> CliOutput<Stdout, Stderr> {
         delivery: AsyncDelivery,
         turn_id: &str,
     ) -> io::Result<()> {
-        let delivery = match delivery {
-            AsyncDelivery::NewTurn => "new-turn",
-            AsyncDelivery::Steer => "steer",
-        };
+        let label = delivery.label();
         write!(
             self.stdout,
-            "chat id: {}\ndelivery: {delivery}\nturn id: {}\n",
+            "chat id: {}\ndelivery: {label}\nturn id: {}\n",
             terminal_line(chat_id),
             terminal_line(turn_id)
-        )
+        )?;
+        if delivery == AsyncDelivery::Steer(Some(SteerAcknowledgement::Submitted)) {
+            writeln!(self.stdout, "steering submitted, agent receipt unconfirmed")?;
+        }
+        Ok(())
     }
 
     pub fn stopped(&mut self, chat_id: &str, outcome: ConfirmedStopOutcome) -> io::Result<()> {

@@ -8,7 +8,7 @@ import {
 	type ChatLoadMessagesOptions,
 	type ChatRestoreResult,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-import type { LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
+import type { LocalNoticeSource, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
 import type { OptimisticUserInput, QueuedSteerReceipt } from '$lib/chat/transcript/optimistic-user-input.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import type { ConversationPanelRegistry } from './conversation-panel-registry.svelte.js';
@@ -202,8 +202,8 @@ export class CurrentConversationPanelTranscript implements ActiveTranscriptPort 
 		await this.loadMessages(chatId, { purpose: 'activation' });
 	}
 
-	appendLocalNoticeForChat(chatId: string, noticeType: LocalNoticeType, content: string): void {
-		this.options.panels.appendLocalNotice(chatId, noticeType, content);
+	appendLocalNoticeForChat(chatId: string, noticeType: LocalNoticeType, content: string, source?: LocalNoticeSource): void {
+		this.options.panels.appendLocalNotice(chatId, noticeType, content, source);
 	}
 
 	appendServerNotice(chatId: string, noticeType: LocalNoticeType, content: string): void {

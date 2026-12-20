@@ -24,6 +24,7 @@ null
 {"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"steer-target","id":"fixture-steer-target"}
 {"chatId":"fixture-chat","projectPath":"/work/repo","agentSessionId":"fixture-session","nativeSession":{"ownerId":"codex","schemaVersion":1,"value":{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}},"target":{"executorId":"fixture-executor","instanceId":"fixture-instance","integrationId":"codex","kind":"steer-target","id":"fixture-steer-target"},"input":"Synthetic steer","clientMessageId":"fixture-message"}
 {"kind":"accepted"}
+{"kind":"submitted"}
 {"kind":"rejected","reason":"turn-changed","message":"Synthetic rejection"}
 {"kind":"failed","outcome":"unknown","message":"Synthetic uncertainty"}
 {"proxy":{"mode":"inherit"},"apiProviderId":"fixture-provider","endpointId":"main","providerLabel":"Fixture","protocol":"openai-compatible","baseUrl":"https://example.invalid","model":"fixture-model","isLocal":false,"capabilities":null,"headers":{},"credential":null}

@@ -54,9 +54,24 @@ pub struct QueueEntry {
     pub updated_at: String,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum PendingSteerOutcome {
+    Submitted,
+    Confirmed,
+    NotSent,
+    Unknown,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RecentlyDispatchedQueueEntry {
+    #[serde(
+        default,
+        deserialize_with = "steer_outcome",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub steer_outcome: Option<PendingSteerOutcome>,
     #[serde(
         default,
         deserialize_with = "handoff_message_id",
@@ -203,6 +218,10 @@ fn steering_entry_id<'de, D: Deserializer<'de>>(d: D) -> Result<Option<String>, 
         return Err(D::Error::custom("blank steering entry identity"));
     }
     Ok(id)
+}
+
+fn steer_outcome<'de, D: Deserializer<'de>>(d: D) -> Result<Option<PendingSteerOutcome>, D::Error> {
+    PendingSteerOutcome::deserialize(d).map(Some)
 }
 
 fn recently_dispatched<'de, D: Deserializer<'de>>(
@@ -462,6 +481,21 @@ mod tests {
             let mut bad = queue.clone();
             *bad.pointer_mut(path).unwrap() = invalid;
             assert!(parse_chat_queue_state(&bad).is_none(), "{path}");
+        }
+    }
+
+    #[test]
+    fn preserves_only_known_pending_steer_outcomes() {
+        let mut queue = baseline();
+        queue["recentlyDispatched"] =
+            json!([{"entryId":"entry","revision":1,"dispatchedAt":"now"}]);
+        for value in ["submitted", "confirmed", "not-sent", "unknown"] {
+            queue["recentlyDispatched"][0]["steerOutcome"] = json!(value);
+            assert_eq!(json!(parse_chat_queue_state(&queue).unwrap()), queue);
+        }
+        for value in [Value::Null, json!("sent")] {
+            queue["recentlyDispatched"][0]["steerOutcome"] = value;
+            assert!(parse_chat_queue_state(&queue).is_none());
         }
     }
 

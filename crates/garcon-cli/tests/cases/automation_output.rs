@@ -109,7 +109,10 @@ fn lifecycle_envelopes_match_the_original() {
             if function == "resumeAsyncJsonEnvelope" {
                 let delivery = match string(&result, "delivery") {
                     "new-turn" => AsyncDelivery::NewTurn,
-                    "steer" => AsyncDelivery::Steer,
+                    "steer" => AsyncDelivery::Steer(
+                        raw.get("steerAcknowledgement")
+                            .map(|value| strict_json::decode(value).unwrap()),
+                    ),
                     other => panic!("unrecognized delivery: {other}"),
                 };
                 return Ok(resume_async_json_envelope(context, &accepted, delivery));

@@ -1,4 +1,6 @@
-use garcon_contract::chat_command_contracts::{CommandErrorCode, SteerDeliveryOutcome};
+use garcon_contract::chat_command_contracts::{
+    CommandErrorCode, SteerAcknowledgement, SteerDeliveryOutcome,
+};
 use garcon_test_doubles::{LogLevel, RecordingLogger};
 use serde_json::Value;
 
@@ -168,6 +170,41 @@ async fn identical_steer_request_ids_in_different_chats_have_independent_receipt
 }
 
 #[tokio::test]
+async fn duplicate_steer_replays_submission_after_ledger_eviction() {
+    let ledger = Rc::new(
+        CommandLedger::new(
+            crate::command_ledger::CommandLedgerOptions {
+                record_limit: Some(0.0),
+                ..Default::default()
+            },
+            Rc::new(garcon_js::ManualClock::new(0)),
+        )
+        .unwrap(),
+    );
+    let chat = ChatId::parse_str("1700000000000001").unwrap();
+    let input = steer_input(chat.as_str());
+    let (record, _) = accepted_record(ledger.accept(&input).await.unwrap()).unwrap();
+    ChatCommandSettlement::new(ledger.clone())
+        .settle_steer_success(
+            &accepted_command(&record, &chat),
+            "turn",
+            SteerAcknowledgement::Submitted,
+        )
+        .await
+        .unwrap();
+    assert!(ledger.update(&record.key, []).await.unwrap().is_none());
+    let (record, duplicate) = accepted_record(ledger.accept(&input).await.unwrap()).unwrap();
+    assert!(duplicate);
+    let outcome = replayed_steer(&record, record.turn_id.clone().unwrap());
+    let receipt = delivered_ack(record, chat, outcome, CommandStatus::Duplicate);
+    assert_eq!(receipt.accepted.turn_id, "turn");
+    assert_eq!(
+        receipt.steer_acknowledgement,
+        Some(SteerAcknowledgement::Submitted)
+    );
+}
+
+#[tokio::test]
 async fn duplicate_steer_receipt_preserves_the_chat_id_bytes() {
     let ledger = steer_ledger();
     let chat = ChatId::parse_str("1700000000000001").unwrap();
@@ -175,7 +212,13 @@ async fn duplicate_steer_receipt_preserves_the_chat_id_bytes() {
     ledger.accept(&input).await.unwrap();
     let (record, duplicate) = accepted_record(ledger.accept(&input).await.unwrap()).unwrap();
     assert!(duplicate);
-    let receipt = delivered(record, chat, "turn".into(), CommandStatus::Duplicate);
+    let outcome = replayed_steer(&record, "turn".into());
+    let receipt = SteerResponse::Delivered(delivered_ack(
+        record,
+        chat,
+        outcome,
+        CommandStatus::Duplicate,
+    ));
     assert_eq!(
         serde_json::to_vec(&receipt).unwrap(),
         br#"{"success":true,"commandType":"steer","clientRequestId":"request","chatId":"1700000000000001","turnId":"turn","status":"duplicate","acceptedAt":"1970-01-01T00:00:00.000Z"}"#
