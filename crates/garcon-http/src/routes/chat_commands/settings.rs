@@ -151,6 +151,7 @@ async fn update(
         )
         .into_response();
     };
+    let reviewed_mode = input.permission_mode.is_some() || input.permission_confirmation.is_some();
     let browser_review = Some(BrowserSettingsReview {
         confirmation: input.permission_confirmation,
     });
@@ -159,7 +160,7 @@ async fn update(
         let endpoint = input.model_endpoint_id;
         let protocol = input.model_protocol;
         context.assert_current()?;
-        settings
+        let updated = settings
             .update_session_settings(
                 chat_id,
                 AgentSessionSettingsPatch {
@@ -190,6 +191,8 @@ async fn update(
             success: bool,
             chat_id: &'a str,
             model: &'a str,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            permission_mode: Option<PermissionMode>,
             #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
             api_provider_id: OptionalNullable<String>,
             #[serde(skip_serializing_if = "OptionalNullable::is_absent")]
@@ -203,6 +206,7 @@ async fn update(
                 success: true,
                 chat_id,
                 model,
+                permission_mode: reviewed_mode.then_some(updated.permission_mode),
                 api_provider_id: provider,
                 model_endpoint_id: endpoint,
                 model_protocol: protocol,

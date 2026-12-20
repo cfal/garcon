@@ -375,8 +375,9 @@ async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_per
             assert!(f.provider.configuration_applies.borrow().is_empty());
             assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
             request["permissionConfirmation"] = confirmation.clone();
-            let (status, _, reply) = f.http("PATCH", "model", request).await;
+            let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
             assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["permissionMode"], "manualBypass");
             let saved = registry.get_chat(CHAT).unwrap();
             assert_eq!(saved.permission_mode, PermissionMode::ManualBypass);
             assert_eq!(saved.model_endpoint_id.as_deref(), Some(ENDPOINT));
@@ -399,6 +400,23 @@ async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_per
                     ENDPOINT
                 );
             }
+            recovery.require_permission_refresh(CHAT, &registry, &saved, PermissionMode::Default);
+            request.as_object_mut().unwrap().remove("permissionMode");
+            request
+                .as_object_mut()
+                .unwrap()
+                .remove("permissionConfirmation");
+            let (status, _, challenge) = f.http("PATCH", "model", request.clone()).await;
+            assert_eq!(status, 409, "{challenge}");
+            assert_eq!(challenge["errorCode"], "PERMISSION_REVIEW_REQUIRED");
+            request["permissionConfirmation"] =
+                challenge["permissionReview"]["confirmation"].clone();
+            let (status, _, response) = f.http("PATCH", "model", request).await;
+            assert_eq!(status, 200, "{response}");
+            assert_eq!(response["permissionMode"], "manualBypass");
+            assert_eq!(f.provider.configuration_applies.borrow().len(), 2);
+            assert!(f.provider.configuration_applies.borrow()[1].permission_mode_explicit);
+            recovery.assert_dispatch_current(CHAT, &registry).unwrap();
             f.close().await;
         })
         .await;

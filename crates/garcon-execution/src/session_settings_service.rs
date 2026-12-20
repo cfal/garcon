@@ -784,8 +784,9 @@ impl AgentSessionSettingsService {
             Ok(())
         };
         check_replacement()?;
-        let permission_mode_explicit =
-            patch.permission_mode.is_some() || permission_mode != entry.permission_mode;
+        let permission_mode_explicit = patch.permission_mode.is_some()
+            || permission_mode != entry.permission_mode
+            || request_refresh;
         let check_admission = || -> ExecutionOperationResult<()> {
             if integration.session_configuration.is_some()
                 && permission_mode_explicit
@@ -827,7 +828,7 @@ impl AgentSessionSettingsService {
             let live_needs_review = pending
                 .as_ref()
                 .is_some_and(|record| needs_review(&record.source, &confirmation.target));
-            if request_refresh || (live_needs_review && supplied.is_none()) {
+            if (request_refresh || live_needs_review) && supplied.is_none() {
                 let mut supported_modes = modes;
                 if permission_mode == PermissionMode::Plan
                     && !supported_modes.contains(&PermissionMode::Plan)

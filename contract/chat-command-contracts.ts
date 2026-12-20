@@ -564,6 +564,7 @@ export interface ModelPatchResponse {
   success: true;
   chatId: string;
   model: string;
+  permissionMode?: PermissionMode;
   apiProviderId?: string | null;
   modelEndpointId?: string | null;
   modelProtocol?: ApiProtocol | null;
