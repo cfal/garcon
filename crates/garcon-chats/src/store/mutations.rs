@@ -179,6 +179,20 @@ pub struct ProjectPathConfirmation {
 
 type PathPublication = Rc<dyn Fn(&ChatRegistryEntry) -> Result<(), Box<dyn std::error::Error>>>;
 
+impl ProjectPathConfirmation {
+    fn publish_for_binding(
+        &self,
+        entry: &ChatRegistryEntry,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        if !self.prepared && self.ledger.is_none() {
+            return (self.publish)(entry);
+        }
+        (self.check_worker)(entry)?;
+        (self.publish)(entry)?;
+        (self.check_worker)(entry)
+    }
+}
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum ProjectMoveRetry {
     Stale,
@@ -203,6 +217,7 @@ impl PendingPath {
             && Rc::ptr_eq(&self.owner.ownership, &current.ownership)
             && expected.agent_ownership_epoch == entry.agent_ownership_epoch
             && expected.agent_id == entry.agent_id
+            && expected.executor_id == entry.executor_id
             && expected.agent_session_id == entry.agent_session_id
             && expected.native_session == entry.native_session
             && expected.native_seed_receipt == entry.native_seed_receipt
@@ -918,14 +933,11 @@ impl ChatRegistry {
             return;
         }
         if let Some(path) = &pending {
-            if let Some(confirmation) = &path.confirmation {
-                let result = (confirmation.check_worker)(&saved.entry)
-                    .and_then(|()| (confirmation.publish)(&saved.entry))
-                    .and_then(|()| (confirmation.check_worker)(&saved.entry));
-                if let Err(error) = result {
-                    self.report_observer_error(RegistryError::Listener(error));
-                    return;
-                }
+            if let Some(confirmation) = &path.confirmation
+                && let Err(error) = confirmation.publish_for_binding(&saved.entry)
+            {
+                self.report_observer_error(RegistryError::Listener(error));
+                return;
             }
             if !current() {
                 return;

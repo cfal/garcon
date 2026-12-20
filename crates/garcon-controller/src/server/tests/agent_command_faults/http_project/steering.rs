@@ -533,6 +533,46 @@ async fn unrelated_save_publishes_renamed_project_once_before_waking() {
 }
 
 #[tokio::test]
+async fn worker_replacement_only_fences_moves_with_native_work() {
+    use garcon_base::json_file_store::testing::fail_next_directory_sync;
+    use garcon_chats::store::ChatMutationDurability;
+    for native in [false, true] {
+        with_project(true, async |fixture, _, next, input| {
+            let f = ProjectSteering::new(fixture, input);
+            let registry = fixture.controller.chats().registry();
+            let publications = native.then(|| observe_project_confirmation(fixture));
+            registry.flush().await.unwrap();
+            let fault = fail_next_directory_sync(registry.path().parent().unwrap());
+            f.update().await.unwrap_err();
+            drop(fault);
+            assert_eq!(registry.get_chat(CHAT).unwrap().project_path, next);
+            assert_eq!(
+                registry.chat_mutation_durability(CHAT),
+                ChatMutationDurability::Unknown
+            );
+            fixture.provider.worker_instance.set(Some("replacement"));
+            registry.flush().await.unwrap();
+            if let Some((events, _subscription)) = publications {
+                assert_eq!(
+                    registry.chat_mutation_durability(CHAT),
+                    ChatMutationDurability::Unknown
+                );
+                assert!(events.borrow().is_empty());
+                fixture.provider.worker_instance.set(None);
+                registry.flush().await.unwrap();
+                assert_eq!(&*events.borrow(), &["path", "confirmed"]);
+            }
+            assert_eq!(
+                registry.chat_mutation_durability(CHAT),
+                ChatMutationDurability::Confirmed
+            );
+            fixture.provider.worker_instance.set(None);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
 async fn replacing_the_session_retires_unconfirmed_project_publication() {
     use garcon_base::json_file_store::testing::fail_next_directory_sync;
     use garcon_chats::store::ChatRegistryPatch;

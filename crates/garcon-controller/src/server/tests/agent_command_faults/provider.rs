@@ -458,6 +458,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
+    pub(super) worker_instance: Cell<Option<&'static str>>,
     pub(super) relocated_session: RefCell<Option<AgentNativeSessionRef>>,
     pub(super) project_path_refusal: Cell<bool>,
     pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
@@ -646,7 +647,7 @@ impl Provider {
     fn own_scope(&self) -> AgentResourceScope {
         AgentResourceScope {
             executor_id: "local".into(),
-            instance_id: INSTANCE.into(),
+            instance_id: self.worker_instance.get().unwrap_or(INSTANCE).into(),
             integration_id: self.agent_id.get().unwrap().clone(),
         }
     }
