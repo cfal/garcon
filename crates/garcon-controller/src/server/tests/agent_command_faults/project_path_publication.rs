@@ -79,6 +79,7 @@ impl AgentProjectPathUpdatePreparation for Relocation {
 #[derive(Clone, Copy, Debug)]
 enum Publication {
     Success,
+    CoveredBeforeDelivery,
     BeforeCommit,
     Retry,
     AfterCommit,
@@ -92,6 +93,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
         .run_until(async {
             for phase in [
                 Publication::Success,
+                Publication::CoveredBeforeDelivery,
                 Publication::BeforeCommit,
                 Publication::Retry,
                 Publication::AfterCommit,
@@ -146,6 +148,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                             if matches!(
                                 phase,
                                 Publication::Success
+                                    | Publication::CoveredBeforeDelivery
                                     | Publication::AfterCommit
                                     | Publication::AfterCoveringCommit
                             ) || (matches!(phase, Publication::Retry) && attempts.get() == 2)
@@ -187,7 +190,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         );
                         let _fault = delayed
                             .then(|| fail_next_directory_sync(registry.path().parent().unwrap()));
-                        registry
+                        let outcome = registry
                             .update_project_path_with_notifications(
                                 CHAT,
                                 ChatRegistryProjectPathUpdate {
@@ -209,11 +212,17 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                                     }
                                 })),
                             )
-                            .await
+                            .await;
+                        if matches!(phase, Publication::CoveredBeforeDelivery) {
+                            registry.flush().await.unwrap();
+                            assert!(registry.pending_project_move(CHAT).is_none());
+                            assert_eq!(notifications.get(), 1);
+                        }
+                        outcome
                     },
                     |updated, _| {
                         assert!(!matches!(phase, Publication::DuringCoveringSave));
-                        registry.publish_project_session(&owner, updated)
+                        registry.publish_project_session(&owner, updated, &confirmation)
                     },
                 )
                 .await;
@@ -253,8 +262,10 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     assert!(dispatch_blocked());
                     assert_eq!(notifications.get(), 0);
                 }
-                if matches!(phase, Publication::Success) {
+                if matches!(phase, Publication::Success | Publication::CoveredBeforeDelivery) {
                     assert_eq!(outcome.unwrap().entry.project_path, next);
+                    assert_eq!(attempts.get(), 1);
+                    assert_eq!(notifications.get(), usize::from(matches!(phase, Publication::CoveredBeforeDelivery)));
                 } else if matches!(phase, Publication::AfterCoveringCommit) {
                     assert_eq!(
                         outcome.unwrap_err().to_string(),
@@ -377,7 +388,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                     tokio::fs::read_to_string(&destination).await.unwrap(),
                     "Synthetic native history"
                 );
-                if matches!(phase, Publication::Success) {
+                if matches!(phase, Publication::Success | Publication::CoveredBeforeDelivery) {
                     assert_eq!(
                         tokio::fs::metadata(&source).await.unwrap_err().kind(),
                         std::io::ErrorKind::NotFound

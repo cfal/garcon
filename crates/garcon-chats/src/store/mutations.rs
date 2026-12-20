@@ -260,7 +260,10 @@ impl ProjectMoveReceipt {
     }
 
     fn matches_entry(&self, entry: &ChatRegistryEntry) -> bool {
-        let expected = &self.owner.entry;
+        Self::same_session(&self.owner.entry, entry)
+    }
+
+    fn same_session(expected: &ChatRegistryEntry, entry: &ChatRegistryEntry) -> bool {
         expected.agent_ownership_epoch == entry.agent_ownership_epoch
             && expected.agent_id == entry.agent_id
             && expected.executor_id == entry.executor_id
@@ -1405,11 +1408,26 @@ impl ChatRegistry {
         &self,
         owner: &super::ChatOwnership,
         updated: &ResolvedChat,
+        expected: &ProjectPathConfirmation,
     ) -> Result<(), Box<dyn std::error::Error>> {
         let id = &updated.id;
-        let receipt = self
-            .pending_project_move(id)
-            .ok_or("Project move replaced")?;
+        let Some(receipt) = self.pending_project_move(id) else {
+            let current = || {
+                let state = self.state.borrow();
+                !state.unknown.contains(id)
+                    && state.snapshot.sessions.get(id).is_some_and(|live| {
+                        Rc::ptr_eq(&owner.0, &live.ownership)
+                            && ProjectMoveReceipt::same_session(&updated.entry, &live.entry)
+                    })
+            };
+            if current() && expected.committed(id, &updated.entry)? {
+                (expected.check_worker)(&updated.entry)?;
+                if current() {
+                    return Ok(());
+                }
+            }
+            return Err("Project move replaced".into());
+        };
         if receipt.notify_path
             || !Rc::ptr_eq(&owner.0, &receipt.owner.ownership)
             || !receipt.matches_entry(&updated.entry)

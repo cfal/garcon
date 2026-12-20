@@ -123,8 +123,10 @@ impl SessionCommands {
             .ok_or_else(missing_chat)?;
         let chats = &self.support.chats;
         let executor = chat.executor_id.as_deref();
+        let pending = chats.pending_project_move(&chat_id);
         if effective_executor_id(executor) != input.expected_executor_id
             || chat.agent_ownership_epoch != input.expected_agent_ownership_epoch
+            || (pending.is_none() && chat.project_path != input.expected_project_path)
         {
             return Err(validation(
                 ErrorCode::STALE_CHAT_OWNERSHIP,
@@ -136,7 +138,6 @@ impl SessionCommands {
         let integration = self.project_integration(&chat)?;
         let scope = integration.producers.scope()?;
         let original_owner = chats.chat_ownership(&chat_id, &input.expected_executor_id);
-        let pending = chats.pending_project_move(&chat_id);
         let next_path = resolve_updated_project_path(&input.project_path, |path| {
             services.executors.inspect_project(path, executor, None)
         })
@@ -175,9 +176,7 @@ impl SessionCommands {
             }
             _ => {}
         }
-        if retry == Some(ProjectMoveRetry::Stale)
-            || (retry.is_none() && chat.project_path != input.expected_project_path)
-        {
+        if retry == Some(ProjectMoveRetry::Stale) {
             return Err(validation(
                 ErrorCode::STALE_CHAT_OWNERSHIP,
                 "The chat project changed. Refresh before continuing.",
@@ -515,14 +514,16 @@ impl SessionCommands {
             },
             |updated, publish_session| {
                 let entry = &updated.entry;
-                if let Some(notify) = &notify_settings {
+                if let Some(notify) = &notify_settings
+                    && (!publish_session || chats.pending_project_move(&chat_id).is_some())
+                {
                     notification = notify(&chat_id);
                     if let Err(error) = &notification {
                         logger.warn(&format!("Project path saved but settings notification failed ({chat_id}): {error}"));
                     }
                 }
                 if publish_session {
-                    chats.publish_project_session(&source.owner, updated)?;
+                    chats.publish_project_session(&source.owner, updated, &confirmation(Some(key.clone())))?;
                 }
                 if !owns_binding(entry) || ((prepared.get() || publish_session) && !same_integration()) {
                     return Err("Project path owner changed during session publication".into());
