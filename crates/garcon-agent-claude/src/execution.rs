@@ -243,8 +243,10 @@ impl AgentSessionConfigurationUpdates for ClaudeExecution {
             settings,
             ..
         } = update.configuration;
-        self.runtime
-            .set_internal_permission_mode(agent_session_id, permission_mode);
+        if update.permission_mode_explicit {
+            self.runtime
+                .set_internal_permission_mode(agent_session_id, permission_mode);
+        }
         self.runtime
             .set_internal_thinking_mode(agent_session_id, thinking_mode);
         self.runtime.set_internal_claude_thinking_mode(

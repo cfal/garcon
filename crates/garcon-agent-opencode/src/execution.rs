@@ -158,12 +158,14 @@ impl AgentSessionConfigurationUpdates for OpenCodeExecution {
         _: garcon_interface::execution::AgentSessionConfiguration,
         _: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
-        self.runtime.update_session_settings(
-            agent_session_id,
-            OpenCodeSessionSettingsPatch {
-                permission_mode: Some(configuration.configuration.permission_mode),
-            },
-        );
+        if configuration.permission_mode_explicit {
+            self.runtime.update_session_settings(
+                agent_session_id,
+                OpenCodeSessionSettingsPatch {
+                    permission_mode: Some(configuration.configuration.permission_mode),
+                },
+            );
+        }
         Ok(())
     }
 }
