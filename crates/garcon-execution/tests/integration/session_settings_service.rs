@@ -477,6 +477,8 @@ impl SettingsEndpointResolver for Host {
 
 #[async_trait(?Send)]
 impl SettingsExecutionPort for Host {
+    fn settings_refreshed(&self, _: &str) {}
+
     fn owns_execution(&self, _: &str) -> bool {
         self.native_turn.get() || self.reservation.get()
     }
@@ -571,6 +573,27 @@ impl AgentSessionConfigurationUpdates for Host {
             .push(options.dispatch_deadline.unwrap());
         assert!(options.timeout_ms.is_none() && options.signal.is_none());
         self.effect("apply");
+        use garcon_interface::errors::{
+            AgentCallError, AgentDeliveryOutcome, AgentIntegrationError, AgentIntegrationErrorCode,
+        };
+        let delivery = match self.failure.get() {
+            Some("before-send") => Some(AgentDeliveryOutcome::NotDispatched),
+            Some("refused") => Some(AgentDeliveryOutcome::Rejected),
+            Some("ambiguous") => Some(AgentDeliveryOutcome::Unknown),
+            Some("incompatible") => {
+                return Err(AgentIntegrationError::new(
+                    AgentIntegrationErrorCode::INVALID_ENDPOINT,
+                    "Synthetic refusal",
+                    false,
+                    None,
+                )
+                .into());
+            }
+            _ => None,
+        };
+        if let Some(outcome) = delivery {
+            return Err(AgentCallError::new(outcome, "Synthetic delivery error").into());
+        }
         let mode = configuration.configuration.permission_mode;
         let permission_changed = mode != previous.permission_mode;
         if let Some(observe) = &self.on_apply {

@@ -877,6 +877,55 @@ async fn rejected_model_save_keeps_the_applied_configuration_for_refresh() {
 }
 
 #[tokio::test]
+async fn only_uncertain_delivery_or_a_saved_change_prevents_session_reuse() {
+    run_case(async {
+        for (failure, save_first, blocked) in [
+            ("before-send", false, false),
+            ("refused", false, false),
+            ("incompatible", false, false),
+            ("ambiguous", false, true),
+            ("before-send", true, true),
+            ("incompatible", true, true),
+        ] {
+            let store = Store::new(Normal).await;
+            let host = store.admitted_host(Normal);
+            let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+            host.failure.set(Some(failure));
+            let patch = AgentSessionSettingsPatch {
+                model: (!save_first).then(|| "next".into()),
+                permission_mode: save_first.then_some(ManualBypass),
+                ..Default::default()
+            };
+            fixture
+                .service
+                .update_session_settings(ID, patch, Some("owner"), None)
+                .await
+                .unwrap_err();
+            fixture.service.drain().await;
+            assert!(host.effects.borrow().contains(&"apply"));
+            assert!(!host.effects.borrow().contains(&"committed"));
+            assert_eq!(
+                fixture
+                    .recovery
+                    .assert_dispatch_current(ID, &store.registry)
+                    .is_err(),
+                blocked,
+                "{failure}"
+            );
+            assert_eq!(host.provider_mode.get(), Some(Normal));
+            for entry in [store.live(), store.disk().await] {
+                assert_eq!(entry.model, "medium");
+                assert_eq!(
+                    entry.permission_mode,
+                    if save_first { ManualBypass } else { Normal }
+                );
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn session_refusal_preserves_the_saved_binding_and_allows_reuse() {
     run_case(async {
         for mode in [Normal, ManualBypass] {

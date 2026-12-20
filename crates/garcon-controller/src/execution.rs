@@ -414,16 +414,7 @@ impl ExecutionFoundation {
                 }),
                 chat_mutation_lock,
                 selection_admission_lock,
-                on_committed: Some(Rc::new({
-                    let coordinator = Rc::downgrade(&coordinator);
-                    let notify = runtime.on_settings_committed;
-                    move |chat| {
-                        if let Some(owner) = coordinator.upgrade() {
-                            owner.settings_refreshed(chat);
-                        }
-                        notify.as_ref().map_or(Ok(()), |callback| callback(chat))
-                    }
-                })),
+                on_committed: runtime.on_settings_committed,
                 detached_failures,
             },
         ));

@@ -320,6 +320,7 @@ impl ChatExecutionCoordinator {
             return Ok(());
         }
         let blocked = control.pause.is_some()
+            || !self.options.host.queue_settings_current(chat_id)
             || (!self.options.host.can_dispatch(chat_id)
                 && self.queue_drainer.handoff_head(chat_id, &control).is_none());
         if !blocked
@@ -715,6 +716,11 @@ impl ChatExecutionCoordinator {
             return Ok(None);
         }
         if self.is_drain_suppressed(chat_id) || self.turn_runner.is_chat_running(chat_id) {
+            return Ok(None);
+        }
+        if !self.options.host.queue_settings_current(chat_id) {
+            self.ownership.consume_drain_request(chat_id);
+            self.invalidate_processing(chat_id)?;
             return Ok(None);
         }
         if !self.options.host.can_dispatch(chat_id) {

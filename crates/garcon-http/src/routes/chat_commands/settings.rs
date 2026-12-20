@@ -164,6 +164,7 @@ async fn update(
                 chat_id,
                 AgentSessionSettingsPatch {
                     browser_review,
+                    permission_mode: input.permission_mode,
                     model: Some(model.into()),
                     api_provider_id: provider.clone(),
                     model_endpoint_id: endpoint.clone(),

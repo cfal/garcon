@@ -263,6 +263,7 @@ pub type SettingsControlOperation<'a> = Box<
 
 #[async_trait(?Send)]
 pub trait SettingsExecutionPort {
+    fn settings_refreshed(&self, chat_id: &str);
     fn owns_execution(&self, chat_id: &str) -> bool;
     fn reserve_transcript_snapshot(
         &self,
@@ -285,6 +286,10 @@ pub trait SettingsExecutionPort {
 
 #[async_trait(?Send)]
 impl SettingsExecutionPort for ChatExecutionCoordinator {
+    fn settings_refreshed(&self, chat_id: &str) {
+        ChatExecutionCoordinator::settings_refreshed(self, chat_id);
+    }
+
     fn owns_execution(&self, chat_id: &str) -> bool {
         ChatExecutionCommands::owns_execution(self, chat_id)
     }
@@ -585,6 +590,7 @@ impl AgentSessionSettingsService {
         }
         assert_same_api_provider_boundary(previous, next)?;
         let permission_mode = if patch.model.is_some()
+            && patch.permission_mode.is_none()
             && let Some(supplied) = patch
                 .browser_review
                 .as_ref()
@@ -860,7 +866,7 @@ impl AgentSessionSettingsService {
                     Some((&integration, &prior)),
                     Some(configuration.clone()),
                 );
-                provider
+                let applied = provider
                     .apply(
                         session,
                         AgentSessionConfigurationUpdate {
@@ -873,7 +879,17 @@ impl AgentSessionSettingsService {
                             ..Default::default()
                         }),
                     )
-                    .await?;
+                    .await;
+                if let Err(error) = applied {
+                    if !save_first
+                        && refused_before_change(error.as_ref())
+                        && incarnation == registry.incarnation(chat_id)
+                    {
+                        recovery.clear(chat_id);
+                        (self.options.get_execution)().settings_refreshed(chat_id);
+                    }
+                    return Err(error);
+                }
                 check(expected)?;
             }
             Ok(())
@@ -981,11 +997,34 @@ impl AgentSessionSettingsService {
             resolver.assert_endpoint_reference(&next)?;
         }
         recovery.clear(chat_id);
+        (self.options.get_execution)().settings_refreshed(chat_id);
         self.notify_committed(chat_id)?;
         if let Some(error) = observer_error {
             return Err(error.into());
         }
         Ok(updated)
+    }
+}
+
+fn refused_before_change(error: &(dyn Error + 'static)) -> bool {
+    use garcon_interface::errors::{
+        AgentDeliveryOutcome, AgentIntegrationErrorCode as Code,
+        executor_disconnect::{AgentFailure, agent_failure},
+    };
+    match agent_failure(error) {
+        Some(AgentFailure::Call(call)) => matches!(
+            call.outcome,
+            AgentDeliveryOutcome::NotDispatched | AgentDeliveryOutcome::Rejected
+        ),
+        Some(AgentFailure::Integration(error)) => matches!(
+            error.code,
+            Code::INVALID_SETTINGS
+                | Code::INVALID_ENDPOINT
+                | Code::SESSION_BUSY
+                | Code::EXECUTOR_BUSY
+                | Code::BINARY_NOT_FOUND
+        ),
+        None => false,
     }
 }
 
