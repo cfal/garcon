@@ -13,6 +13,8 @@ Switch agents when you want one agent to pick up where another left off. Garcon 
 4. Ask Codex, “Verify the diagnosis above. Add a regression test that fails before the fix, fix the cause and rerun the parser tests. Report the commands and results.”
 5. Open [Git Workbench](/git/#inspect-and-compare) to review the test and implementation together. Rerun the test in the project terminal.
 
+If an immediate or pending switch would widen the permission mode (such as leaving **Plan Mode**, moving into **Accept Edits**, **Manual Bypass** or **Bypass Permissions**, or escalating from **Manual Bypass** to **Bypass Permissions**) or carry either bypass mode to a changed destination—and you have not already explicitly chosen that mode for the exact target—Garcon asks you to **Review permissions** before applying or queueing the switch.
+
 ## Switch in a long chat
 
 Garcon skips summarization when the complete history it can carry fits within **100,000 estimated tokens**. Longer histories require successful compaction. Garcon keeps up to three recent turns alongside the summary. When a single turn is too large, Garcon summarizes the available history and keeps a shorter excerpt that prioritizes your latest request and recent results. The full transcript stays in the chat.
