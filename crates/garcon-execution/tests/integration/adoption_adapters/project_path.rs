@@ -1,6 +1,7 @@
 use garcon_contract::preambles::ChatPreambleSelection;
 use garcon_execution::session_types::PrepareProjectPathUpdateRequest;
 use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
     execution::{
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
         AgentProjectPathUpdates,
@@ -123,7 +124,7 @@ async fn forwards_the_resolved_native_session_and_preserves_the_preparation_resu
             let root = tempfile::tempdir().unwrap();
             let (chats, registry, updates) = fixture(root.path(), "/old").await;
             let result = registry
-                .prepare_project_path_update(&chats, "test", request())
+                .prepare_project_path_update(&chats, "test", &preparation().scope, request())
                 .await
                 .unwrap()
                 .unwrap();
@@ -163,7 +164,7 @@ async fn rejects_a_stale_request_before_calling_the_provider() {
             let root = tempfile::tempdir().unwrap();
             let (chats, registry, updates) = fixture(root.path(), "/changed").await;
             let error = registry
-                .prepare_project_path_update(&chats, "test", request())
+                .prepare_project_path_update(&chats, "test", &preparation().scope, request())
                 .await
                 .err()
                 .unwrap();
@@ -172,6 +173,28 @@ async fn rejects_a_stale_request_before_calling_the_provider() {
                 format!("Session changed while preparing project path: {CHAT}")
             );
             assert!(updates.requests.borrow().is_empty());
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rejects_a_preparation_from_another_worker_before_publication() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let (chats, registry, updates) = fixture(root.path(), "/old").await;
+            let mut scope = preparation().scope;
+            scope.instance_id = "instance-b".into();
+            let error = registry
+                .prepare_project_path_update(&chats, "test", &scope, request())
+                .await
+                .err()
+                .unwrap();
+            assert_eq!(
+                error.downcast_ref::<AgentCallError>().unwrap().outcome,
+                AgentDeliveryOutcome::Unknown
+            );
+            assert!(updates.settlements.borrow().is_empty());
         })
         .await;
 }

@@ -223,6 +223,21 @@ impl RemoteFacetClient {
         }
     }
 
+    fn instance_options(
+        &self,
+        options: Option<ExecutorCallOptions>,
+        preparation: Option<&AgentProjectPathPreparation>,
+    ) -> ExecutorResult<HeldCallOptions> {
+        let scope = self.sessions.scope(self.id())?;
+        if let Some(preparation) = preparation {
+            assert_agent_resource_scope(&scope, &preparation.scope).map_err(|error| *error)?;
+        }
+        Ok(HeldCallOptions {
+            instance_id: Some(scope.instance_id),
+            ..options.into()
+        })
+    }
+
     async fn call_raw(
         &self,
         method: RpcMethod,
@@ -697,7 +712,7 @@ impl AgentConfigurationValidation for RemoteFacetClient {
                 configuration: request,
                 agent_session_id: agent_session_id.map(str::to_owned),
             },
-            options,
+            self.instance_options(options, None)?,
         )
         .await
     }
@@ -725,7 +740,7 @@ impl AgentSessionConfigurationUpdates for RemoteFacetClient {
             Apply {
                 args: (agent_session_id, configuration, previous_configuration),
             },
-            options,
+            self.instance_options(options, None)?,
         )
         .await
     }
@@ -741,7 +756,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         self.new_resource(
             RpcMethod::ProjectPathUpdatesPrepare,
             request,
-            options.into(),
+            self.instance_options(options, None)?,
             RpcMethod::ProjectPathUpdatesRollback,
             |prepared: Option<AgentPreparedProjectPathUpdate>| {
                 prepared
@@ -757,6 +772,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        let options = self.instance_options(options, Some(&preparation))?;
         self.call(RpcMethod::ProjectPathUpdatesCommit, preparation, options)
             .await
     }
@@ -766,6 +782,7 @@ impl AgentProjectPathUpdates for RemoteFacetClient {
         preparation: AgentProjectPathPreparation,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
+        let options = self.instance_options(options, Some(&preparation))?;
         self.call(RpcMethod::ProjectPathUpdatesRollback, preparation, options)
             .await
     }

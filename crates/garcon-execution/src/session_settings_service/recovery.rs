@@ -16,14 +16,20 @@ use garcon_contract::{
 use garcon_interface::{
     domain_error::DomainError,
     execution::{AgentSessionConfiguration, AgentSessionConfigurationUpdates},
+    resources::AgentResourceScope,
 };
 
-use super::SettingsChatRegistry;
+use super::{SettingsChatRegistry, SettingsIntegration};
 use crate::{permission_review::from_chat, types::ExecutionOperationResult};
 
 #[derive(Default)]
 pub struct SessionSettingsRecovery {
     pending: RefCell<HashMap<String, Rc<PendingSettings>>>,
+}
+
+struct ProviderBinding {
+    scope: AgentResourceScope,
+    facet: Weak<dyn AgentSessionConfigurationUpdates>,
 }
 
 pub(super) struct PendingSettings {
@@ -32,7 +38,7 @@ pub(super) struct PendingSettings {
     session: Option<String>,
     pub source: PermissionDestination,
     pub previous: Option<AgentSessionConfiguration>,
-    provider: Option<Weak<dyn AgentSessionConfigurationUpdates>>,
+    provider: Option<ProviderBinding>,
     attempted: Option<AgentSessionConfiguration>,
 }
 
@@ -64,10 +70,14 @@ impl PendingSettings {
 
     pub(super) fn verify_provider(
         &self,
-        current: Option<&Rc<dyn AgentSessionConfigurationUpdates>>,
+        current: &SettingsIntegration,
     ) -> ExecutionOperationResult<()> {
         if let Some(provider) = &self.provider
-            && !current.is_some_and(|facet| provider.ptr_eq(&Rc::downgrade(facet)))
+            && (provider.scope != current.scope
+                || !current
+                    .session_configuration
+                    .as_ref()
+                    .is_some_and(|facet| provider.facet.ptr_eq(&Rc::downgrade(facet))))
         {
             return Err(refresh_required());
         }
@@ -147,10 +157,7 @@ impl SessionSettingsRecovery {
         incarnation: Option<ChatIncarnationToken>,
         entry: &ChatRegistryEntry,
         source: PermissionDestination,
-        live: Option<(
-            &Rc<dyn AgentSessionConfigurationUpdates>,
-            &AgentSessionConfiguration,
-        )>,
+        live: Option<(&SettingsIntegration, &AgentSessionConfiguration)>,
         attempted: Option<AgentSessionConfiguration>,
     ) {
         self.pending.borrow_mut().insert(
@@ -160,7 +167,15 @@ impl SessionSettingsRecovery {
                 epoch: entry.agent_ownership_epoch.clone(),
                 session: entry.agent_session_id.clone(),
                 source,
-                provider: live.map(|(provider, _)| Rc::downgrade(provider)),
+                provider: live.and_then(|(integration, _)| {
+                    integration
+                        .session_configuration
+                        .as_ref()
+                        .map(|provider| ProviderBinding {
+                            scope: integration.scope.clone(),
+                            facet: Rc::downgrade(provider),
+                        })
+                }),
                 previous: live.map(|(_, configuration)| configuration.clone()),
                 attempted,
             }),

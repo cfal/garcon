@@ -16,7 +16,7 @@ use garcon_contract::{
 };
 use garcon_interface::{
     domain_error::DomainError, integration::AgentIntegration, producer::AgentEstablishedSession,
-    transcript::AgentNativeSessionRef,
+    resources::AgentResourceScope, transcript::AgentNativeSessionRef,
 };
 use garcon_js::OptionalNullable;
 use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
@@ -46,6 +46,7 @@ struct ProjectSource<'a> {
     chat: &'a ChatRegistryEntry,
     owner: ChatOwnership,
     integration: Rc<AgentIntegration>,
+    scope: AgentResourceScope,
 }
 
 struct ProjectPathServices {
@@ -131,6 +132,7 @@ impl SessionCommands {
             .agents
             .settings_recovery()
             .assert_registry_current(&chat_id, &self.support.chats)?;
+        let integration = self.project_integration(&chat)?;
         let source = ProjectSource {
             chat: &chat,
             owner: self
@@ -138,7 +140,8 @@ impl SessionCommands {
                 .chats
                 .chat_ownership(&chat_id, &input.expected_executor_id)
                 .ok_or_else(|| unknown("Project path ownership unconfirmed before preparation"))?,
-            integration: self.project_integration(&chat)?,
+            scope: integration.producers.scope()?,
+            integration,
         };
         let next_path = resolve_updated_project_path(&input.project_path, |path| {
             services.executors.inspect_project(path, executor, None)
@@ -278,7 +281,13 @@ impl SessionCommands {
         let same_integration = || {
             self.directory
                 .get(&chat.agent_id, chat.executor_id.as_deref())
-                .is_some_and(|integration| Rc::ptr_eq(&source.integration, &integration))
+                .is_some_and(|integration| {
+                    Rc::ptr_eq(&source.integration, &integration)
+                        && integration
+                            .producers
+                            .scope()
+                            .is_ok_and(|scope| scope == source.scope)
+                })
         };
         if agents.is_agent_session_running(
             &chat.agent_id,
@@ -352,6 +361,7 @@ impl SessionCommands {
             agents.prepare_project_path_update(
                 &self.support.chats,
                 &chat.agent_id,
+                &source.scope,
                 PrepareProjectPathUpdateRequest {
                     chat_id: chat_id.clone(),
                     agent_session_id: chat.agent_session_id.clone(),

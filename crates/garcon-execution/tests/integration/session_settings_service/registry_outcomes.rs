@@ -591,6 +591,45 @@ async fn lost_narrowing_reply_prevents_reuse_until_explicit_refresh() {
 }
 
 #[tokio::test]
+async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
+    run_case(async {
+        let store = Store::new(Normal).await;
+        let host = store.admitted_host(Normal);
+        let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+        let request = || {
+            fixture.service.update_session_settings(
+                ID,
+                AgentSessionSettingsPatch {
+                    permission_mode: Some(ManualBypass),
+                    ..Default::default()
+                },
+                Some("owner"),
+                None,
+            )
+        };
+        host.failure.set(Some("reply"));
+        request().await.unwrap_err();
+        assert_eq!(host.configurations.borrow().len(), 1);
+        host.failure.set(None);
+        host.worker_instance.set("replacement");
+        let error = request().await.unwrap_err();
+        assert_eq!(
+            as_domain_error(error.as_ref()).unwrap().code,
+            ErrorCode::SESSION_BUSY
+        );
+        fixture.service.drain().await;
+        assert_eq!(host.configurations.borrow().len(), 1);
+        assert!(
+            fixture
+                .recovery
+                .assert_registry_current(ID, &store.registry)
+                .is_err()
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn uncertain_without_session_needs_explicit_confirmation_after_flush() {
     run_case(async {
         let store = Store::new(Normal).await;

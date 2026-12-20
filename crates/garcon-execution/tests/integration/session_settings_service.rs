@@ -44,7 +44,7 @@ use garcon_interface::{
         AgentConfigurationValidation, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,
     },
-    resources::{ExecutorCallOptions, ExecutorResult},
+    resources::{AgentResourceScope, ExecutorCallOptions, ExecutorResult},
     services::AgentSettings,
 };
 use garcon_js::{OptionalNullable, SystemClock, json::Opaque};
@@ -116,6 +116,7 @@ struct Host {
     literal: Cell<bool>,
     validation: Cell<bool>,
     live: Cell<bool>,
+    worker_instance: Cell<&'static str>,
     admitted: Cell<bool>,
     native_turn: Cell<bool>,
     provider_mode: Cell<Option<PermissionMode>>,
@@ -172,6 +173,7 @@ impl Host {
             literal: Cell::default(),
             validation: Cell::new(true),
             live: Cell::new(true),
+            worker_instance: Cell::new("first"),
             admitted: Cell::default(),
             native_turn: Cell::default(),
             provider_mode: Cell::default(),
@@ -308,6 +310,9 @@ impl SettingsIntegrationDirectory for Directory {
         _: &ChatRegistryEntry,
         integration: &SettingsIntegration,
     ) -> ExecutionOperationResult<()> {
+        if integration.scope.instance_id != self.0.worker_instance.get() {
+            return Err("executor instance changed".into());
+        }
         assert_eq!(
             integration.session_configuration.is_some(),
             self.0.live.get()
@@ -322,6 +327,11 @@ impl SettingsIntegrationDirectory for Directory {
         let host = &self.0;
         host.effect("require");
         Ok(SettingsIntegration {
+            scope: AgentResourceScope {
+                executor_id: "local".into(),
+                instance_id: host.worker_instance.get().into(),
+                integration_id: "test".into(),
+            },
             literal_execution: host.literal.get(),
             supported_thinking_modes: vec![],
             endpoints: None,

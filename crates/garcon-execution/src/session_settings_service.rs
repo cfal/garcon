@@ -34,7 +34,7 @@ use garcon_interface::{
         AgentConfigurationValidation, AgentSessionConfiguration, AgentSessionConfigurationUpdate,
         AgentSessionConfigurationUpdates,
     },
-    resources::ExecutorCallOptions,
+    resources::{AgentResourceScope, ExecutorCallOptions},
     services::{AgentEndpoints, AgentSettings},
 };
 use garcon_stores::api_providers::endpoint_resolver::{
@@ -176,6 +176,7 @@ impl SettingsChatRegistry for ChatRegistry {
 }
 
 pub struct SettingsIntegration {
+    pub scope: AgentResourceScope,
     pub literal_execution: bool,
     pub supported_thinking_modes: Vec<ThinkingMode>,
     pub endpoints: Option<Rc<dyn AgentEndpoints>>,
@@ -211,6 +212,9 @@ impl SettingsIntegrationDirectory for AgentDirectory {
         integration: &SettingsIntegration,
     ) -> ExecutionOperationResult<()> {
         let current = self.require(&entry.agent_id, entry.executor_id.as_deref())?;
+        if current.producers.scope()? != integration.scope {
+            return Err(stale_settings());
+        }
         match (
             &current.session_configuration,
             &integration.session_configuration,
@@ -235,6 +239,7 @@ impl SettingsIntegrationDirectory for AgentDirectory {
     ) -> ExecutionOperationResult<SettingsIntegration> {
         let integration = self.require(agent_id, executor_id)?;
         Ok(SettingsIntegration {
+            scope: integration.producers.scope()?,
             literal_execution: integration.literal_execution.is_some(),
             supported_thinking_modes: integration.descriptor.supported_thinking_modes.clone(),
             endpoints: integration.endpoints.clone(),
@@ -632,6 +637,9 @@ impl AgentSessionSettingsService {
             endpoint,
         };
         if let Some(validation) = integration.configuration_validation.as_ref() {
+            self.options
+                .directory
+                .check_session_configuration(entry, integration)?;
             validation
                 .validate(
                     configuration.clone(),
@@ -739,7 +747,7 @@ impl AgentSessionSettingsService {
             SelectionChange::Settings,
         );
         if let Some(record) = &pending {
-            record.verify_provider(integration.session_configuration.as_ref())?;
+            record.verify_provider(&integration)?;
             if !needs_review(&confirmation.source, &confirmation.target)
                 || needs_review(&record.source, &confirmation.target)
             {
@@ -813,6 +821,7 @@ impl AgentSessionSettingsService {
             || (permission_mode.is_bypass() && permission_mode != entry.permission_mode);
         let apply = async |expected: &ChatRegistryEntry| -> ExecutionOperationResult<()> {
             if let Some((provider, session)) = live {
+                check(expected)?;
                 recovery.record(
                     chat_id,
                     incarnation.clone(),
@@ -821,7 +830,7 @@ impl AgentSessionSettingsService {
                         || confirmation.source.clone(),
                         |record| record.source.clone(),
                     ),
-                    Some((provider, &prior)),
+                    Some((&integration, &prior)),
                     Some(configuration.clone()),
                 );
                 provider
@@ -849,7 +858,7 @@ impl AgentSessionSettingsService {
                 incarnation.clone(),
                 &entry,
                 confirmation.target.clone(),
-                live.map(|(provider, _)| (provider, &configuration)),
+                live.map(|_| (&integration, &configuration)),
                 None,
             );
         }
@@ -898,7 +907,7 @@ impl AgentSessionSettingsService {
                 incarnation.clone(),
                 &entry,
                 confirmation.source.clone(),
-                live.map(|(provider, _)| (provider, &prior)),
+                live.map(|_| (&integration, &prior)),
                 None,
             );
         }

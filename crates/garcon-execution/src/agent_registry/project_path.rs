@@ -4,12 +4,14 @@ use async_trait::async_trait;
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistry};
 use garcon_contract::chat_id::ChatId;
 use garcon_interface::{
+    errors::{AgentCallError, AgentDeliveryOutcome},
     execution::{
         AgentPrepareProjectPathUpdateRequest, AgentPreparedProjectPathUpdate,
         AgentProjectPathUpdatePreparation, AgentProjectPathUpdates,
     },
     native_history::AgentHistoryImportRequest,
     producer::{AgentEstablishedSession, AgentProducerEvent},
+    resources::AgentResourceScope,
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::OptionalNullable;
@@ -74,6 +76,7 @@ impl AgentRegistry {
         &self,
         chats: &ChatRegistry,
         agent_id: &str,
+        expected_scope: &AgentResourceScope,
         request: PrepareProjectPathUpdateRequest,
     ) -> ExecutionOperationResult<Option<Rc<dyn AgentProjectPathUpdatePreparation>>> {
         let mut entry = chats
@@ -114,6 +117,13 @@ impl AgentRegistry {
         else {
             return Ok(None);
         };
+        if &prepared.preparation.scope != expected_scope {
+            return Err(AgentCallError::new(
+                AgentDeliveryOutcome::Unknown,
+                "Project path preparation belongs to a different executor instance",
+            )
+            .into());
+        }
         Ok(Some(Rc::new(ProjectPathPreparation {
             updates: updates.clone(),
             prepared,
