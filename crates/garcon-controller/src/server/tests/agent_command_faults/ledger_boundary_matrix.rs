@@ -1,3 +1,5 @@
+mod pre_boundary;
+
 use garcon_chats::{
     agent_ownership_journal::DecideHandoff,
     agent_ownership_journal_format::{

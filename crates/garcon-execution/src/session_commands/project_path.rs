@@ -12,7 +12,7 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::{
-    integration::AgentIntegration, producer::AgentEstablishedSession,
+    domain_error::DomainError, integration::AgentIntegration, producer::AgentEstablishedSession,
     transcript::AgentNativeSessionRef,
 };
 use garcon_js::OptionalNullable;
@@ -86,6 +86,7 @@ impl SessionCommands {
         input: ProjectPathPatchRequest,
         services: ProjectPathServices,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
+        self.assert_no_pending_handoff(input.chat_id.as_str())?;
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |_| async move {
@@ -100,6 +101,7 @@ impl SessionCommands {
         services: &ProjectPathServices,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         let chat_id = input.chat_id;
+        self.assert_no_pending_handoff(chat_id.as_str())?;
         let chat = self
             .support
             .chats
@@ -160,6 +162,13 @@ impl SessionCommands {
             .await;
         self.queue.release_transcript_snapshot(&reservation).await?;
         result
+    }
+
+    fn assert_no_pending_handoff(&self, chat_id: &str) -> ExecutionOperationResult<()> {
+        if (self.ownership_transfer_pending)(chat_id) && self.support.chats.has_chat(chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
+        Ok(())
     }
 
     fn project_integration(

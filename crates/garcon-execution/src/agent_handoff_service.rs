@@ -14,11 +14,14 @@ use futures::{
 };
 use garcon_base::{
     event_loop::{EventLoopSteps, spawn_started},
-    keyed_lock::LockAborted,
+    keyed_lock::{KeyedLock, LockAborted},
     log::{Logger, create_logger},
 };
 use garcon_chats::{
-    agent_ownership_journal::{AgentOwnershipJournal, DecideHandoff, matches_handoff_target},
+    agent_ownership_journal::{
+        AgentOwnershipJournal, DecideHandoff, HandoffBinding, HandoffConfirmationRequired,
+        HandoffStatus,
+    },
     agent_ownership_journal_format::{
         AgentHandoffIntent, HandoffSource, ResolvedAgentHandoffTarget,
         TranscriptWatermark as JournalWatermark,
@@ -111,6 +114,7 @@ pub struct HandoffPreparationInput {
 }
 
 pub struct AgentHandoffOptions {
+    pub chat_mutation_lock: Rc<KeyedLock>,
     pub registry: Rc<ChatRegistry>,
     pub resolver: AgentHandoffTargetResolver,
     pub ownership: Rc<AgentOwnershipJournal>,
@@ -127,13 +131,12 @@ type Attempt = Shared<LocalBoxFuture<'static, ()>>;
 pub struct AgentHandoffService {
     deps: AgentHandoffOptions,
     recoveries: RefCell<HashMap<String, Rc<Recovery>>>,
-    attempts: RefCell<HashMap<String, Attempt>>,
     preparations: RefCell<HashMap<ChatId, Rc<PlanningCancellation>>>,
     shutdown: CancellationToken,
     tasks: TaskTracker,
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum RecoveryStep {
     LedgerBoundary,
     Registry,
@@ -155,6 +158,9 @@ impl RecoveryStep {
 }
 
 struct Recovery {
+    binding: HandoffBinding,
+    key: LedgerKey,
+    active: RefCell<Option<Attempt>>,
     intent: AgentHandoffIntent,
     step: Cell<RecoveryStep>,
     scheduled: Cell<bool>,
@@ -176,7 +182,6 @@ impl AgentHandoffService {
         Rc::new(Self {
             deps,
             recoveries: RefCell::default(),
-            attempts: RefCell::default(),
             preparations: RefCell::default(),
             shutdown: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -234,6 +239,35 @@ impl AgentHandoffService {
         }))
     }
 
+    pub(crate) fn has_pending(&self, chat: &str) -> bool {
+        self.deps.ownership.has_pending(chat)
+    }
+
+    pub(crate) fn pending_request(
+        &self,
+        chat: &str,
+        request: &str,
+    ) -> ExecutionOperationResult<Option<AgentHandoffIntent>> {
+        if !self.has_pending(chat) {
+            return Ok(None);
+        }
+        self.deps
+            .ownership
+            .find_handoff(chat, request)
+            .map(Some)
+            .ok_or_else(|| DomainError::new_ownership_transfer_pending().into())
+    }
+
+    pub(crate) async fn resume_handoff(
+        self: &Rc<Self>,
+        intent: AgentHandoffIntent,
+    ) -> ExecutionOperationResult<()> {
+        let chat = intent.chat_id.clone();
+        self.roll_forward(intent).await?;
+        self.notify_committed(&chat).await;
+        Ok(())
+    }
+
     pub async fn recover_pending_handoffs(self: &Rc<Self>) {
         if self.shutdown.is_cancelled() {
             return;
@@ -243,88 +277,128 @@ impl AgentHandoffService {
                 .ownership
                 .pending_handoffs()
                 .into_iter()
-                .map(|intent| {
-                    let recovery = self.ensure_recovery(intent, RecoveryStep::LedgerBoundary);
-                    async move {
-                        self.recover(recovery, 0).await;
+                .map(|intent| async move {
+                    let chat = &intent.chat_id;
+                    match self.ensure_recovery(&intent, RecoveryStep::LedgerBoundary) {
+                        Ok(recovery) => self.recover(recovery, 0).await,
+                        Err(error) => warn_handoff_failure(
+                            chat,
+                            RecoveryStep::LedgerBoundary.label(),
+                            None,
+                            error.as_ref(),
+                        ),
                     }
                 }),
         )
         .await;
     }
 
+    fn capture_recovery(
+        &self,
+        intent: &AgentHandoffIntent,
+        step: RecoveryStep,
+    ) -> ExecutionOperationResult<Rc<Recovery>> {
+        Ok(Rc::new(Recovery {
+            binding: self.deps.ownership.capture_handoff(intent)?,
+            key: self.deps.store.capture_chat_key(&intent.chat_id)?,
+            intent: intent.clone(),
+            step: Cell::new(step),
+            active: RefCell::default(),
+            scheduled: Cell::new(false),
+            stop: self.shutdown.child_token(),
+        }))
+    }
+
+    fn ensure_recovery(
+        &self,
+        intent: &AgentHandoffIntent,
+        step: RecoveryStep,
+    ) -> ExecutionOperationResult<Rc<Recovery>> {
+        if let Some(current) = self.recoveries.borrow().get(&intent.operation_id)
+            && matches!(current.binding.status(), HandoffStatus::Pending(_))
+        {
+            return Ok(current.clone());
+        }
+        let recovery = self.capture_recovery(intent, step)?;
+        self.track_recovery(&recovery);
+        Ok(recovery)
+    }
+
+    fn track_recovery(&self, recovery: &Rc<Recovery>) {
+        if let Some(previous) = self
+            .recoveries
+            .borrow_mut()
+            .insert(recovery.intent.operation_id.clone(), recovery.clone())
+        {
+            previous.stop.cancel();
+        }
+    }
+
     async fn roll_forward(
         self: &Rc<Self>,
         intent: AgentHandoffIntent,
     ) -> ExecutionOperationResult<()> {
-        if let Some(recovery) = self.recoveries.borrow_mut().remove(&intent.operation_id) {
-            recovery.stop.cancel();
+        let recovery = self.capture_recovery(&intent, RecoveryStep::LedgerBoundary)?;
+        let previous = self.recoveries.borrow().get(&intent.operation_id).cloned();
+        if let Some(previous) = previous {
+            if previous.step.get() == RecoveryStep::Fenced
+                && matches!(previous.binding.status(), HandoffStatus::Pending(_))
+            {
+                return Err(HandoffBoundaryCorruption(intent.chat_id).into());
+            }
+            self.retire_recovery(&previous);
+            previous.stop.cancel();
         }
-        self.deps.ledger.close_producer(&intent.chat_id)?;
-        for step in [
-            RecoveryStep::LedgerBoundary,
-            RecoveryStep::Registry,
-            RecoveryStep::Journal,
-            RecoveryStep::Producer,
-        ] {
-            for attempt in 0..REQUEST_ATTEMPTS {
-                self.check_shutdown()?;
-                match self.execute_step(&intent, step, false).await {
-                    Ok(_) => break,
-                    Err(error) => {
-                        self.check_shutdown()?;
-                        if error.is::<HandoffBoundaryCorruption>() {
-                            return Err(error);
-                        }
-                        warn_handoff_failure(
-                            &intent.chat_id,
-                            step.label(),
-                            Some(attempt + 1),
-                            error.as_ref(),
+        let mut failures = HashMap::new();
+        loop {
+            self.check_shutdown()?;
+            let step = recovery.step.get();
+            match self.execute_step(&recovery).await {
+                Ok(None) => return Ok(()),
+                Ok(Some(RecoveryStep::Fenced)) => {
+                    return Err(DomainError::new_ownership_transfer_pending().into());
+                }
+                Ok(Some(next)) => recovery.step.set(next),
+                Err(error) => {
+                    self.check_shutdown()?;
+                    if error.is::<HandoffBoundaryCorruption>() {
+                        recovery.step.set(RecoveryStep::Fenced);
+                        self.track_recovery(&recovery);
+                        return Err(error);
+                    }
+                    let attempt = failures.entry(step).or_insert(0);
+                    *attempt += 1;
+                    warn_handoff_failure(
+                        &intent.chat_id,
+                        step.label(),
+                        Some(*attempt),
+                        error.as_ref(),
+                    );
+                    if *attempt == REQUEST_ATTEMPTS {
+                        self.track_recovery(&recovery);
+                        self.schedule(recovery, 0);
+                        let failure = format!(
+                            "Decided handoff step exceeded its request retry budget: {}",
+                            step.label()
                         );
-                        if attempt + 1 == REQUEST_ATTEMPTS {
-                            let recovery = self.ensure_recovery(intent, step);
-                            self.schedule(recovery, 0);
-                            let failure = format!(
-                                "Decided handoff step exceeded its request retry budget: {}",
-                                step.label()
-                            );
-                            return Err(DomainError::new_ownership_transfer_pending()
-                                .with_cause(Box::new(HandoffStepRetryLimitError { failure }))
-                                .into());
-                        }
-                        tokio::select! {
-                            () = self.shutdown.cancelled() => return self.check_shutdown(),
-                            () = tokio::time::sleep(retry_delay(attempt)) => {},
-                        }
+                        return Err(DomainError::new_ownership_transfer_pending()
+                            .with_cause(Box::new(HandoffStepRetryLimitError { failure }))
+                            .into());
+                    }
+                    tokio::select! {
+                        () = self.shutdown.cancelled() => return self.check_shutdown(),
+                        () = tokio::time::sleep(retry_delay(*attempt - 1)) => {},
                     }
                 }
             }
         }
-        Ok(())
-    }
-
-    fn ensure_recovery(&self, intent: AgentHandoffIntent, step: RecoveryStep) -> Rc<Recovery> {
-        self.recoveries
-            .borrow_mut()
-            .entry(intent.operation_id.clone())
-            .or_insert_with(|| {
-                Rc::new(Recovery {
-                    intent,
-                    step: Cell::new(step),
-                    scheduled: Cell::new(false),
-                    stop: self.shutdown.child_token(),
-                })
-            })
-            .clone()
     }
 
     async fn recover(self: &Rc<Self>, recovery: Rc<Recovery>, retry: usize) {
         if recovery.stop.is_cancelled() {
             return;
         }
-        let id = recovery.intent.operation_id.clone();
-        let running = self.attempts.borrow().get(&id).cloned();
+        let running = recovery.active.borrow().clone();
         if let Some(active) = running {
             active.await;
             return;
@@ -338,43 +412,54 @@ impl AgentHandoffService {
         }
         .boxed_local()
         .shared();
-        self.attempts
-            .borrow_mut()
-            .insert(id.clone(), active.clone());
+        recovery.active.replace(Some(active.clone()));
         let service = self.clone();
         spawn_started(self.tasks.track_future(async move {
-            service.attempt_recovery(&recovery, retry).await;
-            service.attempts.borrow_mut().remove(&id);
+            let _ = service
+                .deps
+                .chat_mutation_lock
+                .run_exclusive(
+                    &format!("chat:{}", recovery.intent.chat_id),
+                    || service.attempt_recovery(&recovery, retry),
+                    Some(&recovery.stop),
+                )
+                .await;
+            recovery.active.take();
             let _ = done.send(());
         }));
         active.await;
     }
 
+    fn retire_recovery(&self, recovery: &Rc<Recovery>) {
+        let id = &recovery.intent.operation_id;
+        let mut tracked = self.recoveries.borrow_mut();
+        if tracked
+            .get(id)
+            .is_some_and(|current| Rc::ptr_eq(current, recovery))
+        {
+            tracked.remove(id);
+        }
+    }
+
     async fn attempt_recovery(self: &Rc<Self>, recovery: &Rc<Recovery>, retry: usize) {
         let intent = &recovery.intent;
         while !recovery.stop.is_cancelled() {
-            let step = recovery.step.get();
-            if step == RecoveryStep::Fenced {
-                return;
-            }
-            let boundary_displaced =
-                || step == RecoveryStep::LedgerBoundary && !self.is_pending(intent);
-            if boundary_displaced() {
-                recovery.step.set(RecoveryStep::Fenced);
-                return;
-            }
-            match self.execute_step(intent, step, true).await {
+            match self.execute_step(recovery).await {
+                Ok(Some(RecoveryStep::Fenced)) => {
+                    recovery.step.set(RecoveryStep::Fenced);
+                    self.retire_recovery(recovery);
+                    return;
+                }
                 Ok(Some(next)) => recovery.step.set(next),
                 Ok(None) => {
-                    if !recovery.stop.is_cancelled() {
-                        self.recoveries.borrow_mut().remove(&intent.operation_id);
-                    }
+                    self.retire_recovery(recovery);
                     self.notify_committed(&intent.chat_id).await;
                     return;
                 }
                 Err(error) => {
-                    if boundary_displaced() {
+                    if !self.can_recover(recovery) {
                         recovery.step.set(RecoveryStep::Fenced);
+                        self.retire_recovery(recovery);
                         return;
                     }
                     let corrupt = error.is::<HandoffBoundaryCorruption>();
@@ -411,11 +496,7 @@ impl AgentHandoffService {
             }
             recovery.scheduled.set(false);
             if let Some(service) = service.upgrade() {
-                let current = service
-                    .attempts
-                    .borrow()
-                    .get(&recovery.intent.operation_id)
-                    .cloned();
+                let current = recovery.active.borrow().clone();
                 if let Some(current) = current {
                     current.await;
                 }
@@ -424,77 +505,71 @@ impl AgentHandoffService {
         });
     }
 
+    fn can_recover(&self, recovery: &Recovery) -> bool {
+        let intent = &recovery.intent;
+        let chat = &intent.chat_id;
+        if self.deps.store.capture_chat_key(chat).as_ref().ok() != Some(&recovery.key) {
+            return false;
+        }
+        match recovery.binding.status() {
+            HandoffStatus::Pending(_) => recovery.step.get() != RecoveryStep::Producer,
+            HandoffStatus::Displaced => false,
+            HandoffStatus::Discharged => {
+                let target = &intent.target.execution;
+                recovery.step.get() != RecoveryStep::LedgerBoundary
+                    && !self.has_pending(chat)
+                    && self.deps.registry.get_chat(chat).is_some_and(|entry| {
+                        entry.agent_ownership_epoch == intent.target.agent_ownership_epoch
+                            && entry.agent_id == target.agent_id
+                            && effective_executor_id(entry.executor_id.as_deref())
+                                == effective_executor_id(target.executor_id.as_deref())
+                    })
+            }
+        }
+    }
+
     async fn execute_step(
         &self,
-        intent: &AgentHandoffIntent,
-        step: RecoveryStep,
-        recovering: bool,
+        recovery: &Recovery,
     ) -> ExecutionOperationResult<Option<RecoveryStep>> {
-        Ok(Some(match step {
+        if !self.can_recover(recovery) {
+            return Ok(Some(RecoveryStep::Fenced));
+        }
+        let chat = &recovery.intent.chat_id;
+        Ok(Some(match recovery.step.get() {
             RecoveryStep::LedgerBoundary => {
-                if recovering {
-                    self.deps.ledger.close_producer(&intent.chat_id)?;
-                }
-                self.apply_ledger_boundary(intent).await?;
+                self.deps.ledger.close_producer(chat)?;
+                self.install_boundary(recovery).await?;
                 RecoveryStep::Registry
             }
+            RecoveryStep::Registry | RecoveryStep::Journal
+                if matches!(recovery.binding.status(), HandoffStatus::Discharged) =>
+            {
+                RecoveryStep::Producer
+            }
             RecoveryStep::Registry => {
-                if recovering && !self.is_pending(intent) {
-                    if matches_handoff_target(
-                        self.deps.registry.get_chat(&intent.chat_id).as_ref(),
-                        intent,
-                    ) {
-                        RecoveryStep::Producer
-                    } else {
-                        create_logger("agents:handoff").warn(&format!(
-                            "Pending handoff recovery stopped after its intent disappeared: {}",
-                            intent.operation_id
-                        ));
-                        RecoveryStep::Fenced
-                    }
-                } else {
-                    self.deps
-                        .ownership
-                        .apply_handoff_decision(&intent.operation_id)
-                        .await?;
-                    RecoveryStep::Journal
-                }
+                recovery.binding.apply().await?;
+                RecoveryStep::Journal
             }
             RecoveryStep::Journal => {
-                let completed = if self.is_pending(intent) {
-                    self.deps
-                        .ownership
-                        .complete_handoff(&intent.operation_id)
-                        .await
-                } else {
-                    Ok(())
-                };
-                if let Err(error) = completed
-                    && self.is_pending(intent)
-                {
+                if let Err(error) = recovery.binding.complete().await {
+                    if error.is::<HandoffConfirmationRequired>() {
+                        recovery.step.set(RecoveryStep::Registry);
+                    }
                     return Err(error);
                 }
                 RecoveryStep::Producer
             }
             RecoveryStep::Producer => {
-                let matches_target = || {
-                    matches_handoff_target(
-                        self.deps.registry.get_chat(&intent.chat_id).as_ref(),
-                        intent,
-                    )
-                };
-                let writer = if matches_target() {
-                    Some(self.pin_handoff_writer(&intent.chat_id).await?)
-                } else {
-                    None
-                };
-                if writer.is_none() || !matches_target() {
-                    if recovering {
-                        return Ok(Some(RecoveryStep::Fenced));
-                    }
-                    return Err(LedgerAdmissionError::Retired.into());
+                let _writer = self.probe_handoff_writer(&recovery.key).await?;
+                self.check_shutdown()?;
+                if !self.can_recover(recovery) {
+                    return Ok(Some(RecoveryStep::Fenced));
                 }
-                self.deps.runtime.reopen_producer(&intent.chat_id).await?;
+                self.deps.runtime.reopen_producer(chat).await?;
+                if !self.can_recover(recovery) {
+                    return Ok(Some(RecoveryStep::Fenced));
+                }
                 return Ok(None);
             }
             RecoveryStep::Fenced => RecoveryStep::Fenced,
@@ -512,15 +587,17 @@ impl AgentHandoffService {
             .ownership
             .find_handoff(chat_id, client_request_id)
             .ok_or("No persisted handoff intent for the boundary test")?;
-        self.apply_ledger_boundary(&intent).await
+        let recovery = self.capture_recovery(&intent, RecoveryStep::LedgerBoundary)?;
+        self.install_boundary(&recovery).await
     }
 
-    async fn apply_ledger_boundary(
-        &self,
-        intent: &AgentHandoffIntent,
-    ) -> ExecutionOperationResult<()> {
+    async fn install_boundary(&self, recovery: &Recovery) -> ExecutionOperationResult<()> {
+        let intent = &recovery.intent;
         let chat = &intent.chat_id;
-        let _writer = self.pin_handoff_writer(chat).await?;
+        let _writer = self.probe_handoff_writer(&recovery.key).await?;
+        if !self.can_recover(recovery) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
         let view = transcript_view_id(&intent.watermark.view_id)?;
         let target = &intent.target.execution;
         let from_executor = effective_executor_id(intent.source.executor_id.as_deref());
@@ -547,15 +624,7 @@ impl AgentHandoffService {
             })
             .await?;
         self.check_shutdown()?;
-        if !self
-            .deps
-            .ownership
-            .find_handoff(chat, &intent.client_request_id)
-            .is_some_and(|current| {
-                current.operation_id == intent.operation_id
-                    && current.target.agent_ownership_epoch == intent.target.agent_ownership_epoch
-            })
-        {
+        if !self.can_recover(recovery) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
         if conflicting {
@@ -579,19 +648,22 @@ impl AgentHandoffService {
                     )?
                     .ordinal
             }
-            Some(ordinal) => ordinal,
+            Some(ordinal) => {
+                if self
+                    .deps
+                    .store
+                    .current_view(chat)?
+                    .is_some_and(|current| current.content_start_ordinal == ordinal + 1)
+                {
+                    return Ok(());
+                }
+                ordinal
+            }
         };
         self.deps
             .store
             .advance_content_start(chat, &view, marker + 1)?;
         Ok(())
-    }
-
-    fn is_pending(&self, intent: &AgentHandoffIntent) -> bool {
-        self.deps
-            .ownership
-            .find_handoff(&intent.chat_id, &intent.client_request_id)
-            .is_some_and(|current| current.operation_id == intent.operation_id)
     }
 
     async fn pin_handoff_writer(
@@ -653,6 +725,43 @@ fn operation_id(chat: &ChatId, request: &str) -> String {
     digest.update([0_u8]);
     digest.update(request);
     format!("agent-handoff:{:x}", digest.finalize())
+}
+
+pub(crate) fn verify_replay(
+    intent: &AgentHandoffIntent,
+    handoff: &AgentHandoffRequest,
+) -> ExecutionOperationResult<()> {
+    verify_submission(
+        intent,
+        &target_hash(handoff)?,
+        &handoff.expected_agent_ownership_epoch,
+    )
+}
+
+fn verify_submission(
+    intent: &AgentHandoffIntent,
+    submitted_hash: &str,
+    source_epoch: &str,
+) -> ExecutionOperationResult<()> {
+    if intent.submitted_target_hash != submitted_hash {
+        return Err(DomainError::new(
+            ErrorCode::IDEMPOTENCY_CONFLICT,
+            "clientRequestId was reused with a different handoff target.",
+            409,
+            false,
+        )
+        .into());
+    }
+    if intent.source.agent_ownership_epoch != source_epoch {
+        return Err(DomainError::new(
+            ErrorCode::STALE_CHAT_OWNERSHIP,
+            "The chat owner changed before this handoff was submitted.",
+            409,
+            false,
+        )
+        .into());
+    }
+    Ok(())
 }
 
 fn target_hash(handoff: &AgentHandoffRequest) -> Result<String, Box<dyn Error>> {

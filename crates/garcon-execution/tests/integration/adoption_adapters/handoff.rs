@@ -467,6 +467,7 @@ impl Fixture {
         let runtime = Rc::new(Runtime::default());
         let prepared = Rc::new(PreparedCarryoverStore::default());
         let service = AgentHandoffService::new(AgentHandoffOptions {
+            chat_mutation_lock: Rc::new(garcon_base::keyed_lock::KeyedLock::new()),
             registry: chats.clone(),
             resolver,
             ownership: ownership.clone(),

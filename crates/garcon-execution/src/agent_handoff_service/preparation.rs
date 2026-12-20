@@ -102,15 +102,11 @@ impl HandoffPreparation {
     }
 
     async fn complete_pending(&self, intent: AgentHandoffIntent) -> ExecutionOperationResult<()> {
-        if intent.submitted_target_hash != self.submitted_target_hash {
-            return Err(DomainError::new(
-                ErrorCode::IDEMPOTENCY_CONFLICT,
-                "clientRequestId was reused with a different handoff target.",
-                409,
-                false,
-            )
-            .into());
-        }
+        verify_submission(
+            &intent,
+            &self.submitted_target_hash,
+            &self.input.handoff.expected_agent_ownership_epoch,
+        )?;
         self.install_decision(intent).await?;
         self.service.notify_committed(&self.input.chat_id).await;
         Ok(())
@@ -124,10 +120,21 @@ impl HandoffPreparation {
     ) -> ExecutionOperationResult<()> {
         let deps = &self.service.deps;
         let input = &self.input;
-        self.require_source()?;
-        if let Some(intent) = self.pending() {
+        if let Some(intent) = self
+            .service
+            .pending_request(&input.chat_id, &input.client_request_id)?
+        {
+            (context.assert_admission_active)()?;
+            if let Some(check) = input
+                .guard_decision
+                .as_ref()
+                .and_then(|guard| guard.cli_authority())
+            {
+                check()?;
+            }
             return self.complete_pending(intent).await;
         }
+        self.require_source()?;
         let chat = input.chat_id.as_str();
         let target = &input.target;
         let check = || -> ExecutionOperationResult<()> {
@@ -274,6 +281,9 @@ impl HandoffPreparation {
     }
 
     fn require_source(&self) -> ExecutionOperationResult<()> {
+        if self.service.has_pending(&self.input.chat_id) {
+            return Err(DomainError::new_ownership_transfer_pending().into());
+        }
         let Some(current) = self.service.deps.registry.get_chat(&self.input.chat_id) else {
             return Err(DomainError::new(
                 ErrorCode::CHAT_DELETED,

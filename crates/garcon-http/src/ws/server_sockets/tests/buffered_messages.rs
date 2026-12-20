@@ -272,6 +272,7 @@ struct ChatFixture {
     ledger: Rc<TranscriptLedgerService>,
     store: Rc<TranscriptLedgerStore>,
     producer: Rc<RefCell<Option<Rc<ProducerLease>>>>,
+    pending: Rc<Cell<bool>>,
 }
 
 impl ChatFixture {
@@ -356,6 +357,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
     } else {
         None
     }));
+    let pending = Rc::new(Cell::new(false));
     let reload = Rc::new(ChatReloadHandler::new(
         registry.clone(),
         Rc::new(TranscriptReloadService::new(
@@ -363,6 +365,10 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
                 ledger: ledger.clone(),
                 adoption,
                 registry: Rc::new(TranscriptMutationRegistry::new(registry.clone())),
+                ownership_transfer_pending: Rc::new({
+                    let pending = pending.clone();
+                    move |_| pending.get()
+                }),
                 integrations: Rc::new(History),
                 execution: Rc::new(History),
                 reopen_producer: Rc::new({
@@ -429,6 +435,7 @@ async fn chat_fixture(reloadable: bool, reload_hold: Option<ReloadHold>) -> Chat
         ledger,
         store,
         producer,
+        pending,
     }
 }
 
@@ -620,6 +627,28 @@ async fn buffered_reload_completes_before_duplicate_checks_request_id() {
                 assert_eq!(pair[0]["type"], "chat-reload-progress");
                 assert_eq!(pair[1]["code"], "HISTORY_LOAD_FAILED");
             }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn buffered_reload_refuses_a_pending_handoff_with_retryable_chat_running() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = chat_fixture(false, None).await;
+            fixture.pending.set(true);
+            let (mut client, driver) =
+                buffered_frames(&fixture.browser.sockets, &serde_json::to_vec(&reload()).unwrap(), None).await;
+            let driver = tokio::task::spawn_local(driver);
+            assert_eq!(reply(&mut client).await["phase"], "preparing");
+            assert_eq!(reply(&mut client).await, json!({
+                "type": "client-request-error", "clientRequestId": "reload", "requestType": "chat-reload",
+                "chatId": CHAT, "code": "CHAT_RUNNING",
+                "message": "Wait for the agent handoff to finish before reloading.", "retryable": true,
+            }));
+            drop(client);
+            driver.await.unwrap();
+            fixture.stop().await;
         })
         .await;
 }

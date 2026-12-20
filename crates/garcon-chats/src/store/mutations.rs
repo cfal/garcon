@@ -1,3 +1,5 @@
+pub(crate) mod handoff;
+
 use std::{future::Future, rc::Rc};
 
 use garcon_base::reference_retention::{ReferenceLease, RetainReferences};
@@ -30,8 +32,8 @@ use crate::{
     ShutdownFlushPhase, ShutdownFlushProgress,
     debounced_save::DebouncedSave,
     registry_contracts::{
-        CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatRegistryEntry, EntryField,
-        StoredEntry,
+        CarryOverMigrationQuarantine, CarryOverSegmentRef, ChatIncarnation, ChatRegistryEntry,
+        EntryField, StoredEntry,
     },
     registry_entry_codec::{assert_preamble_boundary_binding, assert_seed_receipt_binding},
 };
@@ -178,9 +180,9 @@ enum PhasedTarget {
 }
 
 struct DelegationWrite {
-    child: Rc<()>,
+    child: ChatIncarnation,
     parent_revision: u64,
-    target: Option<(ChatId, Rc<()>)>,
+    target: Option<(ChatId, ChatIncarnation)>,
 }
 
 impl DelegationWrite {
@@ -235,6 +237,28 @@ struct LiveUpdate {
 }
 
 impl Update {
+    fn ownership(
+        executor: Option<String>,
+        project_path: String,
+        patch: ChatRegistryPatch,
+    ) -> Result<Self, RegistryError> {
+        let executor = executor.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
+        if !is_executor_id(&Value::String(executor.clone())) || trim(&project_path).is_empty() {
+            return Err(invalid("Invalid execution target"));
+        }
+        let executor_id = if executor == LOCAL_EXECUTOR_ID {
+            OptionalNullable::ABSENT
+        } else {
+            OptionalNullable::some(executor)
+        };
+        Ok(Self {
+            patch,
+            executor_id: Some(executor_id),
+            project_path: Some(project_path),
+            ..Default::default()
+        })
+    }
+
     fn apply(&self, entry: &mut StoredEntry) {
         let executor_changed = self.executor_id.as_ref().is_some_and(|executor| {
             executor.as_deref().unwrap_or(LOCAL_EXECUTOR_ID)
@@ -558,6 +582,7 @@ impl ChatRegistry {
             let Some((id, stored)) = state.snapshot.sessions.get_key_value(chat_id) else {
                 return Ok(false);
             };
+            stored.check_handoff_edit(None)?;
             (id.clone(), stored.incarnation.clone())
         };
         let prepared = prepare(id.clone()).await;
@@ -567,7 +592,7 @@ impl ChatRegistry {
         self.remove_chat_with(&id, reason, prepared)
     }
 
-    fn is_removal_target(&self, chat_id: &ChatId, incarnation: &Rc<()>) -> bool {
+    fn is_removal_target(&self, chat_id: &ChatId, incarnation: &ChatIncarnation) -> bool {
         self.state
             .borrow()
             .snapshot
@@ -584,6 +609,9 @@ impl ChatRegistry {
     ) -> Result<bool, RegistryError> {
         self.persistence.check()?;
         let mut state = self.state.borrow_mut();
+        if let Some(stored) = state.snapshot.sessions.get(chat_id) {
+            stored.check_handoff_edit(None)?;
+        }
         let Some((id, stored)) = Rc::make_mut(&mut state.snapshot)
             .sessions
             .shift_remove_entry(chat_id)
@@ -656,11 +684,17 @@ impl ChatRegistry {
         &self,
         snapshot: &ChatRegistrySnapshot,
         shutdown: Option<&ShutdownFlushProgress>,
+        inherited_provider: Option<&str>,
     ) -> Result<(), RegistryError> {
-        let providers = provider_ids(snapshot);
+        let mut displaced = Vec::new();
+        let providers = provider_ids(snapshot.sessions.values().inspect(|stored| {
+            if let Some(pending) = stored.displaced_handoff() {
+                displaced.push(pending);
+            }
+        }));
         let inherited = {
             let state = self.state.borrow();
-            let mut inherited = provider_ids(&state.snapshot);
+            let mut inherited = provider_ids(state.snapshot.sessions.values());
             inherited.extend(state.durable_providers.iter().cloned());
             inherited.extend(state.uncertain_providers.iter().cloned());
             inherited
@@ -668,7 +702,10 @@ impl ChatRegistry {
         let _lease = retain(
             self.options.retain_provider_references.as_ref(),
             providers.iter().map(String::as_str),
-            inherited.iter().map(String::as_str),
+            inherited
+                .iter()
+                .map(String::as_str)
+                .chain(inherited_provider),
         )?;
         let write = match shutdown {
             Some(progress) => {
@@ -679,6 +716,11 @@ impl ChatRegistry {
             }
             None => self.options.writer.write(&self.path, snapshot).await,
         };
+        if write.is_ok() || write.as_ref().is_err_and(|error| error.renamed) {
+            for pending in displaced {
+                pending.invalidate();
+            }
+        }
         match write {
             Ok(()) => {
                 let mut state = self.state.borrow_mut();
@@ -757,7 +799,7 @@ impl ChatRegistry {
             let state = self.state.borrow();
             (state.snapshot.clone(), state.revision)
         };
-        self.write_snapshot(&snapshot, shutdown).await?;
+        self.write_snapshot(&snapshot, shutdown, None).await?;
         let mut state = self.state.borrow_mut();
         if state.revision == revision {
             state.dirty = false;
@@ -815,6 +857,7 @@ impl ChatRegistry {
         normalize_update(&id, &old.entry, &mut update)?;
         let mut candidate = old.clone();
         update.apply(&mut candidate);
+        old.check_live_handoff_edit(&candidate.entry)?;
         check_binding(&candidate.entry)?;
         let next_provider = candidate.entry.api_provider_id.as_deref();
         let current_provider = old
@@ -922,13 +965,11 @@ impl ChatRegistry {
         };
         if let Err(error) = flushed {
             let mut state = self.state.borrow_mut();
-            if state.chat_revisions.get(&entry.id) == Some(&revision) {
-                if state
-                    .snapshot
-                    .sessions
-                    .get(&entry.id)
-                    .is_some_and(|current| !Rc::ptr_eq(&current.ownership, &previous.ownership))
-                {
+            if state.chat_revisions.get(&entry.id) == Some(&revision)
+                && let Some(current) = state.snapshot.sessions.get(&entry.id)
+                && current.check_handoff_edit(Some(&previous.entry)).is_ok()
+            {
+                if !Rc::ptr_eq(&current.ownership, &previous.ownership) {
                     previous.ownership = Rc::new(());
                     state.ownership_revision += 1;
                 }
@@ -955,27 +996,8 @@ impl ChatRegistry {
         project_path: String,
         patch: ChatRegistryPatch,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        let executor = executor.unwrap_or_else(|| LOCAL_EXECUTOR_ID.into());
-        if !is_executor_id(&Value::String(executor.clone())) || trim(&project_path).is_empty() {
-            return Err(invalid("Invalid execution target"));
-        }
-        let executor_id = if executor == LOCAL_EXECUTOR_ID {
-            OptionalNullable::ABSENT
-        } else {
-            OptionalNullable::some(executor)
-        };
-        self.update_flushed(
-            id,
-            Update {
-                patch,
-                executor_id: Some(executor_id),
-                script_policy: None,
-                project_path: Some(project_path),
-                parent: None,
-                revoke_script_launch: false,
-            },
-        )
-        .await
+        self.update_flushed(id, Update::ownership(executor, project_path, patch)?)
+            .await
     }
 
     pub async fn update_project_path(
@@ -1147,6 +1169,13 @@ impl ChatRegistry {
         update: Update,
         authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        if let Some(entry) = self.state.borrow().snapshot.sessions.get(id)
+            && entry.incarnation.borrow().strong_count() != 0
+        {
+            let mut candidate = entry.clone();
+            update.apply(&mut candidate);
+            entry.check_handoff_edit(Some(&candidate.entry))?;
+        }
         let target = if update.parent.is_some() || update.revoke_script_launch {
             let state = self.state.borrow();
             let Some((child, entry)) = state.snapshot.sessions.get_key_value(id) else {
@@ -1223,6 +1252,7 @@ impl ChatRegistry {
             normalize_update(id, &existing.entry, &mut update)?;
             let mut candidate = existing.clone();
             update.apply(&mut candidate);
+            existing.check_handoff_edit(Some(&candidate.entry))?;
             check_binding(&candidate.entry)?;
             let changed = candidate.entry != existing.entry;
             let entry = ResolvedChat {
@@ -1243,7 +1273,7 @@ impl ChatRegistry {
             snapshot.sessions.insert(id.clone(), candidate);
             (id.clone(), entry, snapshot, state.revision, changed)
         };
-        let durability = match self.write_snapshot(&candidate_snapshot, None).await {
+        let durability = match self.write_snapshot(&candidate_snapshot, None, None).await {
             Ok(()) => RegistryDurability::Durable,
             Err(RegistryError::Write(error)) if error.renamed => {
                 let mut state = self.state.borrow_mut();

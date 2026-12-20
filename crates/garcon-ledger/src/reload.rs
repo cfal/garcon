@@ -21,6 +21,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     adoption::RegisteredTranscriptChat,
+    clear::OwnershipTransferPending,
     contracts::{LedgerRowData, LedgerRowDraft, TranscriptView, TranscriptViewId},
     errors::LedgerError,
     native_history_seed::{NativeHistorySeedInput, import_native_history_drafts},
@@ -68,6 +69,7 @@ pub struct TranscriptReloadServiceOptions {
     pub ledger: Rc<TranscriptLedgerService>,
     pub adoption: Rc<dyn TranscriptViewAdoption>,
     pub registry: Rc<dyn TranscriptReloadRegistry>,
+    pub ownership_transfer_pending: Rc<OwnershipTransferPending>,
     pub integrations: Rc<dyn TranscriptReloadIntegrations>,
     pub execution: Rc<dyn TranscriptMutationExecution>,
     pub reopen_producer: Rc<ReopenProducer>,
@@ -116,9 +118,7 @@ impl TranscriptReloadService {
         chat_id: &str,
         options: TranscriptReloadOptions,
     ) -> LedgerResult<TranscriptView> {
-        if self.options.registry.get_chat(chat_id).is_none() {
-            return Err(session_not_found().into());
-        }
+        self.require_reload_admission(chat_id)?;
         let ledger_key = self.options.ledger.capture_chat_key(chat_id)?;
         let chat_id = chat_id.to_owned();
         let service = Rc::clone(self);
@@ -168,6 +168,7 @@ impl TranscriptReloadService {
         on_progress: Option<&ReloadProgress>,
         on_cutover: Option<Box<ReloadCutover>>,
     ) -> LedgerResult<TranscriptView> {
+        self.require_reload_admission(chat_id)?;
         let release = self
             .options
             .execution
@@ -391,6 +392,16 @@ impl TranscriptReloadService {
         }
     }
 
+    fn require_reload_admission(&self, chat_id: &str) -> LedgerResult<()> {
+        if self.options.registry.get_chat(chat_id).is_none() {
+            return Err(session_not_found().into());
+        }
+        if (self.options.ownership_transfer_pending)(chat_id) {
+            return Err(handoff_pending().into());
+        }
+        Ok(())
+    }
+
     fn chat_reference(
         &self,
         chat_id: &str,
@@ -431,6 +442,15 @@ fn session_not_found() -> DomainError {
         "Session not found",
         404,
         false,
+    )
+}
+
+fn handoff_pending() -> DomainError {
+    DomainError::new(
+        ErrorCode::CHAT_RUNNING,
+        "Wait for the agent handoff to finish before reloading.",
+        409,
+        true,
     )
 }
 

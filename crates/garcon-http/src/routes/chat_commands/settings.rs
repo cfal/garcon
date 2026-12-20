@@ -133,6 +133,10 @@ async fn update(
 ) -> RouteResult {
     let input = SettingsInput::read(body)?;
     let chat_id = input.chat_id.as_str();
+    if let Err(pending) = settings.assert_no_pending_handoff(chat_id) {
+        context.assert_current()?;
+        return Err(pending);
+    }
     let epoch = input.expected_agent_ownership_epoch.as_deref();
     let model = match kind {
         Patch::Execution => None,
