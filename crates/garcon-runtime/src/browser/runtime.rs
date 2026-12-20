@@ -37,7 +37,11 @@ use super::downloads;
 use super::errors;
 use super::keys;
 use super::launch::{self, BrowserProcess, LaunchOptions};
-use super::tab::{IsolatedFrame, PendingTake, SCREENCAST_QUALITIES, Tab};
+use super::select_picker;
+use super::tab::{
+    GarconWorld, IsolatedFrame, PendingTake, PickerInstall, PickerRegistration,
+    SCREENCAST_QUALITIES, Tab,
+};
 use crate::ChildEnvironment;
 
 const IDLE_SHUTDOWN: Duration = Duration::from_secs(60);
@@ -51,25 +55,55 @@ const MAX_UNCLAIMED_SESSIONS: usize = 64;
 const SCREENCAST_MAX_WIDTH: f64 = 1920.0;
 const SCREENCAST_MAX_HEIGHT: f64 = 1200.0;
 const ISOLATED_WORLD: &str = "garcon";
+const SESSION_LIVENESS_CHECK: Duration = Duration::from_secs(1);
+const PICKER_REGISTRATION_ATTEMPTS: u32 = 2;
 const TITLE_BINDING: &str = "garconTitleChanged";
 const MAX_TITLE_CHARS: usize = 500;
 const TITLE_WATCH_SCRIPT: &str = "(() => {
   if (window.top !== window) return;
+  const installed = document.garconTitleWatch;
+  if (typeof installed === 'function') {
+    installed();
+    return;
+  }
   let last;
+  let observed = null;
+  let root;
+  let started = false;
   const report = () => {
     const title = document.title;
     if (title !== last) { last = title; globalThis.garconTitleChanged(title); }
   };
-  const start = () => {
-    report();
-    new MutationObserver(report).observe(document.head || document.documentElement,
-      { subtree: true, childList: true, characterData: true });
+  const titles = new MutationObserver(report);
+  const structure = new MutationObserver(() => refresh());
+  const watchStructure = () => {
+    const element = document.documentElement;
+    if (element === root) return;
+    root = element;
+    structure.disconnect();
+    structure.observe(document, { childList: true });
+    if (element) structure.observe(element, { childList: true });
   };
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', start, { once: true });
-  } else {
-    start();
-  }
+  const observe = () => {
+    const target = document.head || document.documentElement;
+    if (target !== observed) {
+      titles.disconnect();
+      observed = target;
+      if (target) titles.observe(target, { subtree: true, childList: true, characterData: true });
+    }
+    report();
+  };
+  const start = () => {
+    started = true;
+    observe();
+  };
+  const refresh = () => {
+    watchStructure();
+    if (started || document.readyState !== 'loading') start();
+    else document.addEventListener('DOMContentLoaded', start, { once: true });
+  };
+  document.garconTitleWatch = refresh;
+  refresh();
 })();";
 
 pub struct BrowserRuntimeOptions {
@@ -109,16 +143,16 @@ struct PopupAuthority {
 struct Attaching<'a> {
     runtime: &'a BrowserRuntime,
     session: String,
+    attached: bool,
 }
 
 impl Drop for Attaching<'_> {
     fn drop(&mut self) {
-        self.runtime
-            .0
-            .state
-            .borrow_mut()
-            .attaching
-            .remove(&self.session);
+        let mut state = self.runtime.0.state.borrow_mut();
+        state.attaching.remove(&self.session);
+        if !self.attached {
+            state.unclaimed_pauses.remove(&self.session);
+        }
     }
 }
 
@@ -126,6 +160,7 @@ struct InitialContext {
     target: String,
     unique: Option<String>,
     number: Option<i64>,
+    worlds: HashMap<String, GarconWorld>,
 }
 
 struct PendingOpen {
@@ -200,6 +235,14 @@ pub(super) struct RuntimeState {
     idle_generation: u64,
 }
 
+impl RuntimeState {
+    fn retire_pending_attachments(&mut self) {
+        self.attached_pages.clear();
+        self.attaching.clear();
+        self.unclaimed_pauses.clear();
+    }
+}
+
 pub(super) struct Inner {
     pub options: BrowserRuntimeOptions,
     pub base_dir: PathBuf,
@@ -232,6 +275,7 @@ impl BrowserRuntime {
             }
             state.phase = RuntimePhase::ShutDown;
             state.sessions.clear();
+            state.retire_pending_attachments();
             (
                 state.browser.take(),
                 std::mem::take(&mut state.tabs),
@@ -239,6 +283,9 @@ impl BrowserRuntime {
                 state.generation > 0,
             )
         };
+        for tab in tabs.values() {
+            retire_tab(browser.as_deref(), tab);
+        }
         if let Some(browser) = browser {
             browser.process.terminate();
         }
@@ -538,7 +585,11 @@ impl BrowserRuntime {
         if current != Some(generation) {
             return;
         }
-        let retired = self.0.state.borrow_mut().browser.take();
+        let retired = {
+            let mut state = self.0.state.borrow_mut();
+            state.retire_pending_attachments();
+            state.browser.take()
+        };
         if let Some(browser) = retired {
             browser.process.terminate();
         }
@@ -566,15 +617,10 @@ impl BrowserRuntime {
     }
 
     pub(super) fn close_tab_locally(&self, tab: &Rc<Tab>, reason: BrowserCloseReason) {
-        if !tab.mark_closed() {
+        if !retire_tab(self.browser().as_deref(), tab) {
             return;
         }
         self.0.state.borrow_mut().tabs.shift_remove(&tab.id);
-        if let Some(browser) = self.browser()
-            && browser.generation == tab.browser_generation
-        {
-            browser.connection.retire_session(&tab.session_id);
-        }
         self.0.state.borrow_mut().sessions.remove(&tab.session_id);
         downloads::forget_tab(self, &tab.id);
         self.emit(&BrowserEvent::TabClosed {
@@ -658,9 +704,10 @@ impl BrowserRuntime {
             .remove(target_id)
             .ok_or_else(|| errors::unavailable("The browser did not attach the tab."))?;
         let session = Some(session_id.as_str());
-        let _attaching = Attaching {
+        let mut attaching = Attaching {
             runtime: self,
             session: session_id.clone(),
+            attached: false,
         };
         self.0.state.borrow_mut().attaching.insert(
             session_id.clone(),
@@ -668,6 +715,7 @@ impl BrowserRuntime {
                 target: target_id.into(),
                 unique: None,
                 number: None,
+                worlds: HashMap::new(),
             },
         );
         for (method, params) in [
@@ -689,11 +737,15 @@ impl BrowserRuntime {
             ),
             ("Emulation.setDeviceMetricsOverride", metrics(viewport)),
         ] {
+            self.ensure_attaching(browser, &session_id)?;
             connection
                 .call(session, method, params)
                 .await
                 .map_err(errors::from_cdp)?;
         }
+        self.ensure_attaching(browser, &session_id)?;
+        enable_lifecycle_events(connection, session);
+        select_picker::register(connection, session, ISOLATED_WORLD);
         let context = self
             .0
             .state
@@ -701,7 +753,19 @@ impl BrowserRuntime {
             .attaching
             .remove(&session_id)
             .ok_or_else(errors::cancelled)?;
+        attaching.attached = true;
         Ok((session_id, context))
+    }
+
+    fn ensure_attaching(&self, browser: &Browser, session: &str) -> Result<(), DomainError> {
+        let current = self
+            .browser()
+            .is_some_and(|current| current.generation == browser.generation);
+        if current && self.0.state.borrow().attaching.contains_key(session) {
+            Ok(())
+        } else {
+            Err(errors::cancelled())
+        }
     }
 
     fn register_tab(
@@ -753,6 +817,14 @@ impl BrowserRuntime {
                 match tab {
                     Some(tab) => self.on_tab_event(&tab, session_id, &event.method, &event.params),
                     None => {
+                        if event.method == "Inspector.targetCrashed" {
+                            let mut state = self.0.state.borrow_mut();
+                            state.attaching.remove(session_id);
+                            state.unclaimed_pauses.remove(session_id);
+                            state
+                                .attached_pages
+                                .retain(|_, attached| attached != session_id);
+                        }
                         if let Some(initial) =
                             self.0.state.borrow_mut().attaching.get_mut(session_id)
                         {
@@ -789,6 +861,7 @@ impl BrowserRuntime {
                                 }
                                 _ => {}
                             }
+                            track_worlds(&mut initial.worlds, &event.method, params);
                         }
                         let parent = self
                             .0
@@ -805,6 +878,31 @@ impl BrowserRuntime {
                             .cloned();
                         if let Some(tab) = parent {
                             match event.method.as_str() {
+                                "Runtime.executionContextCreated"
+                                | "Runtime.executionContextDestroyed"
+                                | "Runtime.executionContextsCleared" => track_worlds(
+                                    tab.document
+                                        .borrow_mut()
+                                        .worlds
+                                        .entry(session_id.to_owned())
+                                        .or_default(),
+                                    &event.method,
+                                    &event.params,
+                                ),
+                                "Inspector.targetCrashed" => renderer_crashed(&tab, session_id),
+                                "Page.lifecycleEvent" if initializes_document(&event.params) => {
+                                    if let Some(frame) = event.params["frameId"].as_str() {
+                                        self.install_select_picker(
+                                            &tab,
+                                            session_id,
+                                            frame,
+                                            event.params["loaderId"].as_str(),
+                                        );
+                                    }
+                                }
+                                "Inspector.targetReloadedAfterCrash" => {
+                                    self.set_up_isolated_session(&tab, session_id);
+                                }
                                 "Fetch.requestPaused"
                                 | "Target.attachedToTarget"
                                 | "Target.detachedFromTarget" => self.on_tab_event(
@@ -818,6 +916,21 @@ impl BrowserRuntime {
                                 | "Page.frameAttached" => {
                                     tab.document.borrow_mut().document_generation += 1;
                                     let frame = &event.params["frame"];
+                                    if event.method == "Page.frameNavigated"
+                                        && let Some(id) = frame["id"].as_str()
+                                    {
+                                        self.install_select_picker(
+                                            &tab,
+                                            session_id,
+                                            id,
+                                            frame["loaderId"].as_str(),
+                                        );
+                                    }
+                                    if event.method == "Page.frameDetached"
+                                        && let Some(id) = event.params["frameId"].as_str()
+                                    {
+                                        forget_picker_frame(&tab, session_id, id);
+                                    }
                                     let origin = document_origin(&tab, frame);
                                     if let Some(session) = tab
                                         .document
@@ -839,11 +952,17 @@ impl BrowserRuntime {
                                 _ => {}
                             }
                         } else if event.method == "Fetch.requestPaused" {
-                            let pauses = &mut self.0.state.borrow_mut().unclaimed_pauses;
-                            if pauses.len() < MAX_UNCLAIMED_SESSIONS
-                                || pauses.contains_key(session_id)
-                            {
-                                pauses
+                            let mut state = self.0.state.borrow_mut();
+                            let claimable = state.attaching.contains_key(session_id)
+                                || state
+                                    .attached_pages
+                                    .values()
+                                    .any(|attached| attached == session_id);
+                            let admitted = state.unclaimed_pauses.len() < MAX_UNCLAIMED_SESSIONS
+                                || state.unclaimed_pauses.contains_key(session_id);
+                            if claimable && admitted {
+                                state
+                                    .unclaimed_pauses
                                     .entry(session_id.to_owned())
                                     .or_default()
                                     .push(event.params);
@@ -915,9 +1034,36 @@ impl BrowserRuntime {
                     );
                 }
             }
+            "Target.targetCrashed" => {
+                if let Some(id) = params["targetId"].as_str() {
+                    let mut state = self.0.state.borrow_mut();
+                    if let Some(session) = state.attached_pages.remove(id) {
+                        state.unclaimed_pauses.remove(&session);
+                    }
+                    state.attaching.retain(|_, initial| initial.target != id);
+                    drop(state);
+                    for tab in self.tabs() {
+                        let crashed: Vec<String> = tab
+                            .document
+                            .borrow()
+                            .isolated_sessions
+                            .iter()
+                            .filter(|(_, frame)| frame.frame_id == id)
+                            .map(|(session, _)| session.clone())
+                            .collect();
+                        for session in crashed {
+                            renderer_crashed(&tab, &session);
+                        }
+                    }
+                }
+            }
             "Target.targetDestroyed" => {
                 if let Some(id) = params["targetId"].as_str() {
-                    self.0.state.borrow_mut().attached_pages.remove(id);
+                    let mut state = self.0.state.borrow_mut();
+                    if let Some(session) = state.attached_pages.remove(id) {
+                        state.unclaimed_pauses.remove(&session);
+                    }
+                    state.attaching.retain(|_, initial| initial.target != id);
                 }
                 if let Some(tab) = params["targetId"]
                     .as_str()
@@ -927,6 +1073,14 @@ impl BrowserRuntime {
                 }
             }
             "Target.detachedFromTarget" => {
+                if let Some(session) = params["sessionId"].as_str() {
+                    let mut state = self.0.state.borrow_mut();
+                    state.attaching.remove(session);
+                    state.unclaimed_pauses.remove(session);
+                    state
+                        .attached_pages
+                        .retain(|_, attached| attached != session);
+                }
                 let tab_id = params["sessionId"]
                     .as_str()
                     .and_then(|session| self.0.state.borrow().sessions.get(session).cloned());
@@ -942,6 +1096,17 @@ impl BrowserRuntime {
     }
 
     fn on_tab_event(&self, tab: &Rc<Tab>, parent_session: &str, method: &str, params: &Value) {
+        if method.starts_with("Runtime.executionContext") {
+            track_worlds(
+                tab.document
+                    .borrow_mut()
+                    .worlds
+                    .entry(parent_session.to_owned())
+                    .or_default(),
+                method,
+                params,
+            );
+        }
         let main_frame = |frame_id: &Value| frame_id.as_str() == Some(tab.target_id.as_str());
         match method {
             "Runtime.executionContextCreated" => {
@@ -1006,64 +1171,22 @@ impl BrowserRuntime {
                                 parent_session: parent_session.into(),
                                 frame_id: frame_id.into(),
                                 ready: false,
+                                renderer: 0,
+                                registration: PickerRegistration::Absent,
+                                registration_attempts: 0,
                             },
                         );
-                        if let Ok(connection) = self.connection(tab) {
-                            let session = session.to_owned();
-                            let owner = Rc::downgrade(tab);
-                            spawn_local(async move {
-                                if connection
-                                    .call(Some(&session), "Page.enable", json!({}))
-                                    .await
-                                    .is_ok()
-                                    && connection
-                                        .call(
-                                            Some(&session),
-                                            "Fetch.enable",
-                                            document_interception(),
-                                        )
-                                        .await
-                                        .is_ok()
-                                    && connection
-                                        .call(
-                                            Some(&session),
-                                            "Target.setAutoAttach",
-                                            iframe_attachment(),
-                                        )
-                                        .await
-                                        .is_ok()
-                                    && let Ok(tree) = connection
-                                        .call(Some(&session), "Page.getFrameTree", json!({}))
-                                        .await
-                                    && let Some(tab) = owner.upgrade()
-                                {
-                                    let origin = document_origin(&tab, &tree["frameTree"]["frame"]);
-                                    if let Some(frame) = tab
-                                        .document
-                                        .borrow_mut()
-                                        .isolated_sessions
-                                        .get_mut(&session)
-                                    {
-                                        frame.origins.insert(frame.frame_id.clone(), origin);
-                                        frame.ready = true;
-                                        connection.notify(
-                                            Some(&session),
-                                            "Runtime.runIfWaitingForDebugger",
-                                            json!({}),
-                                        );
-                                    }
-                                }
-                            });
-                        }
+                        self.set_up_isolated_session(tab, session);
                     } else {
-                        let sessions = &mut tab.document.borrow_mut().isolated_sessions;
+                        let document = &mut *tab.document.borrow_mut();
                         let mut detached = HashSet::from([session.to_owned()]);
-                        sessions.retain(|id, frame| {
+                        document.isolated_sessions.retain(|id, frame| {
                             if detached.contains(&frame.parent_session) {
                                 detached.insert(id.clone());
                             }
                             !detached.contains(id)
                         });
+                        document.worlds.retain(|id, _| !detached.contains(id));
                     }
                 }
             }
@@ -1072,6 +1195,16 @@ impl BrowserRuntime {
                 if !tab.state.borrow().loading {
                     tab.state.borrow_mut().loading = true;
                     self.metadata_changed(tab);
+                }
+            }
+            "Page.lifecycleEvent" if initializes_document(params) => {
+                if let Some(frame) = params["frameId"].as_str() {
+                    self.install_select_picker(
+                        tab,
+                        parent_session,
+                        frame,
+                        params["loaderId"].as_str(),
+                    );
                 }
             }
             "Page.frameStoppedLoading" if main_frame(&params["frameId"]) => {
@@ -1085,6 +1218,7 @@ impl BrowserRuntime {
                 tab.document.borrow_mut().document_generation += 1;
                 let frame = &params["frame"];
                 if let Some(id) = frame["id"].as_str() {
+                    self.install_select_picker(tab, parent_session, id, frame["loaderId"].as_str());
                     let origin = document_origin(tab, frame);
                     tab.document.borrow_mut().frames.insert(id.into(), origin);
                 }
@@ -1141,6 +1275,7 @@ impl BrowserRuntime {
                 tab.document.borrow_mut().document_generation += 1;
                 if let Some(frame_id) = params["frameId"].as_str() {
                     tab.document.borrow_mut().frames.remove(frame_id);
+                    forget_picker_frame(tab, parent_session, frame_id);
                     tab.forget_frame_refs(frame_id);
                 }
             }
@@ -1310,6 +1445,9 @@ impl BrowserRuntime {
         {
             let mut document = tab.document.borrow_mut();
             document.main_context = context.unique;
+            document
+                .worlds
+                .insert(tab.session_id.clone(), context.worlds);
             document.context_number = context.number;
             document
                 .frames
@@ -1334,6 +1472,110 @@ impl BrowserRuntime {
         self.update_history(&tab).await;
     }
 
+    fn set_up_isolated_session(&self, tab: &Rc<Tab>, session: &str) {
+        let Some(renderer) = tab
+            .document
+            .borrow()
+            .isolated_sessions
+            .get(session)
+            .map(|frame| frame.renderer)
+        else {
+            return;
+        };
+        let Ok(connection) = self.connection(tab) else {
+            return;
+        };
+        let session = session.to_owned();
+        let owner = Rc::downgrade(tab);
+        let runtime = Rc::downgrade(&self.0);
+        spawn_local(async move {
+            let Ok((tree, initialize)) =
+                prepare_isolated_session(&connection, &owner, &session, renderer).await
+            else {
+                return;
+            };
+            let Some(tab) = owner.upgrade().filter(|tab| !tab.is_closed()) else {
+                return;
+            };
+            let origin = document_origin(&tab, &tree["frameTree"]["frame"]);
+            let resumed = if let Some(frame) = tab
+                .document
+                .borrow_mut()
+                .isolated_sessions
+                .get_mut(&session)
+                .filter(|frame| frame.renderer == renderer)
+            {
+                frame.origins.insert(frame.frame_id.clone(), origin);
+                frame.ready = true;
+                connection.notify(Some(&session), "Runtime.runIfWaitingForDebugger", json!({}));
+                Some(frame.frame_id.clone())
+            } else {
+                None
+            };
+            if initialize
+                && let Some(frame) = resumed
+                && let Some(inner) = runtime.upgrade()
+            {
+                BrowserRuntime(inner).install_select_picker(&tab, &session, &frame, None);
+            }
+        });
+    }
+
+    fn install_select_picker(
+        &self,
+        tab: &Rc<Tab>,
+        session: &str,
+        frame: &str,
+        loader: Option<&str>,
+    ) {
+        let (start, pass) = {
+            let document = &mut *tab.document.borrow_mut();
+            let passes = &mut document.picker_passes;
+            let install = document
+                .picker_installs
+                .entry(session.to_owned())
+                .or_insert_with(|| {
+                    *passes += 1;
+                    PickerInstall {
+                        pass: *passes,
+                        ..PickerInstall::default()
+                    }
+                });
+            let queued = install.frames.entry(frame.to_owned()).or_default();
+            if let Some(loader) = loader {
+                *queued = Some(loader.to_owned());
+            }
+            (!std::mem::replace(&mut install.running, true), install.pass)
+        };
+        if !start {
+            return;
+        }
+        let Ok(connection) = self.connection(tab) else {
+            tab.document.borrow_mut().picker_installs.remove(session);
+            return;
+        };
+        let (owner, session) = (Rc::downgrade(tab), session.to_owned());
+        spawn_local(async move {
+            let source = select_picker::initialization();
+            let live =
+                || session_live(&owner, &session) && picker_pass_current(&owner, &session, pass);
+            while let Some(frames) = pending_picker_frames(&owner, &session, pass) {
+                let attached = |frame: &str| picker_frame_pending(&owner, &session, pass, frame);
+                let world = |frame: &str| garcon_world(&owner, &session, frame);
+                run_in_current_documents(
+                    &connection,
+                    &session,
+                    &frames,
+                    &source,
+                    &live,
+                    &attached,
+                    &world,
+                )
+                .await;
+            }
+        });
+    }
+
     async fn sync_loaded_document(&self, tab: &Rc<Tab>) {
         if let Ok(url) = self.current_url(tab).await
             && !url.is_empty()
@@ -1344,24 +1586,20 @@ impl BrowserRuntime {
         let Ok(connection) = self.connection(tab) else {
             return;
         };
-        let session = Some(tab.session_id.as_str());
-        let Ok(world) = connection
-            .call(
-                session,
-                "Page.createIsolatedWorld",
-                json!({"frameId": tab.target_id, "worldName": ISOLATED_WORLD}),
-            )
-            .await
-        else {
-            return;
-        };
-        let _ = connection
-            .call(
-                session,
-                "Runtime.evaluate",
-                json!({"expression": TITLE_WATCH_SCRIPT, "contextId": world["executionContextId"]}),
-            )
-            .await;
+        self.install_select_picker(tab, &tab.session_id, &tab.target_id, None);
+        let owner = Rc::downgrade(tab);
+        let live = || session_live(&owner, &tab.session_id);
+        let frames = std::slice::from_ref(&tab.target_id);
+        run_in_current_documents(
+            &connection,
+            &tab.session_id,
+            frames,
+            TITLE_WATCH_SCRIPT,
+            &live,
+            &|_| true,
+            &|frame| garcon_world(&owner, &tab.session_id, frame),
+        )
+        .await;
     }
 
     fn on_frame(&self, tab: &Rc<Tab>, params: &Value) {
@@ -1789,6 +2027,307 @@ fn document_interception() -> Value {
 
 fn iframe_attachment() -> Value {
     json!({"autoAttach":true,"waitForDebuggerOnStart":true,"flatten":true,"filter":[{"type":"iframe"},{"exclude":true}]})
+}
+
+fn retire_tab(browser: Option<&Browser>, tab: &Tab) -> bool {
+    if !tab.mark_closed() {
+        return false;
+    }
+    if let Some(browser) = browser
+        && browser.generation == tab.browser_generation
+    {
+        browser.connection.retire_session(&tab.session_id);
+    }
+    let mut document = tab.document.borrow_mut();
+    document.isolated_sessions.clear();
+    document.picker_installs.clear();
+    document.worlds.clear();
+    true
+}
+
+fn renderer_live(owner: &Weak<Tab>, session: &str, renderer: u64) -> bool {
+    session_live(owner, session)
+        && owner.upgrade().is_some_and(|tab| {
+            tab.document
+                .borrow()
+                .isolated_sessions
+                .get(session)
+                .is_some_and(|frame| frame.renderer == renderer)
+        })
+}
+
+fn renderer_crashed(tab: &Tab, session: &str) {
+    let document = &mut *tab.document.borrow_mut();
+    document.picker_installs.remove(session);
+    document.worlds.remove(session);
+    if let Some(frame) = document.isolated_sessions.get_mut(session) {
+        frame.renderer += 1;
+        frame.ready = false;
+    }
+}
+
+fn session_live(owner: &Weak<Tab>, session: &str) -> bool {
+    owner.upgrade().is_some_and(|tab| {
+        !tab.is_closed()
+            && (tab.session_id == session
+                || tab
+                    .document
+                    .borrow()
+                    .isolated_sessions
+                    .contains_key(session))
+    })
+}
+
+fn pending_picker_frames(owner: &Weak<Tab>, session: &str, pass: u64) -> Option<Vec<String>> {
+    let live = session_live(owner, session);
+    let tab = owner.upgrade()?;
+    let mut document = tab.document.borrow_mut();
+    let install = document
+        .picker_installs
+        .get_mut(session)
+        .filter(|install| install.pass == pass)?;
+    if live && !install.frames.is_empty() {
+        install.batch = std::mem::take(&mut install.frames);
+        return Some(install.batch.keys().cloned().collect());
+    }
+    document.picker_installs.remove(session);
+    None
+}
+
+fn picker_pass_current(owner: &Weak<Tab>, session: &str, pass: u64) -> bool {
+    owner.upgrade().is_some_and(|tab| {
+        tab.document
+            .borrow()
+            .picker_installs
+            .get(session)
+            .is_some_and(|install| install.pass == pass)
+    })
+}
+
+fn initializes_document(params: &Value) -> bool {
+    matches!(
+        params["name"].as_str(),
+        Some("init" | "firstPaint" | "DOMContentLoaded")
+    )
+}
+
+fn forget_picker_frame(tab: &Tab, session: &str, frame: &str) {
+    if let Some(install) = tab.document.borrow_mut().picker_installs.get_mut(session) {
+        install.frames.shift_remove(frame);
+        install.batch.shift_remove(frame);
+    }
+}
+
+fn picker_frame_pending(owner: &Weak<Tab>, session: &str, pass: u64, frame: &str) -> bool {
+    owner.upgrade().is_some_and(|tab| {
+        let document = tab.document.borrow();
+        let Some(install) = document
+            .picker_installs
+            .get(session)
+            .filter(|install| install.pass == pass)
+        else {
+            return false;
+        };
+        match install.batch.get(frame) {
+            None => false,
+            Some(None) => true,
+            Some(Some(loader)) => install
+                .frames
+                .get(frame)
+                .is_none_or(|queued| queued.as_ref().is_none_or(|queued| queued == loader)),
+        }
+    })
+}
+
+async fn run_in_current_documents(
+    connection: &CdpConnection,
+    session: &str,
+    frames: &[String],
+    source: &str,
+    live: &dyn Fn() -> bool,
+    attached: &dyn Fn(&str) -> bool,
+    world: &dyn Fn(&str) -> Option<String>,
+) {
+    let session = Some(session);
+    for frame in frames {
+        if !live() {
+            return;
+        }
+        if !attached(frame) {
+            continue;
+        }
+        let _ = connection
+            .call(
+                session,
+                "Page.createIsolatedWorld",
+                json!({"frameId": frame, "worldName": ISOLATED_WORLD}),
+            )
+            .await;
+        if !live() {
+            return;
+        }
+        if !attached(frame) {
+            continue;
+        }
+        let Some(context) = world(frame) else {
+            continue;
+        };
+        let _ = connection
+            .call(
+                session,
+                "Runtime.evaluate",
+                json!({"expression": source, "uniqueContextId": context}),
+            )
+            .await;
+    }
+}
+
+fn track_worlds(worlds: &mut HashMap<String, GarconWorld>, method: &str, params: &Value) {
+    match method {
+        "Runtime.executionContextCreated" => {
+            let context = &params["context"];
+            if context["name"] == ISOLATED_WORLD
+                && let Some(frame) = context["auxData"]["frameId"].as_str()
+                && let Some(unique) = context["uniqueId"].as_str().filter(|id| !id.is_empty())
+            {
+                worlds.insert(
+                    frame.to_owned(),
+                    GarconWorld {
+                        number: context["id"].as_i64(),
+                        unique: unique.to_owned(),
+                    },
+                );
+            }
+        }
+        "Runtime.executionContextDestroyed" => {
+            let unique = params["executionContextUniqueId"].as_str();
+            let number = params["executionContextId"].as_i64();
+            worlds.retain(|_, world| match unique {
+                Some(unique) => world.unique != unique,
+                None => number.is_none() || world.number != number,
+            });
+        }
+        "Runtime.executionContextsCleared" => worlds.clear(),
+        _ => {}
+    }
+}
+
+fn garcon_world(owner: &Weak<Tab>, session: &str, frame: &str) -> Option<String> {
+    let tab = owner.upgrade()?;
+    let document = tab.document.borrow();
+    Some(document.worlds.get(session)?.get(frame)?.unique.clone())
+}
+
+fn enable_lifecycle_events(connection: &CdpConnection, session: Option<&str>) {
+    connection.notify(
+        session,
+        "Page.setLifecycleEventsEnabled",
+        json!({"enabled": true}),
+    );
+}
+
+async fn prepare_isolated_session(
+    connection: &Rc<CdpConnection>,
+    owner: &Weak<Tab>,
+    session: &str,
+    renderer: u64,
+) -> Result<(Value, bool), CdpError> {
+    let live = || {
+        if renderer_live(owner, session, renderer) {
+            Ok(())
+        } else {
+            Err(CdpError::Closed)
+        }
+    };
+    let target = Some(session);
+    live()?;
+    connection.call(target, "Page.enable", json!({})).await?;
+    live()?;
+    connection.notify(target, "Runtime.enable", json!({}));
+    enable_lifecycle_events(connection, target);
+    connection
+        .call(target, "Fetch.enable", document_interception())
+        .await?;
+    live()?;
+    connection
+        .call(target, "Target.setAutoAttach", iframe_attachment())
+        .await?;
+    live()?;
+    let registering = picker_registration(owner, session) == PickerRegistration::Absent
+        && registration_attempts(owner, session) < PICKER_REGISTRATION_ATTEMPTS;
+    if registering {
+        start_picker_registration(connection, owner, session);
+    }
+    let tree = connection
+        .call(target, "Page.getFrameTree", json!({}))
+        .await?;
+    let registered = picker_registration(owner, session) == PickerRegistration::Registered;
+    Ok((tree, !(registering && registered)))
+}
+
+fn picker_registration(owner: &Weak<Tab>, session: &str) -> PickerRegistration {
+    owner
+        .upgrade()
+        .and_then(|tab| {
+            tab.document
+                .borrow()
+                .isolated_sessions
+                .get(session)
+                .map(|frame| frame.registration)
+        })
+        .unwrap_or_default()
+}
+
+fn registration_attempts(owner: &Weak<Tab>, session: &str) -> u32 {
+    owner
+        .upgrade()
+        .and_then(|tab| {
+            tab.document
+                .borrow()
+                .isolated_sessions
+                .get(session)
+                .map(|frame| frame.registration_attempts)
+        })
+        .unwrap_or_default()
+}
+
+fn set_picker_registration(owner: &Weak<Tab>, session: &str, registration: PickerRegistration) {
+    if let Some(tab) = owner.upgrade()
+        && let Some(frame) = tab.document.borrow_mut().isolated_sessions.get_mut(session)
+    {
+        frame.registration = registration;
+    }
+}
+
+fn start_picker_registration(connection: &Rc<CdpConnection>, owner: &Weak<Tab>, session: &str) {
+    let Some(tab) = owner.upgrade() else {
+        return;
+    };
+    if let Some(frame) = tab.document.borrow_mut().isolated_sessions.get_mut(session) {
+        frame.registration = PickerRegistration::Pending;
+        frame.registration_attempts += 1;
+    }
+    let registration = select_picker::register_tracked(connection, session, ISOLATED_WORLD);
+    let (owner, session) = (owner.clone(), session.to_owned());
+    spawn_local(async move {
+        tokio::pin!(registration);
+        let outcome = loop {
+            tokio::select! {
+                outcome = &mut registration => break outcome,
+                () = tokio::time::sleep(SESSION_LIVENESS_CHECK) => {
+                    if !session_live(&owner, &session) {
+                        return;
+                    }
+                }
+            }
+        };
+        let registration = if outcome.is_ok() {
+            PickerRegistration::Registered
+        } else {
+            PickerRegistration::Absent
+        };
+        set_picker_registration(&owner, &session, registration);
+    });
 }
 
 fn unreachable_url<'a>(tab: &Tab, frame: &'a Value) -> Option<&'a str> {
@@ -2413,6 +2952,9 @@ impl BrowserRuntime {
         {
             let mut document = tab.document.borrow_mut();
             document.main_context = context.unique;
+            document
+                .worlds
+                .insert(tab.session_id.clone(), context.worlds);
             document.context_number = context.number;
         }
         self.0.state.borrow_mut().pending_opens -= 1;
@@ -2695,6 +3237,10 @@ pub(super) mod testing {
         assert_eq!(error.kind(), std::io::ErrorKind::PermissionDenied);
         assert!(base.symlink_metadata().unwrap().is_symlink());
         assert_eq!(target.path().read_dir().unwrap().count(), 0);
+    }
+
+    pub(in crate::browser) fn buffered_pause_sessions(runtime: &BrowserRuntime) -> usize {
+        runtime.0.state.borrow().unclaimed_pauses.len()
     }
 
     pub(in crate::browser) fn install_browser(

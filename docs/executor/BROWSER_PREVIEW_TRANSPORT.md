@@ -13,6 +13,10 @@ A preview is best effort. Each watch has one frame in flight and keeps only
 the newest unsent frame. Chat, terminals and browser control stay available
 on primary when a preview stalls.
 
+Supported `<select>` menus render inside the captured page surface; see
+[native form controls](./browser.md#native-form-controls). There is no
+separate picker channel.
+
 | Hop | Transport | Traffic |
 | --- | --- | --- |
 | Web client ↔ controller | HTTP | Files, image files, Git, GitHub and browser management requests |
