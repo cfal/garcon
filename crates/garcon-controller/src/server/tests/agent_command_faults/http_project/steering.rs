@@ -462,6 +462,100 @@ async fn a_captured_steer_cannot_admit_after_the_project_path_snapshot_reservati
     .await;
 }
 
+fn observe_project_confirmation(
+    fixture: &Fixture,
+) -> (
+    Rc<std::cell::RefCell<Vec<&'static str>>>,
+    garcon_base::subscription::Subscription,
+) {
+    use garcon_chats::store::RegistryEvent;
+    let mut native = session().native_session.unwrap();
+    native.value = json!({"id": "synthetic-relocated"}).into();
+    fixture
+        .provider
+        .relocated_session
+        .replace(Some(native.clone()));
+    let events = Rc::new(std::cell::RefCell::new(Vec::new()));
+    let record = events.clone();
+    let store = fixture.store.clone();
+    let subscription = fixture.controller.chats().registry().subscribe(Rc::new(move |event| {
+        match event {
+            RegistryEvent::ChatProjectPathUpdated(path) if path.chat_id == CHAT => record.borrow_mut().push("path"),
+            RegistryEvent::ChatDurabilityConfirmed(id) if id.as_str() == CHAT => {
+                let rows = fixture_rows(&store, CHAT)?;
+                assert_eq!(rows.iter().filter(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&native))).count(), 1);
+                record.borrow_mut().push("confirmed");
+            }
+            _ => {}
+        }
+        Ok(())
+    }));
+    (events, subscription)
+}
+
+#[tokio::test]
+async fn unrelated_save_publishes_renamed_project_once_before_waking() {
+    use garcon_base::json_file_store::testing::fail_next_directory_sync;
+    use garcon_chats::store::ChatRegistryPatch;
+    with_project(true, async |fixture, _, _, input| {
+        let f = ProjectSteering::new(fixture, input);
+        let registry = fixture.controller.chats().registry();
+        let publications = observe_project_confirmation(fixture);
+        registry.flush().await.unwrap();
+        let fault = fail_next_directory_sync(registry.path().parent().unwrap());
+        let failure = f.update().await.unwrap_err();
+        assert_eq!(
+            garcon_interface::domain_error::as_domain_error(failure.as_ref())
+                .unwrap()
+                .code,
+            ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN
+        );
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            garcon_chats::store::ChatMutationDurability::Unknown
+        );
+        assert!(publications.0.borrow().is_empty());
+        drop(fault);
+        registry
+            .update_chat(
+                CHAT,
+                ChatRegistryPatch {
+                    tags: Some(vec!["synthetic".into()]),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        registry.flush().await.unwrap();
+        registry.flush().await.unwrap();
+        assert_eq!(&*publications.0.borrow(), &["path", "confirmed"]);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn replacing_the_session_retires_unconfirmed_project_publication() {
+    use garcon_base::json_file_store::testing::fail_next_directory_sync;
+    use garcon_chats::store::ChatRegistryPatch;
+    with_project(true, async |fixture, _, _, input| {
+        let f = ProjectSteering::new(fixture, input);
+        let registry = fixture.controller.chats().registry();
+        let mut native = session().native_session.unwrap();
+        native.value = json!({"id":"retired"}).into();
+        fixture.provider.relocated_session.replace(Some(native.clone()));
+        registry.flush().await.unwrap();
+        let _fault = fail_next_directory_sync(registry.path().parent().unwrap());
+        f.update().await.unwrap_err();
+        registry.update_chat(CHAT, ChatRegistryPatch {
+            agent_session_id: Some(Some("replacement".into())),
+            native_session: Some(None),
+            ..Default::default()
+        }).unwrap();
+        registry.flush().await.unwrap();
+        assert!(!fixture.rows(CHAT).unwrap().iter().any(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&native))));
+        assert_eq!(registry.get_chat(CHAT).unwrap().agent_session_id.as_deref(), Some("replacement"));
+    }).await;
+}
+
 #[tokio::test]
 async fn renamed_project_discards_paused_input_before_a_covering_flush() {
     use garcon_base::json_file_store::testing::fail_directory_sync;
@@ -495,6 +589,7 @@ async fn renamed_project_discards_paused_input_before_a_covering_flush() {
         assert_eq!(before.entries.len(), 1);
         assert_eq!(before.control_entries.len(), 1);
         let registry = fixture.controller.chats().registry();
+        let publications = observe_project_confirmation(fixture);
         registry.flush().await.unwrap();
         let fault = fail_directory_sync(registry.path().parent().unwrap());
         let error = f.update().await.unwrap_err();
@@ -513,8 +608,19 @@ async fn renamed_project_discards_paused_input_before_a_covering_flush() {
         assert!(cleared.entries.is_empty());
         assert!(cleared.control_entries.is_empty());
         assert!(cleared.pause.is_none());
+        assert!(publications.0.borrow().is_empty());
+        let still_unknown = f.update().await.unwrap_err();
+        assert_eq!(
+            garcon_interface::domain_error::as_domain_error(still_unknown.as_ref())
+                .unwrap()
+                .code,
+            ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN
+        );
+        assert!(publications.0.borrow().is_empty());
         drop(fault);
-        registry.flush().await.unwrap();
+        assert_eq!(f.update().await.unwrap().project_path, next);
+        assert_eq!(fixture.provider.prepared_project_paths.borrow().len(), 1);
+        assert_eq!(&*publications.0.borrow(), &["path", "confirmed"]);
         assert_eq!(
             registry.chat_mutation_durability(CHAT),
             ChatMutationDurability::Confirmed

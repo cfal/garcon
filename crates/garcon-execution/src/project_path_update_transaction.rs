@@ -140,6 +140,14 @@ pub struct ProjectPathPersistenceRollbackError {
 
 fn preparation_error(error: &(dyn Error + 'static)) -> DomainError {
     use AgentIntegrationErrorCode as Code;
+    use garcon_interface::errors::{
+        AgentDeliveryOutcome, executor_disconnect::as_agent_call_error,
+    };
+    if let Some(call) = as_agent_call_error(error)
+        && call.outcome == AgentDeliveryOutcome::Unknown
+    {
+        return unknown(&call.message);
+    }
     let Some(integration) = as_agent_integration_error(error) else {
         return DomainError::new(ErrorCode::CHAT_NOT_IDLE, error.to_string(), 409, true);
     };
@@ -151,7 +159,9 @@ fn preparation_error(error: &(dyn Error + 'static)) -> DomainError {
             (ErrorCode::PROJECT_PATH_DESTINATION_REJECTED, 422)
         }
         Code::OPERATION_UNSUPPORTED => (ErrorCode::PROJECT_PATH_UPDATE_UNSUPPORTED, 422),
-        Code::TIMEOUT => (ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN, 504),
+        Code::TIMEOUT | Code::OUTCOME_UNKNOWN => {
+            (ErrorCode::PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN, 504)
+        }
         Code::SESSION_BUSY => (ErrorCode::CHAT_NOT_IDLE, 409),
         Code::UNAVAILABLE | Code::EXECUTOR_BUSY | Code::BINARY_NOT_FOUND => {
             (ErrorCode::PROJECT_PATH_UPDATE_FAILED, 503)

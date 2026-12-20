@@ -74,6 +74,14 @@ async fn trace(mode: &str) -> Value {
         },
         async {
             effects.borrow_mut().push(json!("prepare"));
+            if mode == "scope-mismatch" {
+                use garcon_interface::errors::{AgentCallError, AgentDeliveryOutcome};
+                return Err(AgentCallError::new(
+                    AgentDeliveryOutcome::Unknown,
+                    "Preparation owner changed",
+                )
+                .into());
+            }
             if mode == "untyped" {
                 return Err("synthetic preparation failure".into());
             }
@@ -205,4 +213,15 @@ async fn observer_failure_still_publishes_and_commits() {
     assert_eq!(outcome["error"]["message"], "observer failed");
     assert_eq!(outcome["effects"][2], json!(["publish", "updated"]));
     assert_eq!(outcome["effects"][3], "commit");
+}
+
+#[tokio::test]
+async fn unknown_preparation_delivery_stops_before_persistence() {
+    let outcome = trace("scope-mismatch").await;
+    assert_eq!(
+        outcome["error"]["code"],
+        "PROJECT_PATH_UPDATE_OUTCOME_UNKNOWN"
+    );
+    assert_eq!(outcome["error"]["status"], 504);
+    assert_eq!(outcome["effects"], json!(["prepare"]));
 }

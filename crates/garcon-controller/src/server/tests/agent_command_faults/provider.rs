@@ -458,6 +458,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) steers: RefCell<Vec<AgentSteerRequest>>,
     pub(super) abort_count: Cell<usize>,
     pub(super) project_path_updates: Cell<bool>,
+    pub(super) relocated_session: RefCell<Option<AgentNativeSessionRef>>,
     pub(super) project_path_refusal: Cell<bool>,
     pub(super) prepared_project_paths: RefCell<Vec<AgentPrepareProjectPathUpdateRequest>>,
     pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
@@ -1105,7 +1106,10 @@ impl AgentProjectPathUpdates for Provider {
             )
             .into());
         }
-        Ok(None)
+        Ok(self.relocated_session.borrow().clone().map(|native| AgentPreparedProjectPathUpdate {
+            preparation: create_agent_resource_ref(self.own_scope(), garcon_interface::resources::AgentProjectPathPreparationKind::ProjectPathPreparation, || "synthetic-preparation".into()),
+            native_session: garcon_js::OptionalNullable::some(native),
+        }))
     }
 
     async fn commit(
