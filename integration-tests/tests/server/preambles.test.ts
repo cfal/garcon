@@ -434,12 +434,7 @@ describe('preambles', () => {
         command: 'fork visible prompt',
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
-        permissionMode: 'default',
-        thinkingMode: 'none',
-        model: fixture.directAgents.openAi.provider.model,
-        apiProviderId: fixture.directAgents.openAi.provider.providerId,
-        modelEndpointId: fixture.directAgents.openAi.provider.endpointId,
-        modelProtocol: fixture.directAgents.openAi.provider.protocol,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       const forkProviderRequest = await forkHeld.received;
       expect(forkProviderRequest.lastUserText).toContain('SYNTHETIC_CURRENT_OPENING_BODY');
@@ -762,12 +757,7 @@ describe('preambles', () => {
         command: '/provider-command',
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
-        permissionMode: 'default',
-        thinkingMode: 'none',
-        model: agent.provider.model,
-        apiProviderId: agent.provider.providerId,
-        modelEndpointId: agent.provider.endpointId,
-        modelProtocol: agent.provider.protocol,
+        expectedSource: await fixture.client.captureForkSource(newChatId),
       }));
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === forkChatId))
         .toBeTrue();

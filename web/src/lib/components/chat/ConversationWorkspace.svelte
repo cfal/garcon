@@ -1,11 +1,16 @@
 <script lang="ts">
+	import PermissionReviewDialog from '$lib/components/chat/PermissionReviewDialog.svelte';
+	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import PromptComposer from './composer/PromptComposer.svelte';
 	import ChatScriptPermissionsDialog from '$lib/components/permissions/ChatScriptPermissionsDialog.svelte';
 	import { scriptPermissionModeLabel } from '$lib/components/permissions/script-permission-editor';
-	import { usesScriptPolicy, type ScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import {
+		usesScriptPolicy,
+		type ScriptPolicyTarget,
+	} from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import {
 		getScriptPermissionDenialNavigation,
 		hasScriptPermissionDenialNavigation,
@@ -104,7 +109,6 @@
 		isPresented?: boolean;
 	}
 
-
 	let {
 		onRegisterSubmit,
 		onRegisterAppendToDraft,
@@ -167,7 +171,9 @@
 	let queueEditorChatId = $state<string | null>(null);
 	let composerEditorOpenRequestId = $state(0);
 	const reloadDialog = new ReloadChatDialogState();
-	const editorQueue = $derived(conversationUi.getExecutionControl(queueEditorChatId)?.queue ?? null);
+	const editorQueue = $derived(
+		conversationUi.getExecutionControl(queueEditorChatId)?.queue ?? null,
+	);
 	const composerRequiresQueuedSubmission = $derived.by(() => {
 		const chatId = sessions.selectedChatId;
 		return requiresQueuedSubmission({
@@ -397,17 +403,16 @@
 	const pendingAgentSwitchLabel = $derived.by(() => {
 		const pending = controller.pendingAgentHandoff(sessions.selectedChatId);
 		if (!pending) return null;
-		return agentOwnerLabel(pending.selection, sessions.selectedChat, {
+		const owner = agentOwnerLabel(pending.selection, sessions.selectedChat, {
 			catalogs: rootModelCatalog,
 			executors,
 		});
+		return owner + ' · ' + buildPermissionOptions([pending.selection.permissionMode])[0].label;
 	});
 	const executionSettingsLocked = $derived(
 		controller.executionSettingsLocked(sessions.selectedChatId),
 	);
-	const inheritsQueuedOwner = $derived(
-		controller.inheritsQueuedOwner(sessions.selectedChatId),
-	);
+	const inheritsQueuedOwner = $derived(controller.inheritsQueuedOwner(sessions.selectedChatId));
 	function allowsConversationalActions(chatId: string): boolean {
 		const chat = sessions.byId[chatId];
 		if (!chat) return false;
@@ -416,14 +421,29 @@
 	}
 
 	const branches = new ConversationBranchController({
-		sessions, executors, conversationPanels, workspace, quickGitBranches, quickGit, projectResolution,
+		sessions,
+		executors,
+		conversationPanels,
+		workspace,
+		quickGitBranches,
+		quickGit,
+		projectResolution,
 	});
 	const panelActions = createConversationPanelActions({
-		conversationPanels, sessions, rootModelCatalog, controller, composerState, branches,
-		quickGitBranches, workspace, appShell, allowsConversationalActions, editQueuedInput,
+		conversationPanels,
+		sessions,
+		rootModelCatalog,
+		controller,
+		composerState,
+		branches,
+		quickGitBranches,
+		workspace,
+		appShell,
+		allowsConversationalActions,
+		editQueuedInput,
 		selectDelegate,
 		openCommitForPanel,
-		onChooseProjectFolder: chatId => onChooseProjectFolder?.(chatId),
+		onChooseProjectFolder: (chatId) => onChooseProjectFolder?.(chatId),
 	});
 	const userMessageNavigator = new UserMessageNavigatorController({
 		transcript: chatState,
@@ -459,7 +479,6 @@
 		void sessions.selectedChat;
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
 	});
-
 
 	const displayedSelection = $derived(controller.displayedSelection(sessions.selectedChatId));
 	$effect(() => {
@@ -605,15 +624,17 @@
 		const mobile = appShell.isMobile;
 		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
 		if (!windowId) return;
-		void workspace.openDelegate({
-			targetChatId,
-			windowId,
-			sourceChatId,
-			sourceSurfaceId,
-			mobile,
-			swap: localSettings.swapDraggedOpenChats,
-			isCurrent,
-		}).catch(reportWorkspaceOpenFailure);
+		void workspace
+			.openDelegate({
+				targetChatId,
+				windowId,
+				sourceChatId,
+				sourceSurfaceId,
+				mobile,
+				swap: localSettings.swapDraggedOpenChats,
+				isCurrent,
+			})
+			.catch(reportWorkspaceOpenFailure);
 	}
 
 	function openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void {
@@ -623,7 +644,10 @@
 		if (!projectPath) return;
 		const target = { executorId, projectPath };
 		const commit = singletonSurfaces.commit();
-		if (!commit.target.selectProject(target) && !sameGitProject(commit.target.requestTarget, target)) {
+		if (
+			!commit.target.selectProject(target) &&
+			!sameGitProject(commit.target.requestTarget, target)
+		) {
 			notifications.info(m.commit_surface_busy_target_retained(), { key: 'commit-busy-target' });
 		}
 		const targetWindowId = workspace.windowOf(surfaceId);
@@ -642,9 +666,15 @@
 	const scriptPolicyTarget = $derived.by((): ScriptPolicyTarget | undefined => {
 		const commands = remoteSettings.snapshot?.features.agentCommands;
 		const chat = sessions.selectedChat;
-		if (!isVisible || !isPresented || !usesScriptPolicy(commands, chat?.scriptPermissionMode) ||
-			chat?.status !== 'running' || !chat.agentOwnershipEpoch ||
-			chatState.activeChatId !== chat.id) return;
+		if (
+			!isVisible ||
+			!isPresented ||
+			!usesScriptPolicy(commands, chat?.scriptPermissionMode) ||
+			chat?.status !== 'running' ||
+			!chat.agentOwnershipEpoch ||
+			chatState.activeChatId !== chat.id
+		)
+			return;
 		return {
 			chatId: chat.id,
 			transcriptViewId: chatState.transcriptViewId || null,
@@ -665,9 +695,10 @@
 	});
 	const activeScriptDialog = $derived(
 		scriptDialog?.target.chatId === scriptPolicyTarget?.chatId &&
-		scriptDialog?.target.transcriptViewId === scriptPolicyTarget?.transcriptViewId &&
-		scriptDialog?.target.agentOwnershipEpoch === scriptPolicyTarget?.agentOwnershipEpoch
-			? scriptDialog : undefined,
+			scriptDialog?.target.transcriptViewId === scriptPolicyTarget?.transcriptViewId &&
+			scriptDialog?.target.agentOwnershipEpoch === scriptPolicyTarget?.agentOwnershipEpoch
+			? scriptDialog
+			: undefined,
 	);
 
 	const scriptRuleScope = $derived.by((): ScriptPermissionRuleScope | undefined => {
@@ -692,15 +723,21 @@
 	});
 
 	function scriptFocusTarget(dialog: NonNullable<typeof scriptDialog>): HTMLElement | null {
-		if (!scriptPolicyTarget || scriptPolicyTarget.chatId !== dialog.target.chatId ||
+		if (
+			!scriptPolicyTarget ||
+			scriptPolicyTarget.chatId !== dialog.target.chatId ||
 			scriptPolicyTarget.transcriptViewId !== dialog.target.transcriptViewId ||
-			scriptPolicyTarget.agentOwnershipEpoch !== dialog.target.agentOwnershipEpoch) return null;
+			scriptPolicyTarget.agentOwnershipEpoch !== dialog.target.agentOwnershipEpoch
+		)
+			return null;
 		if (dialog.origin.isConnected && !dialog.origin.hidden && !dialog.origin.matches(':disabled')) {
 			return dialog.origin;
 		}
-		return composerHost?.querySelector<HTMLElement>(
-			'button[data-composer-control="script-permission"]:not(:disabled), button[data-composer-overflow="settings"]:not([hidden])',
-		) ?? null;
+		return (
+			composerHost?.querySelector<HTMLElement>(
+				'button[data-composer-control="script-permission"]:not(:disabled), button[data-composer-overflow="settings"]:not([hidden])',
+			) ?? null
+		);
 	}
 
 	$effect(() => {
@@ -776,7 +813,9 @@
 			<ChatScriptPermissionsDialog
 				target={dialog.target}
 				chatTitle={sessions.byId[dialog.target.chatId]?.title ?? dialog.target.chatId}
-				onClose={() => { if (scriptDialog === dialog) scriptDialog = undefined; }}
+				onClose={() => {
+					if (scriptDialog === dialog) scriptDialog = undefined;
+				}}
 				onSave={() => void sessions.quietRefreshChats()}
 				getFocusReturnTarget={() => scriptFocusTarget(dialog)}
 			/>
@@ -790,18 +829,27 @@
 	{#if queueEditorChatId}
 		<QueuedInputEditorDialog
 			chatId={queueEditorChatId}
-			executionKey={JSON.stringify([sessions.byId[queueEditorChatId]?.executorId, sessions.byId[queueEditorChatId]?.agentId])}
+			executionKey={JSON.stringify([
+				sessions.byId[queueEditorChatId]?.executorId,
+				sessions.byId[queueEditorChatId]?.agentId,
+			])}
 			editor={queuedInputEditor}
 			onClose={closeQueueEditor}
 			onFocusComposer={(chatId) => {
 				if (sessions.selectedChatId === chatId && isPresented)
 					composerHost
-						?.querySelector<HTMLElement>('[data-composer-markdown-editor] [role="textbox"], textarea')
+						?.querySelector<HTMLElement>(
+							'[data-composer-markdown-editor] [role="textbox"], textarea',
+						)
 						?.focus({ preventScroll: true });
 			}}
 			onCreate={async (content) => {
 				if (!queueEditorChatId) return;
-				await controller.createQueueEntryForChat(queueEditorChatId, content, queuedInputEditor.owner);
+				await controller.createQueueEntryForChat(
+					queueEditorChatId,
+					content,
+					queuedInputEditor.owner,
+				);
 			}}
 			onReplace={async (entryId, content, expectedRevision) => {
 				if (!queueEditorChatId) return;
@@ -823,6 +871,12 @@
 		progress={reloadDialog.progress}
 		onCancel={() => reloadDialog.cancel()}
 		onConfirm={() => void reloadDialog.confirm(reloadFromNative)}
+	/>
+	<PermissionReviewDialog
+		reviews={controller.permissionReviews}
+		agentLabel={(target) =>
+			rootModelCatalog.forExecutor(target.executorId).getAgentLabel(target.agentId)}
+		executorLabel={(id) => executors.label(id)}
 	/>
 	<ExecutorHandoffDialog handoff={controller.executorHandoff} />
 	<ClearChatDialog

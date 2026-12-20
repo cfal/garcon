@@ -158,6 +158,16 @@ impl QueueCommands {
         }
         if needs_admission {
             self.assert_queue_selection(&input)?;
+            if self.handoffs.is_none()
+                && (input.handoff.is_some() || input.permission_confirmation.is_some())
+            {
+                return Err(validation(
+                    ErrorCode::OPERATION_UNSUPPORTED,
+                    "Queued agent switches are unavailable.",
+                    409,
+                )
+                .into());
+            }
         }
         let owner = if needs_admission && let Some(handoffs) = &self.handoffs {
             let control = self
@@ -165,7 +175,7 @@ impl QueueCommands {
                 .read_chat_execution_control(&input.chat_id)
                 .await?;
             handoffs
-                .plan_enqueue(&input, &control, source, deadline)
+                .plan_enqueue(&input, &control, source, profile, deadline)
                 .await?
         } else {
             None

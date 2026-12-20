@@ -104,6 +104,12 @@ impl AcceptedInputTranscriptPort for RegisteredInputTranscript {
                     let key = self.service.capture_chat_key(chat_id)?;
                     let view = self.adoption.ensure(&key, None).await?;
                     let _pin = self.service.ensure_open_pinned(&key).await?;
+                    if let Some(guard) = &identified.options.run_dispatch_fence {
+                        guard.check()?;
+                    }
+                    if let Some(guard) = &identified.options.fork_dispatch_fence {
+                        guard.check()?;
+                    }
                     if let Some(guard) = &identified.options.workflow_control_guard {
                         guard.check()?;
                     }

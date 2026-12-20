@@ -5,7 +5,10 @@ import type {
   ChatPreambleSelectionTargetResponse,
   UpdateChatPreambleSelectionResponse,
 } from '../../../contract/chat-preamble-selection-contracts.js';
-import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type {
+  AgentHandoffCommandRequest,
+  AgentRunCommandRequest,
+} from '../../../contract/chat-command-contracts.js';
 import { renderPreamblePrefix } from '../../../contract/preamble-prefix.js';
 import type {
   PreambleDefinitionInput,
@@ -18,7 +21,7 @@ import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
-import { GarconApiError, type ChatMessagesPage } from '../../support/garcon-client.js';
+import { acceptPermissionReview, GarconApiError, type ChatMessagesPage } from '../../support/garcon-client.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,
@@ -222,7 +225,7 @@ describe('scripted provider preamble boundaries', () => {
       codex.model.scriptTurn([codexAssistantMessage(switchReply)]);
       const switchRequestIndex = codex.model.requests().length;
       const switchCursor = fixture.client.markEvents();
-      const switched = await fixture.client.runChat({
+      const switchRequest = {
         clientRequestId: crypto.randomUUID(),
         clientMessageId: crypto.randomUUID(),
         chatId: sourceChatId,
@@ -237,7 +240,9 @@ describe('scripted provider preamble boundaries', () => {
             agentSettings: codexAgent.defaultSettings,
           },
         },
-      });
+      } satisfies Omit<AgentRunCommandRequest, 'transcriptViewId'>;
+      const switched = await acceptPermissionReview((permissionConfirmation) =>
+        fixture.client.runChat({ ...switchRequest, permissionConfirmation }));
       await waitForVisibleResponse({
         fixture,
         chatId: sourceChatId,
@@ -568,14 +573,17 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
       });
       const source = (await fixture.client.listChats()).sessions.find(({ id }) => id === sourceChatId);
       if (!source) throw new Error('Source chat was not registered.');
-      await fixture.client.post('/api/v1/chats/agent-handoff', {
+      const switchRequest = {
         chatId: sourceChatId,
         clientRequestId: crypto.randomUUID(),
         handoff: {
           expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
           target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
         },
-      } satisfies AgentHandoffCommandRequest);
+      } satisfies AgentHandoffCommandRequest;
+      await acceptPermissionReview((permissionConfirmation) => fixture.client.post('/api/v1/chats/agent-handoff', {
+        ...switchRequest, permissionConfirmation,
+      }));
 
       const forkId = fixture.newChatId();
       await fixture.client.forkChat({

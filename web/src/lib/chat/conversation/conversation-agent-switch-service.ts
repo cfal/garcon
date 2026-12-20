@@ -1,4 +1,8 @@
-import type { ChatSessionRecord, ChatStartupConfig, SessionAgentId } from '$lib/chat/sessions/chat-session-types';
+import type {
+	ChatSessionRecord,
+	ChatStartupConfig,
+	SessionAgentId,
+} from '$lib/chat/sessions/chat-session-types';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';
@@ -13,7 +17,10 @@ import type { ConversationExecutionSelection } from './conversation-execution-se
 import type { AgentHandoffRequest } from '$shared/chat-command-contracts';
 import { ApiError } from '$lib/api/client.js';
 import { isSameAgentDestination, type AgentOwnerLocation } from './effective-agent-owner.js';
-import type { PendingAgentHandoff, PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
+import type {
+	PendingAgentHandoff,
+	PendingAgentHandoffStore,
+} from './pending-agent-handoff-store.svelte.js';
 
 interface AgentSwitchSessions {
 	selectedChat: ChatSessionRecord | null;
@@ -84,6 +91,22 @@ export interface AgentSwitchSelection {
 	modelValue: string;
 }
 
+export class ReviewedSwitchBusy extends ApiError {
+	constructor(
+		error: ApiError,
+		readonly mode: PermissionMode,
+	) {
+		super(
+			error.status,
+			error.message,
+			error.errorCode,
+			error.details,
+			error.retryable,
+			error.payload,
+		);
+	}
+}
+
 export class ConversationAgentSwitchService {
 	#selectionVersion = 0;
 	constructor(private readonly deps: ConversationAgentSwitchDeps) {}
@@ -116,10 +139,12 @@ export class ConversationAgentSwitchService {
 				{ agentId, executorId, projectPath: switchingExecutor ? undefined : projectPath },
 				next.source === 'executor' ? undefined : modelValue,
 			)
-		) return;
+		)
+			return;
 
 		let model: ResolvedModelSelection;
-		const chooseFolder = !isDraft &&
+		const chooseFolder =
+			!isDraft &&
 			executorId === durableExecutorId &&
 			projectPath === durable.projectPath &&
 			this.deps.projectUnavailable(chatId);
@@ -158,7 +183,11 @@ export class ConversationAgentSwitchService {
 		if (!projectPath || !stillCurrent()) return;
 
 		const draftNow = this.deps.sessions.isDraft(chatId);
-		if (!draftNow && this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath }, modelValue)) return;
+		if (
+			!draftNow &&
+			this.#returnsToEffectiveOwner(chatId, { agentId, executorId, projectPath }, modelValue)
+		)
+			return;
 		const defaults = this.deps.getExecutionDefaults(agentId, executorId);
 		const selection: ConversationExecutionSelection = {
 			executorId,
@@ -180,8 +209,12 @@ export class ConversationAgentSwitchService {
 			return;
 		}
 		if (!ownershipEpoch) throw new Error('The chat has no ownership epoch');
-		if (this.deps.modelCatalogForExecutor(executorId).getAgent(agentId)?.executionPolicy === 'literal') {
-			throw new Error('Literal execution agents cannot receive handoffs. Start a new chat instead.');
+		if (
+			this.deps.modelCatalogForExecutor(executorId).getAgent(agentId)?.executionPolicy === 'literal'
+		) {
+			throw new Error(
+				'Literal execution agents cannot receive handoffs. Start a new chat instead.',
+			);
 		}
 		const { projectPath: destinationProjectPath, ...target } = selection;
 		const request: AgentHandoffRequest = {
@@ -194,16 +227,31 @@ export class ConversationAgentSwitchService {
 			return;
 		}
 
-		const sameFolder = executorId === durableExecutorId && destinationProjectPath === durable.projectPath;
+		const sameFolder =
+			executorId === durableExecutorId && destinationProjectPath === durable.projectPath;
 		try {
 			await this.deps.commitHandoff(chatId, sameFolder ? { ...request, target } : request);
 		} catch (error) {
-			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE') throw error;
-			if (stillCurrent()) this.deps.pendingHandoffs.set(chatId, deferred);
+			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE')
+				throw error;
+			if (!stillCurrent()) return;
+			this.deps.pendingHandoffs.set(
+				chatId,
+				error instanceof ReviewedSwitchBusy
+					? {
+							selection: { ...selection, permissionMode: error.mode },
+							request: { ...request, target: { ...request.target, permissionMode: error.mode } },
+						}
+					: deferred,
+			);
 		}
 	}
 
-	#returnsToEffectiveOwner(chatId: string, destination: AgentOwnerLocation, modelValue?: string): boolean {
+	#returnsToEffectiveOwner(
+		chatId: string,
+		destination: AgentOwnerLocation,
+		modelValue?: string,
+	): boolean {
 		if (!isSameAgentDestination(this.deps.effectiveOwner(chatId), destination)) return false;
 		if (this.deps.currentPendingHandoff(chatId)) {
 			this.deps.pendingHandoffs.discard(chatId);

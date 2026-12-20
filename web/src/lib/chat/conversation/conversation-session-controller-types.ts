@@ -36,7 +36,11 @@ type SessionTranscriptState = Pick<
 	| 'clearResendExclusions'
 > & {
 	transcriptCache: Pick<ChatTranscriptCache, 'readAppliedCursor'>;
-	acceptQueuedSteer(chatId: string, receipt: QueuedSteerReceipt, control: ChatExecutionControlState | null): void;
+	acceptQueuedSteer(
+		chatId: string,
+		receipt: QueuedSteerReceipt,
+		control: ChatExecutionControlState | null,
+	): void;
 	anchorUnconfirmedSteer(chatId: string, clientMessageId: string): void;
 	hasMountedPresentation(chatId: string): boolean;
 	getCursorForChat(chatId: string): ReturnType<ActiveTranscriptPort['getCursor']>;
@@ -138,6 +142,9 @@ export interface SessionControllerDeps {
 	startupCoordinator: SessionStartupCoordinator;
 	modelCatalog: Pick<
 		ModelCatalogStore,
+		| 'isValidated'
+		| 'apiProviderCatalog'
+		| 'syncWithServer'
 		| 'getModelForSelection'
 		| 'isLocalModel'
 		| 'selectionFor'

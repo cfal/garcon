@@ -11,7 +11,7 @@ use garcon_contract::{
     self_handoff_contracts::SelfHandoffRunCommandRequest,
 };
 use garcon_execution::{
-    fork_commands::ForkCommands,
+    fork_commands::{ForkCommands, ForkRunOrigin},
     handoff_commands::{FreshSessionRequest, HandoffCommands},
     self_handoff_commands::SelfHandoffCommands,
 };
@@ -54,7 +54,7 @@ enum Input {
     Status(StatusRequest),
     Fresh(FreshSessionRequest),
     Fork(ForkChatCommandRequest),
-    ForkRun(ForkRunCommandRequest),
+    ForkRun(Box<ForkRunCommandRequest>),
     Continue(SelfHandoffRunCommandRequest),
     Handoff(AgentHandoffCommandRequest),
 }
@@ -70,6 +70,14 @@ impl Input {
             Command::Continue => Self::Continue(request.read_json_request(code).await?),
             Command::Handoff => Self::Handoff(request.read_json_request(code).await?),
         })
+    }
+}
+
+fn fork_run_origin(context: &crate::http_route_types::HttpRouteContext) -> ForkRunOrigin {
+    if context.is_cli() {
+        ForkRunOrigin::Programmatic
+    } else {
+        ForkRunOrigin::Browser
     }
 }
 
@@ -118,8 +126,9 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             accepted(
                                 commands
                                     .fork
-                                    .submit_fork_run_with_authority(
-                                        input,
+                                    .submit_fork_run_from(
+                                        *input,
+                                        fork_run_origin(&context),
                                         context.executor_authority(),
                                     )
                                     .await?,
@@ -143,11 +152,15 @@ pub fn create_fork_handoff_routes(commands: ForkHandoffRoutes) -> RouteMap<Route
                             context.assert_current()?;
                             handoff_response(commands.handoff.fresh_session(input, signal).await?)
                         }
-                        Input::Handoff(input) => {
+                        Input::Handoff(mut input) => {
                             request.disable_idle_timeout();
                             context.assert_current()?;
+                            let confirmation = input.permission_confirmation.take();
                             handoff_response(
-                                commands.handoff.submit_selection(input, signal).await?,
+                                commands
+                                    .handoff
+                                    .submit_selection(input, signal, confirmation)
+                                    .await?,
                             )
                         }
                     }
@@ -259,6 +272,58 @@ mod tests {
         } else {
             garcon_js::json::to_vec(body).unwrap()
         }
+    }
+
+    #[test]
+    fn fork_run_authority_comes_from_transport_even_for_local_principals() {
+        use crate::http_route_types::{HttpRouteContext, ServerPrincipal};
+        let browser =
+            HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 1234).into());
+        assert_eq!(fork_run_origin(&browser), ForkRunOrigin::Browser);
+        assert_eq!(
+            fork_run_origin(&HttpRouteContext::private_cli(None)),
+            ForkRunOrigin::Programmatic
+        );
+        assert_eq!(
+            fork_run_origin(&HttpRouteContext::delegated("executor".into(), || Ok(()))),
+            ForkRunOrigin::Programmatic
+        );
+    }
+
+    #[tokio::test]
+    async fn browser_handoff_reads_and_validates_the_top_level_confirmation() {
+        let path = "/api/v1/chats/agent-handoff";
+        let source = json!({
+            "agentId": "source", "executorId": "local", "projectPath": "/project",
+            "model": "fixture", "apiProviderId": null, "modelEndpointId": null,
+            "modelProtocol": null, "providerRevision": null, "permissionMode": "default"
+        });
+        let mut target = source.clone();
+        target["agentId"] = json!("codex");
+        target["permissionMode"] = json!("manualBypass");
+        let mut body = json!({
+            "chatId": "1783725900000001", "clientRequestId": "request",
+            "handoff": {
+                "expectedAgentOwnershipEpoch": "epoch",
+                "target": {"agentId": "codex", "model": "fixture", "permissionMode": "manualBypass"}
+            },
+            "permissionConfirmation": {
+                "operation": "switch", "chatId": "1783725900000001", "requestId": "request",
+                "agentOwnershipEpoch": "epoch", "source": source, "target": target
+            }
+        });
+        let mut request = http_read(path, body.to_string().into_bytes());
+        let Input::Handoff(input) = Input::read(Command::Handoff, &mut request).await.unwrap()
+        else {
+            panic!("expected a handoff");
+        };
+        assert_eq!(
+            serde_json::to_value(input.permission_confirmation).unwrap(),
+            body["permissionConfirmation"]
+        );
+        body["permissionConfirmation"]["target"]["permissionMode"] = json!("unknown");
+        let mut request = http_read(path, body.to_string().into_bytes());
+        assert!(Input::read(Command::Handoff, &mut request).await.is_err());
     }
 
     #[tokio::test]

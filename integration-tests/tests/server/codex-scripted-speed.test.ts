@@ -196,8 +196,9 @@ describe('Codex scripted per-chat speed', () => {
       }
       expect(environment.model.requests()).toHaveLength(beforeRejection);
       expect(await rejectionOf(fixture.client.forkRunChat({
-        sourceChatId: fastChat, chatId: fixture.newChatId(), model: codexRequestModel(),
-        command: 'An override must not bypass source fork validation.', thinkingMode: LIVE_CODEX_THINKING_MODE,
+        sourceChatId: fastChat, chatId: fixture.newChatId(),
+        expectedSource: await fixture.client.captureForkSource(fastChat),
+        command: 'Fork must validate the saved speed.',
         clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
       }))).toMatchObject({ status: 422, body: { errorCode: 'INVALID_SETTINGS',
         error: expect.stringContaining('Ultrafast speed is unavailable') } });

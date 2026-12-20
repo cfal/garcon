@@ -566,6 +566,77 @@ fn target() -> ResolvedAgentHandoffTarget {
 }
 
 #[tokio::test]
+async fn unavailable_routes_describe_the_saved_source_but_cannot_authorize_a_destination() {
+    use garcon_contract::{
+        api_providers::ApiProtocol, chat_command_contracts::AgentHandoffTarget,
+        trimmed_string::NonEmptyTrimmedString,
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            tokio::fs::write(
+                root.path().join("api-providers.json"),
+                include_bytes!(
+                    "../../../garcon-stores/tests/fixtures/api-provider-endpoint-resolver.json"
+                ),
+            )
+            .await
+            .unwrap();
+            tokio::fs::write(
+                root.path().join("api-provider-assignments.json"),
+                json!({"version":1,"revision":0,"assignments":{"local":["acme"]}}).to_string(),
+            )
+            .await
+            .unwrap();
+            let (service, _runtime) = service(root.path()).await;
+            let mut chat = NewChatRegistryEntry::new(
+                ChatId::parse_str(CHAT).unwrap(),
+                "test".into(),
+                "acme-code".into(),
+                "/project".into(),
+                ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids: vec![],
+                },
+            )
+            .entry;
+            chat.permission_mode = PermissionMode::ManualBypass;
+            chat.model_protocol = Some(ApiProtocol::OpenAiCompatible);
+            for (executor, provider, endpoint, revision) in [
+                ("local", "acme", "acme_openai", Some(3)),
+                (EXECUTOR, "acme", "acme_openai", Some(3)),
+                (EXECUTOR, "acme", "removed_endpoint", Some(3)),
+                (EXECUTOR, "removed", "acme_openai", None),
+            ] {
+                chat.executor_id = OptionalNullable::some(executor.into());
+                chat.api_provider_id = NonEmptyTrimmedString::new(provider);
+                chat.model_endpoint_id = NonEmptyTrimmedString::new(endpoint);
+                let predecessor = AgentHandoffTarget {
+                    executor_id: Some(executor.into()),
+                    project_path: Some(chat.project_path.clone()),
+                    agent_id: chat.agent_id.clone(),
+                    model: chat.model.clone(),
+                    api_provider_id: OptionalNullable::some(provider.into()),
+                    model_endpoint_id: OptionalNullable::some(endpoint.into()),
+                    model_protocol: chat.model_protocol.into(),
+                    permission_mode: Some(chat.permission_mode),
+                    thinking_mode: None,
+                    agent_settings: None,
+                };
+                let expected = crate::permission_review::from_chat(&chat, revision);
+                assert_eq!(service.permission_source(&chat, None), expected);
+                assert_eq!(
+                    service.permission_source(&chat, Some(&predecessor)),
+                    expected
+                );
+                assert!(service.permission_destination(&chat, &predecessor).is_err());
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn planning_guard_retires_only_its_own_chat_and_generation() {
     LocalSet::new()
         .run_until(async {

@@ -1,5 +1,6 @@
 import { Database } from 'bun:sqlite';
 import { describe, expect, test } from 'bun:test';
+import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { ChatMessagesMessage, ChatOperationalNoticeMessage } from '../../../contract/ws-events.js';
 import { NATIVE_TRANSCRIPT_DRIFT_NOTICE } from '../../support/ledger-fixture.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
@@ -7,7 +8,7 @@ import { assistantContents, userContents } from '../../support/chat-assertions.j
 import { withTimeout } from '../../support/deferred.js';
 import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
-import { GarconApiError } from '../../support/garcon-client.js';
+import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { LIVE_TURN_TIMEOUT_MS, reloadFromNativeHistory, waitForVisibleResponse } from '../../support/live-agent.js';
 import type { OpenCodeRequestObservation } from '../../support/opencode-process-supervisor.js';
@@ -448,13 +449,15 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       await waitForVisibleResponse({ fixture, chatId, turnId: intermediate.turnId, marker: middleReply, afterIndex: middleCursor });
 
       const { chat } = await client.getChatSnapshot(chatId, 0);
-      await client.post('/api/v1/chats/agent-handoff', {
+      const request = {
         chatId, clientRequestId: crypto.randomUUID(),
         handoff: {
           expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
           target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
         },
-      });
+      } satisfies AgentHandoffCommandRequest;
+      await acceptPermissionReview((permissionConfirmation) =>
+        client.post('/api/v1/chats/agent-handoff', { ...request, permissionConfirmation }));
       const frozen = await client.getMessages(chatId);
       expect(frozen.messages.map(({ message }) => message.type)).toEqual([
         'user-message', 'assistant-message', 'agent-switch', 'user-message',

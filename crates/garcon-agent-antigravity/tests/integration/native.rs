@@ -124,6 +124,7 @@ fn fork_request(
     receipt: Option<NativeSeedReceipt>,
 ) -> AgentNativeForkRequest {
     AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "chat-2".into(),
         project_path: peer.work(),
         model: "default".into(),

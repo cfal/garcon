@@ -67,6 +67,7 @@ use crate::{
 pub(crate) mod tests;
 
 pub struct ForkSessionRequest<'a> {
+    pub expected_project_path: Option<&'a str>,
     pub source: &'a ChatRegistryEntry,
     pub source_chat_id: &'a ChatId,
     pub target_chat_id: &'a ChatId,
@@ -289,7 +290,35 @@ fn warn_seed_cleanup(chat: &str, error: &dyn Error) {
     ));
 }
 
+#[derive(Clone)]
+pub(crate) struct ForkChildBinding {
+    epoch: String,
+    session_id: Option<String>,
+    native_session: Option<garcon_interface::transcript::AgentNativeSessionRef>,
+}
+
+impl ForkChildBinding {
+    pub(crate) fn ownership_epoch(&self) -> &str {
+        &self.epoch
+    }
+
+    pub(crate) fn capture(child: &ChatRegistryEntry) -> Self {
+        Self {
+            epoch: child.agent_ownership_epoch.clone(),
+            session_id: child.agent_session_id.clone(),
+            native_session: child.native_session.clone(),
+        }
+    }
+
+    pub(crate) fn matches(&self, child: &ChatRegistryEntry) -> bool {
+        self.epoch == child.agent_ownership_epoch
+            && self.session_id == child.agent_session_id
+            && self.native_session == child.native_session
+    }
+}
+
 pub struct ForkedChat {
+    pub(crate) binding: ForkChildBinding,
     pub source_chat_id: ChatId,
     pub chat_id: ChatId,
     pub agent_id: String,
@@ -351,12 +380,13 @@ impl ForkCleanupErrors {
 
 impl ForkChatService {
     pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
-        self.create_checked(input, None, None).await
+        self.create_checked(input, None, None, None).await
     }
 
     pub(crate) async fn create_checked(
         &self,
         input: ForkChatInput<'_>,
+        expected_project_path: Option<&str>,
         approval: Option<&ManagedForkProject>,
         authority: Option<&AssertAuthority>,
     ) -> ExecutionOperationResult<ForkedChat> {
@@ -493,6 +523,7 @@ impl ForkChatService {
                 provider_meta: anchor.and_then(|row| row.provider_meta.as_ref()),
             });
             let request = ForkSessionRequest {
+                expected_project_path,
                 source,
                 source_chat_id,
                 target_chat_id,
@@ -558,6 +589,9 @@ impl ForkChatService {
         let collision =
             || -> Box<dyn Error> { format!("Chat ID collision: {target_chat_id}").into() };
         let target = async {
+            if let Some(check) = authority {
+                check()?;
+            }
             if self.registry.has_chat(target_chat_id) {
                 return Err(collision());
             }
@@ -663,6 +697,9 @@ impl ForkChatService {
             if self.registry.has_chat(target_chat_id) {
                 return Err(collision());
             }
+            if let Some(check) = authority {
+                check()?;
+            }
             if self.ledger.capture_chat_key(source_chat_id)? != source_key
                 || self
                     .ledger
@@ -703,6 +740,7 @@ impl ForkChatService {
         if let Some(approval) = approval {
             entry.script_permissions = approval.script_permissions.clone();
         }
+        let binding = ForkChildBinding::capture(&entry);
         let entry = NewChatRegistryEntry {
             id: target_chat_id.clone(),
             entry,
@@ -770,6 +808,7 @@ impl ForkChatService {
         }
         create_logger("chats:fork").info(&format!("fork created: {source_chat_id} -> {target_chat_id}, copied {copied_rows} rows in {} ms", self.clock.now_ms() - started_at));
         Ok(ForkedChat {
+            binding,
             source_chat_id: source_chat_id.clone(),
             chat_id: target_chat_id.clone(),
             agent_id: source.agent_id.clone(),

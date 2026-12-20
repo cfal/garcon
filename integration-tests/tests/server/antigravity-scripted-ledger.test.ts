@@ -369,6 +369,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
         expectFinished((await client.waitForTurnTerminal(sourceChatId, source.turnId, {
           afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
         })).type);
+        const expectedSource = await client.captureForkSource(sourceChatId);
         const sourceSessionId = await antigravityAgentSessionId(fixture, sourceChatId);
         await hideAntigravityConversation(executionDirs.home, sourceSessionId);
         const hold = join(executionDirs.home, 'agy-hold-prompt');
@@ -379,7 +380,7 @@ describe.skipIf(!ANTIGRAVITY_BINARY || process.platform === 'win32')('scripted A
           const fork = await client.forkRunChat({
             sourceChatId, chatId, command: 'x'.repeat(600_000),
             clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
-            permissionMode: 'default', thinkingMode: 'none', allowHandoffFork: true,
+            expectedSource, allowHandoffFork: true,
           });
           const writing = await antigravityObservation(fixture, 'prompt-writing', LIVE_TURN_TIMEOUT_MS);
           expect(writing.rows.map(row => row.kind)).toEqual(['user-input', 'provider-row', 'user-input', 'notice']);

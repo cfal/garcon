@@ -94,13 +94,22 @@ impl HandoffPreparation {
             .find_handoff(&self.input.chat_id, &self.input.client_request_id)
     }
 
+    async fn install_decision(&self, intent: AgentHandoffIntent) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &self.input.guard_decision {
+            guard.bind_target_epoch(&intent.target.agent_ownership_epoch);
+        }
+        self.service.roll_forward(intent).await
+    }
+
     async fn complete_pending(&self, intent: AgentHandoffIntent) -> ExecutionOperationResult<()> {
         verify_submission(
             &intent,
             &self.submitted_target_hash,
             &self.input.handoff.expected_agent_ownership_epoch,
         )?;
-        self.service.resume_handoff(intent).await
+        self.install_decision(intent).await?;
+        self.service.notify_committed(&self.input.chat_id).await;
+        Ok(())
     }
 
     async fn prepare_inner(
@@ -255,7 +264,7 @@ impl HandoffPreparation {
         };
         drop(verified_writer);
         let epoch = intent.target.agent_ownership_epoch.clone();
-        self.service.roll_forward(intent).await?;
+        self.install_decision(intent).await?;
         if let Some(result) = outcome {
             deps.prepared.deposit(PreparedCarryover {
                 chat_id: input.chat_id.clone(),

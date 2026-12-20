@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
 import type {
   AgentRunCommandRequest,
-  ForkRunCommandRequest,
   StartChatCommandRequest,
 } from '../../contract/chat-command-contracts.js';
 
@@ -76,25 +75,6 @@ export function liveClaudeRunRequest(input: {
   return {
     clientRequestId: crypto.randomUUID(),
     clientMessageId: crypto.randomUUID(),
-    chatId: input.chatId,
-    command: input.command,
-    permissionMode: input.permissionMode ?? 'default',
-    thinkingMode: LIVE_CLAUDE_THINKING_MODE,
-    agentSettings: CLAUDE_AGENT_SETTINGS,
-    model: claudeRequestModel(),
-  };
-}
-
-export function liveClaudeForkRunRequest(input: {
-  sourceChatId: string;
-  chatId: string;
-  command: string;
-  permissionMode?: ForkRunCommandRequest['permissionMode'];
-}): ForkRunCommandRequest {
-  return {
-    clientRequestId: crypto.randomUUID(),
-    clientMessageId: crypto.randomUUID(),
-    sourceChatId: input.sourceChatId,
     chatId: input.chatId,
     command: input.command,
     permissionMode: input.permissionMode ?? 'default',

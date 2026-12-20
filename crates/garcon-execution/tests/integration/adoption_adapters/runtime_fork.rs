@@ -289,6 +289,7 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     let signal = CancellationToken::new();
     let result = service
         .fork_agent_session(ForkSessionRequest {
+            expected_project_path: None,
             source: &row,
             source_chat_id: &source,
             target_chat_id: &target,

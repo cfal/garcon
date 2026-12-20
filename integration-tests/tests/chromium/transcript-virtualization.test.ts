@@ -23,6 +23,7 @@ import {
   type ChromiumFixture,
 } from '../../support/chromium-fixture.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
+import { acceptPermissionReview } from '../../support/garcon-client.js';
 import {
   CLAUDE_BINARY,
   liveClaudeRunRequest,
@@ -4892,13 +4893,13 @@ async function seedPermissionTranscript(
     }),
   ]);
   const cursor = fixture.integration.client.markEvents();
-  await fixture.integration.client.runChat(
-    liveClaudeRunRequest({
-      chatId,
-      command: 'ask the database question',
-      permissionMode: 'bypassPermissions',
-    }),
-  );
+  const question = liveClaudeRunRequest({
+    chatId,
+    command: 'ask the database question',
+    permissionMode: 'bypassPermissions',
+  });
+  await acceptPermissionReview((permissionConfirmation) =>
+    fixture.integration.client.runChat({ ...question, permissionConfirmation }));
   const permission = await fixture.integration.client.waitForTransientPermission(
     chatId,
     () => true,

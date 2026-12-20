@@ -91,6 +91,7 @@ pub(crate) async fn call_every_client_method(
         ordered_preamble_ids: None,
     }) => ["POST /api/v1/chats/start"]);
     call!(run_chat(&AgentRunCommandRequest {
+        permission_confirmation: None,
         client_request_id: "run".into(),
         client_message_id: "message".into(),
         chat_id: chat.clone(),
@@ -151,6 +152,7 @@ pub(crate) async fn call_every_client_method(
         client_request_id: None,
     }) => ["POST /api/v1/chats/fork"]);
     call!(fork_run(&ForkRunCommandRequest {
+        expected_source: None,
         client_request_id: "fork-run".into(),
         client_message_id: "message".into(),
         source_chat_id: source,

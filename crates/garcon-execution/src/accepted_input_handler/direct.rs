@@ -225,11 +225,18 @@ impl AcceptedInputHandler {
                 }
                 (_, deadline) => deadline,
             };
-            self.checkpoint_after(
-                &reservation,
-                self.project_admission.assert_available(chat, deadline),
-            )
-            .await?;
+            let project = self
+                .checkpoint_after(
+                    &reservation,
+                    self.project_admission.resolve_available(chat, deadline),
+                )
+                .await?;
+            if let Some(guard) = &input.options.run_dispatch_fence {
+                guard.check_project(&project)?;
+            }
+            if let Some(guard) = &input.options.fork_dispatch_fence {
+                guard.check_project(&project)?;
+            }
             if let Some(guard) = &input.options.script_control_guard {
                 guard.check()?;
             }

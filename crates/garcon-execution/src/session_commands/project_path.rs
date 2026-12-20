@@ -5,14 +5,18 @@ use garcon_chats::{registry_contracts::ChatRegistryEntry, store::ChatRegistryPro
 use garcon_contract::{
     chat_command_contracts::{ProjectPathPatchRequest, ProjectPathPatchResponse},
     chat_id::ChatId,
+    chat_modes::PermissionMode,
     error_codes::ErrorCode,
     executors::effective_executor_id,
+    permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_interface::{
-    domain_error::DomainError, producer::AgentEstablishedSession, transcript::AgentNativeSessionRef,
+    domain_error::DomainError, integration::AgentIntegration, producer::AgentEstablishedSession,
+    transcript::AgentNativeSessionRef,
 };
 use garcon_js::OptionalNullable;
+use garcon_stores::api_providers::endpoint_resolver::ModelSelectionInput;
 
 use crate::{
     agent_registry::AgentRegistry,
@@ -21,8 +25,12 @@ use crate::{
     command_validation_error::CommandValidationError,
     control_state::StoredQueueEntryStatus,
     execution_errors::execution_domain_error,
+    permission_review::{from_chat, require_review},
     project_path_update_transaction::{
         ProjectPathTransaction, run_project_path_update_transaction,
+    },
+    session_settings_service::{
+        AgentSessionSettingsService, SelectionChange, selection_confirmation,
     },
     session_types::PrepareProjectPathUpdateRequest,
     types::ExecutionOperationResult,
@@ -31,20 +39,58 @@ use garcon_remote_client::executor_manager::ExecutorManager;
 
 use super::SessionCommands;
 
+struct ProjectPathServices {
+    agents: Rc<AgentRegistry>,
+    executors: Rc<ExecutorManager>,
+    settings: Option<Rc<AgentSessionSettingsService>>,
+}
+
 impl SessionCommands {
+    pub async fn update_browser_project_path(
+        self: &Rc<Self>,
+        input: ProjectPathPatchRequest,
+        agents: Rc<AgentRegistry>,
+        executors: Rc<ExecutorManager>,
+        settings: Rc<AgentSessionSettingsService>,
+    ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
+        self.move_project(
+            input,
+            ProjectPathServices {
+                agents,
+                executors,
+                settings: Some(settings),
+            },
+        )
+        .await
+    }
+
     pub async fn update_project_path(
         self: &Rc<Self>,
         input: ProjectPathPatchRequest,
         agents: Rc<AgentRegistry>,
         executors: Rc<ExecutorManager>,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
+        self.move_project(
+            input,
+            ProjectPathServices {
+                agents,
+                executors,
+                settings: None,
+            },
+        )
+        .await
+    }
+
+    async fn move_project(
+        self: &Rc<Self>,
+        input: ProjectPathPatchRequest,
+        services: ProjectPathServices,
+    ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         self.assert_no_pending_handoff(input.chat_id.as_str())?;
         let owner = self.clone();
         self.support
             .with_chat_mutation_lock(input.chat_id.clone(), move |_| async move {
-                owner
-                    .update_project_path_locked(input, &agents, &executors)
-                    .await
+                owner.update_project_path_locked(input, &services).await
             })
             .await
     }
@@ -52,8 +98,7 @@ impl SessionCommands {
     async fn update_project_path_locked(
         &self,
         input: ProjectPathPatchRequest,
-        agents: &AgentRegistry,
-        executors: &ExecutorManager,
+        services: &ProjectPathServices,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
         let chat_id = input.chat_id;
         self.assert_no_pending_handoff(chat_id.as_str())?;
@@ -73,27 +118,15 @@ impl SessionCommands {
                 409,
             ).into());
         }
-        self.directory.require_ready(executor)?;
-        if !self
-            .directory
-            .get(&chat.agent_id, executor)
-            .is_some_and(|integration| integration.descriptor.supports_project_path_update)
-        {
-            return Err(validation(
-                ErrorCode::PROJECT_PATH_UPDATE_UNSUPPORTED,
-                format!(
-                    "Project path updates are not supported for agent: {}",
-                    chat.agent_id
-                ),
-                422,
-            )
-            .into());
-        }
+        self.project_integration(&chat)?;
         let next_path = resolve_updated_project_path(&input.project_path, |path| {
-            executors.inspect_project(path, executor, None)
+            services.executors.inspect_project(path, executor, None)
         })
         .await?;
         if next_path == chat.project_path {
+            if let Some(supplied) = input.permission_confirmation.as_deref() {
+                self.review_project_path(&chat_id, &chat, &next_path, Some(supplied))?;
+            }
             return Ok(ProjectPathPatchResponse {
                 success: true,
                 chat_id,
@@ -119,7 +152,13 @@ impl SessionCommands {
                 }
             })?;
         let result = self
-            .relocate_project(chat_id, &chat, agents, next_path)
+            .relocate_project(
+                chat_id,
+                &chat,
+                services,
+                next_path,
+                input.permission_confirmation.as_deref(),
+            )
             .await;
         self.queue.release_transcript_snapshot(&reservation).await?;
         result
@@ -132,13 +171,78 @@ impl SessionCommands {
         Ok(())
     }
 
+    fn project_integration(
+        &self,
+        chat: &ChatRegistryEntry,
+    ) -> ExecutionOperationResult<Rc<AgentIntegration>> {
+        let executor = chat.executor_id.as_deref();
+        self.directory.require_ready(executor)?;
+        self.directory
+            .get(&chat.agent_id, executor)
+            .filter(|integration| integration.descriptor.supports_project_path_update)
+            .ok_or_else(|| {
+                validation(
+                    ErrorCode::PROJECT_PATH_UPDATE_UNSUPPORTED,
+                    format!(
+                        "Project path updates are not supported for agent: {}",
+                        chat.agent_id
+                    ),
+                    422,
+                )
+                .into()
+            })
+    }
+
+    fn review_project_path(
+        &self,
+        chat_id: &str,
+        chat: &ChatRegistryEntry,
+        next_path: &str,
+        supplied: Option<&PermissionConfirmation>,
+    ) -> ExecutionOperationResult<PermissionConfirmation> {
+        let integration = self.project_integration(chat)?;
+        let confirmation = if let Some(saved) = stored_project_move(
+            chat_id,
+            &chat.agent_ownership_epoch,
+            from_chat(chat, None),
+            next_path,
+            supplied,
+            |id| self.endpoints.stored_provider_revision(id),
+        ) {
+            saved
+        } else {
+            let selection = self.endpoints.resolve_selection(ModelSelectionInput {
+                executor_id: chat.executor_id.as_deref(),
+                agent_id: Some(&chat.agent_id),
+                model: &chat.model,
+                api_provider_id: chat.api_provider_id.as_deref(),
+                model_endpoint_id: chat.model_endpoint_id.as_deref(),
+            })?;
+            selection_confirmation(
+                chat_id,
+                chat,
+                &selection,
+                &selection,
+                chat.permission_mode,
+                SelectionChange::Project(next_path),
+            )
+        };
+        review_project_permission(
+            confirmation,
+            &integration.descriptor.supported_permission_modes,
+            supplied,
+        )
+    }
+
     async fn relocate_project(
         &self,
         chat_id: ChatId,
         chat: &ChatRegistryEntry,
-        agents: &AgentRegistry,
+        services: &ProjectPathServices,
         next_path: String,
+        supplied: Option<&PermissionConfirmation>,
     ) -> ExecutionOperationResult<ProjectPathPatchResponse> {
+        let agents = services.agents.as_ref();
         if agents.is_agent_session_running(
             &chat.agent_id,
             chat.agent_session_id.as_deref(),
@@ -165,9 +269,22 @@ impl SessionCommands {
             .chats
             .get_chat(&chat_id)
             .ok_or_else(missing_chat)?;
+        if active.agent_ownership_epoch != chat.agent_ownership_epoch
+            || from_chat(&active, None) != from_chat(chat, None)
+        {
+            return Err(validation(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The chat changed before the project move. Refresh before continuing.",
+                409,
+            )
+            .into());
+        }
         let native = self
             .native_session_for_path_update(&chat_id, &active, agents)
             .await?;
+        let approved = self.review_project_path(&chat_id, &active, &next_path, supplied)?;
+        let permission_mode = (approved.target.permission_mode != active.permission_mode)
+            .then_some(approved.target.permission_mode);
         let logger = create_logger("commands:sessions");
         let event = ChatProjectPathUpdatedPayload {
             chat_id: chat_id.to_string(),
@@ -198,21 +315,42 @@ impl SessionCommands {
                 },
             ),
             async |native| {
+                let current = self
+                    .support
+                    .chats
+                    .get_chat(&chat_id)
+                    .ok_or_else(missing_chat)?;
+                if current.agent_ownership_epoch != approved.agent_ownership_epoch
+                    || from_chat(&current, approved.source.provider_revision) != approved.source
+                    || self.review_project_path(&chat_id, &current, &event.project_path, supplied)? != approved
+                {
+                    return Err(validation(
+                        ErrorCode::STALE_CHAT_OWNERSHIP,
+                        "The chat or provider changed during the project move. Refresh before continuing.",
+                        409,
+                    ).into());
+                }
                 let publish_session = !native.is_absent();
                 Ok(self
                     .support
                     .chats
-                    .update_project_path(
+                    .update_project_path_and_permission(
                         &chat_id,
                         ChatRegistryProjectPathUpdate {
                             path: event.clone(),
                             native_session: native,
                         },
+                        permission_mode,
                     )
                     .await?
                     .map(|updated| (updated.entry, publish_session)))
             },
             |(entry, publish_session)| {
+                if permission_mode.is_some()
+                    && let Some(settings) = &services.settings
+                {
+                    settings.notify_committed(&chat_id)?;
+                }
                 if *publish_session
                     && let Some(session) = entry
                         .agent_session_id
@@ -275,10 +413,198 @@ impl SessionCommands {
     }
 }
 
+fn stored_project_move(
+    chat_id: &str,
+    epoch: &str,
+    mut source: PermissionDestination,
+    next_path: &str,
+    supplied: Option<&PermissionConfirmation>,
+    revision: impl FnOnce(&str) -> Option<i64>,
+) -> Option<PermissionConfirmation> {
+    if source.permission_mode.is_bypass() || supplied.is_some() {
+        return None;
+    }
+    source.provider_revision = source.api_provider_id.as_deref().and_then(revision);
+    let mut target = source.clone();
+    target.project_path = next_path.into();
+    Some(PermissionConfirmation {
+        operation: PermissionOperation::Project,
+        chat_id: chat_id.into(),
+        request_id: None,
+        agent_ownership_epoch: epoch.into(),
+        source,
+        target,
+    })
+}
+
+fn review_project_permission(
+    mut confirmation: PermissionConfirmation,
+    modes: &[PermissionMode],
+    supplied: Option<&PermissionConfirmation>,
+) -> ExecutionOperationResult<PermissionConfirmation> {
+    if confirmation.source.permission_mode == PermissionMode::Plan
+        && confirmation.target.permission_mode == PermissionMode::Plan
+        && supplied.is_none()
+    {
+        return Ok(confirmation);
+    }
+    if let Some(choice) = supplied
+        && confirmation.source.project_path != confirmation.target.project_path
+        && confirmation.source.permission_mode.is_bypass()
+        && !choice.target.permission_mode.is_bypass()
+    {
+        confirmation.target.permission_mode = choice.target.permission_mode;
+    }
+    require_review(confirmation.clone(), modes, supplied)?;
+    Ok(confirmation)
+}
+
 fn missing_chat() -> CommandValidationError {
     validation(ErrorCode::SESSION_NOT_FOUND, "Session not found", 404)
 }
 
 fn chat_not_idle(message: &str) -> CommandValidationError {
     CommandValidationError::new(ErrorCode::CHAT_NOT_IDLE, message, 409, true)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
+    use garcon_interface::domain_error::DomainError;
+
+    fn project_move(mode: PermissionMode) -> PermissionConfirmation {
+        let source = PermissionDestination {
+            agent_id: "agent".into(),
+            executor_id: "remote".into(),
+            project_path: "/source".into(),
+            model: "model".into(),
+            api_provider_id: Some("provider".into()),
+            model_endpoint_id: Some("endpoint".into()),
+            model_protocol: None,
+            provider_revision: Some(2),
+            permission_mode: mode,
+        };
+        PermissionConfirmation {
+            operation: PermissionOperation::Project,
+            chat_id: "chat".into(),
+            request_id: None,
+            agent_ownership_epoch: "epoch".into(),
+            target: PermissionDestination {
+                project_path: "/resolved".into(),
+                ..source.clone()
+            },
+            source,
+        }
+    }
+
+    #[test]
+    fn ordinary_moves_preserve_unavailable_routes_and_pin_known_revisions() {
+        for mode in [Default, AcceptEdits, Plan] {
+            for revision in [None, Some(7)] {
+                let mut expected = project_move(mode);
+                expected.source.provider_revision = revision;
+                expected.target.provider_revision = revision;
+                let mut source = expected.source.clone();
+                source.provider_revision = None;
+                let saved = stored_project_move("chat", "epoch", source, "/resolved", None, |id| {
+                    assert_eq!(id, "provider");
+                    revision
+                })
+                .unwrap();
+                assert_eq!(
+                    review_project_permission(saved, &[Default, AcceptEdits], None).unwrap(),
+                    expected
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn bypass_and_supplied_evidence_always_require_live_project_resolution() {
+        for mode in [ManualBypass, BypassPermissions] {
+            let source = project_move(mode).source;
+            assert!(
+                stored_project_move("chat", "epoch", source, "/resolved", None, |_| None).is_none()
+            );
+        }
+        let supplied = project_move(Default);
+        assert!(
+            stored_project_move(
+                "chat",
+                "epoch",
+                supplied.source.clone(),
+                "/resolved",
+                Some(&supplied),
+                |_| None
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn moving_a_saved_plan_preserves_it_without_granting_plan_execution() {
+        let proposed = project_move(Plan);
+        let approved = review_project_permission(proposed.clone(), &[Default], None).unwrap();
+        assert_eq!(approved, proposed);
+        review_project_permission(proposed.clone(), &[Default], None).unwrap();
+        let mut revised = proposed;
+        revised.target.provider_revision = Some(3);
+        assert!(review_project_permission(revised, &[Default], Some(&approved)).is_err());
+    }
+
+    #[test]
+    fn only_supported_non_bypass_corrections_can_change_mode_on_a_bypass_move() {
+        let modes = [ManualBypass, BypassPermissions, Default, AcceptEdits, Plan];
+        for before in modes {
+            let proposed = project_move(before);
+            for after in modes {
+                let mut choice = proposed.clone();
+                choice.target.permission_mode = after;
+                let result = review_project_permission(proposed.clone(), &modes, Some(&choice));
+                if before == after || (before.is_bypass() && !after.is_bypass()) {
+                    assert_eq!(result.unwrap(), choice);
+                } else {
+                    assert!(result.is_err());
+                }
+            }
+        }
+        let proposed = project_move(ManualBypass);
+        let mut choice = proposed.clone();
+        choice.target.permission_mode = Plan;
+        let error =
+            review_project_permission(proposed, &[ManualBypass], Some(&choice)).unwrap_err();
+        assert_eq!(
+            error.downcast_ref::<DomainError>().unwrap().code,
+            ErrorCode::VALIDATION_FAILED
+        );
+    }
+
+    #[test]
+    fn project_correction_is_bound_to_the_source_and_rechecked_after_preparation() {
+        let modes = [ManualBypass, Default];
+        let proposed = project_move(ManualBypass);
+        let mut choice = proposed.clone();
+        choice.target.permission_mode = Default;
+        let approved = review_project_permission(proposed.clone(), &modes, Some(&choice)).unwrap();
+        let mut changed = proposed.clone();
+        changed.source.permission_mode = Default;
+        let mut revised = proposed.clone();
+        revised.source.provider_revision = Some(3);
+        revised.target.provider_revision = Some(3);
+        let mut redirected = proposed.clone();
+        redirected.target.project_path = "/other".into();
+        let mut unchanged = proposed;
+        unchanged
+            .target
+            .project_path
+            .clone_from(&unchanged.source.project_path);
+        for current in [changed, revised, redirected, unchanged] {
+            let error = review_project_permission(current, &modes, Some(&approved)).unwrap_err();
+            assert_eq!(
+                error.downcast_ref::<DomainError>().unwrap().code,
+                ErrorCode::STALE_CHAT_OWNERSHIP
+            );
+        }
+    }
 }

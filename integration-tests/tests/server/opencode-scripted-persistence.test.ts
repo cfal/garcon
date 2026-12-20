@@ -307,10 +307,7 @@ describeOnLinux('scripted OpenCode persistence', () => {
         sourceChatId,
         chatId: forkChatId,
         command: marker('FORK_FORK_PROMPT'),
-        permissionMode: 'bypassPermissions',
-        thinkingMode: 'none',
-        agentSettings: { ownerId: 'opencode', schemaVersion: 1, values: {} },
-        model: undefined,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await waitForVisibleResponse({
         fixture,
@@ -387,10 +384,7 @@ describeOnLinux('scripted OpenCode persistence', () => {
         sourceChatId,
         chatId: forkChatId,
         command: marker('FORKPERM_FORK_PROMPT'),
-        permissionMode: 'bypassPermissions',
-        thinkingMode: 'none',
-        agentSettings: { ownerId: 'opencode', schemaVersion: 1, values: {} },
-        model: undefined,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await waitForVisibleResponse({
         fixture,
