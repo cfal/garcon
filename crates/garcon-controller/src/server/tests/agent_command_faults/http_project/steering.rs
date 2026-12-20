@@ -462,19 +462,34 @@ async fn a_captured_steer_cannot_admit_after_the_project_path_snapshot_reservati
     .await;
 }
 
+fn relocated_session() -> garcon_interface::transcript::AgentNativeSessionRef {
+    let mut native = session().native_session.unwrap();
+    native.value = json!({"id": "synthetic-relocated"}).into();
+    native
+}
+
 fn observe_project_confirmation(
     fixture: &Fixture,
 ) -> (
     Rc<std::cell::RefCell<Vec<&'static str>>>,
     garcon_base::subscription::Subscription,
 ) {
-    use garcon_chats::store::RegistryEvent;
-    let mut native = session().native_session.unwrap();
-    native.value = json!({"id": "synthetic-relocated"}).into();
     fixture
         .provider
         .relocated_session
-        .replace(Some(native.clone()));
+        .replace(Some(relocated_session()));
+    observe_project_events(fixture, 1)
+}
+
+fn observe_project_events(
+    fixture: &Fixture,
+    expected_destination_rows: usize,
+) -> (
+    Rc<std::cell::RefCell<Vec<&'static str>>>,
+    garcon_base::subscription::Subscription,
+) {
+    use garcon_chats::store::RegistryEvent;
+    let native = relocated_session();
     let events = Rc::new(std::cell::RefCell::new(Vec::new()));
     let record = events.clone();
     let store = fixture.store.clone();
@@ -483,7 +498,7 @@ fn observe_project_confirmation(
             RegistryEvent::ChatProjectPathUpdated(path) if path.chat_id == CHAT => record.borrow_mut().push("path"),
             RegistryEvent::ChatDurabilityConfirmed(id) if id.as_str() == CHAT => {
                 let rows = fixture_rows(&store, CHAT)?;
-                assert_eq!(rows.iter().filter(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&native))).count(), 1);
+                assert_eq!(rows.iter().filter(|row| matches!(&row.data, LedgerRowData::Session { detail } if detail.native_session.as_ref() == Some(&native))).count(), expected_destination_rows);
                 record.borrow_mut().push("confirmed");
             }
             _ => {}
@@ -540,7 +555,13 @@ async fn worker_replacement_only_fences_moves_with_native_work() {
         with_project(true, async |fixture, _, next, input| {
             let f = ProjectSteering::new(fixture, input);
             let registry = fixture.controller.chats().registry();
-            let publications = native.then(|| observe_project_confirmation(fixture));
+            if native {
+                fixture
+                    .provider
+                    .relocated_session
+                    .replace(Some(relocated_session()));
+            }
+            let (events, _subscription) = observe_project_events(fixture, 0);
             registry.flush().await.unwrap();
             let fault = fail_next_directory_sync(registry.path().parent().unwrap());
             f.update().await.unwrap_err();
@@ -550,23 +571,34 @@ async fn worker_replacement_only_fences_moves_with_native_work() {
                 registry.chat_mutation_durability(CHAT),
                 ChatMutationDurability::Unknown
             );
+            if native {
+                assert_eq!(
+                    registry.get_chat(CHAT).unwrap().native_session,
+                    Some(relocated_session())
+                );
+            }
+            assert!(events.borrow().is_empty());
             fixture.provider.worker_instance.set(Some("replacement"));
             registry.flush().await.unwrap();
-            if let Some((events, _subscription)) = publications {
-                assert_eq!(
-                    registry.chat_mutation_durability(CHAT),
-                    ChatMutationDurability::Unknown
-                );
-                assert!(events.borrow().is_empty());
-                fixture.provider.worker_instance.set(None);
-                registry.flush().await.unwrap();
-                assert_eq!(&*events.borrow(), &["path", "confirmed"]);
-            }
+            let current = registry.get_chat(CHAT).unwrap();
+            assert_eq!(current.project_path, next);
+            assert_eq!(current.native_session, session().native_session);
             assert_eq!(
                 registry.chat_mutation_durability(CHAT),
                 ChatMutationDurability::Confirmed
             );
-            fixture.provider.worker_instance.set(None);
+            assert!(registry.pending_project_move(CHAT).is_none());
+            fixture
+                .controller
+                .chats()
+                .execution
+                .runtime
+                .registry
+                .settings_recovery()
+                .assert_dispatch_current(CHAT, &registry)
+                .unwrap();
+            assert_eq!(&*events.borrow(), &["path", "confirmed"]);
+            assert_eq!(fixture.provider.prepared_project_paths.borrow().len(), 1);
         })
         .await;
     }

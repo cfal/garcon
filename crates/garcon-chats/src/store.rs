@@ -46,8 +46,8 @@ pub(crate) use mutations::handoff::{HandoffAction, PendingHandoff, stale_handoff
 pub use mutations::{
     ChatMutationDurability, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry,
     PhasedChatUpdate, ProjectMoveReceipt, ProjectMoveRetry, ProjectPathConfirmation,
-    ProjectSettingsNotification, ReconciledDurability, RegistryDurability, ResolvedChat,
-    WriteOutcome,
+    ProjectSettingsNotification, ProjectWorkerReplaced, ReconciledDurability, RegistryDurability,
+    ResolvedChat, WriteOutcome,
 };
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;

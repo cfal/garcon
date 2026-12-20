@@ -6,7 +6,7 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{
         ChatOwnership, ChatRegistryProjectPathUpdate, ProjectMoveRetry, ProjectPathConfirmation,
-        ProjectSettingsNotification, RegistryError, WriteOutcome,
+        ProjectSettingsNotification, ProjectWorkerReplaced, RegistryError, WriteOutcome,
     },
 };
 use garcon_contract::{
@@ -598,12 +598,12 @@ impl SessionCommands {
                     .and_then(|directory| {
                         directory.get(&entry.agent_id, entry.executor_id.as_deref())
                     })
-                    .filter(|live| original.ptr_eq(&Rc::downgrade(live)))
                     .ok_or("Project path integration replaced before confirmation")?;
-                if integration.producers.scope()? != scope {
-                    return Err("Project path worker replaced before confirmation".into());
-                }
-                Ok(())
+                check_project_worker(
+                    &scope,
+                    &integration.producers.scope()?,
+                    original.ptr_eq(&Rc::downgrade(&integration)),
+                )
             }),
             publish: Rc::new(move |entry| {
                 if publish_session {
@@ -647,6 +647,29 @@ impl SessionCommands {
         }
         Ok(resolved)
     }
+}
+
+fn check_project_worker(
+    original: &AgentResourceScope,
+    current: &AgentResourceScope,
+    same_client: bool,
+) -> garcon_interface::resources::ExecutorResult<()> {
+    if original == current && same_client {
+        return Ok(());
+    }
+    if original.executor_id.is_empty()
+        || original.integration_id.is_empty()
+        || original.executor_id != current.executor_id
+        || original.integration_id != current.integration_id
+        || original.instance_id.is_empty()
+        || current.instance_id.is_empty()
+    {
+        return Err("Project path worker identity unconfirmed".into());
+    }
+    if original.instance_id != current.instance_id {
+        return Err(ProjectWorkerReplaced.into());
+    }
+    Ok(())
 }
 
 fn publish_native_session(
@@ -738,6 +761,34 @@ mod tests {
     use super::*;
     use PermissionMode::{AcceptEdits, BypassPermissions, Default, ManualBypass, Plan};
     use garcon_interface::domain_error::DomainError;
+
+    #[test]
+    fn recreated_project_client_requires_proven_worker_identity() {
+        let original = AgentResourceScope {
+            executor_id: "remote".into(),
+            integration_id: "agent".into(),
+            instance_id: "worker".into(),
+        };
+        check_project_worker(&original, &original, false).unwrap();
+        let mut current = original.clone();
+        current.instance_id.clear();
+        check_project_worker(&current, &current, true).unwrap();
+        let replaced = |source: &AgentResourceScope, live: &AgentResourceScope| {
+            check_project_worker(source, live, false)
+                .unwrap_err()
+                .is::<ProjectWorkerReplaced>()
+        };
+        assert!(!replaced(&current, &current));
+        assert!(!replaced(&original, &current));
+        assert!(!replaced(&current, &original));
+        current.instance_id = "replacement".into();
+        assert!(replaced(&original, &current));
+        current.executor_id = "other".into();
+        assert!(!replaced(&original, &current));
+        current.executor_id.clone_from(&original.executor_id);
+        current.integration_id = "other".into();
+        assert!(!replaced(&original, &current));
+    }
 
     fn project_move(mode: PermissionMode) -> PermissionConfirmation {
         let source = PermissionDestination {

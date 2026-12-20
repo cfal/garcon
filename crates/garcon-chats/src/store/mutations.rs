@@ -168,6 +168,10 @@ pub struct PhasedChatUpdate {
     pub changed: bool,
 }
 
+#[derive(Debug, thiserror::Error)]
+#[error("Project path worker replaced")]
+pub struct ProjectWorkerReplaced;
+
 #[derive(Clone)]
 pub struct ProjectPathConfirmation {
     pub review: Option<PermissionConfirmation>,
@@ -936,7 +940,7 @@ impl ChatRegistry {
         );
     }
 
-    async fn confirm_saved_chat(&self, id: &ChatId, saved: &StoredEntry) {
+    async fn confirm_saved_chat(self: &Rc<Self>, id: &ChatId, saved: &StoredEntry) {
         let ledger = self
             .state
             .borrow()
@@ -975,18 +979,44 @@ impl ChatRegistry {
         if !current() {
             return;
         }
+        let mut repair = None;
         if let Some(path) = &pending {
             if let Some(confirmation) = &path.confirmation
                 && let Err(error) = confirmation.publish_for_binding(id, &saved.entry)
             {
-                self.report_observer_error(RegistryError::Listener(error));
+                let replaced = error.is::<ProjectWorkerReplaced>();
+                if !replaced {
+                    self.report_observer_error(RegistryError::Listener(error));
+                }
                 if !confirmation.committed(id, &saved.entry).unwrap_or(false) {
-                    return;
+                    if !replaced {
+                        return;
+                    }
+                    if confirmation.ledger.is_some() {
+                        let mut original = saved.clone();
+                        original.entry.native_session = path.source_native.clone();
+                        if !confirmation.committed(id, &original.entry).unwrap_or(false) {
+                            return;
+                        }
+                        repair = Some(Rc::new(original));
+                    }
                 }
             }
             if !current() {
                 return;
             }
+        }
+        let mut pending = pending;
+        if let (Some(original), Some(path)) = (repair, &mut pending) {
+            path.owner = original.clone();
+            {
+                let mut state = self.state.borrow_mut();
+                Rc::make_mut(&mut state.snapshot)
+                    .sessions
+                    .insert(id.clone(), original);
+                state.dirty();
+            }
+            self.schedule_save();
         }
         {
             let mut state = self.state.borrow_mut();
@@ -1031,7 +1061,7 @@ impl ChatRegistry {
     }
 
     async fn write_snapshot(
-        &self,
+        self: &Rc<Self>,
         snapshot: &ChatRegistrySnapshot,
         shutdown: Option<&ShutdownFlushProgress>,
         inherited_provider: Option<&str>,
@@ -1139,7 +1169,7 @@ impl ChatRegistry {
         }
     }
 
-    async fn flush_scheduled(&self) -> Result<(), RegistryError> {
+    async fn flush_scheduled(self: &Rc<Self>) -> Result<(), RegistryError> {
         let _lock = self.persistence.lock(&self.write_lock).await?;
         if !self.state.borrow().dirty {
             return Ok(());
@@ -1147,14 +1177,14 @@ impl ChatRegistry {
         self.flush_current(None).await
     }
 
-    async fn flush_ordered(&self) -> Result<(), RegistryError> {
+    async fn flush_ordered(self: &Rc<Self>) -> Result<(), RegistryError> {
         self.save_timer.cancel();
         let _lock = self.persistence.lock(&self.write_lock).await?;
         self.flush_current(None).await
     }
 
     async fn flush_current(
-        &self,
+        self: &Rc<Self>,
         shutdown: Option<&ShutdownFlushProgress>,
     ) -> Result<(), RegistryError> {
         let (snapshot, revision) = {
