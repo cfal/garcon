@@ -10,6 +10,7 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     executors::{LOCAL_EXECUTOR_ID, is_executor_id},
+    permission_review::PermissionConfirmation,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
     script_permissions::ScriptPermissions,
     transcript_seed::NativeSeedReceipt,
@@ -169,6 +170,8 @@ pub struct PhasedChatUpdate {
 
 #[derive(Clone)]
 pub struct ProjectPathConfirmation {
+    pub review: Option<PermissionConfirmation>,
+    pub prepared: bool,
     pub ledger: Option<(std::rc::Weak<TranscriptLedgerStore>, LedgerKey)>,
     pub check_worker: PathPublication,
     pub publish: PathPublication,
@@ -176,6 +179,15 @@ pub struct ProjectPathConfirmation {
 
 type PathPublication = Rc<dyn Fn(&ChatRegistryEntry) -> Result<(), Box<dyn std::error::Error>>>;
 
+#[derive(Debug, PartialEq, Eq)]
+pub enum ProjectMoveRetry {
+    Stale,
+    Unconfirmed,
+    CleanupUnknown,
+    Published,
+}
+
+#[derive(Clone)]
 pub(super) struct PendingPath {
     published: Rc<std::cell::Cell<bool>>,
     owner: Rc<StoredEntry>,
@@ -891,51 +903,55 @@ impl ChatRegistry {
         } else {
             None
         };
-        let pending = {
-            let mut state = self.state.borrow_mut();
-            if !state.snapshot.sessions.get(id).is_some_and(|current| {
-                Rc::ptr_eq(&current.incarnation, &saved.incarnation)
-                    && Rc::ptr_eq(&current.ownership, &saved.ownership)
-                    && current.entry == saved.entry
-            }) || !state.unknown.remove(id)
-            {
+        let pending = self.state.borrow().pending_paths.get(id).cloned();
+        let current = || {
+            let state = self.state.borrow();
+            state.unknown.contains(id)
+                && state.snapshot.sessions.get(id).is_some_and(|live| {
+                    Rc::ptr_eq(&live.incarnation, &saved.incarnation)
+                        && Rc::ptr_eq(&live.ownership, &saved.ownership)
+                        && live.entry == saved.entry
+                        && pending.as_ref().is_none_or(|path| path.matches(live))
+                })
+        };
+        if !current() {
+            return;
+        }
+        if let Some(path) = &pending {
+            if let Some(confirmation) = &path.confirmation {
+                let result = (confirmation.check_worker)(&saved.entry)
+                    .and_then(|()| (confirmation.publish)(&saved.entry))
+                    .and_then(|()| (confirmation.check_worker)(&saved.entry));
+                if let Err(error) = result {
+                    self.report_observer_error(RegistryError::Listener(error));
+                    return;
+                }
+            }
+            if !current() {
                 return;
             }
+        }
+        {
+            let mut state = self.state.borrow_mut();
+            state.unknown.remove(id);
+            state.pending_paths.remove(id);
             state.ownership_revision += 1;
-            state.pending_paths.remove(id)
-        };
-        if let Some(pending) = pending {
-            let current = || {
-                if let Some(confirmation) = &pending.confirmation
-                    && let Err(error) = (confirmation.check_worker)(&saved.entry)
-                {
-                    self.report_observer_error(RegistryError::Listener(error));
-                    return false;
-                }
+        }
+        if let Some(path) = pending {
+            let still_owned = || {
                 let state = self.state.borrow();
                 !state.unknown.contains(id)
                     && state
                         .snapshot
                         .sessions
                         .get(id)
-                        .is_some_and(|live| pending.matches(live))
+                        .is_some_and(|live| path.matches(live))
             };
             let observer = self.notify_while(
-                [RegistryEvent::ChatProjectPathUpdated(pending.event.clone())],
-                current,
+                [RegistryEvent::ChatProjectPathUpdated(path.event.clone())],
+                still_owned,
             );
-            if current() {
-                let result = pending
-                    .confirmation
-                    .as_ref()
-                    .map_or(Ok(()), |confirmation| (confirmation.publish)(&saved.entry));
-                pending
-                    .published
-                    .set(result.is_ok() && observer.is_none() && current());
-                if let Err(error) = result {
-                    self.report_observer_error(RegistryError::Listener(error));
-                }
-            }
+            path.published.set(observer.is_none() && still_owned());
             if let Some(error) = observer {
                 self.report_observer_error(error);
             }
@@ -1297,24 +1313,36 @@ impl ChatRegistry {
         id: &str,
         previous: &str,
         next: &str,
-    ) -> Option<bool> {
-        let receipt = {
+        review: Option<&PermissionConfirmation>,
+    ) -> Option<ProjectMoveRetry> {
+        let pending = {
             let state = self.state.borrow();
             let pending = state.pending_paths.get(id)?;
-            if (pending.event.previous_project_path != previous
-                && pending.event.project_path != previous)
+            if pending.event.previous_project_path != previous
                 || pending.event.project_path != next
+                || pending
+                    .confirmation
+                    .as_ref()
+                    .and_then(|c| c.review.as_ref())
+                    != review
                 || !pending.matches(state.snapshot.sessions.get(id)?)
             {
-                return None;
+                return Some(ProjectMoveRetry::Stale);
             }
-            pending.published.clone()
+            pending.clone()
         };
         Some(
-            matches!(
+            if !matches!(
                 self.reconcile_unknown_durability(id).await,
                 ReconciledDurability::Confirmed
-            ) && receipt.get(),
+            ) || !pending.published.get()
+            {
+                ProjectMoveRetry::Unconfirmed
+            } else if pending.confirmation.is_some_and(|c| c.prepared) {
+                ProjectMoveRetry::CleanupUnknown
+            } else {
+                ProjectMoveRetry::Published
+            },
         )
     }
 

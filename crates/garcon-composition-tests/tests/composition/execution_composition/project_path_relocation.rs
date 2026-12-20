@@ -11,7 +11,7 @@ use garcon_agents_common::execution::project_path_adapter::create_agent_project_
 use garcon_base::json_file_store::testing::fail_directory_sync;
 use garcon_chats::store::{
     ChatMutationDurability, ChatRegistry, ChatRegistryOptions, ChatRegistryProjectPathUpdate,
-    NewChatRegistryEntry,
+    NewChatRegistryEntry, ProjectMoveRetry, ProjectPathConfirmation,
 };
 use garcon_contract::{
     agent_integration::AgentSettingsEnvelope, chat_id::ChatId, error_codes::ErrorCode,
@@ -211,6 +211,7 @@ async fn relocation(fault: Fault) {
     let chat_id = ChatId::parse_str(CHAT).unwrap();
     let logger = RecordingLogger::default();
     let prepared: ExecutionOperationResult<_> = Ok(Some(preparation.clone()));
+    let publication_failed = Rc::new(Cell::new(true));
     let result = run_project_path_update_transaction(
         ProjectPathTransaction {
             chat_id: &chat_id,
@@ -222,7 +223,7 @@ async fn relocation(fault: Fault) {
         async |native| {
             let _fault = (fault == Fault::Renamed).then(|| fail_directory_sync(root.path()));
             registry
-                .update_project_path_outcome(
+                .update_project_path_with_confirmation(
                     CHAT,
                     ChatRegistryProjectPathUpdate {
                         path: ChatProjectPathUpdatedPayload {
@@ -234,6 +235,21 @@ async fn relocation(fault: Fault) {
                         native_session: native,
                     },
                     None,
+                    Some(ProjectPathConfirmation {
+                        prepared: true,
+                        review: None,
+                        ledger: None,
+                        check_worker: Rc::new(|_| Ok(())),
+                        publish: Rc::new({
+                            let fail = publication_failed.clone();
+                            move |_| {
+                                if fail.get() {
+                                    return Err("synthetic delayed publication failure".into());
+                                }
+                                Ok(())
+                            }
+                        }),
+                    }),
                 )
                 .await
         },
@@ -284,6 +300,37 @@ async fn relocation(fault: Fault) {
         Some(relocated)
     );
     assert!(target.is_file());
+    if fault == Fault::Renamed {
+        let wakes = Rc::new(Cell::new(0));
+        let _listener = registry.subscribe(Rc::new({
+            let wakes = wakes.clone();
+            move |event| {
+                if matches!(
+                    event,
+                    garcon_chats::store::RegistryEvent::ChatDurabilityConfirmed(_)
+                ) {
+                    wakes.set(wakes.get() + 1);
+                }
+                Ok(())
+            }
+        }));
+        registry.flush().await.unwrap();
+        assert_eq!(wakes.get(), 0);
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            ChatMutationDurability::Unknown
+        );
+        assert!(registry.chat_ownership(CHAT, "local").is_none());
+        publication_failed.set(false);
+        assert_eq!(
+            registry
+                .reconcile_project_move(CHAT, "source", "target", None)
+                .await,
+            Some(ProjectMoveRetry::CleanupUnknown)
+        );
+        assert_eq!(wakes.get(), 1);
+        assert!(registry.chat_ownership(CHAT, "local").is_some());
+    }
     let refused = updates.prepare(request("other"), None).await.unwrap_err();
     assert_eq!(refused.to_string(), RECONCILIATION);
     assert_eq!(

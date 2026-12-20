@@ -1,7 +1,10 @@
 use std::path::{Path, PathBuf};
 
 use async_trait::async_trait;
-use garcon_chats::store::{ChatRegistry, ChatRegistryProjectPathUpdate};
+use garcon_base::json_file_store::testing::fail_next_directory_sync;
+use garcon_chats::store::{
+    ChatMutationDurability, ChatRegistry, ChatRegistryProjectPathUpdate, ProjectPathConfirmation,
+};
 use garcon_contract::ws_events::ChatProjectPathUpdatedPayload;
 use garcon_execution::{
     project_path_update_transaction::{
@@ -78,6 +81,7 @@ enum Publication {
     Success,
     BeforeCommit,
     AfterCommit,
+    DuringCoveringSave,
 }
 
 #[tokio::test]
@@ -88,6 +92,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 Publication::Success,
                 Publication::BeforeCommit,
                 Publication::AfterCommit,
+                Publication::DuringCoveringSave,
             ] {
                 let Fixture {
                     controller,
@@ -113,6 +118,7 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 tokio::fs::create_dir(&next).await.unwrap();
                 let next = next.to_str().unwrap();
                 let to = native(&destination);
+                let attempts = Rc::new(std::cell::Cell::new(0));
                 let outcome = run_project_path_update_transaction(
                     ProjectPathTransaction {
                         chat_id: &ChatId::parse_str(CHAT).unwrap(),
@@ -132,8 +138,27 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         Ok(Some(relocation))
                     },
                     async |native_session| {
+                        let delayed = matches!(phase, Publication::DuringCoveringSave);
+                        let _fault = delayed
+                            .then(|| fail_next_directory_sync(registry.path().parent().unwrap()));
+                        let confirmation = delayed.then(|| ProjectPathConfirmation {
+                            review: None,
+                            prepared: true,
+                            ledger: Some((
+                                Rc::downgrade(&store),
+                                store.capture_chat_key(CHAT).unwrap(),
+                            )),
+                            check_worker: Rc::new(|_| Ok(())),
+                            publish: Rc::new({
+                                let attempts = attempts.clone();
+                                move |_| {
+                                    attempts.set(attempts.get() + 1);
+                                    Err("Synthetic delayed publication failure".into())
+                                }
+                            }),
+                        });
                         registry
-                            .update_project_path_outcome(
+                            .update_project_path_with_confirmation(
                                 CHAT,
                                 ChatRegistryProjectPathUpdate {
                                     path: ChatProjectPathUpdatedPayload {
@@ -145,10 +170,12 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                                     native_session,
                                 },
                                 None,
+                                confirmation,
                             )
                             .await
                     },
                     |_, _| {
+                        assert!(!matches!(phase, Publication::DuringCoveringSave));
                         if !matches!(phase, Publication::BeforeCommit) {
                             publish(&ledger, to.clone());
                         }
@@ -162,6 +189,31 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 .await;
                 if matches!(phase, Publication::Success) {
                     assert_eq!(outcome.unwrap().entry.project_path, next);
+                } else if matches!(phase, Publication::DuringCoveringSave) {
+                    assert_eq!(
+                        outcome.unwrap_err().to_string(),
+                        "Project path durability unconfirmed"
+                    );
+                    registry.flush().await.unwrap();
+                    assert_eq!(attempts.get(), 1);
+                    assert_eq!(
+                        registry.chat_mutation_durability(CHAT),
+                        ChatMutationDurability::Unknown
+                    );
+                    assert!(
+                        controller
+                            .chats()
+                            .execution
+                            .runtime
+                            .registry
+                            .settings_recovery()
+                            .assert_dispatch_current(CHAT, &registry)
+                            .is_err()
+                    );
+                    assert_eq!(
+                        registry.get_chat(CHAT).unwrap().native_session,
+                        Some(to.clone())
+                    );
                 } else {
                     assert_eq!(
                         outcome.unwrap_err().to_string(),
@@ -187,11 +239,27 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
 
                 reopened.chats().registry().flush().await.unwrap();
                 let disk = ChatRegistry::open(&workspace).await.unwrap();
-                let authoritative = if matches!(phase, Publication::BeforeCommit) {
+                let authoritative = if matches!(
+                    phase,
+                    Publication::BeforeCommit | Publication::DuringCoveringSave
+                ) {
                     native(&source)
                 } else {
                     to
                 };
+                assert_eq!(disk.get_chat(CHAT).unwrap().project_path, next);
+                let current = surface.registry();
+                assert_eq!(
+                    current.get_chat(CHAT).unwrap().native_session.as_ref(),
+                    Some(&authoritative)
+                );
+                surface
+                    .execution
+                    .runtime
+                    .registry
+                    .settings_recovery()
+                    .assert_dispatch_current(CHAT, &current)
+                    .unwrap();
                 assert_eq!(
                     disk.get_chat(CHAT).unwrap().native_session,
                     Some(authoritative),

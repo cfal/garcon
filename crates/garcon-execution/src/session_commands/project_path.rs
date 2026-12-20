@@ -1,11 +1,12 @@
 use std::rc::Rc;
 
+use futures::TryFutureExt;
 use garcon_base::log::{Logger, create_logger};
 use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{
-        ChatOwnership, ChatRegistryProjectPathUpdate, ProjectPathConfirmation, RegistryError,
-        WriteOutcome,
+        ChatOwnership, ChatRegistryProjectPathUpdate, ProjectMoveRetry, ProjectPathConfirmation,
+        RegistryError, WriteOutcome,
     },
 };
 use garcon_contract::{
@@ -132,13 +133,42 @@ impl SessionCommands {
             ).into());
         }
         let incarnation = chats.chat_incarnation(&chat_id);
-        let retry = chats
-            .reconcile_project_move(&chat_id, &input.expected_project_path, &input.project_path)
-            .await;
-        if retry == Some(false) {
-            return Err(unknown("Project path durability or publication unconfirmed").into());
+        let integration = self.project_integration(&chat)?;
+        let scope = integration.producers.scope()?;
+        let original_owner = chats.chat_ownership(&chat_id, &input.expected_executor_id);
+        let next_path = resolve_updated_project_path(&input.project_path, |path| {
+            services.executors.inspect_project(path, executor, None)
+        })
+        .await?;
+        self.assert_no_pending_handoff(&chat_id)?;
+        if chats.chat_incarnation(&chat_id) != incarnation
+            || chats.chat_ownership(&chat_id, &input.expected_executor_id) != original_owner
+            || !chats
+                .get_chat(&chat_id)
+                .is_some_and(|current| same_binding(&current, &chat))
+        {
+            return Err(unknown("Project path changed during inspection").into());
         }
-        if retry.is_none() && chat.project_path != input.expected_project_path {
+        let retry = chats
+            .reconcile_project_move(
+                &chat_id,
+                &input.expected_project_path,
+                &next_path,
+                input.permission_confirmation.as_deref(),
+            )
+            .await;
+        match retry {
+            Some(ProjectMoveRetry::CleanupUnknown) => {
+                return Err(unknown("Project path saved but cleanup unconfirmed").into());
+            }
+            Some(ProjectMoveRetry::Unconfirmed) => {
+                return Err(unknown("Project path durability or publication unconfirmed").into());
+            }
+            _ => {}
+        }
+        if retry == Some(ProjectMoveRetry::Stale)
+            || (retry.is_none() && chat.project_path != input.expected_project_path)
+        {
             return Err(validation(
                 ErrorCode::STALE_CHAT_OWNERSHIP,
                 "The chat project changed. Refresh before continuing.",
@@ -166,7 +196,6 @@ impl SessionCommands {
             .agents
             .settings_recovery()
             .assert_registry_current(&chat_id, &self.support.chats)?;
-        let integration = self.project_integration(&chat)?;
         let source = ProjectSource {
             chat: &chat,
             owner: self
@@ -174,36 +203,27 @@ impl SessionCommands {
                 .chats
                 .chat_ownership(&chat_id, &input.expected_executor_id)
                 .ok_or_else(|| unknown("Project path ownership unconfirmed before preparation"))?,
-            scope: integration.producers.scope()?,
+            scope,
             integration,
         };
-        let next_path = resolve_updated_project_path(&input.project_path, |path| {
-            services.executors.inspect_project(path, executor, None)
-        })
-        .await?;
-        if chats
-            .chat_ownership(&chat_id, &input.expected_executor_id)
-            .as_ref()
-            != Some(&source.owner)
-            || !chats
-                .get_chat(&chat_id)
-                .is_some_and(|current| same_binding(&current, &chat))
-            || !self
-                .directory
-                .get(&chat.agent_id, executor)
-                .is_some_and(|live| {
-                    Rc::ptr_eq(&source.integration, &live)
-                        && live
-                            .producers
-                            .scope()
-                            .is_ok_and(|scope| scope == source.scope)
-                })
+        if !self
+            .directory
+            .get(&chat.agent_id, executor)
+            .is_some_and(|live| {
+                Rc::ptr_eq(&source.integration, &live)
+                    && live
+                        .producers
+                        .scope()
+                        .is_ok_and(|scope| scope == source.scope)
+            })
             || (retry.is_some() && next_path != chat.project_path)
         {
             return Err(unknown("Project path changed during inspection").into());
         }
         if next_path == chat.project_path {
-            if let Some(supplied) = input.permission_confirmation.as_deref() {
+            if retry.is_none()
+                && let Some(supplied) = input.permission_confirmation.as_deref()
+            {
                 self.review_project_path(&chat_id, &chat, &next_path, Some(supplied))?;
             }
             return Ok(ProjectPathPatchResponse {
@@ -401,6 +421,7 @@ impl SessionCommands {
             previous_project_path: chat.project_path.clone(),
         };
         let incarnation = chats.chat_incarnation(&chat_id).ok_or_else(missing_chat)?;
+        let prepared = std::cell::Cell::new(false);
         let mut installed = false;
         let mut notification = Ok(());
         let result = run_project_path_update_transaction(
@@ -425,7 +446,7 @@ impl SessionCommands {
                     next_project_path: event.project_path.clone(),
                     native_session: native,
                 },
-            ),
+            ).inspect_ok(|handle| prepared.set(handle.is_some())),
             async |native| {
                 if !owns_binding(chat) || !same_integration() {
                     return WriteOutcome::Replaced { written: None, installed: false, error: None };
@@ -441,8 +462,10 @@ impl SessionCommands {
                         )));
                     }
                 }
-                let confirmation = self.project_confirmation(&chat_id, &source, services,
+                let mut confirmation = self.project_confirmation(&chat_id, &source, services,
                     (!native.is_absent()).then(|| key.clone()), permission_mode.is_some());
+                confirmation.review = supplied.cloned();
+                confirmation.prepared = prepared.get();
                 let outcome = chats
                     .update_project_path_with_confirmation(
                         &chat_id,
@@ -546,9 +569,11 @@ impl SessionCommands {
             .filter(|_| notify_settings)
             .map(Rc::downgrade);
         let id = chat_id.clone();
-        let publish_session = key.is_some();
-        let publication = key.map(|key| (Rc::downgrade(&self.transcripts), key));
+        let transcripts = key.as_ref().map(|_| Rc::downgrade(&self.transcripts));
+        let publication = transcripts.clone().zip(key);
         ProjectPathConfirmation {
+            review: None,
+            prepared: false,
             ledger: publication,
             check_worker: Rc::new(move |entry| {
                 let integration = directory
@@ -564,11 +589,20 @@ impl SessionCommands {
                 Ok(())
             }),
             publish: Rc::new(move |entry| {
-                if publish_session {
+                if let Some(transcripts) = &transcripts {
                     let agents = registry
                         .upgrade()
                         .ok_or("Project path registry unavailable")?;
-                    publish_native_session(&agents, &id, entry)?;
+                    let store = transcripts.upgrade().ok_or("Project ledger unavailable")?;
+                    let committed = store.current_session(&id)?.is_some_and(|row| {
+                        matches!(row.data, garcon_ledger::contracts::LedgerRowData::Session { detail }
+                            if Some(&detail.agent_session_id) == entry.agent_session_id.as_ref()
+                                && detail.native_session == entry.native_session
+                                && detail.native_seed_receipt == entry.native_seed_receipt)
+                    });
+                    if !committed {
+                        publish_native_session(&agents, &id, entry)?;
+                    }
                 }
                 if let Some(settings) = &settings {
                     settings
