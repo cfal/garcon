@@ -85,11 +85,9 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		content: string,
 	): ConversationTranscriptOverlayMutation {
 		const previous = this.#notices.at(-1);
-		if (
-			source === 'server' &&
-			previous?.noticeType === noticeType &&
-			previous.content === content
-		) {
+		const coalesce = source === 'server'
+			|| (source === 'steer' && noticeType === 'info' && previous?.source === 'steer');
+		if (coalesce && previous?.noticeType === noticeType && previous.content === content) {
 			return feedMutation(false);
 		}
 		const notice: OverlayNotice = {
