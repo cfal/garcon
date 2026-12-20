@@ -298,7 +298,7 @@ async fn narrowing_manual_bypass_prompts_for_tools_in_the_reply_batch_and_after_
                 let error = result.unwrap_err();
                 assert_eq!(
                     error.downcast_ref::<AgentIntegrationError>().unwrap().code,
-                    AgentIntegrationErrorCode::INVALID_SETTINGS
+                    AgentIntegrationErrorCode::OUTCOME_UNKNOWN
                 );
             } else {
                 result.unwrap();
@@ -405,7 +405,7 @@ async fn active_native_bypass_narrowing_requires_confirmation_and_fences_reuse()
                         .downcast_ref::<AgentIntegrationError>()
                         .unwrap()
                         .code,
-                    AgentIntegrationErrorCode::INVALID_SETTINGS
+                    AgentIntegrationErrorCode::OUTCOME_UNKNOWN
                 );
                 assert!(!session.has_process());
                 assert_eq!(first.kill_signals(), [ClaudeProcessSignal::Sigterm]);

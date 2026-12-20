@@ -290,15 +290,15 @@ impl ClaudeCli {
                 unknown("Claude session changed before permission update".to_owned()).into(),
             );
         }
-        if !mode.is_bypass()
-            && session.current_permission_mode().is_bypass()
-            && session.has_process()
-        {
-            session.suspend_bypass();
-        }
         let signal = options.as_ref().and_then(|options| options.signal.clone());
         if let Some(signal) = &signal {
             crate::execution::check_signal(signal)?;
+        }
+        let suspending_bypass = !mode.is_bypass()
+            && session.current_permission_mode().is_bypass()
+            && session.has_process();
+        if suspending_bypass {
+            session.suspend_bypass();
         }
         if !session.has_active_turn() && session.requires_permission_restart(mode) {
             self.retire_process_in_background(session);
@@ -338,10 +338,14 @@ impl ClaudeCli {
                 }
                 Ok(_) => Some("Claude did not confirm the requested permission mode".to_owned()),
                 Err(error) if error.is::<ClaudeControlRefusal>() => {
-                    if session.current_permission_mode() == PermissionMode::BypassPermissions
-                        && mode != PermissionMode::BypassPermissions
-                    {
+                    let retire = session.current_permission_mode()
+                        == PermissionMode::BypassPermissions
+                        && mode != PermissionMode::BypassPermissions;
+                    if retire {
                         self.terminate_failed_process(session, &error.to_string());
+                    }
+                    if retire || suspending_bypass {
+                        return Err(unknown(error.to_string()).into());
                     }
                     return Err(AgentIntegrationError::new(
                         AgentIntegrationErrorCode::INVALID_SETTINGS,
