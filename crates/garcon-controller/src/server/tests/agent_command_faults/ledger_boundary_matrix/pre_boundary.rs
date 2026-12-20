@@ -44,11 +44,13 @@ async fn with_fixture(check: impl AsyncFnOnce(&Fixture)) {
 async fn decide(f: &Fixture) -> (Rc<ProducerLease>, AgentHandoffIntent) {
     let surface = f.controller.chats();
     let sessions = surface.execution.runtime.registry.runtime_sessions();
+    let key = f.store.capture_chat_key(CHAT).unwrap();
+    let pin = f.store.probe_existing_pinned(&key).await.unwrap().unwrap();
     let source = sessions.producer(CHAT).unwrap();
     f.ledger.close_producer(CHAT).unwrap();
     assert!(source.closed());
-    let key = f.store.capture_chat_key(CHAT).unwrap();
-    let head = f.watermark(CHAT).unwrap();
+    let head = f.store.high_watermark(CHAT).unwrap();
+    drop(pin);
     let mut full = hold_io_for_test(IoKind::FullCheckpoint, f.db.clone()).unwrap();
     let (checkpoint, ()) =
         tokio::join!(f.store.checkpoint_managed_for_handoff(&key, head), async {
