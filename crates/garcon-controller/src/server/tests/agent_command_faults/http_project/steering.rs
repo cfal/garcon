@@ -268,6 +268,7 @@ impl<'a> ProjectSteering<'a> {
             transcripts: source.transcripts.clone(),
             tags: source.tags.clone(),
             new_id: source.new_id.clone(),
+            ownership_transfer_pending: source.ownership_transfer_pending.clone(),
             deletion_guard: source.deletion_guard.clone(),
         });
         Self {

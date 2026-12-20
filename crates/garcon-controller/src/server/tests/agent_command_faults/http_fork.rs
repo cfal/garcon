@@ -14,12 +14,9 @@ async fn fork_run_rejects_persistent_for_a_literal_routed_model_before_adoption(
             let provider = http_settings::persistent_provider();
             provider.forking_enabled.set(true);
             let f = Fixture::open_using(true, provider).await;
+            http_continuation::seed_literal_persistent_source(&f);
+            let input = browser_fork_run_body(&f);
             f.remove_fixture_view(CHAT).await;
-            let mut input = fork_run_body();
-            input["thinkingMode"] = json!("persistent");
-            input["model"] = json!(http_settings::LITERAL_ASTRA);
-            input["apiProviderId"] = json!(http_settings::PROFILE);
-            input["modelEndpointId"] = json!(http_settings::ENDPOINT);
             let (status, _, body) = f.http("POST", "fork-run", input).await;
             assert_eq!(status, 422, "{body}");
             assert_eq!(body["errorCode"], "VALIDATION_FAILED");
@@ -470,6 +467,33 @@ fn fork_body() -> Value {
     json!({"sourceChatId":CHAT,"chatId":TARGET})
 }
 
+pub(super) fn expected_source(
+    controller: &Controller,
+    chat: &str,
+    view: &TranscriptViewId,
+) -> Value {
+    let source = controller.chats().registry().get_chat(chat).unwrap();
+    json!({
+        "agentId":source.agent_id,
+        "agentOwnershipEpoch":source.agent_ownership_epoch,
+        "transcriptViewId":view,
+        "executorId":garcon_contract::executors::effective_executor_id(source.executor_id.as_deref()),
+        "projectPath":source.project_path,
+        "permissionMode":source.permission_mode,
+        "model":source.model,
+        "apiProviderId":source.api_provider_id.as_deref(),
+        "modelEndpointId":source.model_endpoint_id.as_deref(),
+        "modelProtocol":source.model_protocol,
+        "providerRevision":source.api_provider_id.as_deref().map(|_| http_settings::PROFILE_REVISION),
+    })
+}
+
+fn browser_fork_run_body(f: &Fixture) -> Value {
+    let mut input = fork_run_body();
+    input["expectedSource"] = expected_source(&f.controller, CHAT, &f.view);
+    input
+}
+
 fn fork_run_body() -> Value {
     json!({"sourceChatId":CHAT,"chatId":TARGET,"clientRequestId":"fork-run-request",
         "clientMessageId":"fork-run-message","command":"Continue the synthetic fork",
@@ -575,12 +599,12 @@ async fn post_fork_carries_handoff_fork_consent_and_rejects_a_non_boolean() {
 #[tokio::test]
 async fn post_fork_run_carries_handoff_fork_consent_and_rejects_a_non_boolean() {
     with_forking(Duration::ZERO, async |f| {
-        assert_malformed_consent(f, "fork-run", fork_run_body()).await;
-        let (status, _, body) = f.http("POST", "fork-run", fork_run_body()).await;
+        assert_malformed_consent(f, "fork-run", browser_fork_run_body(f)).await;
+        let (status, _, body) = f.http("POST", "fork-run", browser_fork_run_body(f)).await;
         assert_eq!(status, 409, "{body}");
         assert_eq!(body["errorCode"], "TRANSCRIPT_NOT_YET_PERSISTED");
         assert_not_created(f);
-        let mut consent = fork_run_body();
+        let mut consent = browser_fork_run_body(f);
         consent["clientRequestId"] = json!("fork-run-consent");
         consent["allowHandoffFork"] = json!(true);
         let (status, _, body) = f.http("POST", "fork-run", consent).await;
@@ -614,7 +638,7 @@ async fn post_fork_run_disables_the_bun_idle_timeout_forks_once_and_schedules_th
     with_forking(FORK_DELAY, async |f| {
         let (entered, wait) = oneshot::channel();
         f.provider.start.set(Some(entered));
-        let mut input = fork_run_body();
+        let mut input = browser_fork_run_body(f);
         input["allowHandoffFork"] = json!(true);
         let (status, body) = measured_fork_run(
             f,
@@ -673,7 +697,7 @@ async fn post_fork_run_copies_committed_source_rows_while_the_source_is_running(
     with_forking(Duration::ZERO, async |f| {
         f.publish("Synthetic committed source row");
         let (_, release) = http_queue::start_held_run(f).await;
-        let mut input = fork_run_body();
+        let mut input = browser_fork_run_body(f);
         input["allowHandoffFork"] = json!(true);
         let (status, _, body) = f.http("POST", "fork-run", input).await;
         assert_eq!(status, 202, "{body}");
@@ -709,7 +733,7 @@ async fn post_fork_run_reply_is_built_before_its_run_publishes_the_session_fact(
             }
             Ok(())
         }));
-        let mut input = fork_run_body();
+        let mut input = browser_fork_run_body(f);
         input["allowHandoffFork"] = json!(true);
         let (status, _, accepted) = f.http("POST", "fork-run", input.clone()).await;
         assert_eq!(status, 202, "{accepted}");

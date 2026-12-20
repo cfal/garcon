@@ -3,6 +3,7 @@ import { access, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import type { AgentRunCommandRequest } from '../../../contract/chat-command-contracts.js';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -19,6 +20,7 @@ import { singleFileWorkflowBundle } from '../../support/workflow-runs.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
+import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
@@ -444,7 +446,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
             case 'handoff': {
               const source = (await client.listChats()).sessions.find(({ id }) => id === chatId);
               if (!source) throw new Error('Missing synthetic handoff source');
-              await client.runChat({
+              const request = {
                 clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), chatId, command: prompt,
                 handoff: {
                   expectedAgentOwnershipEpoch: source.agentOwnershipEpoch,
@@ -453,7 +455,8 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
                     thinkingMode: 'low', agentSettings: target.defaultSettings,
                   },
                 },
-              });
+              } satisfies Omit<AgentRunCommandRequest, 'transcriptViewId'>;
+              await acceptPermissionReview((permissionConfirmation) => client.runChat({ ...request, permissionConfirmation }));
               break;
             }
             case 'cli': {

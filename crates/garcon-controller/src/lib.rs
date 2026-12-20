@@ -9,6 +9,7 @@ mod pull_request_triggers;
 mod remote_settings;
 mod scheduled_prompts;
 mod script_permissions;
+mod script_publication;
 mod search;
 pub mod server;
 mod server_runtime;

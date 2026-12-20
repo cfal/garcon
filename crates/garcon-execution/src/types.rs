@@ -256,6 +256,8 @@ pub struct UserInputAdmissionOptions {
     pub script_profile: ScriptTurnProfile,
     pub script_control_guard: Option<crate::control_state::ScriptControlCheck>,
     pub workflow_control_guard: Option<crate::workflow_control::WorkflowControlCheck>,
+    pub run_dispatch_fence: Option<crate::session_commands::RunDispatchFence>,
+    pub fork_dispatch_fence: Option<crate::fork_commands::ForkDispatchFence>,
     pub cli_authority: Option<CliInputAuthority>,
 }
 
@@ -301,6 +303,8 @@ impl UserInputAdmissionOptions {
             },
             script_control_guard: options.script_control_guard.clone(),
             workflow_control_guard: options.workflow_control_guard.clone(),
+            run_dispatch_fence: options.run_dispatch_fence.clone(),
+            fork_dispatch_fence: options.fork_dispatch_fence.clone(),
             cli_authority: options.cli_authority.clone().map(CliInputAuthority),
         }
     }

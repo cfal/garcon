@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { appendFile, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { AgentHandoffCommandRequest } from '../../../contract/chat-command-contracts.js';
 import { isRecord } from '../../../contract/json.js';
 import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import type { AppliedPreambleReference } from '../../../contract/transcript-notice-details.js';
@@ -14,7 +15,7 @@ import {
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
-import type { GarconTestClient } from '../../support/garcon-client.js';
+import { acceptPermissionReview, type GarconTestClient } from '../../support/garcon-client.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
@@ -303,13 +304,16 @@ describe('scripted Claude persistence', () => {
       });
       const { chat } = await client.getChatSnapshot(chatId, 0);
       const { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings } = target;
-      await client.post('/api/v1/chats/agent-handoff', {
+      const handoffRequest = {
         chatId, clientRequestId: crypto.randomUUID(),
         handoff: {
           expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch,
           target: { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings },
         },
-      });
+      } satisfies AgentHandoffCommandRequest;
+      await acceptPermissionReview((permissionConfirmation) => client.post('/api/v1/chats/agent-handoff', {
+        ...handoffRequest, permissionConfirmation,
+      }));
       const frozen = await client.getMessages(chatId);
       const prefix = frozen.messages.filter(({ message }) => message.type !== 'transcript-notice')
         .map(({ message }, index) => ({ ordinal: index + 1, message }));

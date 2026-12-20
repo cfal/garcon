@@ -5,12 +5,18 @@ use super::{ProjectPathPatchRequest, ValidationError};
 use crate::{
     command_request_validation::{CommandChatId, NonBlankString},
     executors::is_executor_id,
+    permission_review::PermissionConfirmation,
     trimmed_string::NonEmptyTrimmedString,
 };
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct ProjectPathPatchBody {
+    #[serde(
+        default,
+        deserialize_with = "crate::command_request_validation::present"
+    )]
+    permission_confirmation: Option<Box<PermissionConfirmation>>,
     chat_id: CommandChatId,
     project_path: NonBlankString,
     expected_executor_id: NonEmptyTrimmedString,
@@ -27,6 +33,7 @@ impl TryFrom<ProjectPathPatchBody> for ProjectPathPatchRequest {
             return Err(ValidationError::new("expectedExecutorId is invalid"));
         }
         Ok(Self {
+            permission_confirmation: body.permission_confirmation,
             chat_id: body.chat_id.into_chat_id(),
             project_path: body.project_path.into_string(),
             expected_executor_id,

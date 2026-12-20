@@ -16,7 +16,7 @@ use tokio_util::task::TaskTracker;
 
 use super::{
     super::{
-        super::http_runs,
+        super::{http_fork, http_runs},
         physical_lifecycle::{fail_delete_at_trash_rename, seed_writer},
     },
     *,
@@ -42,7 +42,12 @@ impl Create {
         }
     }
 
-    fn http_request(self, root: &Path) -> (&'static str, Value) {
+    fn http_request(
+        self,
+        root: &Path,
+        controller: &Controller,
+        view: &TranscriptViewId,
+    ) -> (&'static str, Value) {
         match self {
             Self::Plain => (
                 "start",
@@ -63,6 +68,7 @@ impl Create {
                 "fork-run",
                 json!({
                     "sourceChatId": HEALTHY_CHAT, "chatId": TARGET, "clientRequestId": REQUEST,
+                    "expectedSource": http_fork::expected_source(controller, HEALTHY_CHAT, view),
                     "clientMessageId": MESSAGE, "command": "Synthetic fork after deletion",
                     "allowHandoffFork": true,
                 }),
@@ -146,7 +152,7 @@ async fn exercise_create_gate(create: Create) {
     let old_path = gate.database(TARGET).parent().unwrap().to_owned();
     fail_delete_at_trash_rename(&gate, TARGET).await;
     if matches!(create, Create::Plain) {
-        let (route, body) = create.http_request(root.path());
+        let (route, body) = create.http_request(root.path(), &controller, &source_view);
         let (status, reply) = gate
             .client
             .exchange("POST", &format!("chats/{route}"), body)
@@ -177,7 +183,7 @@ async fn exercise_create_gate(create: Create) {
             ErrorCode::OWNERSHIP_TRANSFER_PENDING
         );
     } else {
-        let (route, body) = create.http_request(root.path());
+        let (route, body) = create.http_request(root.path(), &controller, &source_view);
         let (status, _, reply) = http_runs::request(&controller, "POST", route, body).await;
         assert_pending_reply(status, &reply);
     }
@@ -212,7 +218,7 @@ async fn exercise_create_gate(create: Create) {
             });
         (accepted.start)();
     } else {
-        let (route, body) = create.http_request(root.path());
+        let (route, body) = create.http_request(root.path(), &controller, &source_view);
         let (status, _, reply) = http_runs::request(&controller, "POST", route, body).await;
         assert_eq!(
             status,

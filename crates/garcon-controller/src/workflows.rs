@@ -12,7 +12,7 @@ mod replay;
 mod runs;
 mod settlement;
 #[cfg(test)]
-mod test_support;
+pub(crate) mod test_support;
 
 use std::{
     cell::{OnceCell, RefCell},

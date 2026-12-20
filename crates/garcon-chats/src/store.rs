@@ -37,9 +37,11 @@ use tokio::sync::Mutex;
 
 use crate::{
     debounced_save::DebouncedSave,
-    registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot},
+    registry_contracts::{ChatRegistryEntry, ChatRegistrySnapshot, StoredEntry},
     registry_entry_codec::{RegistryCodecError, parse_registry},
 };
+
+pub(crate) use mutations::handoff::{HandoffAction, PendingHandoff, stale_handoff};
 
 pub use mutations::{
     ChatMutationDurability, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry,
@@ -280,7 +282,7 @@ impl ChatRegistry {
             }
             Err(error) => return Err(error.into()),
         };
-        let durable_providers = provider_ids(&snapshot);
+        let durable_providers = provider_ids(snapshot.sessions.values());
         Ok(Rc::new(Self {
             path,
             loaded_from_disk,
@@ -468,10 +470,8 @@ impl ChatRegistry {
     }
 }
 
-fn provider_ids(snapshot: &ChatRegistrySnapshot) -> HashSet<String> {
-    snapshot
-        .sessions
-        .values()
+fn provider_ids<'a>(entries: impl Iterator<Item = &'a StoredEntry>) -> HashSet<String> {
+    entries
         .filter_map(|stored| stored.entry.api_provider_id.as_deref())
         .map(str::to_owned)
         .collect()

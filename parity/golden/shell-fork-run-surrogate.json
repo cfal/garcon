@@ -134,6 +134,32 @@
       "noise": []
     },
     {
+      "name": "source-view",
+      "expected": {
+        "body": {
+          "kind": "json",
+          "value": {
+            "chatId": "1000000000000001",
+            "success": true,
+            "transcriptViewId": "{{uuid1}}"
+          }
+        },
+        "headers": {
+          "cache-control": "no-store",
+          "content-encoding": "gzip",
+          "content-type": "application/json;charset=utf-8",
+          "vary": "Accept-Encoding"
+        },
+        "request": {
+          "auth": "token",
+          "method": "GET",
+          "path": "/api/v1/chats/rows?chatId=1000000000000001"
+        },
+        "status": 200
+      },
+      "noise": []
+    },
+    {
       "name": "refuse-fork",
       "expected": {
         "body": {
@@ -242,7 +268,7 @@
                 "kind": "fork",
                 "ordinal": 5,
                 "sourceChatId": "1000000000000001",
-                "transcriptViewId": "{{uuid2}}"
+                "transcriptViewId": "{{source-view.body.transcriptViewId}}"
               },
               "model": "sh",
               "modelEndpointId": null,
@@ -265,7 +291,7 @@
             "commandType": "fork-run",
             "status": "accepted",
             "success": true,
-            "turnId": "{{uuid3}}"
+            "turnId": "{{uuid2}}"
           }
         },
         "headers": {
@@ -538,7 +564,7 @@
                   "lastActivity": "{{timestamp}}",
                   "lastMessage": "{{root}}/bin/sh: 0: can't access tty; job control turned off\n",
                   "source": "live",
-                  "transcriptViewId": "{{run-replacement.body.chat.lineage.transcriptViewId}}"
+                  "transcriptViewId": "{{source-view.body.transcriptViewId}}"
                 }
               },
               "version": 1
@@ -567,7 +593,7 @@
                     "kind": "fork",
                     "ordinal": 5,
                     "sourceChatId": "{{seed-source.body.chat.id}}",
-                    "transcriptViewId": "{{run-replacement.body.chat.lineage.transcriptViewId}}"
+                    "transcriptViewId": "{{source-view.body.transcriptViewId}}"
                   },
                   "model": "sh",
                   "modelEndpointId": null,
@@ -1543,7 +1569,7 @@
               "transcript_preamble_boundaries": [],
               "transcript_rows": [
                 [
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   1,
                   "user-input",
                   "{{timestamp}}",
@@ -1551,7 +1577,7 @@
                   "{\"providerMeta\":null,\"value\":{\"attachments\":[],\"clientMessageId\":\"shell-source-input\",\"message\":{\"content\":\"while [ ! -d release-shell-seed ]; do /bin/sleep 0.05; done\",\"metadata\":{\"contentFormat\":\"plain\",\"contentMode\":\"literal\"},\"timestamp\":\"{{timestamp}}\",\"type\":\"user-message\"},\"preambleBoundary\":null,\"preamblePrefixReceipt\":null,\"steer\":false}}"
                 ],
                 [
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   2,
                   "session",
                   "{{timestamp}}",
@@ -1559,7 +1585,7 @@
                   "{\"providerMeta\":null,\"value\":{\"agentSessionId\":\"{{uuid2}}\",\"nativeSeedReceipt\":null,\"nativeSession\":{\"ownerId\":\"shell\",\"schemaVersion\":1,\"value\":{\"sessionId\":\"{{uuid2}}\"}}}}"
                 ],
                 [
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   3,
                   "provider-row",
                   "{{timestamp}}",
@@ -1567,7 +1593,7 @@
                   "{\"providerMeta\":null,\"value\":{\"channel\":\"stderr\",\"commandId\":\"{{uuid4}}\",\"content\":\"{{root}}/bin/sh: 0: can't access tty; job control turned off\\n\",\"context\":{\"executorId\":\"local\",\"projectPath\":\"{{projectDir}}\"},\"format\":\"plain\",\"offset\":0,\"timestamp\":\"{{timestamp}}\",\"type\":\"command-output\"}}"
                 ],
                 [
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   4,
                   "provider-row",
                   "{{timestamp}}",
@@ -1575,7 +1601,7 @@
                   "{\"providerMeta\":null,\"value\":{\"commandId\":\"{{uuid4}}\",\"content\":\"Completed\",\"result\":{\"capture\":\"complete\",\"cwd\":{\"kind\":\"reported\",\"path\":\"{{projectDir}}\"},\"exitCode\":0,\"outcome\":\"finished\",\"signal\":null},\"timestamp\":\"{{timestamp}}\",\"type\":\"command-result\"}}"
                 ],
                 [
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   5,
                   "run-ended",
                   "{{timestamp}}",
@@ -1600,7 +1626,7 @@
               "transcript_views": [
                 [
                   1,
-                  "{{run-replacement.body.chat.lineage.transcriptViewId}}",
+                  "{{source-view.body.transcriptViewId}}",
                   "current",
                   "{{timestamp}}",
                   1,

@@ -18,8 +18,9 @@ use garcon_remote_client::operation_result::ExecutionOperationResult;
 use garcon_workflows::Interrupt;
 use serde_json::{Value, json};
 
+pub(crate) use super::driver::{dispatch::ManagedExecutionAdapter, ports::ManagedExecution};
 use super::{
-    driver::ports::{AdmissionGeneration, ManagedExecution, TurnEvents},
+    driver::ports::{AdmissionGeneration, TurnEvents},
     evaluator::WorkflowEvaluator,
     launch::{LaunchContext, ProjectLookupError},
     preview::LiteralAgent,

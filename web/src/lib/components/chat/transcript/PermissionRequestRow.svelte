@@ -1,12 +1,6 @@
 <script lang="ts">
-
-	import type {
-		CursorPlanTodoStatus,
-		PermissionRequestMessage,
-	} from '$shared/chat-types';
-	import type {
-		PermissionDecisionPayload,
-	} from '$shared/chat-command-contracts';
+	import type { CursorPlanTodoStatus, PermissionRequestMessage } from '$shared/chat-types';
+	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PermissionTerminalState } from '$lib/chat/transcript/conversation-feed-items.js';
 	import { getToolDisplayLabel } from '$lib/chat/tools/tool-display-registry.js';
@@ -20,10 +14,7 @@
 	import PermissionToolInput from './PermissionToolInput.svelte';
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import { createChatMarkdownNavigation } from './chat-markdown-navigation.js';
-	import {
-		getChatSessions,
-		getExecutors,
-	} from '$lib/context';
+	import { getChatSessions, getExecutors } from '$lib/context';
 	import type { PermissionQuestionDraft } from './ConversationFeedItemState.svelte.js';
 
 	type PlanExitChoice = 'bypass-new' | 'bypass' | 'approve-edits' | 'deny';
@@ -75,7 +66,9 @@
 	);
 	const projectBasePath = $derived(executors.get(executorId)?.projectBasePath ?? '');
 	const isPending = $derived(!terminal && actionable);
-	const canAnswer = $derived(isPending && (!executors.hasSnapshot || executors.isReady(executorId)));
+	const canAnswer = $derived(
+		isPending && (!executors.hasSnapshot || executors.isReady(executorId)),
+	);
 	const isResolved = $derived(terminal?.state === 'resolved');
 	const wasAllowed = $derived(isResolved && terminal?.allowed === true);
 
@@ -97,11 +90,18 @@
 
 	const resolvedOpacity = $derived(!isPending ? 'opacity-75' : '');
 
-	const { handleLinkNavigate, resolveImageFile, resolveChatReference } = createChatMarkdownNavigation({
-		get sourceChatId() { return activeChatContext?.chatId; },
-		get executorId() { return executorId; },
-		get projectPath() { return activeChatContext?.projectPath ?? null; },
-	});
+	const { handleLinkNavigate, resolveImageFile, resolveChatReference } =
+		createChatMarkdownNavigation({
+			get sourceChatId() {
+				return activeChatContext?.chatId;
+			},
+			get executorId() {
+				return executorId;
+			},
+			get projectPath() {
+				return activeChatContext?.projectPath ?? null;
+			},
+		});
 
 	const isExitPlanMode = $derived(request.requestedTool.type === 'exit-plan-mode-tool-use');
 	const isCursorCreatePlan = $derived(request.requestedTool.type === 'cursor-create-plan-tool-use');
@@ -162,8 +162,7 @@
 	});
 
 	const askUserQuestionTitle = $derived.by(() => {
-		if (isPending)
-			return askUserQuestionRequest?.title || m.chat_permission_question_required();
+		if (isPending) return askUserQuestionRequest?.title || m.chat_permission_question_required();
 		if (wasAllowed) return m.chat_permission_question_answered();
 		if (isResolved) return m.chat_permission_question_skipped();
 		return m.chat_permission_permission_cancelled();
@@ -287,9 +286,9 @@
 						type="button"
 						onclick={() => onExitPlanMode?.(request.permissionOccurrenceId, 'bypass-new', plan)}
 						class="inline-flex items-center gap-1.5 rounded-md text-xs font-medium px-3 py-1.5 transition-colors border border-status-warning-border bg-status-warning text-status-warning-foreground hover:bg-status-warning/90"
-						title={m.chat_permission_tooltip_new_session_bypass()}
+						title={m.chat_permission_tooltip_open_plan_in_new_chat()}
 					>
-						{m.chat_permission_yes_new_session_bypass()}
+						{m.chat_permission_open_plan_in_new_chat()}
 					</button>
 					<button
 						type="button"

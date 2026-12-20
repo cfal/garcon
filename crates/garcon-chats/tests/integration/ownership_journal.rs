@@ -56,6 +56,8 @@ use tokio::{
     task::LocalSet,
 };
 
+mod handoff;
+
 const A: &str = "1783725900000200";
 const B: &str = "1783725900000201";
 const EXECUTOR: &str = "3502b645-222b-49d2-ac39-1c91f9fb1174";
@@ -714,7 +716,17 @@ async fn retains_offline_cleanup_without_blocking_executor_removal_after_registr
 struct FaultWriter {
     faults: RefCell<VecDeque<bool>>,
     candidates: RefCell<Vec<String>>,
-    retry_gate: RefCell<Option<DeleteGate>>,
+    retry_gate: RefCell<Option<(usize, DeleteGate)>>,
+}
+
+impl FaultWriter {
+    fn hold_candidate(&self, attempt: usize) -> (oneshot::Receiver<()>, oneshot::Sender<()>) {
+        let (entered, started) = oneshot::channel();
+        let (release, proceed) = oneshot::channel();
+        let at = self.candidates.borrow().len() + attempt;
+        self.retry_gate.replace(Some((at, (entered, proceed))));
+        (started, release)
+    }
 }
 
 #[async_trait(?Send)]
@@ -728,11 +740,12 @@ impl OwnershipJournalWriter for FaultWriter {
         self.candidates
             .borrow_mut()
             .push(serde_json::to_string(journal).unwrap());
-        let gate = if self.candidates.borrow().len() == 3 {
-            self.retry_gate.borrow_mut().take()
-        } else {
-            None
-        };
+        let attempt = self.candidates.borrow().len();
+        let gate = self
+            .retry_gate
+            .borrow_mut()
+            .take_if(|(at, _)| *at == attempt)
+            .map(|(_, gate)| gate);
         if let Some((entered, proceed)) = gate {
             entered.send(()).unwrap();
             proceed.await.unwrap();
@@ -792,9 +805,7 @@ async fn an_ambiguous_intent_holds_references_and_retries_the_identical_candidat
             assert!(!journal.has_pending(A));
             assert!(!journal.blocks_executor_removal(EXECUTOR));
             assert_eq!(references.get(), 0);
-            let (retry_entered, retry) = oneshot::channel();
-            let (release, proceed) = oneshot::channel();
-            writer.retry_gate.replace(Some((retry_entered, proceed)));
+            let (retry, release) = writer.hold_candidate(2);
             let request = journal.clone();
             let request =
                 tokio::task::spawn_local(async move { request.decide_handoff(decision(A)).await });

@@ -21,7 +21,6 @@ import {
   waitForVisibleResponse,
 } from '../../../support/live-agent.js';
 import {
-  liveCodexForkRunRequest,
   liveCodexRunRequest,
   liveCodexStartRequest,
   startLiveCodexTestEnvironment,
@@ -79,6 +78,7 @@ describe('live Codex fork while running', () => {
         permissionMode: 'bypassPermissions',
       }));
       await fixture.client.waitForProcessing(parentChatId, true, { afterIndex: runningCursor });
+      const expectedSource = await fixture.client.captureForkSource(parentChatId);
       const streamingSeq = await waitForStreamedProviderSeq(fixture, parentChatId, settledLastSeq);
 
       const streamedForkChatId = fixture.newChatId();
@@ -104,12 +104,13 @@ describe('live Codex fork while running', () => {
       const childChatId = fixture.newChatId();
       const childMarker = liveMarker('CODEX_FORK_CHILD');
       const childCursor = fixture.client.markEvents();
-      const child = await fixture.client.forkRunChat(liveCodexForkRunRequest({
+      const child = await fixture.client.forkRunChat({
+        expectedSource,
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId: parentChatId,
         chatId: childChatId,
         command: exactReplyPrompt(childMarker),
-        permissionMode: 'bypassPermissions',
-      }));
+      });
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,

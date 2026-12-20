@@ -5,6 +5,7 @@ use garcon_contract::queue_state::{
     AutomaticQueuePauseKind, PendingSteerOutcome, QueueEntryKind, QueuePause, QueuePauseKind,
     RecentlyDispatchedQueueEntry,
 };
+use garcon_contract::script_permissions::ScriptTurnProfile;
 use garcon_contract::ws_requests::AgentCommandImage;
 use garcon_js::trim;
 use serde::{Deserialize, Serialize};
@@ -419,13 +420,23 @@ fn insert_queue_entry(
         created_at: context.now.to_owned(),
         updated_at: context.now.to_owned(),
         submission: submission.cloned(),
-        owner: plan.map(|plan| Box::new(plan.entry.clone())),
+        owner: plan.map(|plan| plan.entry.clone()),
     };
     let value = mutation(&entry, false);
     if let Some(pin) = plan.and_then(|plan| plan.pin_inherited.as_ref()) {
         for pending in &mut next.entries {
             if pending.owner.is_none() {
-                pending.owner = Some(Box::new(pin.clone()));
+                let mut inherited = pin.clone();
+                if let Some(submission) = pending.submission.as_ref()
+                    && submission.script_profile == ScriptTurnProfile::Interactive
+                    && let Some(permission) = &mut inherited.permission
+                {
+                    permission.confirmation.request_id = Some(submission.client_message_id.clone());
+                    permission.committed_epoch = Default::default();
+                } else {
+                    inherited.permission = None;
+                }
+                pending.owner = Some(inherited);
             }
         }
     }

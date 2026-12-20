@@ -1,7 +1,10 @@
 use std::rc::Rc;
 
 use async_trait::async_trait;
-use garcon_base::log::{Logger, create_logger};
+use garcon_base::{
+    log::{Logger, create_logger},
+    subscription::Subscription,
+};
 use garcon_contract::{
     executors::effective_executor_id,
     script::{ScriptStepReply, ScriptStepRequest},
@@ -20,7 +23,7 @@ use garcon_execution::{
     },
 };
 use garcon_interface::resources::ExecutorCallOptions;
-use garcon_ledger::contracts::transcript_view_id;
+use garcon_ledger::{contracts::transcript_view_id, store::LedgerKey};
 use garcon_remote_client::{
     executor_manager::PinnedScriptWorker, operation_result::ExecutionOperationResult,
 };
@@ -93,50 +96,56 @@ impl ManagedExecution for ManagedExecutionAdapter {
         }))
     }
 
-    fn start_signal_script(&self, occurrence: &ManagedSignalScript) {
-        if occurrence.invocation_id.is_empty() {
-            return;
-        }
-        self.activities
-            .record(garcon_chats::script_activities::ScriptActivityUpdate {
-                chat_id: occurrence.turn.chat_id.as_str(),
-                request_view_id: &occurrence.transcript_view_id,
-                request_ordinal: occurrence.request_ordinal,
-                tool_id: &garcon_contract::script_result::script_tool_id(&occurrence.invocation_id),
-                phase: garcon_contract::script_permissions::ScriptActivityPhase::Running,
-                ownership_epoch: &occurrence.agent_ownership_epoch,
-                run_id: &occurrence.turn.turn_id,
-            });
-    }
-
-    fn record_signal_script(
+    fn start_signal_script(
         &self,
         occurrence: &ManagedSignalScript,
+    ) -> (Option<LedgerKey>, Option<Subscription>) {
+        let chat = occurrence.turn.chat_id.clone();
+        let key = self
+            .operations
+            .start
+            .transcript_store
+            .capture_chat_key(chat.as_str())
+            .ok();
+        if occurrence.invocation_id.is_empty() {
+            return (key, None);
+        }
+        let tool = garcon_contract::script_result::script_tool_id(&occurrence.invocation_id);
+        let recorded =
+            self.activities
+                .record(garcon_chats::script_activities::ScriptActivityUpdate {
+                    chat_id: occurrence.turn.chat_id.as_str(),
+                    request_view_id: &occurrence.transcript_view_id,
+                    request_ordinal: occurrence.request_ordinal,
+                    tool_id: &tool,
+                    phase: garcon_contract::script_permissions::ScriptActivityPhase::Running,
+                    ownership_epoch: &occurrence.agent_ownership_epoch,
+                    run_id: &occurrence.turn.turn_id,
+                });
+        let activities = self.activities.clone();
+        (
+            key,
+            recorded.then(|| {
+                Subscription::new(move || {
+                    activities.remove(chat.as_str(), &tool);
+                })
+            }),
+        )
+    }
+
+    async fn record_signal_script(
+        &self,
+        occurrence: &ManagedSignalScript,
+        key: Option<LedgerKey>,
         status: ScriptResultStatus,
         code: Option<String>,
+        cancel: &CancellationToken,
+        shutdown: &CancellationToken,
     ) {
-        if !occurrence.invocation_id.is_empty() {
-            self.activities.remove(
-                occurrence.turn.chat_id.as_str(),
-                &garcon_contract::script_result::script_tool_id(&occurrence.invocation_id),
-            );
-        }
+        let Some(key) = key else { return };
         let start = &self.operations.start;
         let chat_id = occurrence.turn.chat_id.as_str();
-        let current = start.support.chats.get_chat(chat_id).is_some_and(|chat| {
-            effective_executor_id(chat.executor_id.as_deref()) == occurrence.executor_id
-                && chat.agent_ownership_epoch == occurrence.agent_ownership_epoch
-        }) && start
-            .transcript_store
-            .existing_current_view(chat_id)
-            .ok()
-            .flatten()
-            .is_some_and(|view| view.view_id.as_str() == occurrence.transcript_view_id)
-            && start
-                .transcript_service
-                .active_run_id(chat_id)
-                .is_none_or(|run_id| run_id == occurrence.turn.turn_id);
-        if !current {
+        if key.chat_id() != chat_id {
             return;
         }
         let Ok(view_id) = transcript_view_id(&occurrence.transcript_view_id) else {
@@ -155,10 +164,37 @@ impl ManagedExecution for ManagedExecutionAdapter {
             executor_id: Some(occurrence.executor_id.clone()),
             native_result_input: false,
         };
-        if let Err(error) = start
-            .transcript_service
-            .append_script_outcome(chat_id, &view_id, &stored)
-        {
+        let publication = crate::script_publication::ScriptPublication {
+            lock: &start.support.chat_mutation_lock,
+            store: &start.transcript_store,
+            key: &key,
+            view: &view_id,
+            signal: cancel,
+            shutdown,
+        };
+        let current = || {
+            !start.ownership.has_pending(chat_id)
+                && start.support.chats.get_chat(chat_id).is_some_and(|chat| {
+                    effective_executor_id(chat.executor_id.as_deref()) == occurrence.executor_id
+                        && chat.agent_ownership_epoch == occurrence.agent_ownership_epoch
+                })
+                && start
+                    .transcript_service
+                    .active_run_id(chat_id)
+                    .is_none_or(|id| id == occurrence.turn.turn_id)
+        };
+        let append = || {
+            start
+                .transcript_service
+                .append_script_outcome(chat_id, &view_id, &stored)
+                .map(|_| ())
+        };
+        let result = if status == ScriptResultStatus::Unknown && cancel.is_cancelled() {
+            publication.publish_now(current, append)
+        } else {
+            publication.publish(current, append).await
+        };
+        if let Err(error) = result {
             create_logger("workflow:signals").warn(&format!(
                 "Workflow signal script in {chat_id} could not record its result: {error}"
             ));

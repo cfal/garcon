@@ -77,6 +77,7 @@ pub(crate) struct PrepareHandoffCommand<'a> {
     pub chat_id: &'a ChatId,
     pub client_request_id: &'a str,
     pub handoff: &'a AgentHandoffRequest,
+    pub pending_target: Option<ResolvedAgentHandoffTarget>,
     pub command: Option<&'a str>,
     pub source: &'a ChatRegistryEntry,
     pub require_explicit_bypass: bool,
@@ -84,7 +85,6 @@ pub(crate) struct PrepareHandoffCommand<'a> {
 }
 
 pub(crate) struct PreparedHandoffCommand {
-    pub target: ResolvedAgentHandoffTarget,
     pub options: RunAgentTurnOptions,
     pub preparation: Rc<dyn DirectInputPreparation>,
 }
@@ -93,17 +93,26 @@ pub(crate) async fn prepare_agent_handoff_command(
     input: PrepareHandoffCommand<'_>,
     service: &Rc<AgentHandoffService>,
     execution: &dyn ChatExecutionCommands,
-    guard_decision: Option<Rc<dyn crate::agent_handoff_service::HandoffDecisionGuard>>,
+    guard: impl FnOnce(
+        &ResolvedAgentHandoffTarget,
+    ) -> ExecutionOperationResult<
+        Option<Rc<dyn crate::agent_handoff_service::HandoffDecisionGuard>>,
+    >,
 ) -> ExecutionOperationResult<PreparedHandoffCommand> {
-    let target = service
-        .resolve_target(ResolveHandoffTarget {
-            chat: input.source,
-            handoff: input.handoff,
-            require_explicit_bypass: input.require_explicit_bypass,
-            deadline: input.deadline,
-            signal: None,
-        })
-        .await?;
+    let target = match input.pending_target {
+        Some(target) => target,
+        None => {
+            service
+                .resolve_target(ResolveHandoffTarget {
+                    chat: input.source,
+                    handoff: input.handoff,
+                    require_explicit_bypass: input.require_explicit_bypass,
+                    deadline: input.deadline,
+                    signal: None,
+                })
+                .await?
+        }
+    };
     let control = execution.read_chat_execution_control(input.chat_id).await?;
     assert_agent_handoff_idle(&control, execution.owns_execution(input.chat_id))?;
     let options = resolved_run_options(&target);
@@ -112,12 +121,11 @@ pub(crate) async fn prepare_agent_handoff_command(
         client_request_id: input.client_request_id.into(),
         handoff: input.handoff.clone(),
         source: input.source.clone(),
-        target: target.clone(),
+        guard_decision: guard(&target)?,
+        target,
         command: input.command.map(str::to_owned),
-        guard_decision,
     })?;
     Ok(PreparedHandoffCommand {
-        target,
         options,
         preparation,
     })

@@ -1,3 +1,8 @@
+import {
+	changeIntent,
+	PermissionReviews,
+	type CatalogLookup,
+} from '$lib/chat/conversation/permission-review.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import { resolveArchiveReplacementChatId } from '$lib/chat/actions/archive-navigation';
 import { forkFailureNotice, requestChatFork } from '$lib/chat/actions/fork-chat-request.js';
@@ -10,14 +15,20 @@ import type {
 	ChatActionDialogsState,
 	ChatProjectPathDialog,
 } from './chat-action-dialogs-state.svelte';
-import { getChatDetails, togglePinned, updateChatProjectPath, setChatParent } from '$lib/api/chats.js';
-import { ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
+import {
+	getChatDetails,
+	togglePinned,
+	updateChatProjectPath,
+	setChatParent,
+} from '$lib/api/chats.js';
+import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
 import { resolveProject } from '$lib/api/project-resolution.js';
 import { effectiveExecutorId } from '$shared/executors';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatTagsMutationResponse } from '$shared/chat-tag-mutations';
 
 export interface ChatActionControllerDeps {
+	catalog?: CatalogLookup;
 	get chats(): ChatSessionRecord[];
 	get displayedChatIds(): readonly string[];
 	get selectedChatId(): string | null;
@@ -32,7 +43,10 @@ export interface ChatActionControllerDeps {
 	onNewChat: () => void;
 	onDeleteChat: (chatId: string) => Promise<void> | void;
 	onRenameChat: (chatId: string, newTitle: string) => Promise<void> | void;
-	onProjectPathUpdated: (chatId: string, patch: { projectPath: string }) => void;
+	onProjectPathUpdated: (
+		chatId: string,
+		patch: { projectPath: string; permissionMode?: ChatSessionRecord['permissionMode'] },
+	) => void;
 	onUpsertServerChat: (entry: ChatListEntry) => void;
 	replaceChatTags: (input: {
 		chatId: string;
@@ -49,6 +63,7 @@ export interface ChatActionControllerDeps {
 export class ChatActionController {
 	#projectPathRequestGeneration = new Map<string, symbol>();
 	readonly #pendingForks = new Set<string>();
+	readonly permissionReviews = new PermissionReviews();
 	readonly handoffForkConfirmation = new HandoffForkConfirmationState();
 
 	constructor(private readonly deps: ChatActionControllerDeps) {}
@@ -57,13 +72,17 @@ export class ChatActionController {
 		if (this.deps.isArchiveMutationPending(chatId)) return;
 		const chat = this.deps.chats.find((entry) => entry.id === chatId);
 		const wasPinned = chat?.isPinned === true;
-		await this.run('Failed to toggle pinned:', (detail) => m.notifications_pin_chat_failed({ detail }), async () => {
-			await togglePinned(chatId);
-			await this.deps.onQuietRefresh();
-			if (!wasPinned && this.deps.selectedChatId === chatId) {
-				this.deps.requestSidebarRecenter();
-			}
-		});
+		await this.run(
+			'Failed to toggle pinned:',
+			(detail) => m.notifications_pin_chat_failed({ detail }),
+			async () => {
+				await togglePinned(chatId);
+				await this.deps.onQuietRefresh();
+				if (!wasPinned && this.deps.selectedChatId === chatId) {
+					this.deps.requestSidebarRecenter();
+				}
+			},
+		);
 	}
 
 	async toggleArchive(chatId: string): Promise<void> {
@@ -90,12 +109,16 @@ export class ChatActionController {
 			else this.deps.onNewChat();
 		}
 
-		await this.run('Failed to toggle archive:', (detail) => m.notifications_archive_chat_failed({ detail }), async () => {
-			await mutation.completion;
-			if (wasArchived && this.deps.selectedChatId === chatId) {
-				this.deps.requestSidebarRecenter();
-			}
-		});
+		await this.run(
+			'Failed to toggle archive:',
+			(detail) => m.notifications_archive_chat_failed({ detail }),
+			async () => {
+				await mutation.completion;
+				if (wasArchived && this.deps.selectedChatId === chatId) {
+					this.deps.requestSidebarRecenter();
+				}
+			},
+		);
 	}
 
 	async confirmDelete(dialogs: ChatActionDialogsState): Promise<void> {
@@ -151,10 +174,12 @@ export class ChatActionController {
 		if (!matchesOwner(chat) || chat?.projectPath !== expectedProjectPath) {
 			throw new Error(m.sidebar_project_path_errors_target_changed());
 		}
+		const initialPermissionMode = chat.permissionMode;
 		const expectedRevision = this.deps.projectPathRevision(chatId);
 		const generation = Symbol();
 		this.#projectPathRequestGeneration.set(chatId, generation);
 		let nextPath: string;
+		let nextMode: ChatSessionRecord['permissionMode'] | undefined;
 		try {
 			if (target.status === 'draft') {
 				const result = await resolveProject(
@@ -167,16 +192,46 @@ export class ChatActionController {
 			} else {
 				if (!target.agentOwnershipEpoch)
 					throw new Error(m.sidebar_project_path_errors_target_changed());
-				const result = await updateChatProjectPath({
+				const selected = this.deps.selectedChatId;
+				const intent = changeIntent('project', chat, { projectPath }, this.deps.catalog, () => {
+					const live = this.deps.chats.find((entry) => entry.id === chatId);
+					return matchesOwner(live) &&
+						this.deps.selectedChatId === selected &&
+						this.deps.projectPathRevision(chatId) === expectedRevision &&
+						this.#projectPathRequestGeneration.get(chatId) === generation
+						? live
+						: undefined;
+				});
+				const request = {
 					chatId,
 					projectPath,
 					expectedProjectPath,
 					expectedExecutorId: executorId,
 					expectedAgentOwnershipEpoch: target.agentOwnershipEpoch,
-				});
+				};
+				const result = await this.permissionReviews.submit(
+					intent,
+					async (permissionConfirmation, mode) => {
+						const response = await updateChatProjectPath(
+							permissionConfirmation ? { ...request, permissionConfirmation } : request,
+						);
+						return { projectPath: response.projectPath, mode };
+					},
+				);
 				nextPath = result.projectPath;
+				nextMode = result.mode;
 			}
 			if (this.#projectPathRequestGeneration.get(chatId) !== generation) return;
+		} catch (error) {
+			if (
+				target.status !== 'draft' &&
+				(!(error instanceof ApiError) ||
+					error.status >= 500 ||
+					error.errorCode === 'STALE_CHAT_OWNERSHIP')
+			) {
+				await this.deps.onQuietRefresh();
+			}
+			throw error;
 		} finally {
 			if (this.#projectPathRequestGeneration.get(chatId) === generation) {
 				this.#projectPathRequestGeneration.delete(chatId);
@@ -184,6 +239,14 @@ export class ChatActionController {
 		}
 		const current = this.deps.chats.find((entry) => entry.id === chatId);
 		if (!matchesOwner(current)) return;
+		if (
+			nextMode !== undefined &&
+			(this.deps.projectPathRevision(chatId) !== expectedRevision ||
+				current?.permissionMode !== initialPermissionMode)
+		) {
+			await this.deps.onQuietRefresh();
+			return;
+		}
 		const currentProjectPath = current?.projectPath;
 		if (
 			currentProjectPath !== nextPath &&
@@ -193,6 +256,7 @@ export class ChatActionController {
 			return;
 		this.deps.onProjectPathUpdated(chatId, {
 			projectPath: nextPath,
+			...(nextMode ? { permissionMode: nextMode } : {}),
 		});
 	}
 
@@ -218,12 +282,16 @@ export class ChatActionController {
 				const { agentId, executorId, agentOwnershipEpoch } = source;
 				if (!(await pending)) return;
 				const current = this.deps.chats.find((chat) => chat.id === sourceChatId);
-				if (!current || current.agentId !== agentId || current.executorId !== executorId
-					|| current.agentOwnershipEpoch !== agentOwnershipEpoch) return;
+				if (
+					!current ||
+					current.agentId !== agentId ||
+					current.executorId !== executorId ||
+					current.agentOwnershipEpoch !== agentOwnershipEpoch
+				)
+					return;
 			}
-			const result = await requestChatFork(
-				{ sourceChatId, chatId: createClientChatId() },
-				() => this.handoffForkConfirmation.ask(),
+			const result = await requestChatFork({ sourceChatId, chatId: createClientChatId() }, () =>
+				this.handoffForkConfirmation.ask(),
 			);
 			if (!result) return;
 			this.deps.onUpsertServerChat(result.chat);

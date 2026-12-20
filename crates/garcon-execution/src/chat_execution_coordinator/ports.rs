@@ -18,6 +18,44 @@ impl ChatExecutionControlOperationsHost for CoordinatorPorts {
         self.0.upgrade()?.queued_handoffs.get()?.current_owner(chat)
     }
 
+    fn reconcile_queue_order(
+        &self,
+        chat: &str,
+        before: &StoredChatExecutionControlState,
+        after: &mut StoredChatExecutionControlState,
+    ) {
+        if let Some(coordinator) = self.0.upgrade()
+            && let Some(handoffs) = coordinator.queued_handoffs.get()
+        {
+            handoffs.reconcile_queue_order(chat, before, after);
+        }
+    }
+
+    fn check_queue_admission(
+        &self,
+        chat: &str,
+        control: &StoredChatExecutionControlState,
+        owner: &crate::control_state::StoredQueueOwner,
+    ) -> ExecutionOperationResult<()> {
+        if let Some(handoffs) = self.owner()?.queued_handoffs.get() {
+            handoffs.check_admission(chat, control, owner)?;
+        }
+        Ok(())
+    }
+
+    fn needs_dispatch_check(
+        &self,
+        chat: &str,
+        owner: &crate::control_state::StoredQueueOwner,
+    ) -> bool {
+        self.0.upgrade().is_some_and(|coordinator| {
+            coordinator
+                .queued_handoffs
+                .get()
+                .is_some_and(|handoffs| handoffs.needs_dispatch_check(chat, owner))
+        })
+    }
+
     fn queue_source_is_literal(&self, chat: &str) -> ExecutionOperationResult<bool> {
         Ok(self.owner()?.options.host.execution_policy(chat)? == AgentExecutionPolicy::Literal)
     }
@@ -256,11 +294,9 @@ impl QueueDispatchCallbacks for CoordinatorPorts {
     fn queued_owner_differs(
         &self,
         chat: &str,
-        owner: &garcon_contract::chat_command_contracts::AgentHandoffTarget,
+        owner: &crate::control_state::StoredQueueOwner,
     ) -> bool {
-        self.0
-            .upgrade()
-            .is_some_and(|coordinator| coordinator.queued_owner_differs(chat, owner))
+        self.needs_dispatch_check(chat, owner)
     }
 
     fn can_dispatch(&self, chat: &str) -> bool {

@@ -141,6 +141,7 @@ impl TranscriptViewAdoption for GatedAdoption {
 
 #[derive(Default)]
 struct NativeForks {
+    resolution: RefCell<Option<ProjectResolution>>,
     calls: RefCell<Vec<Value>>,
     projects: RefCell<Vec<String>>,
     copied: RefCell<Option<Box<dyn FnOnce()>>>,
@@ -153,6 +154,17 @@ impl ForkSessions for NativeForks {
         &self,
         request: ForkSessionRequest<'_>,
     ) -> ExecutionOperationResult<Option<ForkedAgentSessionOutcome>> {
+        if let Some(expected) = request.expected_project_path {
+            let path = &request.source.project_path;
+            let resolution =
+                self.resolution
+                    .borrow()
+                    .clone()
+                    .unwrap_or_else(|| ProjectResolution::Available {
+                        effective_project_key: path.clone(),
+                    });
+            garcon_interface::native_fork::validate_fork_project(path, expected, resolution)?;
+        }
         self.projects
             .borrow_mut()
             .push(request.source.project_path.clone());
@@ -203,7 +215,7 @@ impl ForkSessions for NativeForks {
 }
 
 #[derive(Default)]
-struct Projects(RefCell<HashMap<String, String>>);
+struct Projects(RefCell<HashMap<String, String>>, std::cell::Cell<usize>);
 
 #[async_trait(?Send)]
 impl ManagedProjectInspector for Projects {
@@ -214,6 +226,7 @@ impl ManagedProjectInspector for Projects {
         _: ExecutorCallOptions,
     ) -> ExecutionOperationResult<ProjectResolution> {
         assert_eq!(executor_id, "local");
+        self.1.set(self.1.get() + 1);
         let aliases = self.0.borrow();
         Ok(ProjectResolution::Available {
             effective_project_key: aliases.get(path).map_or(path, String::as_str).to_owned(),
@@ -437,6 +450,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         ),
         transcripts: store.clone(),
         new_id: Rc::new(|| "unmanaged-turn".into()),
+        ownership_transfer_pending: Rc::new(|_| false),
         deletion_guard: Rc::new(|_| Ok(())),
     });
     let forks = Rc::new(NativeForks::default());
@@ -1211,3 +1225,6 @@ async fn a_lost_fork_copy_is_copy_only_uncertainty_and_a_retry_creates_no_child(
         })
         .await;
 }
+
+#[path = "managed_operations/browser_fork.rs"]
+mod browser_fork;

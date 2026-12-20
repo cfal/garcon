@@ -183,6 +183,8 @@ fn input_options(input: &Value) -> UserInputAdmissionOptions {
         script_profile: Default::default(),
         script_control_guard: None,
         workflow_control_guard: None,
+        run_dispatch_fence: None,
+        fork_dispatch_fence: None,
         cli_authority: None,
     }
 }

@@ -14,7 +14,6 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   openCodeNativeSession,
   readOpenCodeSessionCount,
-  scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
@@ -110,13 +109,12 @@ describe.skipIf(process.platform !== 'linux')('scripted OpenCode long-running fo
       const sourceNative = await openCodeNativeSession(fixture, sourceChatId);
       const forkPath = `/session/${encodeURIComponent(sourceNative.agentSessionId)}/fork`;
       const transport = OpenCodeTransportController.forFixture(fixture);
+      const expectedSource = await fixture.client.captureForkSource(sourceChatId);
       await transport.holdNextResponse(forkPath);
       const forkChatId = fixture.newChatId();
       const outcome = fixture.client.forkRunChat({
-        ...scriptedOpenCodeRunRequest({
-          chatId: forkChatId,
-          command: marker('CANCELLED_FORK_PROMPT'),
-        }),
+        expectedSource, chatId: forkChatId, command: marker('CANCELLED_FORK_PROMPT'),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId,
       }).then(
         (value) => ({ status: 'fulfilled' as const, value }),

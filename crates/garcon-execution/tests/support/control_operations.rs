@@ -978,7 +978,7 @@ async fn marking_a_steer_rechecks_the_pinned_owner_without_reordering() {
         .unwrap();
     let mut input = create_input("second", vec![]);
     input.owner = Some(QueueOwnerPlan {
-        entry: request.target,
+        entry: request.target.into(),
         pin_inherited: None,
     });
     ops.create("chat", &input, None).await.unwrap();

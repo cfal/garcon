@@ -4,7 +4,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { assertSensitiveValuesNotPersisted } from '../../support/integration-fixture.js';
 import {
-  liveCodexForkRunRequest,
   liveCodexRunRequest,
   liveCodexStartRequest,
   startLiveCodexTestEnvironment,
@@ -46,12 +45,11 @@ describe('live Codex credential proxy', () => {
     );
   });
 
-  test('uses the configured model for live starts, continuations, and forks', () => {
+  test('uses the configured model for live starts and continuations', () => {
     const input = { chatId: '1783725900000001', command: 'Synthetic prompt' };
     const requests = [
       liveCodexStartRequest({ ...input, projectPath: '/synthetic/project' }),
       liveCodexRunRequest(input),
-      liveCodexForkRunRequest({ ...input, sourceChatId: '1783725900000000' }),
     ];
     for (const request of requests) {
       expect(request.model).toBe('integration-live-model');

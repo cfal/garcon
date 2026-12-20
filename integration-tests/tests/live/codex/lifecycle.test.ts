@@ -22,7 +22,6 @@ import {
   waitForVisibleResponse,
 } from '../../../support/live-agent.js';
 import {
-  liveCodexForkRunRequest,
   liveCodexRunRequest,
   liveCodexStartRequest,
   startLiveCodexTestEnvironment,
@@ -77,12 +76,13 @@ describe('live Codex lifecycle', () => {
         'Do not run any other command.',
       ].join(' ');
       const childCursor = fixture.client.markEvents();
-      const childRequest = liveCodexForkRunRequest({
+      const childRequest = {
+        expectedSource: await fixture.client.captureForkSource(parentChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId: parentChatId,
         chatId: childChatId,
         command: childPrompt,
-        permissionMode: 'bypassPermissions',
-      });
+      };
       expectFinished((await fixture.client.waitForTurnTerminal(parentChatId, first.turnId, {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
@@ -130,11 +130,13 @@ describe('live Codex lifecycle', () => {
       const grandchildMarker = liveMarker('CODEX_GRANDCHILD');
       const grandchildPrompt = exactReplyPrompt(grandchildMarker);
       const grandchildCursor = fixture.client.markEvents();
-      const grandchildRequest = liveCodexForkRunRequest({
+      const grandchildRequest = {
+        expectedSource: await fixture.client.captureForkSource(childChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId: childChatId,
         chatId: grandchildChatId,
         command: grandchildPrompt,
-      });
+      };
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,

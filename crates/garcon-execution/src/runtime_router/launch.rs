@@ -249,7 +249,7 @@ impl RegisteredTurnRunner {
             Self::assert_admission(&options)?;
             let entry = require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())?;
             let integration = self.options.directory.require(&entry.agent_id, entry.executor_id.as_deref())?;
-            let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
+            let selection = resolve_execution_selection(&self.options.endpoints, chat, &entry, &options)?;
             Self::assert_workflow_selection(&options, &integration, &selection.model)?;
             if workflow_input.is_some() && !integration.literal_execution.as_ref().is_some_and(|literal| literal.runs_commands(&selection.model)) {
                 return Err(workflow_input_refused().into());
@@ -283,6 +283,7 @@ impl RegisteredTurnRunner {
             Self::assert_admission(&options)?;
             let carryover = resolve_carry_over_outcome(outcome);
             if let Some(notice) = carryover.notice {
+                if let Some(guard) = &options.run_dispatch_fence { guard.check()?; }
                 self.options.context.append_carryover_notice(chat, &transcript_view_id(&view_id)?, notice).await?;
                 Self::assert_admission(&options)?;
             }
@@ -345,7 +346,8 @@ impl RegisteredTurnRunner {
                 )
                 .into());
             }
-            let selection = resolve_execution_selection(&self.options.endpoints, &entry, &options)?;
+            let selection =
+                resolve_execution_selection(&self.options.endpoints, chat, &entry, &options)?;
             let integration = self
                 .options
                 .directory
@@ -437,6 +439,9 @@ impl RegisteredTurnRunner {
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        if let Some(guard) = &options.fork_dispatch_fence {
+            guard.check()?;
+        }
         if let Some(guard) = &options.workflow_control_guard {
             guard.check()?;
         }
@@ -464,6 +469,9 @@ impl RegisteredTurnRunner {
     ) -> ExecutionOperationResult<()> {
         loop {
             Self::assert_admission(options)?;
+            if let Some(guard) = &options.run_dispatch_fence {
+                guard.check()?;
+            }
             let Some(wait) = options
                 .workflow_control_guard
                 .as_ref()
@@ -528,6 +536,9 @@ impl RegisteredTurnRunner {
         default_command: TurnCommandType,
         view_id: Option<&str>,
     ) -> ExecutionOperationResult<(Rc<ProducerLease>, String)> {
+        if let Some(guard) = &options.run_dispatch_fence {
+            guard.check()?;
+        }
         let ids = TurnOperationIds {
             client_request_id: options.client_request_id.as_deref(),
             client_message_id: options.client_message_id.as_deref(),
@@ -720,6 +731,9 @@ impl RegisteredTurnRunner {
         let prepare = async {
             Self::assert_admission(&options)?;
             self.ensure_adopted(&launch, &options).await?;
+            if let Some(guard) = &options.fork_dispatch_fence {
+                guard.check()?;
+            }
             require_chat_for_launch(&self.options.chats, chat, options.model.as_deref())
         };
         let entry = prepare.await.map_err(execution_setup_failure)?;

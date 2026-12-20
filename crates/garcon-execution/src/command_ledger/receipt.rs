@@ -70,6 +70,8 @@ pub struct NativeForkCleanup {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkPreparationState {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub child_ownership_epoch: Option<String>,
     pub phase: ForkPreparationPhase,
     pub source_chat_id: String,
     #[serde(

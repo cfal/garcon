@@ -2,12 +2,13 @@ import { existsSync } from 'node:fs';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import type { ProjectPathPatchResponse } from '../../../contract/chat-command-contracts.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import {
   chatCompletionsText,
   chatCompletionsToolUse,
 } from '../../support/fake-chat-completions-model.js';
-import { GarconApiError } from '../../support/garcon-client.js';
+import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -70,10 +71,7 @@ describeOnLinux('OpenCode project path relocation', () => {
       const native = await openCodeNativeSession(fixture, chatId);
       expect(readOpenCodeSessionDirectory(native)).toBe(repository.source);
 
-      expect(await fixture.client.updateProjectPath({
-        chatId,
-        projectPath: repository.target,
-      })).toMatchObject({
+      expect(await relocateProject(fixture, chatId, repository.target)).toMatchObject({
         chatId,
         projectPath: repository.target,
         previousProjectPath: repository.source,
@@ -87,10 +85,7 @@ describeOnLinux('OpenCode project path relocation', () => {
       expect(existsSync(join(repository.source, rootMarker))).toBe(false);
       await expectDirtyTreesUnchanged(repository, sourceStatus, targetStatus);
 
-      expect(await fixture.client.updateProjectPath({
-        chatId,
-        projectPath: repository.nested,
-      })).toMatchObject({
+      expect(await relocateProject(fixture, chatId, repository.nested)).toMatchObject({
         chatId,
         projectPath: repository.nested,
         previousProjectPath: repository.target,
@@ -112,10 +107,7 @@ describeOnLinux('OpenCode project path relocation', () => {
 
       expect(await openCodeNativeSession(fixture, chatId)).toEqual(native);
       expect(readOpenCodeSessionDirectory(native)).toBe(repository.nested);
-      expect(await fixture.client.updateProjectPath({
-        chatId,
-        projectPath: repository.target,
-      })).toMatchObject({
+      expect(await relocateProject(fixture, chatId, repository.target)).toMatchObject({
         chatId,
         projectPath: repository.target,
         previousProjectPath: repository.nested,
@@ -149,10 +141,7 @@ describeOnLinux('OpenCode project path relocation', () => {
 
       await runStartTurn(fixture, chatId, repository.source, firstPrompt, firstReply);
       const native = await openCodeNativeSession(fixture, chatId);
-      const failure = await fixture.client.updateProjectPath({
-        chatId,
-        projectPath: unrelated,
-      }).then(() => null, (error) => error);
+      const failure = await relocateProject(fixture, chatId, unrelated).then(() => null, (error) => error);
 
       expect(failure).toBeInstanceOf(GarconApiError);
       expect(failure).toMatchObject({
@@ -240,6 +229,15 @@ async function createUnrelatedRepository(fixture: IntegrationFixture): Promise<s
   await writeFile(join(directory, 'tracked.txt'), 'dirty unrelated\n');
   await writeFile(join(directory, 'unrelated-untracked.txt'), 'unrelated untracked\n');
   return directory;
+}
+
+function relocateProject(
+  fixture: IntegrationFixture,
+  chatId: string,
+  projectPath: string,
+): Promise<ProjectPathPatchResponse> {
+  return acceptPermissionReview((permissionConfirmation) =>
+    fixture.client.updateProjectPath({ chatId, projectPath, permissionConfirmation }));
 }
 
 async function runStartTurn(

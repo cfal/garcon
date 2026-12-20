@@ -31,6 +31,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1999999999999999",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -45,6 +58,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000001",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -59,6 +85,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input"
@@ -72,6 +111,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -86,6 +138,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": " ",
           "clientMessageId": "fork-run-input",
@@ -100,6 +165,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "abc",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -114,6 +192,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -129,6 +220,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -146,11 +250,23 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
-          "command": "Synthetic first fork input.",
-          "permissionMode": "unrecognized-fixture-mode"
+          "command": "Synthetic first fork input."
         }
       }
     },
@@ -162,11 +278,23 @@
         "waitForModelRequest": true,
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
-          "command": "Synthetic first fork input.",
-          "permissionMode": "unrecognized-fixture-mode"
+          "command": "Synthetic first fork input."
         }
       }
     },
@@ -177,6 +305,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run",
           "clientMessageId": "fork-run-input",
@@ -199,6 +340,19 @@
         "path": "/api/v1/chats/fork-run",
         "json": {
           "sourceChatId": "1000000000000001",
+          "expectedSource": {
+            "agentId": "direct-openai-compatible",
+            "agentOwnershipEpoch": "fixture-epoch",
+            "transcriptViewId": "{{source-view.body.transcriptViewId}}",
+            "executorId": "local",
+            "projectPath": "{{projectDir}}",
+            "permissionMode": "default",
+            "model": "synthetic",
+            "apiProviderId": "parity_openai",
+            "modelEndpointId": "parity_openai_endpoint",
+            "modelProtocol": "openai-compatible",
+            "providerRevision": 1
+          },
           "chatId": "1000000000000003",
           "clientRequestId": "fork-run-again",
           "clientMessageId": "fork-run-again-input",

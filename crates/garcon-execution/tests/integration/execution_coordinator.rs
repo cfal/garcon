@@ -121,6 +121,7 @@ struct Ports {
     discarded_inputs: Cell<usize>,
     policy_override: Cell<Option<AgentExecutionPolicy>>,
     project_checks: Cell<usize>,
+    resolved_project: RefCell<Option<String>>,
     hold_project_check: Cell<bool>,
     checking_project: Notify,
     project_checked: Notify,
@@ -131,6 +132,7 @@ struct Ports {
     saved_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_permission_mode: Cell<Option<PermissionMode>>,
     dispatched_script_profile: Cell<ScriptTurnProfile>,
+    dispatched_run_fence: Cell<bool>,
     effects: RefCell<Vec<Value>>,
     launched: Notify,
     last_turn: RefCell<Option<String>>,
@@ -161,6 +163,8 @@ impl AgentTurnRunnerPort for Ports {
     ) -> ExecutionOperationResult<()> {
         self.dispatched_permission_mode.set(options.permission_mode);
         self.dispatched_script_profile.set(options.script_profile);
+        self.dispatched_run_fence
+            .set(options.run_dispatch_fence.is_some());
         self.effect(json!([
             "run",
             content,
@@ -401,12 +405,18 @@ impl ProjectAdmissionPort for Ports {
             self.project_checked.notified().await;
         }
         test_fault::maybe_panic("test.project.check");
+        if let Some(path) = self.resolved_project.borrow().clone() {
+            return Ok(path);
+        }
         if self.scenario == "project-unavailable" {
             return Err(DomainError::new_project_unavailable(
                 "/workspace/missing",
                 ProjectUnavailableReason::NotFound,
             )
             .into());
+        }
+        if self.scenario == "browser-fork" && self.project_checks.get() == 1 {
+            return Ok("/project".into());
         }
         Ok("/workspace".into())
     }
@@ -542,6 +552,7 @@ fn fixture_with_settlement(
         discarded_inputs: Cell::new(0),
         policy_override: Cell::new(None),
         project_checks: Cell::new(0),
+        resolved_project: RefCell::new(None),
         hold_project_check: Cell::new(false),
         checking_project: Notify::new(),
         project_checked: Notify::new(),
@@ -552,6 +563,7 @@ fn fixture_with_settlement(
         saved_permission_mode: Cell::new(None),
         dispatched_permission_mode: Cell::new(None),
         dispatched_script_profile: Cell::default(),
+        dispatched_run_fence: Cell::new(false),
         effects: RefCell::default(),
         launched: Notify::new(),
         last_turn: RefCell::default(),

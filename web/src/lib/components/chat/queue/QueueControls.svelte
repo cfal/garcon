@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
@@ -213,7 +214,8 @@
 		await moveRelative(entryId, target.id, direction === -1 ? 'before' : 'after');
 		await tick();
 		if (
-			!isVisible || chatId !== operationChatId ||
+			!isVisible ||
+			chatId !== operationChatId ||
 			!(focusedGrip instanceof HTMLElement) ||
 			focusedGrip.dataset.queueDragId !== entryId ||
 			focusedGrip.getAttribute('aria-pressed') !== 'true' ||
@@ -230,7 +232,8 @@
 		}
 		await tick();
 		if (
-			isVisible && chatId === operationChatId &&
+			isVisible &&
+			chatId === operationChatId &&
 			(document.activeElement === focusedGrip || document.activeElement === document.body) &&
 			focusedGrip.isConnected
 		)
@@ -280,7 +283,12 @@
 							{steering}
 							{announcementsEnabled}
 							deleting={mutation?.kind === 'deleting' && mutation.entryId === entry.id}
-							agentSwitchLabel={switchesTo ? ownerLabel(switchesTo) : null}
+							agentSwitchLabel={switchesTo
+								? ownerLabel(switchesTo) +
+									(switchesTo.permissionMode
+										? ' · ' + buildPermissionOptions([switchesTo.permissionMode])[0].label
+										: '')
+								: null}
 							canSteer={canSteer &&
 								entry.kind !== 'steer' &&
 								canSteerQueuedEntry(entry, currentOwner) &&

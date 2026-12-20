@@ -173,6 +173,11 @@ fn handoff_service<T: CarryOverCompaction + HandoffRuntimePorts + 'static>(
     let surface = controller.chats();
     let execution = &surface.execution;
     AgentHandoffService::new(AgentHandoffOptions {
+        chat_mutation_lock: execution
+            .session_commands
+            .support
+            .chat_mutation_lock
+            .clone(),
         registry: surface.registry(),
         resolver: AgentHandoffTargetResolver::new(
             execution.runtime.directory.clone(),

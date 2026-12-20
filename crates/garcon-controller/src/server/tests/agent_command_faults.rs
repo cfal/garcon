@@ -19,11 +19,13 @@ mod registry_session_cache;
 mod resend_restart;
 mod review_storage;
 mod scheduled_start;
+mod script_handoff;
 mod script_policy_denials;
 #[cfg(any(target_os = "linux", windows))]
 mod storage_decision_gate;
 mod tickets;
 mod transcript_publication;
+mod workflow_signal_handoff;
 
 use std::{
     cell::{Cell, RefCell},
@@ -466,6 +468,10 @@ impl Fixture {
                 ledger: self.ledger.clone(),
                 adoption: runtime.adoption.clone(),
                 registry: Rc::new(TranscriptMutationRegistry::new(surface.registry())),
+                ownership_transfer_pending: Rc::new({
+                    let ownership = surface.ownership.clone();
+                    move |chat| ownership.has_pending(chat)
+                }),
                 integrations: Rc::new(ReloadIntegrations::new(runtime.directory.clone())),
                 execution: Rc::new(TranscriptMutationCoordinator::new(
                     runtime.coordinator.clone(),

@@ -315,6 +315,7 @@ async fn a_lost_paginated_reader_does_not_fence_a_same_thread_fork() {
                 .unwrap()
                 .fork(
                     AgentNativeForkRequest {
+                        expected_project_path: None,
                         chat_id: "forked-chat".into(),
                         project_path: source.project_path.clone(),
                         model: source.model.clone(),

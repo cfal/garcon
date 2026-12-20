@@ -576,11 +576,14 @@ impl ManagedExecution for FakeManaged {
             .then(|| Box::new(self.signal_scripts.clone()) as Box<dyn SignalScriptExecutor>)
     }
 
-    fn record_signal_script(
+    async fn record_signal_script(
         &self,
         occurrence: &ManagedSignalScript,
+        _key: Option<garcon_ledger::store::LedgerKey>,
         status: garcon_contract::script_result::ScriptResultStatus,
         code: Option<String>,
+        _cancel: &tokio_util::sync::CancellationToken,
+        _shutdown: &tokio_util::sync::CancellationToken,
     ) {
         self.signal_scripts.recorded.borrow_mut().push((
             occurrence.invocation_id.clone(),

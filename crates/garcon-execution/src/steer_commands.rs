@@ -42,6 +42,7 @@ use crate::{
     execution_errors::execution_domain_error,
     file_mentions_port::ResolveFileMentions,
     queue_steer_error::QueueEntrySteerError,
+    runtime_router::session_lifecycle::OwnershipTransferPending,
     steer_file_context::{SteerFileContext, SteerFileContextInput},
     steering_errors::{
         SteerDeliveryError, SteerDeliveryFailureOutcome, steer_turn_changed_error,
@@ -76,6 +77,7 @@ pub struct QueuedSteerResponse {
 
 pub struct SteerCommandOptions {
     pub support: CommandSupport,
+    pub ownership_transfer_pending: Rc<OwnershipTransferPending>,
     pub queue: Rc<dyn ChatExecutionCommands>,
     pub ledger: Rc<CommandLedger>,
     pub directory: Rc<AgentDirectory>,
@@ -329,14 +331,26 @@ impl SteerCommands {
         if let Some(check) = authority {
             check()?;
         }
-        let accepted = match self.options.ledger.accept(&acceptance).await {
-            Err(CommandLedgerError::SteerIdentityCapacity(_)) => {
-                return Err(
-                    validation(ErrorCode::STEER_CAPACITY_EXHAUSTED, CAPACITY_MESSAGE, 503).into(),
-                );
-            }
-            result => result?,
-        };
+        let accepted =
+            if can_wait && current.is_some() && (self.options.ownership_transfer_pending)(chat) {
+                self.options
+                    .ledger
+                    .observe(&acceptance)
+                    .await?
+                    .ok_or_else(DomainError::new_ownership_transfer_pending)?
+            } else {
+                match self.options.ledger.accept(&acceptance).await {
+                    Err(CommandLedgerError::SteerIdentityCapacity(_)) => {
+                        return Err(validation(
+                            ErrorCode::STEER_CAPACITY_EXHAUSTED,
+                            CAPACITY_MESSAGE,
+                            503,
+                        )
+                        .into());
+                    }
+                    result => result?,
+                }
+            };
         let (record, duplicate) = accepted_record(accepted)?;
         *outcome_turn = record.turn_id.clone();
         if duplicate {

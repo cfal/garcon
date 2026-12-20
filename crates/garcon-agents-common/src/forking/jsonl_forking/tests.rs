@@ -196,6 +196,7 @@ async fn fixture(
     };
     let project_path = root.to_string_lossy().into_owned();
     let request = AgentNativeForkRequest {
+        expected_project_path: None,
         chat_id: "target".into(),
         project_path: project_path.clone(),
         model: "synthetic-model".into(),

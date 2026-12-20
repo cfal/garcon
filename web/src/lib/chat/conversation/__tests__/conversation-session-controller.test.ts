@@ -1,3 +1,4 @@
+import { permissionDestination } from '../permission-review.svelte.js';
 import { handlePermissionLifecycleFromBatch } from '$lib/events/handlers/permissions.js';
 import { chat_loading_waiting_for_permission } from '$lib/paraglide/messages.js';
 import { composerLoadingStatus } from '../composer-loading-status.js';
@@ -59,7 +60,10 @@ import {
 import type { CompleteChatHistoryResponse, TranscriptMessage } from '$shared/chat-view';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
-import { ConversationPanelRegistry, type ConversationPanelDescriptor } from '../conversation-panel-registry.svelte.js';
+import {
+	ConversationPanelRegistry,
+	type ConversationPanelDescriptor,
+} from '../conversation-panel-registry.svelte.js';
 import { CurrentConversationPanelTranscript } from '../current-conversation-panel-transcript.js';
 import type {
 	ChatTransientControlAction,
@@ -67,7 +71,11 @@ import type {
 	ChatTransientFeedSnapshot,
 	TransientFeedRow,
 } from '$shared/chat-transient-feed';
-import type { AgentHandoffCommandResponse, CommandAcceptedResponse, NativeSessionStatus } from '$shared/chat-command-contracts';
+import type {
+	AgentHandoffCommandResponse,
+	CommandAcceptedResponse,
+	NativeSessionStatus,
+} from '$shared/chat-command-contracts';
 import type { ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { ResolvedModelSelection } from '$shared/start-selection';
 import type { LocalNoticeRow, LocalNoticeType } from '$lib/chat/transcript/local-notice.js';
@@ -83,8 +91,14 @@ import {
 	ConversationLifecycleState,
 	type LoadingStatus,
 } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types.js';
-import { ConversationUiState, type ExecutionResponseReceiver } from '../conversation-ui-state.svelte.js';
+import type {
+	ChatSessionRecord,
+	ChatStartupConfig,
+} from '$lib/chat/sessions/chat-session-types.js';
+import {
+	ConversationUiState,
+	type ExecutionResponseReceiver,
+} from '../conversation-ui-state.svelte.js';
 import { ComposerState } from '$lib/chat/composer/composer.svelte.js';
 import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 import { ConversationTurnReplies } from '../conversation-turn-replies.js';
@@ -166,8 +180,7 @@ function permissionDecisionAccepted(clientRequestId: string): CommandAcceptedRes
 }
 
 async function flushPromises(): Promise<void> {
-	await Promise.resolve();
-	await Promise.resolve();
+	for (let i = 0; i < 6; i++) await Promise.resolve();
 }
 
 function captureAnimationFrames() {
@@ -346,12 +359,17 @@ function controlWithQueue(
 	};
 }
 
-function mountedTranscriptFixture(loadTranscriptSnapshot?: ConstructorParameters<typeof ConversationPanelRegistry>[0]['loadTranscriptSnapshot']) {
+function mountedTranscriptFixture(
+	loadTranscriptSnapshot?: ConstructorParameters<
+		typeof ConversationPanelRegistry
+	>[0]['loadTranscriptSnapshot'],
+) {
 	const chatId = 'chat-1';
 	const transcriptViewId = 'generation-1';
 	const timestamp = '2026-01-01T00:00:00.000Z';
 	const output = (ordinal: number): TranscriptMessage => ({
-		ordinal, message: new AssistantMessage(timestamp, 'output'),
+		ordinal,
+		message: new AssistantMessage(timestamp, 'output'),
 	});
 	const cache = new ChatTranscriptCache({ limit: 100 });
 	const lifecycle = new ConversationLifecycleState();
@@ -364,13 +382,21 @@ function mountedTranscriptFixture(loadTranscriptSnapshot?: ConstructorParameters
 		getComposerAnchorSurfaceId: () => 'chat-view:window-left',
 	});
 	cache.replace(chatId, transcriptViewId, [output(1)], 1, null);
-	registry.reconcile([{
-		chatId, surfaceId: 'chat-view:window-left', windowId: 'window-left',
-		presentation: 'window-left', snapshotAdmission: 'admitted',
-	}]);
+	registry.reconcile([
+		{
+			chatId,
+			surfaceId: 'chat-view:window-left',
+			windowId: 'window-left',
+			presentation: 'window-left',
+			snapshotAdmission: 'admitted',
+		},
+	]);
 	const panel = registry.panel('chat-view:window-left')!;
 	panel.installInitialSnapshot();
-	const selected = new CurrentConversationPanelTranscript({ panels: registry, getSelectedChatId: () => chatId });
+	const selected = new CurrentConversationPanelTranscript({
+		panels: registry,
+		getSelectedChatId: () => chatId,
+	});
 	return { chatId, transcriptViewId, timestamp, output, cache, registry, panel, selected };
 }
 
@@ -755,14 +781,31 @@ function createDeps(chat = createRunningChat()) {
 			openNewChatDialog: vi.fn(),
 		},
 		modelCatalog: {
+			isValidated: true,
+			apiProviderCatalog: [],
+			syncWithServer: vi.fn().mockResolvedValue(undefined),
 			getAgent: vi.fn<SessionControllerDeps['modelCatalog']['getAgent']>((id) => ({
-				selectionLabel: 'Model', inputFormatByModel: {},
-				id, label: id, executionPolicy: 'conversation', defaultModel: '',
-				supportsCompact: false, supportsFork: true, supportsForkAtMessage: true,
-				supportsForkWhileRunning: false, supportsUpdateProjectPath: true,
-				supportsSteering: true, supportsSingleQuery: true, supportsImages: true, fileAttachmentMimeTypes: [],
-				acceptsApiProviderEndpoints: false, supportedProtocols: [], authLoginSupported: false,
-				supportedPermissionModes: ['default'], supportedThinkingModes: ['none'], settings: [],
+				selectionLabel: 'Model',
+				inputFormatByModel: {},
+				id,
+				label: id,
+				executionPolicy: 'conversation',
+				defaultModel: '',
+				supportsCompact: false,
+				supportsFork: true,
+				supportsForkAtMessage: true,
+				supportsForkWhileRunning: false,
+				supportsUpdateProjectPath: true,
+				supportsSteering: true,
+				supportsSingleQuery: true,
+				supportsImages: true,
+				fileAttachmentMimeTypes: [],
+				acceptsApiProviderEndpoints: false,
+				supportedProtocols: [],
+				authLoginSupported: false,
+				supportedPermissionModes: ['default'],
+				supportedThinkingModes: ['none'],
+				settings: [],
 				defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
 			})),
 			getModelForSelection: vi.fn<SessionControllerDeps['modelCatalog']['getModelForSelection']>(
@@ -843,17 +886,22 @@ function createClearDeps() {
 
 describe('ConversationSessionController', () => {
 	const turnReplyActions = ['start', 'run', 'fork-run', 'self-handoff', 'plan approval'] as const;
-	it.each(turnReplyActions.flatMap((action) =>
-		(['terminal first', 'reply first', 'running first', 'duplicate reply'] as const)
-			.map((order) => ({ action, order })),
-	))('handles $order for $action without reviving an ended turn', async ({ action, order }) => {
+	it.each(
+		turnReplyActions.flatMap((action) =>
+			(['terminal first', 'reply first', 'running first', 'duplicate reply'] as const).map(
+				(order) => ({ action, order }),
+			),
+		),
+	)('handles $order for $action without reviving an ended turn', async ({ action, order }) => {
 		const source = createRunningChat({
 			id: '123',
 			...(action === 'start' ? { status: 'draft' } : {}),
 		});
 		const { deps, turnReplies } = createDeps(source);
 		const state = new ConversationLifecycleState();
-		deps.lifecycle.beginTurn.mockImplementation((chatId: string) => state.beginTurnFromReply(chatId));
+		deps.lifecycle.beginTurn.mockImplementation((chatId: string) =>
+			state.beginTurnFromReply(chatId),
+		);
 		const request = deferred<string>();
 		const release = deferred<void>();
 		const settled = deferred<void>();
@@ -879,7 +927,7 @@ describe('ConversationSessionController', () => {
 				clientRequestId: clientRequestId ?? 'synthetic-request',
 				chatId,
 				turnId,
-				status: order === 'duplicate reply' ? 'duplicate' as const : 'accepted' as const,
+				status: order === 'duplicate reply' ? ('duplicate' as const) : ('accepted' as const),
 				acceptedAt: '2026-05-14T00:00:00.000Z',
 				chat: createServerEntry(chatId),
 			};
@@ -889,26 +937,36 @@ describe('ConversationSessionController', () => {
 			case 'start':
 				deps.sessions.startupByChatId = { '123': createDraftStartup() };
 				deps.composerState.inputText = 'Synthetic start';
-				mockStartChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				mockStartChat.mockImplementationOnce(({ chatId, clientRequestId }) =>
+					respond(chatId, clientRequestId),
+				);
 				submission = controller.submitForChat(source.id);
 				break;
 			case 'run':
 				deps.composerState.inputText = 'Synthetic run';
-				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) =>
+					respond(chatId, clientRequestId),
+				);
 				submission = controller.submitForChat(source.id);
 				break;
 			case 'fork-run':
 				deps.composerState.inputText = '/fork Synthetic prompt';
-				mockForkRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				mockForkRunChat.mockImplementationOnce(({ chatId, clientRequestId }) =>
+					respond(chatId, clientRequestId),
+				);
 				submission = controller.submitForChat(source.id);
 				break;
 			case 'self-handoff':
 				deps.composerState.inputText = '/handoff Synthetic prompt';
-				mockSelfHandoffRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				mockSelfHandoffRunChat.mockImplementationOnce(({ chatId, clientRequestId }) =>
+					respond(chatId, clientRequestId),
+				);
 				submission = controller.submitForChat(source.id);
 				break;
 			case 'plan approval':
-				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) => respond(chatId, clientRequestId));
+				mockRunChat.mockImplementationOnce(({ chatId, clientRequestId }) =>
+					respond(chatId, clientRequestId),
+				);
 				controller.handleExitPlanModeForChat(source.id, 'permission', 'bypass', 'Synthetic plan');
 				break;
 		}
@@ -928,7 +986,8 @@ describe('ConversationSessionController', () => {
 		if (order === 'reply first' || order === 'running first') {
 			expect(deps.lifecycle.beginTurn).toHaveBeenCalledExactlyOnceWith(chatId);
 			expect(state.turnStatus).toBe('running');
-			if (action === 'start') expect(deps.startupCoordinator.completeStartup).not.toHaveBeenCalled();
+			if (action === 'start')
+				expect(deps.startupCoordinator.completeStartup).not.toHaveBeenCalled();
 			terminal();
 		} else {
 			expect(deps.lifecycle.beginTurn).not.toHaveBeenCalled();
@@ -938,14 +997,20 @@ describe('ConversationSessionController', () => {
 	});
 
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
-		'only confirms literal Clear through %s and never dispatches unsupported requests', async (submit) => {
+		'only confirms literal Clear through %s and never dispatches unsupported requests',
+		async (submit) => {
 			for (const policy of ['conversation', 'literal', 'unknown']) {
 				const { deps } = createDeps();
 				const metadata = deps.modelCatalog.getAgent('codex');
 				if (!metadata) throw new Error('Missing fixture metadata');
-				deps.modelCatalog.getAgent.mockReturnValue(policy === 'unknown' ? null : {
-					...metadata, executionPolicy: policy === 'literal' ? 'literal' : 'conversation',
-				});
+				deps.modelCatalog.getAgent.mockReturnValue(
+					policy === 'unknown'
+						? null
+						: {
+								...metadata,
+								executionPolicy: policy === 'literal' ? 'literal' : 'conversation',
+							},
+				);
 				deps.canSubmitToExecutor.mockReturnValue(false);
 				deps.composerState.inputText = '/clear';
 				const controller = new ConversationSessionController(deps);
@@ -954,7 +1019,9 @@ describe('ConversationSessionController', () => {
 				expect(outcome).toBe(policy === 'literal' ? 'no-op' : 'rejected');
 				if (policy !== 'literal') {
 					expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-						'chat-1', 'error', 'Clearing displayed history is not available for this agent.',
+						'chat-1',
+						'error',
+						'Clearing displayed history is not available for this agent.',
 					);
 				}
 				expect(clearChat).not.toHaveBeenCalled();
@@ -968,22 +1035,24 @@ describe('ConversationSessionController', () => {
 	);
 
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
-		'uses the owning executor catalog for Clear through %s', async (submit) => {
+		'uses the owning executor catalog for Clear through %s',
+		async (submit) => {
 			const executorId = '22222222-2222-4222-8222-222222222222';
 			for (const executionPolicy of ['literal', 'conversation'] as const) {
 				const { deps } = createDeps(createRunningChat({ executorId }));
 				const metadata = deps.modelCatalog.getAgent('codex');
 				if (!metadata) throw new Error('Missing fixture metadata');
 				deps.modelCatalog.getAgent.mockReturnValue({
-					...metadata, executionPolicy: executionPolicy === 'literal' ? 'conversation' : 'literal',
+					...metadata,
+					executionPolicy: executionPolicy === 'literal' ? 'conversation' : 'literal',
 				});
 				const remoteCatalog = {
 					...deps.modelCatalog,
 					getAgent: vi.fn(() => ({ ...metadata, executionPolicy })),
 				} satisfies SessionControllerDeps['modelCatalog'];
-				const modelCatalogForExecutor = vi.fn((id: string) => (
-					id === executorId ? remoteCatalog : deps.modelCatalog
-				));
+				const modelCatalogForExecutor = vi.fn((id: string) =>
+					id === executorId ? remoteCatalog : deps.modelCatalog,
+				);
 				deps.composerState.inputText = '/clear';
 				const controller = new ConversationSessionController({ ...deps, modelCatalogForExecutor });
 				const outcome = await controller[submit]('chat-1');
@@ -1000,7 +1069,7 @@ describe('ConversationSessionController', () => {
 		},
 	);
 
-	it('keeps another panel\'s Clear confirmation open until selection actually changes', async () => {
+	it("keeps another panel's Clear confirmation open until selection actually changes", async () => {
 		const { deps } = createClearDeps();
 		deps.sessions.byId['chat-2'] = createRunningChat({ id: 'chat-2' });
 		const controller = new ConversationSessionController(deps);
@@ -1009,9 +1078,17 @@ describe('ConversationSessionController', () => {
 		controller.clearHistory.requestBeforeMessage('chat-2', head, 7);
 		controller.handleChatSwitchIfChanged('chat-1');
 		expect(controller.clearHistory.isOpen).toBe(true);
-		vi.mocked(clearChat).mockResolvedValue({ success: true, chatId: 'chat-2', transcriptViewId: 'new-view' });
+		vi.mocked(clearChat).mockResolvedValue({
+			success: true,
+			chatId: 'chat-2',
+			transcriptViewId: 'new-view',
+		});
 		await controller.clearHistory.confirm();
-		expect(clearChat).toHaveBeenCalledWith({ chatId: 'chat-2', ...head, target: { kind: 'before-message', ordinal: 7 } });
+		expect(clearChat).toHaveBeenCalledWith({
+			chatId: 'chat-2',
+			...head,
+			target: { kind: 'before-message', ordinal: 7 },
+		});
 		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
 		controller.clearHistory.requestBeforeMessage('chat-2', head, 7);
 		controller.handleChatSwitchIfChanged(null);
@@ -1022,14 +1099,26 @@ describe('ConversationSessionController', () => {
 		const { deps } = createClearDeps();
 		deps.composerState.inputText = '/clear';
 		deps.chatState.loadMessages.mockResolvedValue([]);
-		vi.mocked(clearChat).mockResolvedValue({ success: true, chatId: 'chat-1', transcriptViewId: 'new-view' });
+		vi.mocked(clearChat).mockResolvedValue({
+			success: true,
+			chatId: 'chat-1',
+			transcriptViewId: 'new-view',
+		});
 		const controller = new ConversationSessionController(deps);
 		await controller.submitForChat('chat-1');
 		deps.composerState.inputText = 'New draft';
 		deps.composerState.contentRevision += 1;
-		deps.chatState.getCursorForChat.mockReturnValue({ transcriptViewId: 'other-view', lastOrdinal: 100 });
+		deps.chatState.getCursorForChat.mockReturnValue({
+			transcriptViewId: 'other-view',
+			lastOrdinal: 100,
+		});
 		await controller.clearHistory.confirm();
-		expect(clearChat).toHaveBeenCalledWith({ chatId: 'chat-1', transcriptViewId: 'generation-1', lastOrdinal: 0, target: { kind: 'all' } });
+		expect(clearChat).toHaveBeenCalledWith({
+			chatId: 'chat-1',
+			transcriptViewId: 'generation-1',
+			lastOrdinal: 0,
+			target: { kind: 'all' },
+		});
 		expect(deps.composerState.inputText).toBe('New draft');
 		expect(controller.clearHistory.isOpen).toBe(false);
 		expect(deps.chatState.recoverViewReplacement).toHaveBeenCalledWith('chat-1', 'generation-1');
@@ -1049,21 +1138,32 @@ describe('ConversationSessionController', () => {
 	});
 
 	it.each(['acknowledged', 'unknown'] as const)(
-		'refreshes the sidebar after failed %s Clear recovery without replacing its error policy', async outcome => {
+		'refreshes the sidebar after failed %s Clear recovery without replacing its error policy',
+		async (outcome) => {
 			const { deps } = createClearDeps();
 			deps.composerState.inputText = '/clear';
 			if (outcome === 'acknowledged') {
-				vi.mocked(clearChat).mockResolvedValue({ success: true, chatId: 'chat-1', transcriptViewId: 'replacement-view' });
+				vi.mocked(clearChat).mockResolvedValue({
+					success: true,
+					chatId: 'chat-1',
+					transcriptViewId: 'replacement-view',
+				});
 			} else {
-				vi.mocked(clearChat).mockRejectedValue(new ApiMutationOutcomeUnknownError('Clear could not be confirmed'));
-				mockGetChatSnapshot.mockResolvedValue(chatSnapshot(transientFeed([], 0, 'replacement-view')));
+				vi.mocked(clearChat).mockRejectedValue(
+					new ApiMutationOutcomeUnknownError('Clear could not be confirmed'),
+				);
+				mockGetChatSnapshot.mockResolvedValue(
+					chatSnapshot(transientFeed([], 0, 'replacement-view')),
+				);
 			}
 			const calls: string[] = [];
 			deps.chatState.recoverViewReplacement.mockImplementation(async () => {
 				calls.push('recover');
 				throw new Error('Synthetic recovery failure');
 			});
-			deps.sessions.quietRefreshChats.mockImplementation(async () => { calls.push('refresh'); });
+			deps.sessions.quietRefreshChats.mockImplementation(async () => {
+				calls.push('refresh');
+			});
 			const controller = new ConversationSessionController(deps);
 			await controller.submitForChat('chat-1');
 			await controller.clearHistory.confirm();
@@ -1073,34 +1173,48 @@ describe('ConversationSessionController', () => {
 			expect(controller.clearHistory.busy).toBe(false);
 			expect(deps.composerState.inputText).toBe(outcome === 'acknowledged' ? '' : '/clear');
 			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-				'chat-1', 'error', outcome === 'acknowledged' ? 'Synthetic recovery failure' : 'Clear could not be confirmed',
+				'chat-1',
+				'error',
+				outcome === 'acknowledged' ? 'Synthetic recovery failure' : 'Clear could not be confirmed',
 			);
 		},
 	);
 
-	it.each(['generation-1', 'replacement-view', 'unavailable'])('disarms uncertain Clear and reconciles %s without resubmission', async viewId => {
-		const { deps } = createClearDeps();
-		deps.composerState.inputText = '/clear';
-		vi.mocked(clearChat).mockRejectedValue(new ApiMutationOutcomeUnknownError('Clear could not be confirmed'));
-		const snapshot = chatSnapshot(transientFeed([], 0, viewId));
-		if (viewId === 'unavailable') mockGetChatSnapshot.mockRejectedValue(new Error('offline'));
-		else mockGetChatSnapshot.mockResolvedValue(snapshot);
-		const controller = new ConversationSessionController(deps);
-		await controller.submitForChat('chat-1');
-		deps.composerState.inputText = 'New draft';
-		deps.composerState.contentRevision += 1;
-		await controller.clearHistory.confirm();
-		await controller.clearHistory.confirm();
-		expect(clearChat).toHaveBeenCalledTimes(1);
-		expect(mockGetChatSnapshot).toHaveBeenCalledWith('chat-1', 1);
-		expect(controller.clearHistory.isOpen).toBe(false);
-		expect(deps.composerState.inputText).toBe('New draft');
-		if (viewId === 'replacement-view') {
-			expect(deps.chatState.recoverViewReplacement).toHaveBeenCalledWith('chat-1', 'generation-1');
-			expect(deps.sessions.quietRefreshChats).toHaveBeenCalled();
-		} else expect(deps.chatState.recoverViewReplacement).not.toHaveBeenCalled();
-		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith('chat-1', 'error', 'Clear could not be confirmed');
-	});
+	it.each(['generation-1', 'replacement-view', 'unavailable'])(
+		'disarms uncertain Clear and reconciles %s without resubmission',
+		async (viewId) => {
+			const { deps } = createClearDeps();
+			deps.composerState.inputText = '/clear';
+			vi.mocked(clearChat).mockRejectedValue(
+				new ApiMutationOutcomeUnknownError('Clear could not be confirmed'),
+			);
+			const snapshot = chatSnapshot(transientFeed([], 0, viewId));
+			if (viewId === 'unavailable') mockGetChatSnapshot.mockRejectedValue(new Error('offline'));
+			else mockGetChatSnapshot.mockResolvedValue(snapshot);
+			const controller = new ConversationSessionController(deps);
+			await controller.submitForChat('chat-1');
+			deps.composerState.inputText = 'New draft';
+			deps.composerState.contentRevision += 1;
+			await controller.clearHistory.confirm();
+			await controller.clearHistory.confirm();
+			expect(clearChat).toHaveBeenCalledTimes(1);
+			expect(mockGetChatSnapshot).toHaveBeenCalledWith('chat-1', 1);
+			expect(controller.clearHistory.isOpen).toBe(false);
+			expect(deps.composerState.inputText).toBe('New draft');
+			if (viewId === 'replacement-view') {
+				expect(deps.chatState.recoverViewReplacement).toHaveBeenCalledWith(
+					'chat-1',
+					'generation-1',
+				);
+				expect(deps.sessions.quietRefreshChats).toHaveBeenCalled();
+			} else expect(deps.chatState.recoverViewReplacement).not.toHaveBeenCalled();
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'error',
+				'Clear could not be confirmed',
+			);
+		},
+	);
 
 	it('keeps uncertain Clear recovery attached to its originating chat after a switch', async () => {
 		const { deps } = createClearDeps();
@@ -1136,7 +1250,8 @@ describe('ConversationSessionController', () => {
 		if (!snapshot) throw new Error('Missing local executor fixture');
 		const remote = { ...snapshot, id: 'remote', kind: 'remote' as const, instanceId: 'first' };
 		const get = vi.fn<ExecutorsStore['get']>().mockReturnValue({
-			...remote, bulk: { availability: 'connecting', lastError: null },
+			...remote,
+			bulk: { availability: 'connecting', lastError: null },
 		});
 		deps.canSubmitToExecutor.mockReturnValue(false);
 		expect(recovery.target('view', { get })).toBeNull();
@@ -1162,7 +1277,10 @@ describe('ConversationSessionController', () => {
 			.mockResolvedValueOnce({ availability: 'missing', binding })
 			.mockRejectedValueOnce(new Error('Transient failure'))
 			.mockResolvedValueOnce({ availability: 'present', binding: { ...binding } })
-			.mockResolvedValueOnce({ availability: 'present', binding: { ...binding, sessionOrdinal: 8 } });
+			.mockResolvedValueOnce({
+				availability: 'present',
+				binding: { ...binding, sessionOrdinal: 8 },
+			});
 		await recovery.check('chat-1', 'view');
 		recovery.menuAction('chat-1')?.();
 		expect(recovery.confirming).toBe(true);
@@ -1186,7 +1304,10 @@ describe('ConversationSessionController', () => {
 			.mockResolvedValueOnce({ availability: 'unknown', binding: { ...binding } })
 			.mockResolvedValueOnce({ availability: 'present', binding })
 			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({ availability: 'unknown', binding: { ...binding, sessionOrdinal: 8 } });
+			.mockResolvedValueOnce({
+				availability: 'unknown',
+				binding: { ...binding, sessionOrdinal: 8 },
+			});
 		const check = async () => {
 			await recovery.check('chat-1', 'view');
 			return recovery.missing('chat-1');
@@ -1222,9 +1343,11 @@ describe('ConversationSessionController', () => {
 		await recovery.check('chat-1', 'view');
 		recovery.menuAction('chat-1')?.();
 		expect(recovery.confirming).toBe(true);
-		deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({
-			pause: { kind: 'manual', id: 'pause', pausedAt: '2026-01-01T00:00:00.000Z' },
-		}));
+		deps.conversationUi.getExecutionControl.mockReturnValue(
+			controlWithQueue({
+				pause: { kind: 'manual', id: 'pause', pausedAt: '2026-01-01T00:00:00.000Z' },
+			}),
+		);
 		recovery.cancelIfIneligible();
 		deps.conversationUi.getExecutionControl.mockReturnValue(null);
 		expect(recovery.confirming).toBe(false);
@@ -1248,11 +1371,15 @@ describe('ConversationSessionController', () => {
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledWith({
-			chatId: 'chat-1', clientRequestId: expect.any(String), binding,
+			chatId: 'chat-1',
+			clientRequestId: expect.any(String),
+			binding,
 		});
 		const chat = { ...createServerEntry('chat-1'), agentOwnershipEpoch: 'epoch-2' };
 		pending.resolve({ success: true, chatId: 'chat-1', chat });
-		await vi.waitFor(() => expect(deps.sessions.reconcileAcceptedHandoffProjection).toHaveBeenCalledWith(chat));
+		await vi.waitFor(() =>
+			expect(deps.sessions.reconcileAcceptedHandoffProjection).toHaveBeenCalledWith(chat),
+		);
 		expect(deps.sessions.byId['chat-1'].agentOwnershipEpoch).toBe('epoch-2');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		expect(recovery.missing('chat-1')).toBe(false);
@@ -1278,7 +1405,10 @@ describe('ConversationSessionController', () => {
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		pending.reject(new Error('Synthetic interrupted recovery'));
 		await vi.waitFor(() => expect(controller.isDirectAdmissionPending('chat-1')).toBe(false));
-		expect(recovery.target('view', executors)).toMatchObject({ chatId: 'chat-1', epoch: 'epoch-1' });
+		expect(recovery.target('view', executors)).toMatchObject({
+			chatId: 'chat-1',
+			epoch: 'epoch-1',
+		});
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
@@ -1415,7 +1545,11 @@ describe('ConversationSessionController', () => {
 		deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy: 'literal' });
 		const controller = new ConversationSessionController(deps);
 		void controller.executorHandoff.ask('chat-1', 'local', '/workspace/project', {
-			agentId: 'claude', model: 'opus', apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+			agentId: 'claude',
+			model: 'opus',
+			apiProviderId: null,
+			modelEndpointId: null,
+			modelProtocol: null,
 		});
 		expect(controller.executorHandoff.canConfirm).toBe(false);
 		deps.sessions.isDraft.mockReturnValue(true);
@@ -1461,8 +1595,14 @@ describe('ConversationSessionController', () => {
 		},
 	);
 
-	it.each((['conversation', 'literal'] as const).flatMap(executionPolicy =>
-		(['submitForChat', 'submitComposerWithSteerPreference'] as const).map(submit => ({ executionPolicy, submit }))))(
+	it.each(
+		(['conversation', 'literal'] as const).flatMap((executionPolicy) =>
+			(['submitForChat', 'submitComposerWithSteerPreference'] as const).map((submit) => ({
+				executionPolicy,
+				submit,
+			})),
+		),
+	)(
 		'keeps $executionPolicy controller commands available without executor admission through $submit',
 		async ({ submit, executionPolicy }) => {
 			const { deps } = createDeps(
@@ -1474,11 +1614,12 @@ describe('ConversationSessionController', () => {
 			deps.canSubmitToExecutor.mockReturnValue(false);
 			const metadata = deps.modelCatalog.getAgent('claude');
 			if (!metadata) throw new Error('Missing fixture metadata');
-			deps.modelCatalog.getAgent.mockImplementation(id => ({ ...metadata, id, executionPolicy }));
+			deps.modelCatalog.getAgent.mockImplementation((id) => ({ ...metadata, id, executionPolicy }));
 			mockScheduleChatPrompt.mockResolvedValue({
 				success: true,
 				scheduledPrompt: {
-					id: 'prompt-in', enabled: true,
+					id: 'prompt-in',
+					enabled: true,
 					schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
 					target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
 					prompt: 'Synthetic follow-up',
@@ -1507,11 +1648,15 @@ describe('ConversationSessionController', () => {
 				chatId: 'chat-1',
 				duration: '1h',
 				prompt: 'Synthetic follow-up',
-				...(executionPolicy === 'literal' ? { expectedSelection: {
-					agentId: deps.agentState.agentId,
-					agentOwnershipEpoch: deps.sessions.byId['chat-1'].agentOwnershipEpoch,
-					model: deps.agentState.model,
-				} } : {}),
+				...(executionPolicy === 'literal'
+					? {
+							expectedSelection: {
+								agentId: deps.agentState.agentId,
+								agentOwnershipEpoch: deps.sessions.byId['chat-1'].agentOwnershipEpoch,
+								model: deps.agentState.model,
+							},
+						}
+					: {}),
 			});
 			const executionCommands = [
 				'Ordinary prompt',
@@ -1541,12 +1686,16 @@ describe('ConversationSessionController', () => {
 		controller.handleChatSwitchIfChanged('chat-1');
 		deps.agentState.model = 'pending-selection';
 		deps.composerState.inputText = '/in 1h touch synthetic-file';
-		mockScheduleChatPrompt.mockRejectedValueOnce(new ApiError(409, 'Execution selection changed', 'SCHEDULED_PROMPT_SELECTION_CHANGED'));
+		mockScheduleChatPrompt.mockRejectedValueOnce(
+			new ApiError(409, 'Execution selection changed', 'SCHEDULED_PROMPT_SELECTION_CHANGED'),
+		);
 
 		expect(await controller.submitForChat('chat-1')).toBe('rejected');
-		expect(mockScheduleChatPrompt).toHaveBeenCalledWith(expect.objectContaining({
-			expectedSelection: expect.objectContaining({ model: 'pending-selection' }),
-		}));
+		expect(mockScheduleChatPrompt).toHaveBeenCalledWith(
+			expect.objectContaining({
+				expectedSelection: expect.objectContaining({ model: 'pending-selection' }),
+			}),
+		);
 		expect(deps.composerState.inputText).toBe('/in 1h touch synthetic-file');
 		expect(mockRunChat).not.toHaveBeenCalled();
 	});
@@ -1663,7 +1812,8 @@ describe('ConversationSessionController', () => {
 		mockScheduleChatPrompt.mockResolvedValue({
 			success: true,
 			scheduledPrompt: {
-				id: 'prompt-in', enabled: true,
+				id: 'prompt-in',
+				enabled: true,
 				schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
 				target: { type: 'existing-chat', chatId: 'chat-1', busyBehavior: 'skip' },
 				prompt: 'Continue the migration',
@@ -2086,27 +2236,51 @@ describe('ConversationSessionController', () => {
 			getSelectedChatId: () => 'chat-1',
 			getComposerAnchorSurfaceId: () => 'chat-view:window-left',
 		});
-		const selected = new CurrentConversationPanelTranscript({ panels: registry, getSelectedChatId: () => 'chat-1' });
+		const selected = new CurrentConversationPanelTranscript({
+			panels: registry,
+			getSelectedChatId: () => 'chat-1',
+		});
 		const controller = new ConversationSessionController({ ...deps, chatState: selected });
 		const page = (lastOrdinal: number): CompleteChatHistoryResponse => ({
-			chatId: 'chat-1', transcriptViewId: 'generation-1', historyState: { kind: 'complete' },
-			messages: Array.from({ length: lastOrdinal }, (_, index) => ({ ordinal: index + 1,
-				message: new AssistantMessage('2026-01-01T00:00:00.000Z', `Synthetic response ${index + 1}`),
+			chatId: 'chat-1',
+			transcriptViewId: 'generation-1',
+			historyState: { kind: 'complete' },
+			messages: Array.from({ length: lastOrdinal }, (_, index) => ({
+				ordinal: index + 1,
+				message: new AssistantMessage(
+					'2026-01-01T00:00:00.000Z',
+					`Synthetic response ${index + 1}`,
+				),
 			})),
-			lastOrdinal, pageOldestOrdinal: 1, pageNewestOrdinal: lastOrdinal,
-			nextBeforeOrdinal: null, hasMore: false, limit: 50, resendCandidates: [],
+			lastOrdinal,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: lastOrdinal,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+			limit: 50,
+			resendCandidates: [],
 		});
 		const snapshot = deferred<CompleteChatHistoryResponse>();
 		const refresh = deferred<CompleteChatHistoryResponse>();
-		vi.mocked(getChatMessages).mockReset().mockResolvedValue(page(3))
-			.mockReturnValueOnce(snapshot.promise).mockReturnValueOnce(refresh.promise);
-		const panel = { chatId: 'chat-1', surfaceId: 'chat-view:window-left', presentation: 'window-left',
-			windowId: 'window-left', snapshotAdmission: 'admitted' } satisfies ConversationPanelDescriptor;
+		vi.mocked(getChatMessages)
+			.mockReset()
+			.mockResolvedValue(page(3))
+			.mockReturnValueOnce(snapshot.promise)
+			.mockReturnValueOnce(refresh.promise);
+		const panel = {
+			chatId: 'chat-1',
+			surfaceId: 'chat-view:window-left',
+			presentation: 'window-left',
+			windowId: 'window-left',
+			snapshotAdmission: 'admitted',
+		} satisfies ConversationPanelDescriptor;
 		registry.reconcile([panel]);
 		const markValidated = vi.spyOn(cache, 'markValidated');
 		const load = controller.loadChat('chat-1', { restoreBottom: false });
 		try {
-			expect(selected.applyMessages('chat-1', 'generation-1', page(3).messages.slice(-1), 3, 3)).toBe('gap-detected');
+			expect(
+				selected.applyMessages('chat-1', 'generation-1', page(3).messages.slice(-1), 3, 3),
+			).toBe('gap-detected');
 			snapshot.resolve(page(2));
 			await vi.waitFor(() => expect(getChatMessages).toHaveBeenCalledTimes(2));
 			registry.reconcile([]);
@@ -2263,50 +2437,95 @@ describe('ConversationSessionController', () => {
 		const ui = new ConversationUiState();
 		ui.activateTransientFeed(chatId);
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
-		const controller = new ConversationSessionController({ ...deps, chatState: selected, conversationUi: ui });
+		const controller = new ConversationSessionController({
+			...deps,
+			chatState: selected,
+			conversationUi: ui,
+		});
 		const addMessageConsumer = vi.fn<(consumer: WsMessageConsumer) => () => void>(() => vi.fn());
-		const host = render(ReconnectCoordinatorTestHost, { options: {
-			ws: { isConnected: false, sendRequest: vi.fn(), addMessageConsumer },
-			panels: registry, conversationUi: ui,
-			sessions: { selectedChatId: chatId, quietRefreshChats: vi.fn(async () => {}) },
-			getBackgroundCursors: () => [], markBackgroundStale() {},
-		} });
-		const old = chatSnapshot(transientFeed([transientPermission('permission-old', 'run', 1)], 1), [output(1)]);
-		const current = chatSnapshot(transientFeed([
-			transientPermission('permission-current', 'run', 1, 'generation-current'),
-		], 1, 'generation-current'), [output(1)]);
+		const host = render(ReconnectCoordinatorTestHost, {
+			options: {
+				ws: { isConnected: false, sendRequest: vi.fn(), addMessageConsumer },
+				panels: registry,
+				conversationUi: ui,
+				sessions: { selectedChatId: chatId, quietRefreshChats: vi.fn(async () => {}) },
+				getBackgroundCursors: () => [],
+				markBackgroundStale() {},
+			},
+		});
+		const old = chatSnapshot(transientFeed([transientPermission('permission-old', 'run', 1)], 1), [
+			output(1),
+		]);
+		const current = chatSnapshot(
+			transientFeed(
+				[transientPermission('permission-current', 'run', 1, 'generation-current')],
+				1,
+				'generation-current',
+			),
+			[output(1)],
+		);
 		const page = (transcriptViewId: string): CompleteChatHistoryResponse => ({
-			chatId, transcriptViewId, historyState: { kind: 'complete' }, messages: [output(1)],
-			lastOrdinal: 1, pageOldestOrdinal: 1, pageNewestOrdinal: 1,
-			nextBeforeOrdinal: null, hasMore: false, limit: 50, resendCandidates: [],
+			chatId,
+			transcriptViewId,
+			historyState: { kind: 'complete' },
+			messages: [output(1)],
+			lastOrdinal: 1,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 1,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+			limit: 50,
+			resendCandidates: [],
 		});
 		const activation = deferred<ChatSnapshotResponse>();
 		const history = deferred<CompleteChatHistoryResponse>();
 		mockGetChatSnapshot.mockReturnValueOnce(activation.promise).mockResolvedValue(current);
-		vi.mocked(getChatMessages).mockReset().mockResolvedValueOnce(page('generation-1')).mockReturnValueOnce(history.promise);
+		vi.mocked(getChatMessages)
+			.mockReset()
+			.mockResolvedValueOnce(page('generation-1'))
+			.mockReturnValueOnce(history.promise);
 		let load: Promise<void> | undefined;
 		try {
 			await vi.waitFor(() => expect(addMessageConsumer).toHaveBeenCalledOnce());
 			const consume = addMessageConsumer.mock.calls[0]![0];
 			ui.setExecutionControlFromRefresh(chatId, { ...emptyControl(), serverInstanceId: 'retired' });
-			expect(consume({ type: 'chat-execution-control-updated', chatId, control: emptyControl() },
-				{ connectionStartedAt: 10 })).toBe(true);
+			expect(
+				consume(
+					{ type: 'chat-execution-control-updated', chatId, control: emptyControl() },
+					{ connectionStartedAt: 10 },
+				),
+			).toBe(true);
 			ui.setExecutionControlFromRefresh(chatId, emptyControl());
 			ui.setTransientFeedFromSnapshot(old.transientFeed);
 			load = controller.loadChat(chatId, { restoreBottom: false });
-			await vi.waitFor(() => expect(registry.panel('chat-view:window-left')!.transcript.isLoadingMessages).toBe(false));
+			await vi.waitFor(() =>
+				expect(registry.panel('chat-view:window-left')!.transcript.isLoadingMessages).toBe(false),
+			);
 			expect(mockGetChatSnapshot).toHaveBeenCalledOnce();
 			clock.mockReturnValue(30);
-			consume({ type: 'ws-pong', clientRequestId: 'probe', sentAt: 30, serverTime: '2026-01-01T00:00:00.000Z',
-				serverInstanceId: 'server-instance-test', processing: { outcome: 'snapshot', chats: [] } }, { requestStartedAt: 30 });
+			consume(
+				{
+					type: 'ws-pong',
+					clientRequestId: 'probe',
+					sentAt: 30,
+					serverTime: '2026-01-01T00:00:00.000Z',
+					serverInstanceId: 'server-instance-test',
+					processing: { outcome: 'snapshot', chats: [] },
+				},
+				{ requestStartedAt: 30 },
+			);
 			await vi.waitFor(() => expect(getChatMessages).toHaveBeenCalledTimes(2));
 			expect(ui.getTransientFeed(chatId)).toEqual(current.transientFeed);
 			expect(cache.readAppliedCursor(chatId)?.transcriptViewId).toBe('generation-1');
 			activation.resolve(old);
 			await load;
-			expect(ui.pendingPermissionRequests.map(request => request.permissionOccurrenceId)).toEqual(['permission-current']);
+			expect(ui.pendingPermissionRequests.map((request) => request.permissionOccurrenceId)).toEqual(
+				['permission-current'],
+			);
 			history.resolve(page('generation-current'));
-			await vi.waitFor(() => expect(cache.readAppliedCursor(chatId)?.transcriptViewId).toBe('generation-current'));
+			await vi.waitFor(() =>
+				expect(cache.readAppliedCursor(chatId)?.transcriptViewId).toBe('generation-current'),
+			);
 			expect(ui.getTransientFeed(chatId)).toEqual(current.transientFeed);
 		} finally {
 			activation.resolve(old);
@@ -2326,35 +2545,63 @@ describe('ConversationSessionController', () => {
 		ui.activateTransientFeed(chatId);
 		ui.setExecutionControlFromRefresh(chatId, emptyControl());
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
-		const controller = new ConversationSessionController({ ...deps, chatState: selected, conversationUi: ui });
+		const controller = new ConversationSessionController({
+			...deps,
+			chatState: selected,
+			conversationUi: ui,
+		});
 		const activation = deferred<ChatSnapshotResponse>();
 		const history = deferred<CompleteChatHistoryResponse>();
-		const old = chatSnapshot(transientFeed([transientPermission('permission-old', 'run', 1)], 1), [output(1)]);
+		const old = chatSnapshot(transientFeed([transientPermission('permission-old', 'run', 1)], 1), [
+			output(1),
+		]);
 		const page = (transcriptViewId: string): CompleteChatHistoryResponse => ({
-			chatId, transcriptViewId, historyState: { kind: 'complete' }, messages: [output(1)],
-			lastOrdinal: 1, pageOldestOrdinal: 1, pageNewestOrdinal: 1,
-			nextBeforeOrdinal: null, hasMore: false, limit: 50, resendCandidates: [],
+			chatId,
+			transcriptViewId,
+			historyState: { kind: 'complete' },
+			messages: [output(1)],
+			lastOrdinal: 1,
+			pageOldestOrdinal: 1,
+			pageNewestOrdinal: 1,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+			limit: 50,
+			resendCandidates: [],
 		});
 		mockGetChatSnapshot.mockReturnValue(activation.promise);
-		vi.mocked(getChatMessages).mockReset().mockResolvedValueOnce(page('generation-1')).mockReturnValueOnce(history.promise);
+		vi.mocked(getChatMessages)
+			.mockReset()
+			.mockResolvedValueOnce(page('generation-1'))
+			.mockReturnValueOnce(history.promise);
 		const load = controller.loadChat(chatId, { restoreBottom: false });
 		let replacement: Promise<boolean> | undefined;
 		try {
-			await vi.waitFor(() => expect(registry.panel('chat-view:window-left')!.transcript.isLoadingMessages).toBe(false));
-			expect(cache.readAppliedCursor(chatId)).toMatchObject({ transcriptViewId: 'generation-1', stale: false });
+			await vi.waitFor(() =>
+				expect(registry.panel('chat-view:window-left')!.transcript.isLoadingMessages).toBe(false),
+			);
+			expect(cache.readAppliedCursor(chatId)).toMatchObject({
+				transcriptViewId: 'generation-1',
+				stale: false,
+			});
 			expect(ui.getTransientFeed(chatId)).toBeNull();
 			ui.removeTransientFeed(chatId);
 			registry.handleViewReplacement(chatId);
 			replacement = registry.loadChatSnapshot(chatId);
 			await vi.waitFor(() => expect(getChatMessages).toHaveBeenCalledTimes(2));
-			expect(cache.readAppliedCursor(chatId)).toMatchObject({ transcriptViewId: 'generation-1', stale: true });
+			expect(cache.readAppliedCursor(chatId)).toMatchObject({
+				transcriptViewId: 'generation-1',
+				stale: true,
+			});
 			activation.resolve(old);
 			await load;
 			expect(ui.pendingPermissionRequests).toEqual([]);
 			expect(ui.getTransientFeed(chatId)).toBeNull();
 			history.resolve(page('generation-current'));
 			expect(await replacement).toBe(true);
-			expect(cache.readAppliedCursor(chatId)).toMatchObject({ transcriptViewId: 'generation-current', stale: false });
+			expect(cache.readAppliedCursor(chatId)).toMatchObject({
+				transcriptViewId: 'generation-current',
+				stale: false,
+			});
 			expect(ui.pendingPermissionRequests).toEqual([]);
 		} finally {
 			activation.resolve(old);
@@ -2566,49 +2813,61 @@ describe('ConversationSessionController', () => {
 		expect(deps.lifecycle.clearTurnStatus).not.toHaveBeenCalled();
 	});
 
-	it.each(['stop', 'interrupt'] as const)('captures the %s response fence before dispatch', async command => {
-		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
-		const receiver = {
-			setExecutionControlFromLiveUpdate: vi.fn(),
-			setExecutionControlFromRefresh: vi.fn(),
-			setTransientFeedFromSnapshot: vi.fn(() => ({ kind: 'stale' as const })),
-		} satisfies ExecutionResponseReceiver;
-		const capture = vi.spyOn(deps.conversationUi, 'captureExecutionResponse').mockReturnValue(receiver);
-		const stopReply = deferred<Awaited<ReturnType<typeof stopChat>>>();
-		const interruptReply = deferred<Awaited<ReturnType<typeof interruptAndSendChat>>>();
-		mockStopChat.mockImplementationOnce(() => {
+	it.each(['stop', 'interrupt'] as const)(
+		'captures the %s response fence before dispatch',
+		async (command) => {
+			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+			const receiver = {
+				setExecutionControlFromLiveUpdate: vi.fn(),
+				setExecutionControlFromRefresh: vi.fn(),
+				setTransientFeedFromSnapshot: vi.fn(() => ({ kind: 'stale' as const })),
+			} satisfies ExecutionResponseReceiver;
+			const capture = vi
+				.spyOn(deps.conversationUi, 'captureExecutionResponse')
+				.mockReturnValue(receiver);
+			const stopReply = deferred<Awaited<ReturnType<typeof stopChat>>>();
+			const interruptReply = deferred<Awaited<ReturnType<typeof interruptAndSendChat>>>();
+			mockStopChat.mockImplementationOnce(() => {
+				expect(capture).toHaveBeenCalledOnce();
+				return stopReply.promise;
+			});
+			mockInterruptAndSendChat.mockImplementationOnce(() => {
+				expect(capture).toHaveBeenCalledOnce();
+				return interruptReply.promise;
+			});
+			const controller = new ConversationSessionController(deps);
+			const stopping =
+				command === 'stop'
+					? controller.handleAbortForChat('chat-1')
+					: controller.handleInterruptAndSendForChat('chat-1');
 			expect(capture).toHaveBeenCalledOnce();
-			return stopReply.promise;
-		});
-		mockInterruptAndSendChat.mockImplementationOnce(() => {
+			expect(receiver.setExecutionControlFromLiveUpdate).not.toHaveBeenCalled();
+			const response = {
+				success: true as const,
+				clientRequestId: 'request',
+				status: 'accepted' as const,
+				acceptedAt: '2026-07-17T00:00:00.000Z',
+				outcome: 'already-idle' as const,
+				control: emptyControl(),
+			};
+			deps.requestProcessingSnapshot.mockImplementationOnce(async () => {
+				expect(receiver.setExecutionControlFromLiveUpdate).toHaveBeenCalledWith(
+					'chat-1',
+					response.control,
+				);
+			});
+			if (command === 'stop') stopReply.resolve({ ...response, commandType: 'agent-stop' });
+			else interruptReply.resolve({ ...response, commandType: 'agent-interrupt-and-send' });
+			await stopping;
 			expect(capture).toHaveBeenCalledOnce();
-			return interruptReply.promise;
-		});
-		const controller = new ConversationSessionController(deps);
-		const stopping = command === 'stop'
-			? controller.handleAbortForChat('chat-1')
-			: controller.handleInterruptAndSendForChat('chat-1');
-		expect(capture).toHaveBeenCalledOnce();
-		expect(receiver.setExecutionControlFromLiveUpdate).not.toHaveBeenCalled();
-		const response = {
-			success: true as const,
-			clientRequestId: 'request',
-			status: 'accepted' as const,
-			acceptedAt: '2026-07-17T00:00:00.000Z',
-			outcome: 'already-idle' as const,
-			control: emptyControl(),
-		};
-		deps.requestProcessingSnapshot.mockImplementationOnce(async () => {
-			expect(receiver.setExecutionControlFromLiveUpdate).toHaveBeenCalledWith('chat-1', response.control);
-		});
-		if (command === 'stop') stopReply.resolve({ ...response, commandType: 'agent-stop' });
-		else interruptReply.resolve({ ...response, commandType: 'agent-interrupt-and-send' });
-		await stopping;
-		expect(capture).toHaveBeenCalledOnce();
-		expect(receiver.setExecutionControlFromLiveUpdate).toHaveBeenCalledExactlyOnceWith('chat-1', response.control);
-		expect(deps.conversationUi.setExecutionControlFromLiveUpdate).not.toHaveBeenCalled();
-		expect(deps.requestProcessingSnapshot).toHaveBeenCalledWith('stop-probe');
-	});
+			expect(receiver.setExecutionControlFromLiveUpdate).toHaveBeenCalledExactlyOnceWith(
+				'chat-1',
+				response.control,
+			);
+			expect(deps.conversationUi.setExecutionControlFromLiveUpdate).not.toHaveBeenCalled();
+			expect(deps.requestProcessingSnapshot).toHaveBeenCalledWith('stop-probe');
+		},
+	);
 
 	it('treats an already-idle Stop as satisfied and requests reconciliation', async () => {
 		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
@@ -2832,7 +3091,11 @@ describe('ConversationSessionController', () => {
 
 		await controller.submitForChat('123');
 
-		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith('123', 'progress', 'Forking chat...');
+		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+			'123',
+			'progress',
+			'Forking chat...',
+		);
 		expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledWith('123', 1);
 		expect(deps.chatState.localNotices).toEqual([]);
 		expect(deps.chatState.isUserScrolledUp).toBe(false);
@@ -2843,9 +3106,11 @@ describe('ConversationSessionController', () => {
 			expect.objectContaining({
 				sourceChatId: '123',
 				command: 'continue from here',
-				permissionMode: 'default',
-				thinkingMode: 'none',
-				model: 'sonnet',
+				expectedSource: expect.objectContaining({
+					permissionMode: 'default',
+					model: 'sonnet',
+					transcriptViewId: 'generation-1',
+				}),
 				chatId: expect.stringMatching(/^\d+$/),
 				clientRequestId: expect.any(String),
 				clientMessageId: expect.any(String),
@@ -2853,38 +3118,45 @@ describe('ConversationSessionController', () => {
 		);
 	});
 
-	it.each(['conversation', 'literal'] as const)('submits bare /fork through the fork API for %s input without sending fork-run', async executionPolicy => {
-		const chat = createRunningChat({ id: '123' });
-		const { deps } = createDeps(chat);
-		const metadata = deps.modelCatalog.getAgent(chat.agentId);
-		if (!metadata) throw new Error('Missing fixture metadata');
-		deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy });
-		deps.canSubmitToExecutor.mockReturnValue(executionPolicy !== 'literal');
-		deps.composerState.inputText = '/fork';
-		deps.ws.sendMessage = vi.fn(() => true);
-		mockForkChat.mockResolvedValue({
-			success: true,
-			chat: createServerEntry('456'),
-		});
-		const controller = new ConversationSessionController(deps);
+	it.each(['conversation', 'literal'] as const)(
+		'submits bare /fork through the fork API for %s input without sending fork-run',
+		async (executionPolicy) => {
+			const chat = createRunningChat({ id: '123' });
+			const { deps } = createDeps(chat);
+			const metadata = deps.modelCatalog.getAgent(chat.agentId);
+			if (!metadata) throw new Error('Missing fixture metadata');
+			deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy });
+			deps.canSubmitToExecutor.mockReturnValue(executionPolicy !== 'literal');
+			deps.composerState.inputText = '/fork';
+			deps.ws.sendMessage = vi.fn(() => true);
+			mockForkChat.mockResolvedValue({
+				success: true,
+				chat: createServerEntry('456'),
+			});
+			const controller = new ConversationSessionController(deps);
 
-		await controller.submitForChat('123');
+			await controller.submitForChat('123');
 
-		expect(deps.ws.sendMessage).not.toHaveBeenCalled();
-		expect(mockForkChat).toHaveBeenCalledWith({
-			sourceChatId: '123',
-			chatId: expect.stringMatching(/^\d+$/),
-			clientRequestId: expect.any(String),
-		});
-		expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith('123', 'progress', 'Forking chat...');
-		expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledWith('123', 1);
-		expect(deps.chatState.localNotices).toEqual([]);
-		expect(deps.sessions.upsertServerChat).toHaveBeenCalledWith(createServerEntry('456'));
-		expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('456', '123');
-		expect(deps.navigation.navigateToChat).not.toHaveBeenCalled();
-		expect(mockForkRunChat).not.toHaveBeenCalled();
-		expect(mockRunChat).not.toHaveBeenCalled();
-	});
+			expect(deps.ws.sendMessage).not.toHaveBeenCalled();
+			expect(mockForkChat).toHaveBeenCalledWith({
+				sourceChatId: '123',
+				chatId: expect.stringMatching(/^\d+$/),
+				clientRequestId: expect.any(String),
+			});
+			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'123',
+				'progress',
+				'Forking chat...',
+			);
+			expect(deps.chatState.clearLocalNoticesForChat).toHaveBeenCalledWith('123', 1);
+			expect(deps.chatState.localNotices).toEqual([]);
+			expect(deps.sessions.upsertServerChat).toHaveBeenCalledWith(createServerEntry('456'));
+			expect(deps.navigation.openForkedChat).toHaveBeenCalledWith('456', '123');
+			expect(deps.navigation.navigateToChat).not.toHaveBeenCalled();
+			expect(mockForkRunChat).not.toHaveBeenCalled();
+			expect(mockRunChat).not.toHaveBeenCalled();
+		},
+	);
 
 	it('rejects bare literal fork attachments without creating a fork or losing the draft', async () => {
 		const { deps } = createDeps();
@@ -3389,12 +3661,21 @@ describe('ConversationSessionController', () => {
 		deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy: 'literal' });
 		const source = '/in 1h synthetic startup text  \n';
 		deps.sessions.startupByChatId = { 'draft-1': createDraftStartup({ firstMessage: source }) };
-		mockStartChat.mockResolvedValueOnce({ success: true, commandType: 'chat-start',
-			clientRequestId: 'req-start', chatId: 'draft-1', turnId: 'turn-start', status: 'accepted',
-			acceptedAt: '2026-05-14T00:00:00.000Z', chat: createServerEntry('draft-1') });
+		mockStartChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'chat-start',
+			clientRequestId: 'req-start',
+			chatId: 'draft-1',
+			turnId: 'turn-start',
+			status: 'accepted',
+			acceptedAt: '2026-05-14T00:00:00.000Z',
+			chat: createServerEntry('draft-1'),
+		});
 		const controller = new ConversationSessionController(deps);
 		controller.handleChatSwitchIfChanged('draft-1');
-		await vi.waitFor(() => expect(mockStartChat).toHaveBeenCalledWith(expect.objectContaining({ command: source })));
+		await vi.waitFor(() =>
+			expect(mockStartChat).toHaveBeenCalledWith(expect.objectContaining({ command: source })),
+		);
 		expect(mockScheduleChatPrompt).not.toHaveBeenCalled();
 	});
 
@@ -4158,55 +4439,64 @@ describe('ConversationSessionController', () => {
 		expect(deps.lifecycle.beginTurn).toHaveBeenCalledWith('chat-1');
 	});
 
-	it.each(['HTTP', 'WebSocket'])('clears permission waiting when %s settles first', async (first) => {
-		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
-		const chatId = 'chat-1';
-		const conversationUi = new ConversationUiState();
-		const lifecycle = new ConversationLifecycleState();
-		lifecycle.beginTurn(chatId);
-		const base = { text: 'Processing', tokens: 42, can_interrupt: true };
-		lifecycle.setLoadingStatus(base);
-		const status = () =>
-			composerLoadingStatus(chatId, lifecycle, conversationUi.pendingPermissionsFor(chatId));
-		const deliver = (message: ChatMessage) =>
-			handlePermissionLifecycleFromBatch(
-				{ chatId, messages: [message] },
-				{ conversationUi, markTurnRunning: (id) => lifecycle.markTurnRunning(id) },
-			);
-		const controller = new ConversationSessionController({
-			...deps,
-			conversationUi,
-			lifecycle,
-			lifecycleForChat: () => lifecycle,
-		});
-		const expectResumed = () => {
-			expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
+	it.each(['HTTP', 'WebSocket'])(
+		'clears permission waiting when %s settles first',
+		async (first) => {
+			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+			const chatId = 'chat-1';
+			const conversationUi = new ConversationUiState();
+			const lifecycle = new ConversationLifecycleState();
+			lifecycle.beginTurn(chatId);
+			const base = { text: 'Processing', tokens: 42, can_interrupt: true };
+			lifecycle.setLoadingStatus(base);
+			const status = () =>
+				composerLoadingStatus(chatId, lifecycle, conversationUi.pendingPermissionsFor(chatId));
+			const deliver = (message: ChatMessage) =>
+				handlePermissionLifecycleFromBatch(
+					{ chatId, messages: [message] },
+					{ conversationUi, markTurnRunning: (id) => lifecycle.markTurnRunning(id) },
+				);
+			const controller = new ConversationSessionController({
+				...deps,
+				conversationUi,
+				lifecycle,
+				lifecycleForChat: () => lifecycle,
+			});
+			const expectResumed = () => {
+				expect(conversationUi.pendingPermissionsFor(chatId)).toEqual([]);
+				expect(status()).toMatchObject(base);
+				expect(lifecycle.turnStatus).toBe('running');
+			};
+			const row = transientPermission('permission-1', 'run-1', 1);
+			deliver(row.message);
 			expect(status()).toMatchObject(base);
-			expect(lifecycle.turnStatus).toBe('running');
-		};
-		const row = transientPermission('permission-1', 'run-1', 1);
-		deliver(row.message);
-		expect(status()).toMatchObject(base);
-		conversationUi.setTransientFeedFromSnapshot(transientFeed([row], 1));
-		expect(status()).toMatchObject({ ...base, text: chat_loading_waiting_for_permission() });
+			conversationUi.setTransientFeedFromSnapshot(transientFeed([row], 1));
+			expect(status()).toMatchObject({ ...base, text: chat_loading_waiting_for_permission() });
 
-		const response = deferred<CommandAcceptedResponse>();
-		mockSendPermissionDecision.mockReturnValueOnce(response.promise);
-		controller.handlePermissionDecisionForChat(chatId, row.permissionOccurrenceId, { allow: true });
-		expect(mockSendPermissionDecision).toHaveBeenCalledOnce();
-		const resolved = new PermissionResolvedMessage(row.message.timestamp, row.permissionOccurrenceId, true);
-		if (first === 'WebSocket') {
-			deliver(resolved);
+			const response = deferred<CommandAcceptedResponse>();
+			mockSendPermissionDecision.mockReturnValueOnce(response.promise);
+			controller.handlePermissionDecisionForChat(chatId, row.permissionOccurrenceId, {
+				allow: true,
+			});
+			expect(mockSendPermissionDecision).toHaveBeenCalledOnce();
+			const resolved = new PermissionResolvedMessage(
+				row.message.timestamp,
+				row.permissionOccurrenceId,
+				true,
+			);
+			if (first === 'WebSocket') {
+				deliver(resolved);
+				expectResumed();
+			}
+			response.resolve(permissionDecisionAccepted('decision-1'));
+			await flushPromises();
 			expectResumed();
-		}
-		response.resolve(permissionDecisionAccepted('decision-1'));
-		await flushPromises();
-		expectResumed();
-		if (first === 'HTTP') {
-			deliver(resolved);
-			expectResumed();
-		}
-	});
+			if (first === 'HTTP') {
+				deliver(resolved);
+				expectResumed();
+			}
+		},
+	);
 
 	it('routes reused permission ids to their exact controls and removes only completed occurrences', async () => {
 		const firstResponse = deferred<CommandAcceptedResponse>();
@@ -4405,7 +4695,9 @@ describe('ConversationSessionController', () => {
 			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
 				'chat-1',
 				'error',
-				expect.stringContaining('Could not confirm whether your permission answer reached the agent.'),
+				expect.stringContaining(
+					'Could not confirm whether your permission answer reached the agent.',
+				),
 			);
 			expect(mockSendPermissionDecision).toHaveBeenCalledTimes(2);
 		});
@@ -4639,7 +4931,12 @@ describe('ConversationSessionController', () => {
 			content: 'queue this',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
-			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', tailEntryId: null },
+			expectedQueueDestination: {
+				agentId: 'claude',
+				executorId: 'local',
+				projectPath: '/workspace/project',
+				tailEntryId: null,
+			},
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -4731,31 +5028,74 @@ describe('ConversationSessionController', () => {
 	});
 
 	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
-		'preserves literal source and bypasses controller slash commands through %s', async (submit) => {
-			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'variant',
-				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} }, isProcessing: false }));
+		'preserves literal source and bypasses controller slash commands through %s',
+		async (submit) => {
+			const { deps } = createDeps(
+				createRunningChat({
+					agentId: 'codex',
+					model: 'variant',
+					agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
+					isProcessing: false,
+				}),
+			);
 			deps.agentState.model = 'variant';
-			deps.modelCatalog.getAgent.mockImplementation((id) => id !== 'codex' ? null : ({
-				selectionLabel: 'Model', inputFormatByModel: { variant: 'markdown' },
-				id, label: 'Literal test', executionPolicy: 'literal', defaultModel: 'variant',
-				supportsCompact: false, supportsFork: false, supportsForkAtMessage: false,
-				supportsForkWhileRunning: false, supportsUpdateProjectPath: false, supportsSteering: false, supportsSingleQuery: true,
-				supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
-				supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: [],
-				supportedThinkingModes: [], settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
-			}));
+			deps.modelCatalog.getAgent.mockImplementation((id) =>
+				id !== 'codex'
+					? null
+					: {
+							selectionLabel: 'Model',
+							inputFormatByModel: { variant: 'markdown' },
+							id,
+							label: 'Literal test',
+							executionPolicy: 'literal',
+							defaultModel: 'variant',
+							supportsCompact: false,
+							supportsFork: false,
+							supportsForkAtMessage: false,
+							supportsForkWhileRunning: false,
+							supportsUpdateProjectPath: false,
+							supportsSteering: false,
+							supportsSingleQuery: true,
+							supportsImages: false,
+							fileAttachmentMimeTypes: [],
+							acceptsApiProviderEndpoints: false,
+							supportedProtocols: [],
+							authLoginSupported: false,
+							supportedPermissionModes: [],
+							supportedThinkingModes: [],
+							settings: [],
+							defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
+						},
+			);
 			const command = "/compact '  exact source @file  '\n ";
 			deps.composerState.inputText = command;
-			mockRunChat.mockResolvedValueOnce({ success: true, commandType: 'agent-run', clientRequestId: 'req-literal',
-				chatId: 'chat-1', turnId: 'literal-turn', status: 'accepted', acceptedAt: '2026-08-10T00:00:00.000Z' });
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-literal',
+				chatId: 'chat-1',
+				turnId: 'literal-turn',
+				status: 'accepted',
+				acceptedAt: '2026-08-10T00:00:00.000Z',
+			});
 			const outcome = await new ConversationSessionController(deps)[submit]('chat-1');
 			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 			expect(outcome).toBe('accepted');
-			expect(mockRunChat).toHaveBeenCalledWith(expect.objectContaining({ command, model: 'variant',
-				expectedAgentId: 'codex', expectedAgentOwnershipEpoch: 'epoch-1' }));
+			expect(mockRunChat).toHaveBeenCalledWith(
+				expect.objectContaining({
+					command,
+					model: 'variant',
+					expectedAgentId: 'codex',
+					expectedAgentOwnershipEpoch: 'epoch-1',
+				}),
+			);
 			expect(mockSteerChat).not.toHaveBeenCalled();
 			expect(deps.chatState.optimisticUserInputs).toEqual([
-				expect.objectContaining({ content: command, contentMode: 'literal', contentFormat: 'markdown' }),
+				expect.objectContaining({
+					content: command,
+					contentMode: 'literal',
+					contentFormat: 'markdown',
+				}),
 			]);
 		},
 	);
@@ -4821,46 +5161,49 @@ describe('ConversationSessionController', () => {
 		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 	});
 
-	it.each(['conversation', 'literal'] as const)('rejects unsupported or attachment steering without clearing or queueing: %s', async (executionPolicy) => {
-		const unsupported = createDeps(
-			createRunningChat({ agentId: 'cursor', model: 'auto', isProcessing: true }),
-		);
-		const metadata = unsupported.deps.modelCatalog.getAgent('cursor')!;
-		unsupported.deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy });
-		unsupported.deps.composerState.inputText = 'keep this draft';
-		const unsupportedOutcome = await new ConversationSessionController(
-			unsupported.deps,
-		).submitComposerWithSteerPreference('chat-1');
+	it.each(['conversation', 'literal'] as const)(
+		'rejects unsupported or attachment steering without clearing or queueing: %s',
+		async (executionPolicy) => {
+			const unsupported = createDeps(
+				createRunningChat({ agentId: 'cursor', model: 'auto', isProcessing: true }),
+			);
+			const metadata = unsupported.deps.modelCatalog.getAgent('cursor')!;
+			unsupported.deps.modelCatalog.getAgent.mockReturnValue({ ...metadata, executionPolicy });
+			unsupported.deps.composerState.inputText = 'keep this draft';
+			const unsupportedOutcome = await new ConversationSessionController(
+				unsupported.deps,
+			).submitComposerWithSteerPreference('chat-1');
 
-		expect(unsupportedOutcome).toBe('rejected');
-		expect(unsupported.deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-			'chat-1',
-			'error',
-			'This agent does not support steering.',
-		);
-		expect(unsupported.deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(unsupportedOutcome).toBe('rejected');
+			expect(unsupported.deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'error',
+				'This agent does not support steering.',
+			);
+			expect(unsupported.deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
 
-		const attached = createDeps(
-			createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true }),
-		);
-		attached.deps.composerState.inputText = 'keep this attached draft';
-		attached.deps.composerState.images = [
-			new File(['image'], 'capture.png', { type: 'image/png' }),
-		];
-		const attachmentOutcome = await new ConversationSessionController(
-			attached.deps,
-		).submitComposerWithSteerPreference('chat-1');
+			const attached = createDeps(
+				createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true }),
+			);
+			attached.deps.composerState.inputText = 'keep this attached draft';
+			attached.deps.composerState.images = [
+				new File(['image'], 'capture.png', { type: 'image/png' }),
+			];
+			const attachmentOutcome = await new ConversationSessionController(
+				attached.deps,
+			).submitComposerWithSteerPreference('chat-1');
 
-		expect(attachmentOutcome).toBe('rejected');
-		expect(attached.deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-			'chat-1',
-			'error',
-			'Remove attachments before steering the active turn.',
-		);
-		expect(attached.deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
-		expect(mockSteerChat).not.toHaveBeenCalled();
-		expect(mockCreateQueuedInput).not.toHaveBeenCalled();
-	});
+			expect(attachmentOutcome).toBe('rejected');
+			expect(attached.deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
+				'chat-1',
+				'error',
+				'Remove attachments before steering the active turn.',
+			);
+			expect(attached.deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(mockSteerChat).not.toHaveBeenCalled();
+			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+		},
+	);
 
 	it('blocks Ctrl+Enter submission while an immediate handoff is in flight', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'claude' }));
@@ -5014,7 +5357,12 @@ describe('ConversationSessionController', () => {
 			content: 'second queued message',
 			expectedAgentId: 'claude',
 			expectedAgentOwnershipEpoch: 'epoch-1',
-			expectedQueueDestination: { agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', tailEntryId: null },
+			expectedQueueDestination: {
+				agentId: 'claude',
+				executorId: 'local',
+				projectPath: '/workspace/project',
+				tailEntryId: null,
+			},
 			expectedModel: undefined,
 			excludedResendOrdinals: [],
 		});
@@ -5304,7 +5652,12 @@ describe('ConversationSessionController', () => {
 		await new ConversationSessionController(deps).createQueueEntryForChat(
 			'chat-1',
 			'recovered draft',
-			{ agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', model: 'sonnet' },
+			{
+				agentId: 'claude',
+				executorId: 'local',
+				projectPath: '/workspace/project',
+				model: 'sonnet',
+			},
 		);
 
 		expect(mockCreateQueuedInput).toHaveBeenCalledTimes(2);
@@ -5685,10 +6038,15 @@ describe('ConversationSessionController', () => {
 
 		expect(await submit).toBe('accepted');
 		const steerRequest = mockSteerChat.mock.calls[0][0];
-		expect(deps.chatState.acceptQueuedSteer).toHaveBeenCalledWith('chat-1', {
-			clientMessageId: steerRequest.clientMessageId, entryId: 'entry-steer',
-			serverInstanceId: control.serverInstanceId,
-		}, newer);
+		expect(deps.chatState.acceptQueuedSteer).toHaveBeenCalledWith(
+			'chat-1',
+			{
+				clientMessageId: steerRequest.clientMessageId,
+				entryId: 'entry-steer',
+				serverInstanceId: control.serverInstanceId,
+			},
+			newer,
+		);
 		expect(deps.chatState.clearOptimisticUserInput).not.toHaveBeenCalled();
 		expect(submittingUi.setExecutionControlFromLiveUpdate).toHaveBeenCalledWith('chat-1', control);
 		expect(replacementUi.setExecutionControlFromLiveUpdate).not.toHaveBeenCalled();
@@ -5697,30 +6055,59 @@ describe('ConversationSessionController', () => {
 	});
 
 	it.each(['confirmed predecessor', 'newer HTTP instance'] as const)(
-		'retires an unbound steer ACK without fetching or replacing the %s', async authority => {
+		'retires an unbound steer ACK without fetching or replacing the %s',
+		async (authority) => {
 			const { deps } = createDeps(createRunningChat({ agentId: 'claude', isProcessing: true }));
 			const loadTranscriptSnapshot = vi.fn(async () => {});
-			const { registry, cache, selected, chatId, timestamp, transcriptViewId } = mountedTranscriptFixture(loadTranscriptSnapshot);
-			const ui = new ConversationUiState((id, control) => registry.reconcileQueuedSteers(id, control));
+			const { registry, cache, selected, chatId, timestamp, transcriptViewId } =
+				mountedTranscriptFixture(loadTranscriptSnapshot);
+			const ui = new ConversationUiState((id, control) =>
+				registry.reconcileQueuedSteers(id, control),
+			);
 			ui.confirmExecutionControlSocketInstance('first');
 			const previous = { ...emptyControl(), serverInstanceId: 'first' };
 			ui.setExecutionControlFromRefresh(chatId, previous);
 			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
 			mockSteerChat.mockReturnValueOnce(pending.promise);
 			deps.composerState.inputText = '/steer guidance';
-			const submit = new ConversationSessionController({ ...deps, chatState: selected, conversationUi: ui }).submitForChat(chatId);
+			const submit = new ConversationSessionController({
+				...deps,
+				chatState: selected,
+				conversationUi: ui,
+			}).submitForChat(chatId);
 			await flushPromises();
-			const current = authority === 'confirmed predecessor' ? previous : { ...previous, serverInstanceId: 'third' };
+			const current =
+				authority === 'confirmed predecessor'
+					? previous
+					: { ...previous, serverInstanceId: 'third' };
 			if (authority === 'newer HTTP instance') {
 				ui.markExecutionControlSocketDisconnected();
 				ui.setExecutionControlFromRefresh(chatId, current);
 			}
 			const control = { ...emptyControl(), serverInstanceId: 'second' };
-			control.queue.entries = [{ id: 'entry', kind: 'steer', content: 'guidance', attachments: [], revision: 1,
-				createdAt: timestamp, updatedAt: timestamp }];
+			control.queue.entries = [
+				{
+					id: 'entry',
+					kind: 'steer',
+					content: 'guidance',
+					attachments: [],
+					revision: 1,
+					createdAt: timestamp,
+					updatedAt: timestamp,
+				},
+			];
 			try {
-				pending.resolve({ success: true, commandType: 'steer', clientRequestId: 'request', chatId,
-					status: 'accepted', acceptedAt: timestamp, delivery: 'queued', entryId: 'entry', control });
+				pending.resolve({
+					success: true,
+					commandType: 'steer',
+					clientRequestId: 'request',
+					chatId,
+					status: 'accepted',
+					acceptedAt: timestamp,
+					delivery: 'queued',
+					entryId: 'entry',
+					control,
+				});
 				expect(await submit).toBe('accepted');
 				expect(ui.getExecutionControl(chatId)).toEqual(current);
 				expect(registry.overlayFor(chatId)?.optimisticInputs).toEqual([]);
@@ -5927,78 +6314,139 @@ describe('ConversationSessionController', () => {
 		});
 	});
 
-	it.each([false, true])('anchors an unconfirmed steer without resurrecting an applied echo (echo: %s)', async echo => {
-		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const { cache, registry, panel, selected, timestamp, output } = mountedTranscriptFixture();
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
-		mockSteerChat.mockImplementation(() => pending.promise);
-		deps.composerState.inputText = '/steer guidance';
-		const submit = new ConversationSessionController({ ...deps, chatState: selected }).submitForChat('chat-1');
-		await flushPromises();
-		const id = registry.overlayFor('chat-1')!.optimisticInputs[0]!.clientMessageId;
-		try {
-			registry.applyCommittedBatch({ chatId: 'chat-1', transcriptViewId: 'generation-1', firstOrdinal: 2, lastOrdinal: 2,
-				messages: [echo ? { ordinal: 2, message: new UserMessage(timestamp, 'guidance', undefined, { clientMessageId: id }) } : output(2)],
-				resendCandidates: [], noticeRevision: 0 });
-			pending.reject(new ApiError(500, 'unconfirmed', 'STEER_OUTCOME_UNKNOWN'));
-			await submit;
-			registry.applyCommittedBatch({ chatId: 'chat-1', transcriptViewId: 'generation-1', firstOrdinal: 3, lastOrdinal: 3,
-				messages: [output(3)], resendCandidates: [], noticeRevision: 0 });
-			expect(panel.transcript.visibleRows.filter(row => row.kind === 'message').map(row => row.id)).toEqual([
-				'generation-1:1', ...(echo ? [] : [`optimistic:${id}`]), 'generation-1:2', 'generation-1:3',
-			]);
-			expect(registry.overlayFor('chat-1')!.optimisticInputs).toHaveLength(echo ? 0 : 1);
-		} finally {
-			registry.destroy();
-			cache.flush();
-		}
-	});
+	it.each([false, true])(
+		'anchors an unconfirmed steer without resurrecting an applied echo (echo: %s)',
+		async (echo) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+			const { cache, registry, panel, selected, timestamp, output } = mountedTranscriptFixture();
+			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+			mockSteerChat.mockImplementation(() => pending.promise);
+			deps.composerState.inputText = '/steer guidance';
+			const submit = new ConversationSessionController({
+				...deps,
+				chatState: selected,
+			}).submitForChat('chat-1');
+			await flushPromises();
+			const id = registry.overlayFor('chat-1')!.optimisticInputs[0]!.clientMessageId;
+			try {
+				registry.applyCommittedBatch({
+					chatId: 'chat-1',
+					transcriptViewId: 'generation-1',
+					firstOrdinal: 2,
+					lastOrdinal: 2,
+					messages: [
+						echo
+							? {
+									ordinal: 2,
+									message: new UserMessage(timestamp, 'guidance', undefined, {
+										clientMessageId: id,
+									}),
+								}
+							: output(2),
+					],
+					resendCandidates: [],
+					noticeRevision: 0,
+				});
+				pending.reject(new ApiError(500, 'unconfirmed', 'STEER_OUTCOME_UNKNOWN'));
+				await submit;
+				registry.applyCommittedBatch({
+					chatId: 'chat-1',
+					transcriptViewId: 'generation-1',
+					firstOrdinal: 3,
+					lastOrdinal: 3,
+					messages: [output(3)],
+					resendCandidates: [],
+					noticeRevision: 0,
+				});
+				expect(
+					panel.transcript.visibleRows.filter((row) => row.kind === 'message').map((row) => row.id),
+				).toEqual([
+					'generation-1:1',
+					...(echo ? [] : [`optimistic:${id}`]),
+					'generation-1:2',
+					'generation-1:3',
+				]);
+				expect(registry.overlayFor('chat-1')!.optimisticInputs).toHaveLength(echo ? 0 : 1);
+			} finally {
+				registry.destroy();
+				cache.flush();
+			}
+		},
+	);
 
 	it.each([
-		{ replyOrder: 'before', outcome: 'accepted' }, { replyOrder: 'after', outcome: 'accepted' },
-		{ replyOrder: 'before', outcome: 'unknown' }, { replyOrder: 'after', outcome: 'unknown' },
-	] as const)('retires a buffered echo before an $outcome reply $replyOrder snapshot recovery', async ({ replyOrder, outcome }) => {
-		const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
-		const loadTranscriptSnapshot = vi.fn(async () => {});
-		const { chatId, transcriptViewId, timestamp, output, cache, registry, panel, selected } = mountedTranscriptFixture(loadTranscriptSnapshot);
-		const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
-		mockSteerChat.mockImplementation(() => pending.promise);
-		deps.composerState.inputText = '/steer guidance';
-		const submit = new ConversationSessionController({ ...deps, chatState: selected }).submitForChat(chatId);
-		await flushPromises();
-		const id = registry.overlayFor(chatId)!.optimisticInputs[0]!.clientMessageId;
-		const acknowledge = async () => {
-			if (outcome === 'accepted') {
-				pending.resolve({ success: true, commandType: 'steer', clientRequestId: 'request', chatId,
-					turnId: 'turn', status: 'accepted', acceptedAt: timestamp });
-			} else {
+		{ replyOrder: 'before', outcome: 'accepted' },
+		{ replyOrder: 'after', outcome: 'accepted' },
+		{ replyOrder: 'before', outcome: 'unknown' },
+		{ replyOrder: 'after', outcome: 'unknown' },
+	] as const)(
+		'retires a buffered echo before an $outcome reply $replyOrder snapshot recovery',
+		async ({ replyOrder, outcome }) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', isProcessing: true }));
+			const loadTranscriptSnapshot = vi.fn(async () => {});
+			const { chatId, transcriptViewId, timestamp, output, cache, registry, panel, selected } =
+				mountedTranscriptFixture(loadTranscriptSnapshot);
+			const pending = deferred<Awaited<ReturnType<typeof steerChat>>>();
+			mockSteerChat.mockImplementation(() => pending.promise);
+			deps.composerState.inputText = '/steer guidance';
+			const submit = new ConversationSessionController({
+				...deps,
+				chatState: selected,
+			}).submitForChat(chatId);
+			await flushPromises();
+			const id = registry.overlayFor(chatId)!.optimisticInputs[0]!.clientMessageId;
+			const acknowledge = async () => {
+				if (outcome === 'accepted') {
+					pending.resolve({
+						success: true,
+						commandType: 'steer',
+						clientRequestId: 'request',
+						chatId,
+						turnId: 'turn',
+						status: 'accepted',
+						acceptedAt: timestamp,
+					});
+				} else {
+					pending.reject(new ApiError(500, 'Unconfirmed', 'STEER_OUTCOME_UNKNOWN'));
+				}
+				await submit;
+			};
+			try {
+				selected.applyMessages(chatId, transcriptViewId, [output(2)], 2, 2);
+				const replay = registry.beginReconnectReplay(chatId, transcriptViewId);
+				selected.applyMessages(
+					chatId,
+					transcriptViewId,
+					[
+						{
+							ordinal: 3,
+							message: new UserMessage(timestamp, 'guidance', undefined, { clientMessageId: id }),
+						},
+					],
+					3,
+					3,
+				);
+				expect(registry.overlayFor(chatId)!.optimisticInputs).toEqual([]);
+				expect(cache.readAppliedCursor(chatId)).toMatchObject({ lastOrdinal: 2, stale: false });
+				registry.abortReconnectReplay(replay, chatId);
+				if (replyOrder === 'before') await acknowledge();
+				cache.replace(chatId, transcriptViewId, [output(200)], 200, 200);
+				panel.transcript.clearMessages();
+				expect(panel.transcript.installCachedSnapshot(chatId)).toBe('applied');
+				if (replyOrder === 'after') await acknowledge();
+				expect(
+					panel.transcript.visibleRows.filter((row) => row.kind === 'message').at(-1),
+				).toMatchObject({ id: `${transcriptViewId}:200` });
+				expect(registry.overlayFor(chatId)!.optimisticInputs).toEqual([]);
+				expect(loadTranscriptSnapshot).not.toHaveBeenCalled();
+			} finally {
 				pending.reject(new ApiError(500, 'Unconfirmed', 'STEER_OUTCOME_UNKNOWN'));
+				await submit;
+				registry.destroy();
+				cache.flush();
 			}
-			await submit;
-		};
-		try {
-			selected.applyMessages(chatId, transcriptViewId, [output(2)], 2, 2);
-			const replay = registry.beginReconnectReplay(chatId, transcriptViewId);
-			selected.applyMessages(chatId, transcriptViewId, [{ ordinal: 3,
-				message: new UserMessage(timestamp, 'guidance', undefined, { clientMessageId: id }) }], 3, 3);
-			expect(registry.overlayFor(chatId)!.optimisticInputs).toEqual([]);
-			expect(cache.readAppliedCursor(chatId)).toMatchObject({ lastOrdinal: 2, stale: false });
-			registry.abortReconnectReplay(replay, chatId);
-			if (replyOrder === 'before') await acknowledge();
-			cache.replace(chatId, transcriptViewId, [output(200)], 200, 200);
-			panel.transcript.clearMessages();
-			expect(panel.transcript.installCachedSnapshot(chatId)).toBe('applied');
-			if (replyOrder === 'after') await acknowledge();
-			expect(panel.transcript.visibleRows.filter(row => row.kind === 'message').at(-1)).toMatchObject({ id: `${transcriptViewId}:200` });
-			expect(registry.overlayFor(chatId)!.optimisticInputs).toEqual([]);
-			expect(loadTranscriptSnapshot).not.toHaveBeenCalled();
-		} finally {
-			pending.reject(new ApiError(500, 'Unconfirmed', 'STEER_OUTCOME_UNKNOWN'));
-			await submit;
-			registry.destroy();
-			cache.flush();
-		}
-	});
+		},
+	);
 
 	it('rejects steer without guidance but lets the endpoint decide stale processing state', async () => {
 		const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
@@ -6240,7 +6688,11 @@ describe('ConversationSessionController', () => {
 		}
 
 		async function pickRemoteClaude(controller: ConversationSessionController) {
-			controller.handleModelSelectionChange({ executorId: remoteExecutorId, agentId: 'claude', modelValue: 'sonnet' });
+			controller.handleModelSelectionChange({
+				executorId: remoteExecutorId,
+				agentId: 'claude',
+				modelValue: 'sonnet',
+			});
 			await controller.executorHandoff.confirm('/worker/project');
 			await vi.waitFor(() => expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull());
 		}
@@ -6301,7 +6753,11 @@ describe('ConversationSessionController', () => {
 			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 			expect(controller.pendingAgentHandoff('chat-1')?.request).toEqual({
 				expectedAgentOwnershipEpoch: 'epoch-1',
-				target: expect.objectContaining({ agentId: 'codex', model: 'gpt-5.5', executorId: 'local' }),
+				target: expect.objectContaining({
+					agentId: 'codex',
+					model: 'gpt-5.5',
+					executorId: 'local',
+				}),
 			});
 			expect(deps.agentState.agentId).toBe('codex');
 		});
@@ -6309,27 +6765,38 @@ describe('ConversationSessionController', () => {
 		function literalChatWithFutureAgent(stage: 'pending' | 'queued') {
 			const { deps, controller, showCodexSwitch } = busyController();
 			const metadata = deps.modelCatalog.getAgent('claude')!;
-			deps.modelCatalog.getAgent.mockImplementation(id => ({
-				...metadata, id, executionPolicy: id === 'claude' ? 'literal' : 'conversation',
+			deps.modelCatalog.getAgent.mockImplementation((id) => ({
+				...metadata,
+				id,
+				executionPolicy: id === 'claude' ? 'literal' : 'conversation',
 			}));
 			showCodexSwitch(stage);
 			return { deps, controller };
 		}
 
-		it.each(['pending', 'queued'] as const)('keeps literal scheduling on the chat with a %s switch', async stage => {
-			const { deps, controller } = literalChatWithFutureAgent(stage);
-			const prompt = '  /usr/bin/date  ';
-			deps.composerState.inputText = `/in 5m ${prompt}`;
-			mockScheduleChatPrompt.mockRejectedValueOnce(new ApiError(409, 'Synthetic schedule rejection'));
-			await controller.submitForChat('chat-1');
-			expect(mockScheduleChatPrompt).toHaveBeenCalledWith({
-				chatId: 'chat-1', duration: '5m', prompt,
-				expectedSelection: {
-					agentId: 'claude', model: deps.sessions.byId['chat-1'].model, agentOwnershipEpoch: 'epoch-1',
-				},
-			});
-			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
-		});
+		it.each(['pending', 'queued'] as const)(
+			'keeps literal scheduling on the chat with a %s switch',
+			async (stage) => {
+				const { deps, controller } = literalChatWithFutureAgent(stage);
+				const prompt = '  /usr/bin/date  ';
+				deps.composerState.inputText = `/in 5m ${prompt}`;
+				mockScheduleChatPrompt.mockRejectedValueOnce(
+					new ApiError(409, 'Synthetic schedule rejection'),
+				);
+				await controller.submitForChat('chat-1');
+				expect(mockScheduleChatPrompt).toHaveBeenCalledWith({
+					chatId: 'chat-1',
+					duration: '5m',
+					prompt,
+					expectedSelection: {
+						agentId: 'claude',
+						model: deps.sessions.byId['chat-1'].model,
+						agentOwnershipEpoch: 'epoch-1',
+					},
+				});
+				expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+			},
+		);
 
 		it('keeps literal fork guards and normalizes ordinary input for the pending conversational agent', async () => {
 			const { deps, controller } = literalChatWithFutureAgent('pending');
@@ -6340,7 +6807,9 @@ describe('ConversationSessionController', () => {
 			deps.composerState.inputText = '/fork extra  ';
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
 			expect(await controller.submitForChat('chat-1')).toBe('accepted');
-			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({ content: '/fork extra' }));
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({ content: '/fork extra' }),
+			);
 			expect(mockForkChat).not.toHaveBeenCalled();
 		});
 
@@ -6348,7 +6817,7 @@ describe('ConversationSessionController', () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
 			const metadata = deps.modelCatalog.getAgent('claude')!;
-			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? null : metadata);
+			deps.modelCatalog.getAgent.mockImplementation((id) => (id === 'codex' ? null : metadata));
 			deps.composerState.inputText = '/fork';
 			deps.modelCatalog.supportsForkWhileRunning.mockReturnValue(true);
 			mockForkChat.mockRejectedValueOnce(new ApiError(409, 'Synthetic fork failure'));
@@ -6358,35 +6827,49 @@ describe('ConversationSessionController', () => {
 			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 		});
 
-		it.each(['pending', 'queued'] as const)('holds chat commands without owner metadata beside a %s switch', async stage => {
-			const { deps, controller } = literalChatWithFutureAgent(stage);
-			const destination = deps.modelCatalog.getAgent('codex')!;
-			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? destination : null);
-			deps.modelCatalog.supportsFork.mockReturnValue(false);
-			deps.modelCatalog.supportsSteering.mockReturnValue(false);
-			const pending = controller.pendingAgentHandoff('chat-1');
-			for (const text of ['/fork', '/compact', '/handoff next', '/steer next', '/in 5m   echo hi  ', '/rename title']) {
-				deps.composerState.inputText = text;
-				expect(await controller.submitForChat('chat-1')).toBe('no-op');
-				expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
-				expect(deps.composerState.inputText).toBe(text);
-				expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
-			}
-			expect(mockScheduleChatPrompt).not.toHaveBeenCalled();
-			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
-			expect(deps.sessions.renameChat).not.toHaveBeenCalled();
+		it.each(['pending', 'queued'] as const)(
+			'holds chat commands without owner metadata beside a %s switch',
+			async (stage) => {
+				const { deps, controller } = literalChatWithFutureAgent(stage);
+				const destination = deps.modelCatalog.getAgent('codex')!;
+				deps.modelCatalog.getAgent.mockImplementation((id) =>
+					id === 'codex' ? destination : null,
+				);
+				deps.modelCatalog.supportsFork.mockReturnValue(false);
+				deps.modelCatalog.supportsSteering.mockReturnValue(false);
+				const pending = controller.pendingAgentHandoff('chat-1');
+				for (const text of [
+					'/fork',
+					'/compact',
+					'/handoff next',
+					'/steer next',
+					'/in 5m   echo hi  ',
+					'/rename title',
+				]) {
+					deps.composerState.inputText = text;
+					expect(await controller.submitForChat('chat-1')).toBe('no-op');
+					expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
+					expect(deps.composerState.inputText).toBe(text);
+					expect(controller.pendingAgentHandoff('chat-1')).toBe(pending);
+				}
+				expect(mockScheduleChatPrompt).not.toHaveBeenCalled();
+				expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+				expect(deps.sessions.renameChat).not.toHaveBeenCalled();
 
-			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
-			deps.composerState.inputText = 'Ordinary input';
-			expect(await controller.submitForChat('chat-1')).toBe('accepted');
-			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({ content: 'Ordinary input' }));
-		});
+				mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+				deps.composerState.inputText = 'Ordinary input';
+				expect(await controller.submitForChat('chat-1')).toBe('accepted');
+				expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+					expect.objectContaining({ content: 'Ordinary input' }),
+				);
+			},
+		);
 
 		it('allows chat commands when the pending catalog disappears', async () => {
 			const { deps, controller } = busyController();
 			pickCodex(controller);
 			const metadata = deps.modelCatalog.getAgent('claude')!;
-			deps.modelCatalog.getAgent.mockImplementation(id => id === 'codex' ? null : metadata);
+			deps.modelCatalog.getAgent.mockImplementation((id) => (id === 'codex' ? null : metadata));
 			deps.composerState.inputText = '/rename Synthetic title';
 			await controller.submitComposerWithSteerPreference('chat-1');
 			expect(deps.sessions.renameChat).toHaveBeenCalledWith('chat-1', 'Synthetic title');
@@ -6430,43 +6913,60 @@ describe('ConversationSessionController', () => {
 			expect(deps.composerState.inputText).toBe('Retry me');
 		});
 
-		it.each(['queued', 'dispatched'] as const)('retires the exact pick after a lost reply even if the path is canonicalized (%s)', async (observed) => {
-			const { deps } = createDeps(createRunningChat({ isProcessing: true }));
-			const conversationUi = new ConversationUiState();
-			const controller = new ConversationSessionController({ ...deps, conversationUi });
-			controller.handleChatSwitchIfChanged('chat-1');
-			pickCodex(controller);
-			await flushPromises();
-			deps.composerState.inputText = 'Synthetic handoff with a lost reply';
-			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
-			mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+		it.each(['queued', 'dispatched'] as const)(
+			'retires the exact pick after a lost reply even if the path is canonicalized (%s)',
+			async (observed) => {
+				const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+				const conversationUi = new ConversationUiState();
+				const controller = new ConversationSessionController({ ...deps, conversationUi });
+				controller.handleChatSwitchIfChanged('chat-1');
+				pickCodex(controller);
+				await flushPromises();
+				deps.composerState.inputText = 'Synthetic handoff with a lost reply';
+				mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
+				mockCreateQueuedInput.mockRejectedValueOnce(new TypeError('Synthetic connection loss'));
 
-			expect(await controller.submitForChat('chat-1')).toBe('unknown');
-			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+				expect(await controller.submitForChat('chat-1')).toBe('unknown');
+				expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 
-			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 2 });
-			const handoffMessageId = mockCreateQueuedInput.mock.lastCall?.[0].clientMessageId;
-			expect(handoffMessageId).toEqual(expect.any(String));
-			const entry = switchingEntry('codex', { projectPath: '/canonical/project' });
-			const matching = observed === 'queued'
-				? controlWithQueue({
-					entries: [{ ...entry, handoffMessageId }],
-				})
-				: controlWithQueue({
-					recentlyDispatched: [{ entryId: entry.id, revision: 1, dispatchedAt: entry.updatedAt, handoffMessageId }],
+				conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+					...emptyControl(),
+					version: 2,
 				});
-			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 1 });
-			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
+				const handoffMessageId = mockCreateQueuedInput.mock.lastCall?.[0].clientMessageId;
+				expect(handoffMessageId).toEqual(expect.any(String));
+				const entry = switchingEntry('codex', { projectPath: '/canonical/project' });
+				const matching =
+					observed === 'queued'
+						? controlWithQueue({
+								entries: [{ ...entry, handoffMessageId }],
+							})
+						: controlWithQueue({
+								recentlyDispatched: [
+									{
+										entryId: entry.id,
+										revision: 1,
+										dispatchedAt: entry.updatedAt,
+										handoffMessageId,
+									},
+								],
+							});
+				conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 1 });
+				expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 
-			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 3 });
-			conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...emptyControl(), version: 4 });
+				conversationUi.setExecutionControlFromLiveUpdate('chat-1', { ...matching, version: 3 });
+				conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+					...emptyControl(),
+					version: 4,
+				});
 
-			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
-			deps.composerState.inputText = 'Synthetic follow-up on the original agent';
-			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
-			expect(await controller.submitForChat('chat-1')).toBe('accepted');
-			expect(mockCreateQueuedInput.mock.lastCall?.[0].handoff).toBeUndefined();
-		});
+				expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+				deps.composerState.inputText = 'Synthetic follow-up on the original agent';
+				mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
+				expect(await controller.submitForChat('chat-1')).toBe('accepted');
+				expect(mockCreateQueuedInput.mock.lastCall?.[0].handoff).toBeUndefined();
+			},
+		);
 
 		it('runs an idle chat on the pick without same-agent overrides', async () => {
 			const { deps, controller } = busyController();
@@ -6525,8 +7025,54 @@ describe('ConversationSessionController', () => {
 
 			expect(mockSteerChat).not.toHaveBeenCalled();
 			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
-				expect.objectContaining({ handoff: expect.objectContaining({ expectedAgentOwnershipEpoch: 'epoch-1' }) }),
+				expect.objectContaining({
+					handoff: expect.objectContaining({ expectedAgentOwnershipEpoch: 'epoch-1' }),
+				}),
 			);
+		});
+
+		it.each(['cancel', 'busy'])('keeps a reviewed idle selection safe on %s', async (outcome) => {
+			const chat = createRunningChat();
+			const { deps } = createDeps(chat);
+			const controller = new ConversationSessionController({
+				...deps,
+				getExecutionDefaults: (id) => ({
+					...deps.getExecutionDefaults(id),
+					permissionMode: 'bypassPermissions',
+				}),
+			});
+			controller.handleChatSwitchIfChanged(chat.id);
+			mockHandoffChat.mockImplementationOnce(async (input) => {
+				const source = permissionDestination(chat)!;
+				const confirmation = {
+					operation: 'switch',
+					requestId: input.clientRequestId,
+					agentOwnershipEpoch: chat.agentOwnershipEpoch,
+					chatId: chat.id,
+					source,
+					target: permissionDestination({ ...input.handoff.target, projectPath: chat.projectPath }),
+				};
+				throw new ApiError(409, 'Review', 'PERMISSION_REVIEW_REQUIRED', undefined, false, {
+					permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
+				});
+			});
+			if (outcome === 'busy')
+				mockHandoffChat.mockRejectedValueOnce(
+					new ApiError(409, 'Busy', 'AGENT_HANDOFF_REQUIRES_IDLE'),
+				);
+			pickCodex(controller);
+			await vi.waitFor(() => expect(controller.permissionReviews.prompt).toBeTruthy());
+			controller.permissionReviews.choose(outcome === 'busy' ? 'default' : null);
+			await vi.waitFor(() => expect(controller.isDirectAdmissionPending(chat.id)).toBe(false));
+			const pending = controller.pendingAgentHandoff(chat.id);
+			if (outcome === 'busy') {
+				expect(pending?.request.target.permissionMode).toBe('default');
+				expect(pending?.selection.permissionMode).toBe('default');
+			} else {
+				expect(pending).toBeNull();
+				expect(mockHandoffChat).toHaveBeenCalledOnce();
+			}
+			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		});
 
 		it('defers a pick that the server finds busy after a local idle check', async () => {
@@ -6550,12 +7096,17 @@ describe('ConversationSessionController', () => {
 			);
 			pickCodex(controller);
 			const moved = createRunningChat({
-				isProcessing: true, agentId: 'codex', model: 'gpt-5.5', agentOwnershipEpoch: 'epoch-2',
+				isProcessing: true,
+				agentId: 'codex',
+				model: 'gpt-5.5',
+				agentOwnershipEpoch: 'epoch-2',
 				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
 			});
 			deps.sessions.byId['chat-1'] = moved;
 			deps.sessions.selectedChat = moved;
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [back] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [back] }),
+			);
 			controller.reconcileDisplayedSelection();
 			expect(controller.pendingAgentHandoff('chat-1')?.selection.agentId).toBe('codex');
 			deps.composerState.inputText = 'After the intervening turn';
@@ -6567,44 +7118,68 @@ describe('ConversationSessionController', () => {
 			});
 		});
 
-		it.each(['model', 'executor'] as const)('returns across executors via the %s picker', async (source) => {
-			const { deps, controller } = busyController();
-			await pickRemoteClaude(controller);
-			controller.reconcileDisplayedSelection();
-			expect(deps.agentState.executorId).toBe(remoteExecutorId);
-			controller.handleModelSelectionChange({
-				executorId: 'local', agentId: 'claude', modelValue: 'opus', source,
-			});
-			await flushPromises();
-			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
-			if (source === 'model') {
-				expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus' }));
-			} else {
-				expect(mockUpdateChatModel).not.toHaveBeenCalled();
-			}
-		});
+		it.each(['model', 'executor'] as const)(
+			'returns across executors via the %s picker',
+			async (source) => {
+				const { deps, controller } = busyController();
+				await pickRemoteClaude(controller);
+				controller.reconcileDisplayedSelection();
+				expect(deps.agentState.executorId).toBe(remoteExecutorId);
+				controller.handleModelSelectionChange({
+					executorId: 'local',
+					agentId: 'claude',
+					modelValue: 'opus',
+					source,
+				});
+				await flushPromises();
+				expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
+				if (source === 'model') {
+					expect(mockUpdateChatModel).toHaveBeenCalledWith(
+						expect.objectContaining({ model: 'opus' }),
+					);
+				} else {
+					expect(mockUpdateChatModel).not.toHaveBeenCalled();
+				}
+			},
+		);
 
 		it('keeps an editor draft off a different queue tail or a different durable owner', async () => {
 			const { deps, controller } = busyController();
-			const local = { agentId: 'claude', model: 'sonnet', executorId: 'local', projectPath: '/workspace/project' };
+			const local = {
+				agentId: 'claude',
+				model: 'sonnet',
+				executorId: 'local',
+				projectPath: '/workspace/project',
+			};
 			const remote = {
-				agentId: 'codex', model: 'gpt-5.5', executorId: remoteExecutorId,
+				agentId: 'codex',
+				model: 'gpt-5.5',
+				executorId: remoteExecutorId,
 				projectPath: '/worker/project',
 			};
 			const tail = { ...switchingEntry('codex'), owner: remote };
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [tail] }));
-			await expect(controller.createQueueEntryForChat('chat-1', 'saved local draft', local))
-				.rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [tail] }),
+			);
+			await expect(
+				controller.createQueueEntryForChat('chat-1', 'saved local draft', local),
+			).rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
 			deps.conversationUi.getExecutionControl.mockReturnValue(emptyControl());
-			await expect(controller.createQueueEntryForChat('chat-1', 'saved remote draft', remote))
-				.rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
+			await expect(
+				controller.createQueueEntryForChat('chat-1', 'saved remote draft', remote),
+			).rejects.toMatchObject({ status: 409, errorCode: 'STALE_CHAT_OWNERSHIP' });
 			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
 
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [tail] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [tail] }),
+			);
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
 			await controller.createQueueEntryForChat('chat-1', 'same remote destination', remote);
 			expect(mockCreateQueuedInput.mock.calls[0][0].expectedQueueDestination).toEqual({
-				agentId: remote.agentId, executorId: remote.executorId, projectPath: remote.projectPath, tailEntryId: tail.id,
+				agentId: remote.agentId,
+				executorId: remote.executorId,
+				projectPath: remote.projectPath,
+				tailEntryId: tail.id,
 			});
 		});
 
@@ -6641,7 +7216,9 @@ describe('ConversationSessionController', () => {
 			expect(controller.pendingAgentHandoff('chat-1')).not.toBeNull();
 
 			const moved = createRunningChat({
-				agentId: 'codex', agentOwnershipEpoch: 'epoch-2', model: 'gpt-5.5',
+				agentId: 'codex',
+				agentOwnershipEpoch: 'epoch-2',
+				model: 'gpt-5.5',
 				agentSettings: { ownerId: 'codex', schemaVersion: 1, values: {} },
 				isProcessing: true,
 			});
@@ -6658,53 +7235,76 @@ describe('ConversationSessionController', () => {
 		it('keeps settings editable when only pins for the current selection remain', () => {
 			const { deps, controller } = busyController();
 			const head = switchingEntry('claude', { model: 'sonnet', projectPath: '/workspace/project' });
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [head] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [head] }),
+			);
 			controller.reconcileDisplayedSelection();
 
 			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
 			expect(deps.agentState.agentSettings).toEqual(deps.sessions.selectedChat?.agentSettings);
 		});
 
-		it.each(['turn', 'steer'] as const)('restores settings for a paused %s without sending to the hidden queue tail', async (kind) => {
-			const { deps, controller } = busyController({ isProcessing: false });
-			const head = switchingEntry('claude', { model: 'opus', projectPath: '/workspace/project' });
-			head.kind = kind;
-			const tail = switchingEntry('codex');
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({
-				entries: [head, tail],
-				pause: { kind: 'queued-turn-failed', entryId: head.id, id: 'pause', pausedAt: head.createdAt },
-			}));
-			controller.reconcileDisplayedSelection();
-			expect(controller.executionSettingsLocked('chat-1')).toBe(false);
-			expect(deps.agentState).toMatchObject({ agentId: 'claude', model: 'sonnet' });
-			deps.composerState.inputText = 'Keep this draft';
-			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
-			expect(mockCreateQueuedInput).not.toHaveBeenCalled();
-			expect(deps.composerState.inputText).toBe('Keep this draft');
-			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
-			await flushPromises();
-			expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({ model: 'opus' }));
-		});
+		it.each(['turn', 'steer'] as const)(
+			'restores settings for a paused %s without sending to the hidden queue tail',
+			async (kind) => {
+				const { deps, controller } = busyController({ isProcessing: false });
+				const head = switchingEntry('claude', { model: 'opus', projectPath: '/workspace/project' });
+				head.kind = kind;
+				const tail = switchingEntry('codex');
+				deps.conversationUi.getExecutionControl.mockReturnValue(
+					controlWithQueue({
+						entries: [head, tail],
+						pause: {
+							kind: 'queued-turn-failed',
+							entryId: head.id,
+							id: 'pause',
+							pausedAt: head.createdAt,
+						},
+					}),
+				);
+				controller.reconcileDisplayedSelection();
+				expect(controller.executionSettingsLocked('chat-1')).toBe(false);
+				expect(deps.agentState).toMatchObject({ agentId: 'claude', model: 'sonnet' });
+				deps.composerState.inputText = 'Keep this draft';
+				expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
+				expect(mockCreateQueuedInput).not.toHaveBeenCalled();
+				expect(deps.composerState.inputText).toBe('Keep this draft');
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
+				await flushPromises();
+				expect(mockUpdateChatModel).toHaveBeenCalledWith(
+					expect.objectContaining({ model: 'opus' }),
+				);
+			},
+		);
 
-		it.each(['pending', 'queued'] as const)('keeps a %s selection on late durable model confirmation', async (kind) => {
-			const { deps, controller, showCodexSwitch } = busyController();
-			deps.sessions.patchChat.mockImplementation((chatId: string, patch: Partial<ChatSessionRecord>) => {
-				Object.assign(deps.sessions.byId[chatId], patch);
-			});
-			const response = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
-			mockUpdateChatModel.mockReturnValueOnce(response.promise);
-			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
-			await flushPromises();
-			expect(deps.sessions.byId['chat-1'].model).toBe('opus');
-			showCodexSwitch(kind);
-			response.resolve({
-				success: true, chatId: 'chat-1', model: 'opus', apiProviderId: null,
-				modelEndpointId: null, modelProtocol: null,
-			});
-			await deps.sessions.settingsMutations.pendingFor('chat-1');
-			expect(deps.sessions.byId['chat-1'].model).toBe('opus');
-			expect(deps.agentState).toMatchObject({ agentId: 'codex', model: 'gpt-5.5' });
-		});
+		it.each(['pending', 'queued'] as const)(
+			'keeps a %s selection on late durable model confirmation',
+			async (kind) => {
+				const { deps, controller, showCodexSwitch } = busyController();
+				deps.sessions.patchChat.mockImplementation(
+					(chatId: string, patch: Partial<ChatSessionRecord>) => {
+						Object.assign(deps.sessions.byId[chatId], patch);
+					},
+				);
+				const response = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
+				mockUpdateChatModel.mockReturnValueOnce(response.promise);
+				controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
+				await flushPromises();
+				expect(deps.sessions.byId['chat-1'].model).toBe('opus');
+				showCodexSwitch(kind);
+				response.resolve({
+					success: true,
+					chatId: 'chat-1',
+					model: 'opus',
+					apiProviderId: null,
+					modelEndpointId: null,
+					modelProtocol: null,
+				});
+				await deps.sessions.settingsMutations.pendingFor('chat-1');
+				expect(deps.sessions.byId['chat-1'].model).toBe('opus');
+				expect(deps.agentState).toMatchObject({ agentId: 'codex', model: 'gpt-5.5' });
+			},
+		);
 
 		it('applies the chosen model when returning to the durable agent', async () => {
 			const { controller } = busyController();
@@ -6712,9 +7312,13 @@ describe('ConversationSessionController', () => {
 			controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 			await flushPromises();
 			expect(controller.pendingAgentHandoff('chat-1')).toBeNull();
-			expect(mockUpdateChatModel).toHaveBeenCalledWith(expect.objectContaining({
-				chatId: 'chat-1', expectedAgentOwnershipEpoch: 'epoch-1', model: 'opus',
-			}));
+			expect(mockUpdateChatModel).toHaveBeenCalledWith(
+				expect.objectContaining({
+					chatId: 'chat-1',
+					expectedAgentOwnershipEpoch: 'epoch-1',
+					model: 'opus',
+				}),
+			);
 		});
 
 		it('normalizes thinking mode when changing a pending model', () => {
@@ -6726,7 +7330,8 @@ describe('ConversationSessionController', () => {
 			deps.modelCatalog.getThinkingModes.mockReturnValue(['none']);
 			controller.handleModelSelectionChange({ agentId: 'codex', modelValue: 'gpt-5.5-mini' });
 			expect(controller.pendingAgentHandoff('chat-1')?.request.target).toMatchObject({
-				model: 'gpt-5.5-mini', thinkingMode: 'none',
+				model: 'gpt-5.5-mini',
+				thinkingMode: 'none',
 			});
 		});
 
@@ -6737,16 +7342,20 @@ describe('ConversationSessionController', () => {
 				projectPath: '/workspace/project',
 				permissionMode: 'plan',
 			});
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [entry] }),
+			);
 			controller.reconcileDisplayedSelection();
 			deps.composerState.inputText = 'Use the pinned plan mode';
 			mockCreateQueuedInput.mockResolvedValueOnce(queuedResponse());
 
 			expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('accepted');
 			expect(mockSteerChat).not.toHaveBeenCalled();
-			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({
-				expectedQueueDestination: expect.objectContaining({ tailEntryId: entry.id }),
-			}));
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({
+					expectedQueueDestination: expect.objectContaining({ tailEntryId: entry.id }),
+				}),
+			);
 		});
 
 		it('queues a steer-preferred submission behind a queued switch instead of steering', async () => {
@@ -6824,7 +7433,9 @@ describe('ConversationSessionController', () => {
 				thinkingMode: 'high',
 				agentSettings,
 			});
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [entry] }),
+			);
 
 			controller.handleChatSwitchIfChanged('chat-1');
 
@@ -6888,7 +7499,11 @@ describe('ConversationSessionController', () => {
 			const { deps } = createDeps(createRunningChat());
 			const controller = new ConversationSessionController(deps);
 			controller.handleChatSwitchIfChanged('chat-1');
-			controller.handleModelSelectionChange({ executorId: remoteExecutorId, agentId: 'claude', modelValue: 'sonnet' });
+			controller.handleModelSelectionChange({
+				executorId: remoteExecutorId,
+				agentId: 'claude',
+				modelValue: 'sonnet',
+			});
 			expect(controller.executorHandoff.target?.executorId).toBe(remoteExecutorId);
 			const run = deferred<Awaited<ReturnType<typeof runChat>>>();
 			mockRunChat.mockReturnValueOnce(run.promise);
@@ -6920,7 +7535,9 @@ describe('ConversationSessionController', () => {
 		it('queues a message behind a switch to an offline executor instead of dropping it', async () => {
 			const { deps, controller } = busyController();
 			const entry = switchingEntry('codex', { executorId: remoteExecutorId });
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [entry] }),
+			);
 			deps.canSubmitToExecutor.mockImplementation((executorId) => executorId === 'local');
 			controller.handleChatSwitchIfChanged('chat-1');
 			expect(deps.agentState.executorId).toBe(remoteExecutorId);
@@ -6952,10 +7569,15 @@ describe('ConversationSessionController', () => {
 			const { deps, controller } = busyController();
 			const entry = switchingEntry('codex');
 			entry.owner = {
-				agentId: 'codex', executorId: 'remote', projectPath: '/repo',
-				model: 'gpt-5.5', modelEndpointId: 'endpoint',
+				agentId: 'codex',
+				executorId: 'remote',
+				projectPath: '/repo',
+				model: 'gpt-5.5',
+				modelEndpointId: 'endpoint',
 			};
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [entry] }),
+			);
 			controller.reconcileDisplayedSelection();
 			expect(deps.agentState.model).toBe('gpt-5.5');
 
@@ -6976,7 +7598,9 @@ describe('ConversationSessionController', () => {
 			const applied = deps.agentState.setModelSelection.mock.calls.length;
 
 			deps.conversationUi.getExecutionControl.mockReturnValue(
-				controlWithQueue({ entries: [switchingEntry('codex'), { ...switchingEntry('codex'), id: 'entry-2' }] }),
+				controlWithQueue({
+					entries: [switchingEntry('codex'), { ...switchingEntry('codex'), id: 'entry-2' }],
+				}),
 			);
 			controller.handleChatSwitchIfChanged('chat-1');
 
@@ -7009,17 +7633,28 @@ describe('ConversationSessionController', () => {
 		it('keeps the draft and attachments if the captured queue destination changes', async () => {
 			const { deps, controller } = busyController();
 			const entry = switchingEntry('codex', { projectPath: '/queued/project' });
-			deps.conversationUi.getExecutionControl.mockReturnValue(controlWithQueue({ entries: [entry] }));
+			deps.conversationUi.getExecutionControl.mockReturnValue(
+				controlWithQueue({ entries: [entry] }),
+			);
 			controller.handleChatSwitchIfChanged('chat-1');
 			deps.composerState.inputText = 'Compose for the queued executor';
 			const attachment = new File(['synthetic'], 'attachment.png', { type: 'image/png' });
 			deps.composerState.images = [attachment];
-			mockCreateQueuedInput.mockRejectedValueOnce(new ApiError(409, 'Queue destination changed', 'STALE_CHAT_OWNERSHIP'));
+			mockCreateQueuedInput.mockRejectedValueOnce(
+				new ApiError(409, 'Queue destination changed', 'STALE_CHAT_OWNERSHIP'),
+			);
 			expect(await controller.submitForChat('chat-1')).toBe('rejected');
-			expect(mockCreateQueuedInput).toHaveBeenCalledWith(expect.objectContaining({
-				expectedAgentOwnershipEpoch: 'epoch-1',
-				expectedQueueDestination: { agentId: 'codex', executorId: 'local', projectPath: '/queued/project', tailEntryId: entry.id },
-			}));
+			expect(mockCreateQueuedInput).toHaveBeenCalledWith(
+				expect.objectContaining({
+					expectedAgentOwnershipEpoch: 'epoch-1',
+					expectedQueueDestination: {
+						agentId: 'codex',
+						executorId: 'local',
+						projectPath: '/queued/project',
+						tailEntryId: entry.id,
+					},
+				}),
+			);
 			expect(mockRunChat).not.toHaveBeenCalled();
 			expect(deps.composerState.inputText).toBe('Compose for the queued executor');
 			expect(deps.composerState.images).toEqual([attachment]);

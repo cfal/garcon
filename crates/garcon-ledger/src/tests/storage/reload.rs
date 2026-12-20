@@ -20,7 +20,11 @@ use crate::{
     },
     service::{TranscriptLedgerService, TranscriptLedgerServiceOptions},
     sqlite_operations::LedgerResult,
-    store::{InitializeViewInput, LedgerAdmissionError, LedgerPin, TranscriptLedgerStore},
+    store::{
+        InitializeViewInput, LedgerAdmissionError, LedgerKey, LedgerPin, TranscriptLedgerStore,
+        TranscriptReadSignal,
+    },
+    view_reader::TranscriptViewAdoption,
 };
 use futures::{StreamExt, future::LocalBoxFuture, stream};
 use garcon_base::{
@@ -55,6 +59,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::clear::{AdoptExisting, Execution, snapshot, store};
 
+mod pending_handoff;
 mod reload_cases;
 
 const CHAT: &str = "1795856400000000";
@@ -165,11 +170,12 @@ struct Registry {
     flushes: Cell<usize>,
     clears: Cell<usize>,
     next_flush: RefCell<Option<(oneshot::Sender<()>, oneshot::Receiver<()>)>>,
+    hidden: Cell<bool>,
 }
 
 impl TranscriptReloadRegistry for Registry {
     fn get_chat(&self, id: &str) -> Option<ReloadChatEntry> {
-        (id == CHAT).then(|| ReloadChatEntry {
+        (id == CHAT && !self.hidden.get()).then(|| ReloadChatEntry {
             transcript: RegisteredTranscriptChat {
                 agent_id: "shell".into(),
                 executor_id: Some("synthetic-executor".into()),
@@ -309,6 +315,30 @@ impl TranscriptReloadIntegrations for Integrations {
     }
 }
 
+struct ObservedAdoption {
+    inner: AdoptExisting,
+    ensured: Cell<usize>,
+    settled: RefCell<Option<oneshot::Sender<()>>>,
+}
+
+impl TranscriptViewAdoption for ObservedAdoption {
+    fn ensure<'a>(
+        &'a self,
+        key: &'a LedgerKey,
+        signal: Option<TranscriptReadSignal<'a>>,
+    ) -> LocalBoxFuture<'a, LedgerResult<TranscriptView>> {
+        self.ensured.set(self.ensured.get() + 1);
+        Box::pin(async move {
+            let view = self.inner.ensure(key, signal).await?;
+            let settled = self.settled.borrow_mut().take();
+            if let Some(settled) = settled {
+                let _ = settled.send(());
+            }
+            Ok(view)
+        })
+    }
+}
+
 struct Fixture {
     store: Rc<TranscriptLedgerStore>,
     ledger: Rc<TranscriptLedgerService>,
@@ -316,6 +346,8 @@ struct Fixture {
     registry: Rc<Registry>,
     history: Rc<History>,
     execution: Rc<Execution>,
+    adoption: Rc<ObservedAdoption>,
+    transferring: Rc<Cell<bool>>,
     reopened: Rc<Cell<usize>>,
     reopened_lease: Rc<RefCell<Option<Rc<ProducerLease>>>>,
     pin: RefCell<Option<LedgerPin>>,
@@ -377,18 +409,27 @@ async fn fixture_with_restore_fault(
         flushes: Cell::new(0),
         clears: Cell::new(0),
         next_flush: RefCell::default(),
+        hidden: Cell::new(false),
     });
     let history = Rc::new(History::default());
     let execution = Rc::new(Execution::default());
     let mutation_lock = Rc::new(KeyedLock::new());
+    let transferring = Rc::new(Cell::new(false));
+    let pending = transferring.clone();
+    let adoption = Rc::new(ObservedAdoption {
+        inner: AdoptExisting(store.clone()),
+        ensured: Cell::new(0),
+        settled: RefCell::new(None),
+    });
     let reopened = Rc::new(Cell::new(0));
     let reopened_lease = Rc::new(RefCell::new(None));
     let count = reopened.clone();
     let reload = Rc::new(TranscriptReloadService::new(
         TranscriptReloadServiceOptions {
             ledger: ledger.clone(),
-            adoption: Rc::new(AdoptExisting(store.clone())),
+            adoption: adoption.clone(),
             registry: registry.clone(),
+            ownership_transfer_pending: Rc::new(move |_| pending.get()),
             integrations: Rc::new(Integrations(history.clone())),
             execution: execution.clone(),
             reopen_producer: Rc::new({
@@ -417,6 +458,8 @@ async fn fixture_with_restore_fault(
         registry,
         history,
         execution,
+        adoption,
+        transferring,
         reopened,
         reopened_lease,
         pin: RefCell::new(Some(pin)),
