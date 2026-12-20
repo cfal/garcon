@@ -350,8 +350,22 @@ async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_per
                 "apiProviderId":PROFILE,
                 "modelEndpointId":ENDPOINT,
                 "modelProtocol":"openai-compatible",
-                "permissionMode":"manualBypass",
             });
+            let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
+            assert_eq!(status, 409, "{reply}");
+            assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");
+            let original = &reply["permissionReview"]["confirmation"];
+            assert_eq!(
+                original["source"]["permissionMode"],
+                json!(entry.permission_mode)
+            );
+            assert_eq!(
+                original["target"]["permissionMode"],
+                json!(entry.permission_mode)
+            );
+            assert_eq!(original["target"]["modelEndpointId"], ENDPOINT);
+            assert!(f.provider.configuration_applies.borrow().is_empty());
+            request["permissionMode"] = json!("manualBypass");
             let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
             assert_eq!(status, 409, "{reply}");
             assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");

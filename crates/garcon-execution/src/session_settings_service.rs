@@ -25,7 +25,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::{is_thinking_mode_supported, normalize_supported_thinking_mode},
     models::validate_model_effort,
-    permission_review::{PermissionConfirmation, PermissionOperation},
+    permission_review::{PermissionConfirmation, PermissionOperation, PermissionReview},
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
@@ -52,7 +52,7 @@ use crate::{
     control_state::{StoredChatExecutionControlState, has_pending_turn_input},
     execution_planning::to_agent_endpoint_selection,
     interactive_read::read_before,
-    permission_review::{from_chat, needs_review, require_review},
+    permission_review::{PermissionReviewRequired, from_chat, needs_review, require_review},
     runtime_router::session_lifecycle::OwnershipTransferPending,
     session_types::AgentSessionSettingsPatch,
     types::{
@@ -742,7 +742,8 @@ impl AgentSessionSettingsService {
                 .directory
                 .check_session_configuration(&current, &integration)
         };
-        if patch.permission_mode.is_some()
+        let browser_model = patch.model.is_some() && patch.browser_review.is_some();
+        if (patch.permission_mode.is_some() || browser_model)
             && !registry.confirmed(chat_id)
             && incarnation == registry.incarnation(chat_id)
         {
@@ -754,10 +755,11 @@ impl AgentSessionSettingsService {
             .agent_session_id
             .as_deref()
             .filter(|session| !session.is_empty());
-        if pending.is_some() && patch.permission_mode.is_none() {
+        let request_refresh = pending.is_some() && patch.permission_mode.is_none();
+        if request_refresh && !browser_model {
             return Err(refresh_required());
         }
-        let mut confirmation = selection_confirmation(
+        let confirmation = selection_confirmation(
             chat_id,
             &entry,
             &previous,
@@ -782,16 +784,6 @@ impl AgentSessionSettingsService {
             Ok(())
         };
         check_replacement()?;
-        if let Some(record) = &pending {
-            if !needs_review(&confirmation.source, &confirmation.target)
-                || needs_review(&record.source, &confirmation.target)
-            {
-                confirmation.source = record.source.clone();
-            }
-            if record.previous.is_none() {
-                confirmation.source.provider_revision = provider_revision(&previous);
-            }
-        }
         let permission_mode_explicit =
             patch.permission_mode.is_some() || permission_mode != entry.permission_mode;
         let check_admission = || -> ExecutionOperationResult<()> {
@@ -831,10 +823,22 @@ impl AgentSessionSettingsService {
                 }
             }
             let supplied = review.confirmation.as_deref();
-            if pending.is_some() {
-                review_stored_mode(confirmation.clone(), &modes, supplied)?;
-            } else {
-                review_settings(&entry, confirmation.clone(), &modes, supplied)?;
+            review_settings(&entry, confirmation.clone(), &modes, supplied)?;
+            let live_needs_review = pending
+                .as_ref()
+                .is_some_and(|record| needs_review(&record.source, &confirmation.target));
+            if request_refresh || (live_needs_review && supplied.is_none()) {
+                let mut supported_modes = modes;
+                if permission_mode == PermissionMode::Plan
+                    && !supported_modes.contains(&PermissionMode::Plan)
+                {
+                    supported_modes.push(PermissionMode::Plan);
+                }
+                return Err(PermissionReviewRequired(PermissionReview {
+                    confirmation,
+                    supported_modes,
+                })
+                .into());
             }
         }
         let prior = pending
@@ -1175,7 +1179,6 @@ pub(crate) fn selection_confirmation(
 #[cfg(test)]
 mod permission_tests {
     use super::*;
-    use crate::permission_review::PermissionReviewRequired;
     use garcon_contract::preambles::ChatPreambleSelection;
     use garcon_js::OptionalNullable;
 

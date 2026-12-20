@@ -561,7 +561,7 @@ async fn failed_provider(phase: &'static str, from: PermissionMode, to: Permissi
             .0
             .confirmation
             .clone();
-        assert_eq!(evidence.source.permission_mode, from);
+        assert_eq!(evidence.source.permission_mode, to);
         assert_eq!(evidence.target.permission_mode, to);
         let mut stale = evidence.clone();
         stale.target.permission_mode = ManualBypass;
@@ -588,6 +588,79 @@ async fn refusal_requires_review_from_the_actual_live_mode() {
 #[tokio::test]
 async fn lost_narrowing_reply_prevents_reuse_until_explicit_refresh() {
     run_case(failed_provider("reply", ManualBypass, Normal)).await;
+}
+
+#[tokio::test]
+async fn reviewed_reversion_after_a_lost_widening_uses_the_refreshed_chat() {
+    use garcon_contract::permission_review::{PermissionConfirmation, PermissionOperation};
+    use garcon_execution::{permission_review::from_chat, session_types::BrowserSettingsReview};
+    run_case(async {
+        for replaced in [false, true] {
+            let store = Store::new(Normal).await;
+            let host = store.admitted_host(Normal);
+            let fixture = Fixture::with_registry(host.clone(), store.registry.clone(), || DEADLINE);
+            let request = |mode, browser_review| {
+                fixture.service.update_session_settings(
+                    ID,
+                    AgentSessionSettingsPatch {
+                        permission_mode: Some(mode),
+                        browser_review,
+                        ..Default::default()
+                    },
+                    Some("owner"),
+                    None,
+                )
+            };
+            host.failure.set(Some("reply"));
+            request(ManualBypass, None).await.unwrap_err();
+            host.failure.set(None);
+            if replaced {
+                host.worker_instance.set("replacement");
+                host.native_turn.set(false);
+                host.admitted.set(false);
+            }
+            let entry = store.live();
+            let source = from_chat(&entry, None);
+            assert_eq!(source.permission_mode, ManualBypass);
+            let mut target = source.clone();
+            target.permission_mode = Normal;
+            let mut evidence = PermissionConfirmation {
+                operation: PermissionOperation::Settings,
+                chat_id: ID.into(),
+                request_id: None,
+                agent_ownership_epoch: entry.agent_ownership_epoch,
+                source,
+                target,
+            };
+            let review = |confirmation| {
+                Some(BrowserSettingsReview {
+                    confirmation: Some(Box::new(confirmation)),
+                })
+            };
+            evidence.source.permission_mode = Normal;
+            request(Normal, review(evidence.clone())).await.unwrap_err();
+            assert!(
+                fixture
+                    .recovery
+                    .assert_dispatch_current(ID, &store.registry)
+                    .is_err()
+            );
+            evidence.source.permission_mode = ManualBypass;
+            request(Normal, review(evidence)).await.unwrap();
+            assert_eq!(store.disk().await.permission_mode, Normal);
+            fixture
+                .recovery
+                .assert_dispatch_current(ID, &store.registry)
+                .unwrap();
+            if replaced {
+                assert_eq!(host.configurations.borrow().len(), 1);
+            } else {
+                assert_eq!(host.provider_mode.get(), Some(Normal));
+                assert_eq!(host.configurations.borrow().len(), 2);
+            }
+        }
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -651,7 +724,7 @@ async fn refresh_cannot_follow_a_reused_facet_to_a_replacement_worker() {
             .0
             .confirmation
             .clone();
-        assert_eq!(evidence.source.permission_mode, Normal);
+        assert_eq!(evidence.source.permission_mode, ManualBypass);
         assert_eq!(evidence.target.permission_mode, ManualBypass);
         initialize(Some(Box::new(evidence))).await.unwrap();
         fixture.service.drain().await;
