@@ -132,8 +132,8 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                         Ok(Some(relocation))
                     },
                     async |native_session| {
-                        Ok(registry
-                            .update_project_path(
+                        registry
+                            .update_project_path_outcome(
                                 CHAT,
                                 ChatRegistryProjectPathUpdate {
                                     path: ChatProjectPathUpdatedPayload {
@@ -144,10 +144,11 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                                     },
                                     native_session,
                                 },
+                                None,
                             )
-                            .await?)
+                            .await
                     },
-                    |_| {
+                    |_, _| {
                         if !matches!(phase, Publication::BeforeCommit) {
                             publish(&ledger, to.clone());
                         }
@@ -160,11 +161,11 @@ async fn relocation_preserves_authoritative_native_history_across_publication() 
                 )
                 .await;
                 if matches!(phase, Publication::Success) {
-                    assert!(outcome.unwrap().is_some());
+                    assert_eq!(outcome.unwrap().entry.project_path, next);
                 } else {
                     assert_eq!(
                         outcome.unwrap_err().to_string(),
-                        "Synthetic publication failure"
+                        "Project path saved but session publication failed"
                     );
                 }
                 controller.shutdown().await.unwrap();

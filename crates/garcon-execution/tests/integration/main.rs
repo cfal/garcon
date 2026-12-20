@@ -15,6 +15,7 @@ mod generation_services;
 mod integration_chat_reference;
 mod ownership;
 mod producer_bindings;
+mod project_path_recovery;
 mod provider_reference_publication;
 mod registry_outcomes;
 mod runtime_router_control;

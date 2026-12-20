@@ -2,6 +2,8 @@ use std::cell::RefCell;
 
 use async_trait::async_trait;
 use garcon_cases::{CaseError, replay, text};
+use garcon_chats::store::{NewChatRegistryEntry, PhasedChatUpdate};
+use garcon_contract::preambles::ChatPreambleSelection;
 use garcon_interface::{
     domain_error::as_domain_error,
     errors::{AgentIntegrationError, is_agent_integration_error_code},
@@ -102,13 +104,42 @@ async fn trace(mode: &str) -> Value {
                 json!(["persist", session])
             });
             match mode {
-                "missing" | "missing-rollback-failed" => Ok(None),
-                "persist-failed" | "double-failure" => Err("synthetic persistence failure".into()),
-                _ => Ok(Some("updated")),
+                "missing" | "missing-rollback-failed" => WriteOutcome::Missing,
+                "persist-failed" | "double-failure" => WriteOutcome::Rejected(
+                    RegistryError::Invalid("synthetic persistence failure".into()),
+                ),
+                _ => {
+                    let chat = NewChatRegistryEntry::new(
+                        ChatId::parse_str("1783725900000200").unwrap(),
+                        "test".into(),
+                        "model".into(),
+                        "updated".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    );
+                    WriteOutcome::Installed {
+                        update: Box::new(PhasedChatUpdate {
+                            entry: ResolvedChat {
+                                id: chat.id,
+                                entry: chat.entry,
+                            },
+                            changed: true,
+                            durability: RegistryDurability::Durable,
+                        }),
+                        sync_error: None,
+                        observer_error: (mode == "observer-failed")
+                            .then(|| RegistryError::Invalid("observer failed".into())),
+                    }
+                }
             }
         },
-        |updated| {
-            effects.borrow_mut().push(json!(["publish", updated]));
+        |updated, publish_session| {
+            assert_eq!(publish_session, mode != "fallback-absent");
+            effects
+                .borrow_mut()
+                .push(json!(["publish", updated.entry.project_path]));
             if mode == "publish-failed" {
                 return Err("synthetic publication failure".into());
             }
@@ -119,7 +150,7 @@ async fn trace(mode: &str) -> Value {
     let warnings = logger.messages(LogLevel::Warn).len();
     match result {
         Ok(result) => {
-            json!({ "result": result, "effects": &*effects.borrow(), "warnings": warnings })
+            json!({ "result": result.entry.project_path, "effects": &*effects.borrow(), "warnings": warnings })
         }
         Err(error) => {
             let domain = as_domain_error(error.as_ref());
@@ -166,4 +197,12 @@ fn project_path_transaction_matches_bun() {
             Ok(runtime.block_on(trace(mode)))
         },
     );
+}
+
+#[tokio::test]
+async fn observer_failure_still_publishes_and_commits() {
+    let outcome = trace("observer-failed").await;
+    assert_eq!(outcome["error"]["message"], "observer failed");
+    assert_eq!(outcome["effects"][2], json!(["publish", "updated"]));
+    assert_eq!(outcome["effects"][3], "commit");
 }
