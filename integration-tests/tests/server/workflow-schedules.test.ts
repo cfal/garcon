@@ -111,5 +111,5 @@ test('a browser-enrolled schedule starts its exact published revision and retain
     const restartedRuns = await fixture.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs?origin=schedule');
     expect(restartedRuns.runs).toHaveLength(1);
     expect(restartedRuns.runs[0]).toMatchObject({ runId: starts[0]?.workflowRunId, origin: { kind: 'schedule', scheduleId: scheduledPrompt.id, slotUtc } });
-  }, { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' } });
+  }, { projectRoots: 'separate' });
 }, 160_000);

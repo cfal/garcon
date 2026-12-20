@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { PullRequestReviewInboxEntry } from '$shared/pull-request-reviews';
+import type { PullRequestInboxEntry } from '../pull-request-inbox.js';
 import type { PullRequestSummary } from '$shared/gh';
 import { groupInbox, matchesInboxSearch } from '../pull-request-inbox.js';
 
@@ -7,12 +7,9 @@ function entry(
 	number: number,
 	pull: Partial<PullRequestSummary> = {},
 	repositoryId = 'repo-a',
-): PullRequestReviewInboxEntry {
+): PullRequestInboxEntry {
 	return {
 		repositoryId,
-		latestRun: null,
-		historyRevision: 0,
-		autoReview: { kind: 'off' },
 		pull: {
 			number,
 			title: `Change ${number}`,
@@ -50,7 +47,7 @@ describe('pull request inbox', () => {
 			entry(4),
 			entry(5),
 		];
-		const groups = groupInbox(entries, { query: '', repositoryId: null });
+		const groups = groupInbox(entries, '');
 		expect(
 			groups.map((group) => [group.id, group.entries.map((item) => item.pull.number)]),
 		).toEqual([
@@ -59,16 +56,6 @@ describe('pull request inbox', () => {
 			['needs-team-review', [3]],
 			['other-open', [5, 4]],
 		]);
-	});
-
-	it('applies the repository filter to every group', () => {
-		const entries = [
-			entry(1, { reviewRequest: 'me' }, 'repo-b'),
-			entry(2, { reviewRequest: 'me' }),
-			entry(3, {}, 'repo-b'),
-		];
-		const groups = groupInbox(entries, { query: '', repositoryId: 'repo-a' });
-		expect(groups.flatMap((group) => group.entries.map((item) => item.pull.number))).toEqual([2]);
 	});
 
 	it.each([

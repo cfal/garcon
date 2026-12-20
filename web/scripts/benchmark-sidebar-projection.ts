@@ -10,14 +10,11 @@ import type {
 	WorkflowSidebarResponse,
 	WorkflowSidebarRun,
 } from '../../contract/workflow-types.js';
+import { type SidebarVirtualWorkflowRunRow } from '../src/lib/sidebar/display/sidebar-virtual-chat-list.js';
 import {
-	SIDEBAR_WORKFLOW_BAND_KEY,
-	sidebarWorkflowGroupKey,
-	sidebarWorkflowRunKey,
-	type SidebarVirtualWorkflowRunRow,
-} from '../src/lib/sidebar/display/sidebar-virtual-chat-list.js';
-import { buildSidebarWorkflowRows } from '../src/lib/sidebar/display/sidebar-workflow-rows.js';
-import { sidebarRunGroupKey } from '../src/lib/workflows/runs/workflow-run-groups.js';
+	buildSidebarWorkflowRows,
+	sidebarEntries,
+} from '../src/lib/sidebar/display/sidebar-workflow-rows.js';
 
 const SIZES = [200, 500, 2_000];
 const SAMPLES = Number(process.env.GARCON_PROFILE_SAMPLES ?? 7);
@@ -30,11 +27,11 @@ const WORKFLOW_TERMINAL_RUNS = 50;
 const WORKFLOW_LINKS = 1_024;
 const WORKFLOW_SCHEDULE_GROUPS = 3;
 const WORKFLOW_SCHEDULE_GROUP_SIZE = 4;
-const WORKFLOW_PULL_REQUEST_GROUPS = 2;
-const WORKFLOW_PULL_REQUEST_GROUP_SIZE = 3;
+const WORKFLOW_RECURRING_GROUPS = 2;
+const WORKFLOW_RECURRING_GROUP_SIZE = 3;
 const WORKFLOW_ROUTINE_RUNS =
 	WORKFLOW_SCHEDULE_GROUPS * WORKFLOW_SCHEDULE_GROUP_SIZE +
-	WORKFLOW_PULL_REQUEST_GROUPS * WORKFLOW_PULL_REQUEST_GROUP_SIZE;
+	WORKFLOW_RECURRING_GROUPS * WORKFLOW_RECURRING_GROUP_SIZE;
 const WORKFLOW_GROUPING_FIELDS = ['executor', 'project', 'activity', 'status'] as const;
 let resultGuard = 0;
 
@@ -98,6 +95,7 @@ function fixture(size: number, nestedProjects: boolean): ChatSessionRecord[] {
 			isArchived,
 			isProcessing: index % 17 === 0,
 			processingPhase: index % 17 === 0 ? 'running' : null,
+			activityStatus: null,
 			canReloadFromNativeHistory: false,
 			isUnread: index % 7 === 0,
 			status: 'running',
@@ -201,9 +199,6 @@ type WorkflowFixtureKind = 'delegated-branch' | 'many-runs';
 interface WorkflowFixture {
 	readonly chats: ChatSessionRecord[];
 	readonly snapshot: WorkflowSidebarResponse;
-	readonly runKeys: readonly string[];
-	readonly groupKeys: readonly string[];
-	readonly groupedRuns: number;
 }
 
 interface WorkflowLayoutMetrics {
@@ -211,7 +206,6 @@ interface WorkflowLayoutMetrics {
 	collapsedRows: number;
 	expandedRows: number;
 	runRows: number;
-	groupRows: number;
 	collapsibleRunRows: number;
 	chatOnly: Metric;
 	collapsed: Metric;
@@ -248,15 +242,6 @@ function liveWorkflowOrigin(index: number): WorkflowRunOrigin {
 				scheduleId: `schedule-live-${index % 6}`,
 				slotUtc: workflowTimestamp(120 + index),
 			};
-		case 2:
-			return {
-				kind: 'pullRequest',
-				triggerId: `trigger-live-${index % 5}`,
-				claimId: `claim-live-${index}`,
-				repoId: `repo-${index % 3}`,
-				prNumber: 100 + index,
-				observedHead: `head-live-${index}`,
-			};
 		default:
 			return { kind: 'manual' };
 	}
@@ -284,6 +269,12 @@ function liveWorkflowRun(index: number): WorkflowSidebarRun {
 		if (index % 5 === 0) attention.budgetLimited = 1;
 	}
 	return {
+		projectPath: '/workspace/project-0',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isPinned: false,
+		isArchived: false,
 		runId: `run-live-${index}`,
 		name: `Live workflow ${index}`,
 		status,
@@ -304,6 +295,12 @@ function terminalWorkflowRun(index: number): WorkflowSidebarRun {
 		const group = Math.floor(index / WORKFLOW_SCHEDULE_GROUP_SIZE);
 		const member = index % WORKFLOW_SCHEDULE_GROUP_SIZE;
 		return {
+			projectPath: '/workspace/project-0',
+			executorId: 'local',
+			childChatIds: [],
+			ownedChatIds: [],
+			isPinned: false,
+			isArchived: false,
 			runId: `run-routine-schedule-${group}-${member}`,
 			name: `Routine checks ${group}`,
 			status: 'completed',
@@ -321,24 +318,27 @@ function terminalWorkflowRun(index: number): WorkflowSidebarRun {
 			linksTruncated: false,
 		};
 	}
-	const pullRequestRuns = WORKFLOW_PULL_REQUEST_GROUPS * WORKFLOW_PULL_REQUEST_GROUP_SIZE;
-	if (index < scheduleGroupRuns + pullRequestRuns) {
+	const recurringRuns = WORKFLOW_RECURRING_GROUPS * WORKFLOW_RECURRING_GROUP_SIZE;
+	if (index < scheduleGroupRuns + recurringRuns) {
 		const local = index - scheduleGroupRuns;
-		const group = Math.floor(local / WORKFLOW_PULL_REQUEST_GROUP_SIZE);
-		const member = local % WORKFLOW_PULL_REQUEST_GROUP_SIZE;
+		const group = Math.floor(local / WORKFLOW_RECURRING_GROUP_SIZE);
+		const member = local % WORKFLOW_RECURRING_GROUP_SIZE;
 		return {
-			runId: `run-routine-pr-${group}-${member}`,
-			name: `PR checks ${group}`,
+			projectPath: '/workspace/project-0',
+			executorId: 'local',
+			childChatIds: [],
+			ownedChatIds: [],
+			isPinned: false,
+			isArchived: false,
+			runId: `run-routine-recurring-${group}-${member}`,
+			name: `Recurring checks ${group}`,
 			status: 'completed',
 			origin: {
-				kind: 'pullRequest',
-				triggerId: `trigger-routine-${group}`,
-				claimId: `claim-routine-${index}`,
-				repoId: `repo-${group}`,
-				prNumber: 200 + group,
-				observedHead: `head-routine-${index}`,
+				kind: 'schedule',
+				scheduleId: `schedule-recurring-${group}`,
+				slotUtc: workflowTimestamp(24_000 + index * 240),
 			},
-			definitionId: `definition-pr-${group}`,
+			definitionId: `definition-recurring-${group}`,
 			updatedAt: workflowTimestamp(24_000 + index * 73),
 			journalVersion: 1 + (index % 11),
 			attention: zeroWorkflowAttention(),
@@ -382,20 +382,19 @@ function terminalWorkflowRun(index: number): WorkflowSidebarRun {
 	}
 	const origin: WorkflowRunOrigin =
 		variant === 7
-			? {
-					kind: 'pullRequest',
-					triggerId: `trigger-individual-${individualIndex}`,
-					claimId: `claim-individual-${individualIndex}`,
-					repoId: `repo-${individualIndex % 3}`,
-					prNumber: 300 + individualIndex,
-					observedHead: `head-individual-${individualIndex}`,
-				}
+			? { kind: 'manual' }
 			: {
 					kind: 'schedule',
 					scheduleId: `schedule-individual-${individualIndex}`,
 					slotUtc: workflowTimestamp(30_000 + index * 60),
 				};
 	return {
+		projectPath: '/workspace/project-0',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isPinned: false,
+		isArchived: false,
 		runId: `run-terminal-${individualIndex}`,
 		name: `Terminal workflow ${individualIndex}`,
 		status,
@@ -502,49 +501,36 @@ function buildWorkflowFixture(kind: WorkflowFixtureKind): WorkflowFixture {
 	const chats = workflowChats(kind);
 	const runs = buildWorkflowRuns();
 	attachWorkflowLinks(runs, chats);
-	const groupCounts = new Map<string, number>();
+	const assigned = new Set<string>();
 	for (const run of runs) {
-		const identity = sidebarRunGroupKey(run, false, false);
-		if (identity !== null) groupCounts.set(identity, (groupCounts.get(identity) ?? 0) + 1);
+		for (const link of run.links)
+			if (!assigned.has(link.chatId)) {
+				assigned.add(link.chatId);
+				run.childChatIds.push(link.chatId);
+				run.ownedChatIds.push(link.chatId);
+			}
 	}
-	const groupKeys: string[] = [];
-	let groupedRuns = 0;
-	for (const [identity, count] of groupCounts) {
-		if (count < 2) continue;
-		groupKeys.push(sidebarWorkflowGroupKey(identity));
-		groupedRuns += count;
-	}
+	const orders = buildSidebarChatOrderMap(chats);
+	orders.normal.push(...runs.map((run) => run.runId));
 	return {
 		chats,
-		snapshot: { revision: 1, runs, hasMoreTerminal: false },
-		runKeys: runs.map((run) => sidebarWorkflowRunKey(run.runId)),
-		groupKeys,
-		groupedRuns,
+		snapshot: {
+			revision: 1,
+			runs,
+			runIds: runs.map((run) => run.runId),
+			hasMoreTerminal: false,
+			orders,
+		},
 	};
 }
-
 function workflowScenario(kind: WorkflowFixtureKind) {
-	const { chats, snapshot, runKeys, groupKeys, groupedRuns } = buildWorkflowFixture(kind);
-	const iterations = Math.max(2, Math.floor(4_000 / chats.length));
-	const allWorkflowKeys = new Set<string>([...runKeys, ...groupKeys]);
+	const { chats, snapshot } = buildWorkflowFixture(kind);
+	const iterations = Math.max(2, Math.floor(4000 / chats.length));
+	const collapsed = new Set(snapshot.runs.map((run) => 'delegation:' + run.runId));
+	const expanded = new Set<string>();
 	const layouts = [
-		{
-			name: 'recent',
-			groupingFields: [] as readonly (typeof WORKFLOW_GROUPING_FIELDS)[number][],
-			useBand: false,
-			collapsed: { expandedKeys: new Set<string>(), collapsedKeys: allWorkflowKeys },
-			expanded: { expandedKeys: allWorkflowKeys, collapsedKeys: new Set<string>() },
-		},
-		{
-			name: 'band',
-			groupingFields: [...WORKFLOW_GROUPING_FIELDS],
-			useBand: true,
-			collapsed: {
-				expandedKeys: new Set<string>(),
-				collapsedKeys: new Set([SIDEBAR_WORKFLOW_BAND_KEY]),
-			},
-			expanded: { expandedKeys: allWorkflowKeys, collapsedKeys: new Set<string>() },
-		},
+		{ name: 'recent', groupingFields: [] },
+		{ name: 'grouped', groupingFields: [...WORKFLOW_GROUPING_FIELDS] },
 	];
 	const layoutMetrics: Record<string, WorkflowLayoutMetrics> = {};
 	for (const layout of layouts) {
@@ -560,32 +546,21 @@ function workflowScenario(kind: WorkflowFixtureKind) {
 			pinnedInsertPosition: 'top' as const,
 			groupNestedProjectPaths: false,
 		};
-		const buildCombined = (expandedKeys: ReadonlySet<string>, collapsedKeys: ReadonlySet<string>) =>
-			buildSidebarWorkflowRows({
-				chats: buildSidebarRowModel(projectionInput),
-				allChats: chats,
-				snapshot,
-				stale: false,
-				filter: 'all',
-				query: '',
-				chatOnlyFilter: false,
-				useBand: layout.useBand,
-				selectedChatId: null,
-				selectedRunId: null,
-				expandedKeys,
-				collapsedKeys,
-				nestDelegatedChats: true,
-				separateArchivedBranches: true,
-			});
+		const buildCombined = (collapsedProjectKeys: ReadonlySet<string>) => {
+			const { allChats } = sidebarEntries(chats, snapshot, '');
+			return buildSidebarWorkflowRows(
+				buildSidebarRowModel({
+					...projectionInput,
+					allChats,
+					orders: buildSidebarChatOrderMap(allChats),
+					collapsedProjectKeys,
+				}),
+				null,
+			);
+		};
 		const chatOnlyModel = buildSidebarRowModel(projectionInput);
-		const collapsedModel = buildCombined(
-			layout.collapsed.expandedKeys,
-			layout.collapsed.collapsedKeys,
-		);
-		const expandedModel = buildCombined(
-			layout.expanded.expandedKeys,
-			layout.expanded.collapsedKeys,
-		);
+		const collapsedModel = buildCombined(collapsed);
+		const expandedModel = buildCombined(expanded);
 		const runRows = expandedModel.rows.filter(
 			(row): row is SidebarVirtualWorkflowRunRow => row.type === 'workflow-run',
 		);
@@ -594,19 +569,10 @@ function workflowScenario(kind: WorkflowFixtureKind) {
 			collapsedRows: collapsedModel.rows.length,
 			expandedRows: expandedModel.rows.length,
 			runRows: runRows.length,
-			groupRows: expandedModel.rows.filter((row) => row.type === 'workflow-group').length,
 			collapsibleRunRows: runRows.filter((row) => row.collapsible).length,
 			chatOnly: profile(() => buildSidebarRowModel(projectionInput).rows.length, iterations),
-			collapsed: profile(
-				() =>
-					buildCombined(layout.collapsed.expandedKeys, layout.collapsed.collapsedKeys).rows.length,
-				iterations,
-			),
-			expanded: profile(
-				() =>
-					buildCombined(layout.expanded.expandedKeys, layout.expanded.collapsedKeys).rows.length,
-				iterations,
-			),
+			collapsed: profile(() => buildCombined(collapsed).rows.length, iterations),
+			expanded: profile(() => buildCombined(expanded).rows.length, iterations),
 		};
 	}
 	return {
@@ -616,8 +582,6 @@ function workflowScenario(kind: WorkflowFixtureKind) {
 		liveRuns: WORKFLOW_LIVE_RUNS,
 		terminalRuns: WORKFLOW_TERMINAL_RUNS,
 		links: snapshot.runs.reduce((sum, run) => sum + run.links.length, 0),
-		groupedRuns,
-		groups: groupKeys.length,
 		iterations,
 		layouts: layoutMetrics,
 	};

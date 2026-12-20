@@ -3,7 +3,6 @@ import { GitServiceError } from './git-error.js';
 import { GIT_MAX_RESULT_BYTES, isGitMutation, type ExecutionGitResults, type ExecutionGhResults, type GitExecutorScope } from './git-execution.js';
 import type { GitMethod } from './git.js';
 import { PULL_REQUEST_AUTHOR_ASSOCIATIONS } from './gh.js';
-import { isGhActorIdentity, isGhRepositoryIdentity } from './gh-identity.js';
 
 type Check = (value: unknown) => boolean;
 const str: Check = v => typeof v === 'string';
@@ -160,13 +159,6 @@ export function validateGhResult<K extends keyof ExecutionGhResults>(method: K, 
       isCrossRepository: bool, authorAssociation: oneOf(...PULL_REQUEST_AUTHOR_ASSOCIATIONS), authorIsBot: bool, authoredByViewer: bool,
       labels: array(str), reviewRequest: oneOf('me', 'team', null) })),
       repo: nullable(x => shape(x, { nameWithOwner: str, url: str })), viewerLogin: nullable(str) });
-  } else if (method === 'getPullRequestReviewTarget') {
-    valid = shape(value, { repository: isGhRepositoryIdentity, viewer: isGhActorIdentity, number: num, state, headRefOid: str,
-      markedComments: array(x => shape(x, { id: str, url: str, marker: str, isMinimized: bool, author: nullable(isGhActorIdentity) })) });
-  } else if (method === 'createPullRequestComment') {
-    valid = shape(value, { id: str, url: str });
-  } else if (method === 'minimizePullRequestComment') {
-    valid = shape(value, { minimized: bool });
   } else {
     valid = shape(value, { ...identity, body: str, mergeable: oneOf('mergeable', 'conflicting', 'unknown'), files: array(reviewFile, 10_000), fileBodies: map(isGitPatchBody),
       checks: array(x => shape(x, { name: str, state: oneOf('success', 'failure', 'pending', 'neutral', 'skipped'), url: optional(str) })),

@@ -9,9 +9,8 @@ import { parseChatMessage } from '$shared/chat-types';
 import { parseTicketMutationReceipt } from '$shared/garcon-ticket-result';
 import { isMinuteAlignedIso } from '$shared/scheduled-prompts';
 import { parseTicketDetail, parseTicketHistoryPage, parseTicketPage } from '$shared/ticket-responses';
-import type { PullRequestTriggerConfig, PullRequestTriggerPreviewResponse, PullRequestTriggerResponse, PullRequestWorkflowPostResponse } from '$shared/pull-request-trigger';
-import type { GhActorIdentity } from '$shared/gh';
-import { SCRIPT_PERMISSION_KEYS, type ScriptPermissions } from '$shared/script-permissions';
+import type { ScriptPermissions } from '$shared/script-permissions';
+import { parseScriptPermissions } from '$shared/script-permission-parsing';
 import { isWorkflowSemanticsVersion } from '$shared/workflow-types';
 import { isSimulatedWorkflowChatId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
 import {
@@ -22,10 +21,13 @@ import {
 import type {
 	WorkflowAction,
 	WorkflowActionKind,
+	WorkflowBudget,
 	WorkflowBundle,
 	WorkflowBundleResponse,
 	WorkflowCause,
 	WorkflowChoice,
+	WorkflowControllerActions,
+	WorkflowControllerCapability,
 	WorkflowDefinition,
 	WorkflowDefinitionResponse,
 	WorkflowDefinitionsResponse,
@@ -56,6 +58,7 @@ import { WorkflowDecodeError } from './workflow-decode-error.js';
 import {
 	flag,
 	integer,
+	positiveU32,
 	jsonObject,
 	jsonValue,
 	list,
@@ -181,18 +184,9 @@ function settings(value: unknown, path: string): WorkflowSettings {
 }
 
 function scriptPermissions(value: unknown, path: string): ScriptPermissions {
-	const source = record(value, path);
-	const mode = oneOf(['global', 'off', 'bypass', 'custom'] as const)(source.mode, `${path}.mode`);
-	if (mode !== 'custom') {
-		if (source.rules !== undefined) throw new WorkflowDecodeError(`${path}.rules`);
-		return { mode };
-	}
-	if (source.rules === undefined) return { mode };
-	const rules = Object.fromEntries(Object.entries(record(source.rules, `${path}.rules`)).map(([key, value]) => {
-		const rulePath = `${path}.rules.${key}`;
-		return [oneOf(SCRIPT_PERMISSION_KEYS)(key, rulePath), oneOf(['global', 'allow', 'ask', 'deny'] as const)(value, rulePath)];
-	}));
-	return { mode, rules };
+	const permissions = parseScriptPermissions(value);
+	if (!permissions) throw new WorkflowDecodeError(path);
+	return permissions;
 }
 
 function action(value: unknown, path: string): WorkflowAction {
@@ -310,6 +304,13 @@ function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 	};
 }
 
+export function decodeWorkflowDefaults(value: unknown, path: string): WorkflowBundle['runDefaults'] {
+	if (value === undefined) return undefined;
+	const defaults = settings(value, path);
+	if (defaults.executorId !== undefined || defaults.projectPath !== undefined) throw new WorkflowDecodeError(path);
+	return defaults;
+}
+
 function bundle(value: unknown, path: string): WorkflowBundle {
 	const source = record(value, path);
 	const { semanticsVersion } = source;
@@ -322,6 +323,7 @@ function bundle(value: unknown, path: string): WorkflowBundle {
 	return {
 		entry,
 		files,
+		...(source.runDefaults === undefined ? {} : { runDefaults: decodeWorkflowDefaults(source.runDefaults, `${path}.runDefaults`) }),
 		semanticsVersion,
 	};
 }
@@ -572,96 +574,23 @@ export function decodeBundleResponse(value: unknown): WorkflowBundleResponse {
 	};
 }
 
-function pullRequestTriggerConfig(value: unknown, path: string): PullRequestTriggerConfig {
+function launchBudget(value: unknown, path: string): WorkflowBudget {
+	const { maxLaunches } = record(value, path);
+	return maxLaunches === undefined ? {} : { maxLaunches: positiveU32(maxLaunches, `${path}.maxLaunches`) };
+}
+
+const controllerCapability = oneOf<WorkflowControllerCapability>([
+	'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
+	'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+]);
+
+function controllerActions(value: unknown, path: string): WorkflowControllerActions {
 	const source = record(value, path);
-	const target = record(source.target, `${path}.target`);
-	const budget = record(source.budget, `${path}.budget`);
-	const filters = record(source.filters, `${path}.filters`);
-	const fields = record(source.eventInputs, `${path}.eventInputs`);
-	const eventType = oneOf(['repository', 'number', 'observedHead'] as const);
-	const postToGithub = optional(source.postToGithub, `${path}.postToGithub`, flag);
+	if (source.scope !== 'workspace') throw new WorkflowDecodeError(`${path}.scope`);
 	return {
-		connectionId: text(source.connectionId, `${path}.connectionId`),
-		definitionId: text(source.definitionId, `${path}.definitionId`),
-		revision: integer(source.revision, `${path}.revision`),
-		target: {
-			executorId: text(target.executorId, `${path}.target.executorId`),
-			projectPath: text(target.projectPath, `${path}.target.projectPath`),
-			agentId: text(target.agentId, `${path}.target.agentId`),
-		},
-		budget: { maxLaunches: integer(budget.maxLaunches, `${path}.budget.maxLaunches`) },
-		fixedInputs: jsonObject(source.fixedInputs, `${path}.fixedInputs`),
-		eventInputs: Object.fromEntries(Object.entries(fields).map(([key, raw]) => [key, eventType(raw, `${path}.eventInputs.${key}`)])),
-		filters: {
-			skipDrafts: flag(filters.skipDrafts, `${path}.filters.skipDrafts`),
-			trustedAuthorsOnly: flag(filters.trustedAuthorsOnly, `${path}.filters.trustedAuthorsOnly`),
-			onlyWhenReviewRequested: flag(filters.onlyWhenReviewRequested, `${path}.filters.onlyWhenReviewRequested`),
-		},
-		debounceMinutes: integer(source.debounceMinutes, `${path}.debounceMinutes`),
-		dailyLimit: integer(source.dailyLimit, `${path}.dailyLimit`),
-		maxFirings: integer(source.maxFirings, `${path}.maxFirings`),
-		...(postToGithub === undefined ? {} : { postToGithub }),
+		scope: source.scope,
+		capabilities: list(source.capabilities, `${path}.capabilities`, controllerCapability),
 	};
-}
-
-function githubActor(value: unknown, path: string): GhActorIdentity {
-	const actor = record(value, path);
-	return { id: text(actor.id, `${path}.id`), login: text(actor.login, `${path}.login`) };
-}
-
-export function decodePullRequestTriggerPreview(value: unknown): PullRequestTriggerPreviewResponse {
-	const path = 'pullRequestTriggerPreview';
-	const source = record(value, path);
-	const exclusion = oneOf(['draft', 'fork', 'untrustedAuthor', 'reviewNotRequested', 'invalidEvent'] as const);
-	return {
-		configDigest: text(source.configDigest, `${path}.configDigest`),
-		preview: decodePreviewResponse(source.preview),
-		postingActor: source.postingActor === null ? null : githubActor(source.postingActor, `${path}.postingActor`),
-		pulls: list(source.pulls, `${path}.pulls`, (raw, itemPath) => {
-			const item = record(raw, itemPath);
-			return {
-				number: integer(item.number, `${itemPath}.number`),
-				observedHead: text(item.observedHead, `${itemPath}.observedHead`),
-				exclusion: item.exclusion === null ? null : exclusion(item.exclusion, `${itemPath}.exclusion`),
-			};
-		}),
-	};
-}
-
-export function decodePullRequestWorkflowPost(value: unknown): PullRequestWorkflowPostResponse {
-	const source = record(value, 'pullRequestWorkflowPost');
-	if (source.post === null) return { post: null };
-	const path = 'pullRequestWorkflowPost.post';
-	const post = record(source.post, path);
-	const status = oneOf(['none', 'posted', 'too-long', 'stale', 'failed', 'unknown', 'abandoned'] as const)(post.status, `${path}.status`);
-	const abandonedAt = optional(post.abandonedAt, `${path}.abandonedAt`, text);
-	if (status === 'abandoned' && (abandonedAt === undefined || !Number.isFinite(Date.parse(abandonedAt)))) {
-		throw new WorkflowDecodeError(`${path}.abandonedAt`);
-	}
-	return { post: {
-		actor: post.actor === null ? null : githubActor(post.actor, `${path}.actor`),
-		status,
-		commentUrl: post.commentUrl === null ? null : text(post.commentUrl, `${path}.commentUrl`),
-		postedAt: post.postedAt === null ? null : text(post.postedAt, `${path}.postedAt`),
-		message: post.message === null ? null : text(post.message, `${path}.message`),
-		...(abandonedAt === undefined ? {} : { abandonedAt }),
-	} };
-}
-
-export function decodePullRequestTriggerResponse(value: unknown): PullRequestTriggerResponse {
-	const source = record(value, 'pullRequestTrigger');
-	if (source.trigger === null) return { trigger: null };
-	const path = 'pullRequestTrigger.trigger';
-	const trigger = record(source.trigger, path);
-	return { trigger: {
-		id: text(trigger.id, `${path}.id`),
-		config: pullRequestTriggerConfig(trigger.config, `${path}.config`),
-		generation: integer(trigger.generation, `${path}.generation`),
-		enabled: flag(trigger.enabled, `${path}.enabled`),
-		baselineEstablished: flag(trigger.baselineEstablished, `${path}.baselineEstablished`),
-		pendingClaim: flag(trigger.pendingClaim, `${path}.pendingClaim`),
-		remainingFirings: integer(trigger.remainingFirings, `${path}.remainingFirings`),
-	} };
 }
 
 export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
@@ -673,13 +602,12 @@ export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
 		inputsDigest: text(source.inputsDigest, 'preview.inputsDigest'),
 		semanticsVersion: source.semanticsVersion,
 		actions: list(source.actions, 'preview.actions', previewAction),
+		controllerActions: controllerActions(source.controllerActions, 'preview.controllerActions'),
 		requiresBypassConfirmation: flag(
 			source.requiresBypassConfirmation,
 			'preview.requiresBypassConfirmation',
 		),
-		budget: {
-			maxLaunches: integer(record(source.budget, 'preview.budget').maxLaunches, 'preview.budget.maxLaunches'),
-		},
+		budget: launchBudget(source.budget, 'preview.budget'),
 		diagnostics: list(source.diagnostics ?? [], 'preview.diagnostics', diagnostic),
 	};
 }

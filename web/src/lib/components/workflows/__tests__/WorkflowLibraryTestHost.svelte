@@ -6,6 +6,7 @@
 		setModelCatalog,
 		setNotifications,
 		setScheduledPrompts,
+		setLocalSettings,
 		setWorkflowWorkspace,
 		setWorkspaceContext,
 		setWorkspaceCoordinator,
@@ -18,9 +19,13 @@
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 	import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
+	import WorkflowModal from '../WorkflowModal.svelte';
+	import { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import WorkflowLibrary from '../WorkflowLibrary.svelte';
 
 	let {
+		modal = false,
+		onviewruns,
 		workflows,
 		workspace,
 		notifications,
@@ -32,6 +37,8 @@
 		visible = true,
 		presentation = 'window-1',
 	}: {
+		modal?: boolean;
+		onviewruns: (id: string) => void;
 		workflows: WorkflowWorkspace;
 		workspace: Pick<WorkspaceCoordinator, 'openWorkflowSurface'>;
 		notifications: NotificationsStore;
@@ -44,6 +51,7 @@
 		presentation?: 'mobile' | `window-${string}`;
 	} = $props();
 	untrack(() => {
+		setLocalSettings(new LocalSettingsStore());
 		setWorkflowWorkspace(workflows);
 		setWorkspaceCoordinator(workspace as WorkspaceCoordinator);
 		setNotifications(notifications);
@@ -55,4 +63,8 @@
 	});
 </script>
 
-<WorkflowLibrary {visible} {presentation} />
+{#if modal}
+	<WorkflowModal {presentation} {onviewruns} />
+{:else}
+	<WorkflowLibrary {onviewruns} {visible} {presentation} />
+{/if}

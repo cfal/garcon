@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_aborts::ExecutionAborts,
-    managed_operation::{ManagedCheckpoint, ManagedStopOutcome, ManagedTurnKey},
+    managed_operation::{ManagedCheckpoint, ManagedTurnKey},
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
     session_types::require_chat_execution_config,
@@ -430,36 +430,6 @@ impl RuntimeSessions {
                 },
             );
         }
-    }
-
-    pub async fn interrupt_managed_turn(
-        &self,
-        turn: &ManagedTurnKey,
-    ) -> ExecutionOperationResult<ManagedStopOutcome> {
-        let chat_id = turn.chat_id.as_str();
-        let run_id = turn.turn_id.as_str();
-        if self.ledger.active_run_id(chat_id).as_deref() != Some(run_id) {
-            return Ok(ManagedStopOutcome::NotCurrent);
-        }
-        let execution = self
-            .executions
-            .borrow()
-            .get(chat_id)
-            .filter(|execution| execution.run_id == run_id)
-            .cloned();
-        let Some(execution) = execution else {
-            return Ok(ManagedStopOutcome::Failed);
-        };
-        self.fence_script_producer(chat_id, run_id);
-        let acknowledged = self
-            .aborts
-            .interrupt_exact(&execution.agent_id, &execution.handle)
-            .await?;
-        Ok(if acknowledged {
-            ManagedStopOutcome::InterruptRequested
-        } else {
-            ManagedStopOutcome::Failed
-        })
     }
 
     pub fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {

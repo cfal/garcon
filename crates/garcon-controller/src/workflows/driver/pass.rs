@@ -48,8 +48,8 @@ pub(super) struct RunContext {
     pub(super) run_id: String,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
+    pub(super) script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub(super) fork_permissions: ManagedForkPermissionPolicy,
-    pub(super) pr_review: bool,
 }
 
 impl RunContext {
@@ -278,8 +278,12 @@ impl WorkflowDriver {
             run_id: run_id.to_owned(),
             snapshot: detail.snapshot,
             version,
+            script_profile: if detail.summary.origin == WorkflowRunOrigin::Manual {
+                garcon_contract::script_permissions::ScriptTurnProfile::Interactive
+            } else {
+                garcon_contract::script_permissions::ScriptTurnProfile::Unattended
+            },
             fork_permissions: fork_permissions(&detail.summary.origin),
-            pr_review: matches!(detail.summary.origin, WorkflowRunOrigin::PullRequest { .. }),
         });
         let candidates: Vec<Candidate> = pending
             .into_iter()

@@ -3,8 +3,8 @@
 	import { cn } from '$lib/utils/cn';
 	import { Button } from '$lib/components/ui/button';
 	import { getAppShell, getExecutors, getModelCatalog, getWorkspaceWindowDnd } from '$lib/context';
-	import Pin from '@lucide/svelte/icons/pin';
-	import Archive from '@lucide/svelte/icons/archive';
+	import SidebarChatStateBadge from './SidebarChatStateBadge.svelte';
+	import { menuTriggerClass, mobileMenuTriggerClass, menuAnchorClass } from './sidebar-row-menu';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
 	import {
 		DropdownMenu,
@@ -160,7 +160,6 @@
 	let retainMenuContent = $state(false);
 	let menuTrigger = $state<HTMLButtonElement | null>(null);
 	let menuFocusReturnTarget: HTMLButtonElement | null = null;
-	const menuTriggerClass = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sidebar-border/70 bg-background text-muted-foreground transition-colors hover:bg-background hover:text-foreground';
 
 	$effect.pre(() => {
 		if (isMobile || isMultiSelectMode) retainMenuContent = false;
@@ -253,24 +252,7 @@
 			{m.sidebar_chat_archived_status()}
 		</span>
 	{:else if !isMultiSelectMode && (isPinned || isArchived)}
-		<div
-			class={cn(
-				'relative flex h-4 w-4 shrink-0 items-center justify-center rounded-full border',
-				isPinned
-					? 'border-sidebar-badge-pinned-border bg-sidebar-badge-pinned-bg'
-					: 'border-sidebar-badge-archived-border bg-sidebar-badge-archived-bg',
-			)}
-			data-slot="sidebar-chat-state-badge"
-		>
-			{#if isPinned}
-				<Pin class="size-2.5 text-sidebar-badge-pinned-foreground" />
-			{:else}
-				<Archive class="size-2.5 text-sidebar-badge-archived-foreground" />
-			{/if}
-			<span class="sr-only">
-				{isPinned ? m.sidebar_chat_pinned_status() : m.sidebar_chat_archived_status()}
-			</span>
-		</div>
+		<SidebarChatStateBadge {isPinned} />
 	{/if}
 {/snippet}
 
@@ -363,7 +345,7 @@
 				<button
 					type="button"
 					data-sidebar-touch-drag-ignore
-					class="ml-1 mr-2 flex shrink-0 items-center justify-center py-0 pl-1 pr-3 text-muted-foreground transition-colors hover:text-foreground active:bg-accent"
+					class={mobileMenuTriggerClass}
 					onclick={handleMobileMenuClick}
 					aria-label={m.sidebar_chat_more_actions()}
 				>
@@ -407,8 +389,7 @@
 		<div
 			class={cn(
 				'absolute z-20',
-				!isAtCursor &&
-					'sidebar-item-menu-anchor right-1 hidden md:block opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100',
+				!isAtCursor && menuAnchorClass,
 				!isAtCursor && hasAdditionalLines && 'top-1',
 				!isAtCursor && !hasAdditionalLines && 'top-1/2 -translate-y-1/2',
 			)}

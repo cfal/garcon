@@ -5,7 +5,7 @@ use tokio_util::sync::CancellationToken;
 use super::super::super::{
     errors::{Fault, FaultResult, WorkflowStoreErrorKind},
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
-    schema::WORKFLOW_SCHEMA,
+    schema::JOURNAL_SCHEMA,
 };
 use super::super::check_cancelled;
 use super::{
@@ -17,18 +17,15 @@ use super::{
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
-    db.execute_batch(&WORKFLOW_SCHEMA.join(";\n")).unwrap();
-    db.execute(
-        "INSERT INTO workflow_bundles VALUES ('bundle', '{}', 2, 't0')",
-        [],
-    )
-    .unwrap();
+    db.execute_batch(&JOURNAL_SCHEMA.join(";\n")).unwrap();
+    db.execute("INSERT INTO frozen_source VALUES ('bundle', '{}')", [])
+        .unwrap();
     db
 }
 
 fn ensure_run(db: &Connection, run_id: &str) {
     db.execute(
-        "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
+        "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived, created_at, updated_at, origin_kind, origin_json)
          VALUES (?, ?, 'active', NULL, NULL, 'bundle', 1, 'garcon-workflows/3 monty-1.7.0', '{}',
@@ -150,6 +147,7 @@ fn insert_attempt(db: &Connection, attempt: &AttemptSpec<'_>) {
 
 fn sidebar_run(run_id: &str, status: RunStatus) -> SidebarRun {
     SidebarRun {
+        is_archived: false,
         run_id: run_id.to_owned(),
         name: "Run".to_owned(),
         status,
@@ -627,6 +625,7 @@ fn max_run(index: usize) -> SidebarRun {
     let run_id = format!("{index:03}{}", "\"".repeat(253));
     let id = "\"".repeat(256);
     SidebarRun {
+        is_archived: false,
         run_id,
         name: "\u{0001}".repeat(512),
         status: if index.is_multiple_of(2) {
@@ -634,12 +633,9 @@ fn max_run(index: usize) -> SidebarRun {
         } else {
             RunStatus::Completed
         },
-        origin: WorkflowRunOrigin::PullRequest {
-            trigger_id: id.clone(),
-            claim_id: id.clone(),
-            repo_id: id.clone(),
-            pr_number: u32::MAX,
-            observed_head: "a".repeat(64),
+        origin: WorkflowRunOrigin::Schedule {
+            schedule_id: id.clone(),
+            slot_utc: "2026-01-01T00:00:00.000Z".into(),
         },
         definition_id: Some(id),
         updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
@@ -663,7 +659,7 @@ fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
     let operation_id = "\"".repeat(256);
     let chat_id = "\"".repeat(256);
     let mut runs = Vec::new();
-    for index in 0..306usize {
+    for index in 0..350usize {
         let run = max_run(index);
         insert_operation(&db, &run.run_id, &operation_id, 1, "agent");
         insert_attempt(
@@ -719,7 +715,7 @@ fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
         assert_eq!(run.updated_at, "2026-01-01T00:00:00.000Z");
         assert_eq!(run.journal_version, u64::MAX);
         assert_eq!(run.attention.budget_limited, u32::MAX);
-        assert!(matches!(run.origin, WorkflowRunOrigin::PullRequest { .. }));
+        assert!(matches!(run.origin, WorkflowRunOrigin::Schedule { .. }));
     }
     let snapshot = SidebarSnapshot {
         revision: u64::MAX,

@@ -51,7 +51,7 @@ crates/
   garcon-remote-client/          Remote executor RPC client, continuity, target manager
   garcon-chats/                  Chat registry, metadata, carryover, ownership journal
   garcon-ledger/                 Authoritative per-chat SQLite transcript
-  garcon-stores/                 Other workspace stores; tickets, reviews and workflows on SQLite workers
+  garcon-stores/                 Other workspace stores; tickets on a SQLite worker, and the workflow stores
   garcon-workflows/              Workflow declarations, journal replay and fixture-only simulation
   garcon-script/                 Stateless script stepping and host call verification
   garcon-eval-protocol/          Private evaluator messages and limits
@@ -121,15 +121,29 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
   `crates/garcon-stores/src/shares/`. The current transcript authority is
   `crates/garcon-ledger/`, which also owns native history seeding, adoption and
   the rollback of a failed staged view.
-- Automatic pull request review is
-  `crates/garcon-pull-request-reviews/` (the scanner, runner and
-  poster) over the SQLite store in
-  `crates/garcon-stores/src/pull_request_reviews/`, which runs on a private
-  SQLite worker thread.
+- Pull request views are read-only. The browser calls `GET /api/v1/gh/status`,
+  `GET /api/v1/gh/pull-requests` and `GET /api/v1/gh/pull-request` for the
+  selected executor and project, and `ExecutionGhService` in
+  `crates/garcon-runtime/src/gh/` runs `gh` on that executor. Garcon stores no
+  repository connection, scan or review state, starts no review, and writes
+  nothing to GitHub.
 - [Workflows](workflow-engine.md) use the replay engine in `crates/garcon-workflows/`
-  and the private journal in `crates/garcon-stores/src/workflows/`. The controller
-  owns admission and scheduling; `garcon-execution` supplies managed turns and
-  point forks. Simulation does not use these execution ports.
+  and the stores in `crates/garcon-stores/src/workflows/`.
+  `workflows.sqlite` holds saved definitions, revisions, scheduling, launch
+  receipts and compact run summaries for history. Each execution owns
+  `workflow-runs/<id>/journal.sqlite` with an `artifacts/` directory beside it.
+  `crates/garcon-chats/` registers workflow runs beside chats as typed entries
+  in `chats.json`, and one allocator issues the 16-digit IDs of both. The
+  controller owns admission and scheduling in
+  `crates/garcon-controller/src/workflows/`, and `garcon-execution` supplies
+  managed turns and point forks. Simulation does not use these execution ports.
+- Script and CLI permission contracts live in
+  `crates/garcon-contract/src/script_permissions/`. A remote executor's rules
+  are saved with its configuration in `crates/garcon-stores/src/executors/`.
+  Local's rules and the initial rules for new executors are saved by
+  `crates/garcon-stores/src/settings/script_permissions_store.rs` in
+  `project-settings.json`. `crates/garcon-controller/src/script_permissions/`
+  resolves the rules for each chat operation and owns approvals.
 - `garcon-contract::script` defines the versioned step request, indexed typed
   calls and answers, and terminal replies. The controller and executor each
   launch a fresh copy of their own executable in
@@ -148,6 +162,27 @@ The controller owns chats, ledgers, queues, schedules, provider configuration/cr
 
 Use direct module imports. Keep tests and private fixtures beside their owning
 concern rather than introducing barrel modules or compatibility re-exports.
+
+## Workflow Storage
+
+Inside the controller workspace, each store has one owner.
+
+| Store | Owner of data |
+| --- | --- |
+| `chats.json` | Typed chat and workflow execution entries, identity, project, parent and enumeration fields |
+| `chat-metadata.json` | Rebuildable previews and recent activity |
+| `project-settings.json` | Shared manual order, pins and archived ordering, and Local and initial Script and CLI rules |
+| `workflows.sqlite` | Definitions, revisions, scheduling, launch receipts and cross-run coordination |
+| `workflow-runs/<id>/journal.sqlite` | Frozen source and configuration, steps, attempts, events, decisions, signals, checkpoints, recovery and final results |
+| `workflow-runs/<id>/artifacts/` | Execution-owned files |
+| Existing chat directories | Each chat's own transcript ledger |
+
+A run journal commits a step's result and progress together. History is
+enumerated from the compact rows in `workflows.sqlite`, so listing runs never
+opens every journal. The layout replaced the former shared execution journal in
+one clean cutover with no migration or dual writes. Chat IDs and ledgers are
+unchanged. [Workflow engine](workflow-engine.md#storage-and-identity) covers
+recovery. Archived runs stay until a user deletes them.
 
 The opt-in ARM64 executor path uses `scripts/build-linux.sh` via xtask, `scripts/verify-arm64-executor.ts` for the single-executor archive inventory and ELF checks, and `scripts/smoke-rust-processes.js` for evaluation and connection checks.
 

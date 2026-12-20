@@ -1,64 +1,139 @@
 <script lang="ts">
-	import * as m from '$lib/paraglide/messages.js';
+	import { onDestroy } from 'svelte';
+	import {
+		clampWorkflowSplitRatio,
+		WORKFLOW_SPLIT_DEFAULT_RATIO,
+		WORKFLOW_SPLIT_KEYBOARD_STEP,
+		workflowSplitRatioAt,
+		type WorkflowSplitBounds,
+	} from './workflow-split-ratio.js';
 
 	let {
-		ratio,
+		value,
+		bounds,
+		label,
+		controls,
 		container,
-		onchange,
+		onresize,
 	}: {
-		ratio: number;
+		value: number;
+		bounds: WorkflowSplitBounds;
+		label: string;
+		controls: string;
 		container: HTMLElement | null;
-		onchange: (ratio: number) => void;
+		onresize: (ratio: number) => void;
 	} = $props();
-	let dragging = $state(false);
+	let activePointer = $state<number | null>(null);
+
+	function direction(element: HTMLElement): 'ltr' | 'rtl' {
+		return getComputedStyle(element).direction === 'rtl' ? 'rtl' : 'ltr';
+	}
+
+	function resize(ratio: number): void {
+		onresize(clampWorkflowSplitRatio(ratio, bounds));
+	}
 
 	function pointerdown(event: PointerEvent): void {
-		if (event.button !== 0) return;
+		if (event.button !== 0 || !event.isPrimary || activePointer !== null) return;
 		event.preventDefault();
-		dragging = true;
-		(event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
+		activePointer = event.pointerId;
+		(event.currentTarget as HTMLElement).setPointerCapture?.(event.pointerId);
 	}
 
 	function pointermove(event: PointerEvent): void {
-		if (!dragging || !container) return;
+		if (event.pointerId !== activePointer || !container) return;
 		const rect = container.getBoundingClientRect();
-		if (rect.width <= 0) return;
-		onchange((event.clientX - rect.left) / rect.width);
+		resize(workflowSplitRatioAt(event.clientX, rect, direction(container)));
 	}
 
 	function release(event: PointerEvent): void {
-		if (!dragging) return;
-		dragging = false;
+		if (event.pointerId !== activePointer) return;
 		const target = event.currentTarget as HTMLElement;
-		if (target.hasPointerCapture(event.pointerId)) target.releasePointerCapture(event.pointerId);
+		const pointerId = activePointer;
+		activePointer = null;
+		if (target.hasPointerCapture?.(pointerId)) target.releasePointerCapture(pointerId);
 	}
 
 	function keydown(event: KeyboardEvent): void {
-		if (event.key === 'ArrowLeft') {
-			event.preventDefault();
-			onchange(ratio - 0.05);
-		} else if (event.key === 'ArrowRight') {
-			event.preventDefault();
-			onchange(ratio + 0.05);
-		}
+		if (
+			event.defaultPrevented ||
+			event.isComposing ||
+			event.altKey ||
+			event.ctrlKey ||
+			event.metaKey ||
+			event.shiftKey
+		)
+			return;
+		if (event.key !== 'ArrowLeft' && event.key !== 'ArrowRight') return;
+		event.preventDefault();
+		const rtl = direction(event.currentTarget as HTMLElement) === 'rtl' ? -1 : 1;
+		resize(value + (event.key === 'ArrowRight' ? rtl : -rtl) * WORKFLOW_SPLIT_KEYBOARD_STEP);
 	}
+
+	function reset(): void {
+		onresize(clampWorkflowSplitRatio(WORKFLOW_SPLIT_DEFAULT_RATIO, bounds));
+	}
+
+	onDestroy(() => {
+		activePointer = null;
+	});
 </script>
 
-<!-- The WAI-ARIA pane separator is focusable and resized with arrow keys. Covered by __tests__/WorkflowPaneResizer.test.ts. -->
+<!-- The WAI-ARIA window splitter is focusable and resized by dragging, arrow keys or a double-click reset. Covered by __tests__/WorkflowPaneResizer.test.ts. -->
 <!-- svelte-ignore a11y_no_noninteractive_tabindex, a11y_no_noninteractive_element_interactions -->
 <div
 	role="separator"
 	tabindex="0"
 	aria-orientation="vertical"
-	aria-label={m.workflow_resize_panes()}
-	aria-valuemin={20}
-	aria-valuemax={80}
-	aria-valuenow={Math.round(ratio * 100)}
-	class="w-1.5 shrink-0 cursor-col-resize bg-border/60 hover:bg-ring/40 focus-visible:bg-ring focus-visible:outline-none"
-	class:bg-ring={dragging}
+	aria-label={label}
+	aria-controls={controls}
+	aria-valuemin={Math.round(bounds.min * 100)}
+	aria-valuemax={Math.round(bounds.max * 100)}
+	aria-valuenow={Math.round(value * 100)}
+	class="splitter shrink-0 cursor-col-resize touch-none select-none"
+	class:splitter-active={activePointer !== null}
+	data-workflow-pane-resizer
+	data-workflow-resizing={activePointer !== null}
 	onpointerdown={pointerdown}
 	onpointermove={pointermove}
 	onpointerup={release}
 	onpointercancel={release}
+	onlostpointercapture={release}
 	onkeydown={keydown}
+	ondblclick={reset}
 ></div>
+
+<style>
+	.splitter {
+		position: relative;
+		z-index: 4;
+		width: 1px;
+		background: hsl(var(--border));
+	}
+	.splitter::before {
+		content: '';
+		position: absolute;
+		inset: 0 -6px;
+	}
+	.splitter::after {
+		content: '';
+		position: absolute;
+		top: calc(50% - 16px);
+		left: -1px;
+		width: 3px;
+		height: 32px;
+		border-radius: 3px;
+		background: hsl(var(--muted-foreground) / 0.45);
+	}
+	.splitter:hover,
+	.splitter:focus-visible,
+	.splitter-active {
+		outline: 1px solid hsl(var(--primary));
+		background: hsl(var(--primary));
+	}
+	.splitter:hover::after,
+	.splitter:focus-visible::after,
+	.splitter-active::after {
+		background: hsl(var(--primary));
+	}
+</style>

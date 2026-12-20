@@ -4,7 +4,6 @@ import { readFile, readdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { JsonObject } from '../../../contract/json.js';
 import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
-import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest } from '../../../contract/script-permissions.js';
 import type {
   WorkflowAddOperationRequest, WorkflowDecideRequest, WorkflowDefinition, WorkflowPreviewRequest,
   WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
@@ -13,10 +12,10 @@ import type {
 import { GarconApiError } from '../../support/garcon-client.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { disableExecutorScripts, saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const base = '/api/v1/workflows';
-const fixtureOptions = { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_TERMINAL_SHELL: '/bin/sh' } } as const;
+const fixtureOptions = { projectRoots: 'separate', serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' } } as const;
 const QUIET_WINDOW_MS = 1_500;
 
 class Operator {
@@ -167,11 +166,7 @@ test('command-mode chats refuse conversational workflow calls and fence Stop to 
     });
     expect((await client.waitForTurnTerminal(chatId, first.turnId)).type).toBe('agent-run-finished');
     await client.waitForProcessing(chatId, false);
-    const policyPath = '/api/v1/chats/script-permissions';
-    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${policyPath}?chatId=${chatId}`);
-    await client.put(policyPath, {
-      chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
-    } satisfies SetChatScriptPermissionsRequest);
+    await disableExecutorScripts(fixture);
     const beforeMessages = await client.getMessages(chatId);
     const beforeQueue = await client.getExecutionControl(chatId);
     const beforeSchedules = await client.getScheduledPrompts();
@@ -180,12 +175,12 @@ test('command-mode chats refuse conversational workflow calls and fence Stop to 
     const prompt = `printf synthetic > ${marker}`;
     const launch = async (call: string) => {
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
           files: { 'main.py': `async def run(wf, inputs):
     return await wf.${call}
 workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=run)` },
-        } } },
+        }),
         inputs: { chat: chatId, prompt }, budget: { maxLaunches: 1 },
         target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
       };

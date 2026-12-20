@@ -312,6 +312,7 @@ fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
             model_endpoint_id: None,
             model_protocol: None,
         },
+        script_profile: Default::default(),
         script_permissions: None,
         executor_id: "local".into(),
         project_path: "/project".into(),
@@ -761,7 +762,30 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 ("/project".into(), "/canonical".into()),
                 ("/alias/".into(), "/canonical".into()),
             ]);
-            let mut request = request(&ManagedAttemptFence::new());
+            let run = id("1783725900000099");
+            harness
+                .chats
+                .register_workflow_run(
+                    run.clone(),
+                    garcon_chats::registry_contracts::WorkflowRunEntry {
+                        definition_id: "example".into(),
+                        project_path: "/canonical".into(),
+                        executor_id: "local".into(),
+                        title: "Example".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let fence = ManagedAttemptFence::new();
+            fence
+                .bind_child(
+                    harness
+                        .chats
+                        .reserve_workflow_child(id(CHILD), &run)
+                        .unwrap(),
+                )
+                .unwrap();
+            let mut request = request(&fence);
             request.project_path = "/canonical".into();
             request.requested_project_path = "/alias/".into();
             harness
@@ -769,6 +793,17 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 .submit_managed_point_fork_run(request)
                 .await
                 .unwrap();
+            assert_eq!(
+                harness.chats.snapshot().workflow_parents.get(CHILD),
+                Some(&run)
+            );
+            assert!(
+                !harness
+                    .chats
+                    .snapshot()
+                    .workflow_parents
+                    .contains_key(SOURCE)
+            );
             assert_eq!(harness.forks.projects.borrow().as_slice(), ["/canonical"]);
             assert_eq!(
                 harness.chats.get_chat(CHILD).unwrap().project_path,
@@ -1144,7 +1179,6 @@ async fn a_first_child_turn_that_fails_before_starting_settles_its_watch_and_kee
                         turn_id: TURN.into(),
                     },
                     ManagedSignalIntake::EmitOnly,
-                    None,
                 )
                 .unwrap();
             let fence = ManagedAttemptFence::new();

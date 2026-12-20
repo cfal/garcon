@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { PullRequestTriggerView } from '$shared/pull-request-trigger';
 import type { WorkflowDefinition, WorkflowRun, WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
 import {
 	decodeBundleResponse,
@@ -8,9 +7,6 @@ import {
 	decodeDefinitionResponse,
 	decodeDefinitionsResponse,
 	decodePreviewResponse,
-	decodePullRequestTriggerPreview,
-	decodePullRequestTriggerResponse,
-	decodePullRequestWorkflowPost,
 	decodeRunDetail,
 	decodeRunResponse,
 	decodeRunsResponse,
@@ -69,33 +65,6 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeRunsResponse({ ...listing, nextCursor: [] })).toThrow('runs.nextCursor');
 	});
 
-	it('distinguishes an absent trigger from missing or malformed authority fields', () => {
-		const trigger = {
-			id: 'synthetic-trigger', generation: 4, enabled: true, baselineEstablished: true,
-			pendingClaim: false, remainingFirings: 2,
-			config: {
-				connectionId: 'synthetic-connection', definitionId: 'synthetic-definition', revision: 2,
-				target: { executorId: 'local', projectPath: '/synthetic', agentId: 'agent-a' },
-				budget: { maxLaunches: 1 }, fixedInputs: { topic: 'Synthetic input' },
-				eventInputs: { number: 'number' },
-				filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: true },
-				debounceMinutes: 1, dailyLimit: 2, maxFirings: 3, postToGithub: false,
-			},
-		} satisfies PullRequestTriggerView;
-		expect(decodePullRequestTriggerResponse({ trigger })).toEqual({ trigger });
-		expect(decodePullRequestTriggerResponse({ trigger: null })).toEqual({ trigger: null });
-		expect(() => decodePullRequestTriggerResponse({})).toThrow('pullRequestTrigger.trigger');
-		for (const [patch, path] of [
-			[{ generation: 1.5 }, 'generation'],
-			[{ enabled: 'true' }, 'enabled'],
-			[{ config: { ...trigger.config, eventInputs: { number: 'title' } } }, 'config.eventInputs.number'],
-			[{ config: { ...trigger.config, postToGithub: 'false' } }, 'config.postToGithub'],
-		] as const) {
-			expect(() => decodePullRequestTriggerResponse({ trigger: { ...trigger, ...patch } }))
-				.toThrow(`pullRequestTrigger.trigger.${path}`);
-		}
-	});
-
 	it('round-trips synthetic control, read and schedule evidence only through the fixture decoder', () => {
 		const chatId = 'sim:sim/2:branch:sample%2Fkey/1:1';
 		const turnId = 'sim-turn:sim/2:branch:sample%2Fkey/1:1';
@@ -116,14 +85,6 @@ describe('workflow boundary decoders', () => {
 			'sim:sim/1:1\n', `sim:sim/${'a'.repeat(103)}:1`]) {
 			expect(() => decodeWorkflowWorkspaceFixtureResult({ ...results[0], chatId: invalid })).toThrow('workspace.result.chatId');
 		}
-	});
-
-	it('requires a timestamp for a recorded workflow post abandonment', () => {
-		const post = { status: 'abandoned', actor: { id: '1001', login: 'synthetic-reviewer' }, commentUrl: null, postedAt: null, message: 'Reply lost' };
-		const recorded = { post: { ...post, abandonedAt: '2026-12-11T01:00:00Z' } };
-		expect(decodePullRequestWorkflowPost(recorded)).toEqual(recorded);
-		expect(() => decodePullRequestWorkflowPost({ post })).toThrow('post.abandonedAt');
-		expect(() => decodePullRequestWorkflowPost({ post: { ...post, abandonedAt: 'invalid' } })).toThrow('post.abandonedAt');
 	});
 
 	it('preserves one-off schedule receipts and uncertainty without accepting recurring or queued outcomes', () => {
@@ -158,24 +119,6 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeWorkflowWorkspaceResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
 	});
 
-	it('keeps a posting actor in the exact preview and keeps unknown status separate', () => {
-		const actor = { id: '1001', login: 'synthetic-reviewer' };
-		const preview = {
-			previewDigest: 'sha256:plan', bundleDigest: 'sha256:bundle', inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0', actions: [], requiresBypassConfirmation: false,
-			budget: { maxLaunches: 1 }, diagnostics: [],
-		};
-		const pull = { number: 42, observedHead: 'a'.repeat(40), exclusion: null };
-		const approval = { configDigest: 'sha256:config', preview, postingActor: actor, pulls: [pull] };
-		expect(decodePullRequestTriggerPreview(approval)).toEqual(approval);
-		expect(() => decodePullRequestTriggerPreview({ ...approval, postingActor: { login: actor.login } })).toThrow('postingActor.id');
-		expect(() => decodePullRequestTriggerPreview({ ...approval, pulls: [{ ...pull, exclusion: 'approved' }] }))
-			.toThrow('pullRequestTriggerPreview.pulls[0].exclusion');
-		expect(() => decodePullRequestTriggerPreview({ ...approval, pulls: [{ ...pull, number: '42' }] }))
-			.toThrow('pullRequestTriggerPreview.pulls[0].number');
-		const post = { actor, status: 'unknown', commentUrl: null, postedAt: null, message: 'No acknowledgement' };
-		expect(decodePullRequestWorkflowPost({ post })).toEqual({ post });
-	});
 	it('accepts typed synthetic read and search results without accessing a transcript', () => {
 		const window = {
 			chatId: '1700000000000001', transcriptViewId: 'view-synthetic', truncated: false,
@@ -227,6 +170,11 @@ describe('workflow boundary decoders', () => {
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
+		const runDefaults = { model: 'synthetic', permissionMode: 'plan', scriptPermissions: { mode: 'off' } };
+		const configured = { ...pinned, runDefaults };
+		expect(decodeBundleResponse({ ...response, bundle: configured }).bundle).toStrictEqual(configured);
+		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, runDefaults: { executorId: 'other' } } }))
+			.toThrow('bundle.bundle.runDefaults');
 		const capture = { ...response, executorId: 'local', rootPath: '/p', files: [], bundle: pinned };
 		expect(decodeCaptureResponse(capture).bundle).toStrictEqual(pinned);
 		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, semanticsVersion: 'unknown' } }))
@@ -312,15 +260,9 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeRunDetail({ ...detail, trace: [{
 			...detail.trace[0], attempts: [{ number: 1, status: 'completed', chatId: 'sim:sim/1:1' }],
 		}] })).toThrow('runDetail.trace[0].attempts[0].chatId');
-		const pullRequest = {
-			kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a',
-			prNumber: 2, observedHead: 'a'.repeat(40),
-		} as const;
 		for (const origin of [
+			{ kind: 'manual' },
 			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z' },
-			pullRequest,
-			{ ...pullRequest, prNumber: 0 },
-			{ ...pullRequest, prNumber: 0xffff_ffff },
 		]) {
 			expect(decodeRunDetail({ ...detail, run: { ...detail.run, origin } }).run.origin).toEqual(origin);
 		}
@@ -328,16 +270,9 @@ describe('workflow boundary decoders', () => {
 			undefined,
 			{ kind: 'unknown' },
 			{ kind: 'schedule' },
-			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z', triggerId: 'trigger-a' },
+			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z', extra: true },
 			{ kind: 'manual', scheduleId: 'schedule-a' },
 			{ kind: 'manual', extra: true },
-			{ kind: 'pullRequest', prNumber: '2' },
-			{ ...pullRequest, prNumber: '2' },
-			{ ...pullRequest, prNumber: -1 },
-			{ ...pullRequest, prNumber: 1.5 },
-			{ ...pullRequest, prNumber: 0x1_0000_0000 },
-			{ ...pullRequest, scheduleId: 'schedule-a' },
-			{ ...pullRequest, extra: true },
 		]) {
 			expect(() => decodeRunDetail({ ...detail, run: { ...detail.run, origin } })).toThrow(WorkflowDecodeError);
 		}
@@ -459,6 +394,11 @@ describe('workflow boundary decoders', () => {
 		});
 		const valid = withSettings({ permissionMode: 'manualBypass', thinkingMode: 'xhigh', model: 'synthetic' });
 		expect(decodeValidateResponse(valid)).toEqual(valid);
+		const executor = withSettings({ scriptPermissions: { mode: 'executor' } });
+		expect(decodeValidateResponse(executor)).toEqual(executor);
+		for (const scriptPermissions of [{ mode: 'global' }, { mode: 'bypass' }, { mode: 'custom', rules: { read_chat: 'global' } }]) {
+			expect(() => decodeValidateResponse(withSettings({ scriptPermissions }))).toThrow(WorkflowDecodeError);
+		}
 		expect(() => decodeValidateResponse(withSettings({ permissionMode: 'yolo' }))).toThrow(
 			'Invalid workflow response at validate.program.actions[0].settings.permissionMode',
 		);
@@ -473,11 +413,21 @@ describe('workflow boundary decoders', () => {
 			actions: [
 				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
 			],
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: true,
 			budget: { maxLaunches: 1 },
 			diagnostics: [],
 		};
 		expect(decodePreviewResponse(preview)).toEqual(preview);
+		const controllerActions = { scope: 'workspace', capabilities: ['schedulePrompt', 'sendMessage'] };
+		expect(decodePreviewResponse({ ...preview, actions: [], controllerActions }).controllerActions).toEqual(controllerActions);
+		for (const invalid of [undefined, { ...controllerActions, scope: 'other' }, { ...controllerActions, capabilities: ['unknown'] }]) {
+			expect(() => decodePreviewResponse({ ...preview, controllerActions: invalid })).toThrow('preview.controllerActions');
+		}
+		expect(decodePreviewResponse({ ...preview, budget: {} }).budget).toStrictEqual({});
+		for (const maxLaunches of [null, 0, -1, 0x100000000]) {
+			expect(() => decodePreviewResponse({ ...preview, budget: { maxLaunches } })).toThrow('preview.budget.maxLaunches');
+		}
 		for (const semanticsVersion of [undefined, 'unknown', null]) {
 			expect(() => decodePreviewResponse({ ...preview, semanticsVersion })).toThrow('preview.semanticsVersion');
 		}
@@ -496,6 +446,7 @@ describe('workflow boundary decoders', () => {
 			.toEqual([action]);
 		const preview = {
 			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			semanticsVersion: 'garcon-workflows/3 monty-1.7.0', requiresBypassConfirmation: false,
 			budget: { maxLaunches: 1 }, diagnostics: [],
 			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
@@ -504,6 +455,16 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodePreviewResponse({ ...preview, actions: [{ ...preview.actions[0], nativePointFork: 'false' }] }))
 			.toThrow('preview.actions[0].nativePointFork');
 	});
+
+	const sidebarPlacement = {
+		projectPath: '/repo',
+		executorId: 'local',
+		isArchived: false,
+		isPinned: false,
+		childChatIds: [],
+		ownedChatIds: [],
+	};
+	const orders = { pinned: [], normal: [], archived: [] };
 
 	it('decodes sidebar snapshots with curated fields and optional draft definition IDs', () => {
 		const run = {
@@ -520,6 +481,7 @@ describe('workflow boundary decoders', () => {
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 				{ operationId: 'run/run-synthetic/1', attempt: 2, chatId: '1700000000000002', attemptCount: 1 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
 		const snapshot = {
@@ -536,43 +498,25 @@ describe('workflow boundary decoders', () => {
 					attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
 					hasUnresolvedAttempts: false,
 					links: [],
+					...sidebarPlacement,
 					linksTruncated: false,
 				},
-				{
-					runId: 'run-pull',
-					name: 'Pull request run',
-					status: 'failed',
-					origin: {
-						kind: 'pullRequest',
-						triggerId: 'trigger-a',
-						claimId: 'claim-a',
-						repoId: 'repo-a',
-						prNumber: 42,
-						observedHead: 'a'.repeat(40),
-					},
-					updatedAt: '2026-12-09T09:00:00.000Z',
-					journalVersion: 0,
-					attention: { running: 0, awaitingDecision: 0, failed: 1, unknown: 0, budgetLimited: 0 },
-					hasUnresolvedAttempts: true,
-					links: [],
-					linksTruncated: true,
-				},
 			],
-			hasMoreTerminal: true,
+			orders, hasMoreTerminal: true,
 		} satisfies WorkflowSidebarResponse;
 		const decoded = decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)));
 		expect(decoded).toEqual(snapshot);
 		expect(Object.hasOwn(decoded.runs[1]!, 'definitionId')).toBe(false);
-		expect(Object.keys(decoded)).toEqual(['revision', 'runs', 'hasMoreTerminal']);
+		expect(Object.keys(decoded)).toEqual(['orders', 'revision', 'runs', 'hasMoreTerminal']);
 		expect(Object.keys(decoded.runs[0]!).sort()).toEqual([
-			'attention',
-			'definitionId',
-			'hasUnresolvedAttempts',
+			'attention', 'childChatIds',
+			'definitionId', 'executorId',
+			'hasUnresolvedAttempts', 'isArchived', 'isPinned',
 			'journalVersion',
 			'links',
 			'linksTruncated',
 			'name',
-			'origin',
+			'origin', 'ownedChatIds', 'projectPath',
 			'runId',
 			'status',
 			'updatedAt',
@@ -605,9 +549,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		for (const revision of [-1, 1.5, 2 ** 53, '12', null, undefined]) {
 			expect(() => decodeSidebarResponse({ ...snapshot, revision })).toThrow('sidebar.revision');
 		}
@@ -641,25 +586,14 @@ describe('workflow boundary decoders', () => {
 			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, status }] }))
 				.toThrow('sidebar.runs[0].status');
 		}
-		const pullRequest = {
-			kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a',
-			prNumber: 42, observedHead: 'a'.repeat(40),
-		} as const;
 		for (const [origin, path] of [
 			[undefined, 'sidebar.runs[0].origin'],
 			[null, 'sidebar.runs[0].origin'],
 			[{ kind: 'unknown' }, 'sidebar.runs[0].origin.kind'],
 			[{ kind: 'schedule' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z', triggerId: 'trigger-a' }, 'sidebar.runs[0].origin.triggerId'],
+			[{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z', extra: true }, 'sidebar.runs[0].origin.extra'],
 			[{ kind: 'manual', scheduleId: 'schedule-a' }, 'sidebar.runs[0].origin.scheduleId'],
 			[{ kind: 'manual', extra: true }, 'sidebar.runs[0].origin.extra'],
-			[{ kind: 'pullRequest', prNumber: '2' }, 'sidebar.runs[0].origin.triggerId'],
-			[{ ...pullRequest, prNumber: '2' }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: -1 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: 1.5 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: 0x1_0000_0000 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, scheduleId: 'schedule-a' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ ...pullRequest, extra: true }, 'sidebar.runs[0].origin.extra'],
 		] as const) {
 			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, origin }] }))
 				.toThrow(path);
@@ -691,9 +625,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		const link = run.links[0]!;
 		for (const attempt of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
 			expect(() => decodeSidebarResponse({
@@ -811,9 +746,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		for (const extra of [
 			{ archived: false },
 			{ bundle: { entry: 'main.py', files: {} } },
@@ -842,19 +778,12 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeSidebarResponse(null)).toThrow('sidebar');
 	});
 
-	it('accepts sidebar u32 maximums and pull request origin range edges', () => {
+	it('accepts sidebar u32 maximums', () => {
 		const run = {
 			runId: 'run-u32',
 			name: 'Synthetic run',
 			status: 'completed',
-			origin: {
-				kind: 'pullRequest',
-				triggerId: 'trigger-a',
-				claimId: 'claim-a',
-				repoId: 'repo-a',
-				prNumber: 0xffff_ffff,
-				observedHead: 'a'.repeat(40),
-			},
+			origin: { kind: 'manual' },
 			updatedAt: '2026-12-11T00:00:00.000Z',
 			journalVersion: 0x1f_ffff_ffff_ffff,
 			attention: { running: 0xffff_ffff, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
@@ -862,14 +791,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-u32/0', attempt: 0xffff_ffff, chatId: '1700000000000001', attemptCount: 0xffff_ffff },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 0x1f_ffff_ffff_ffff, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 0x1f_ffff_ffff_ffff, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		expect(decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
-		for (const prNumber of [0, 0xffff_ffff]) {
-			const origin = { ...run.origin, prNumber };
-			expect(decodeSidebarResponse({ ...snapshot, runs: [{ ...run, origin }] }).runs[0]!.origin)
-				.toEqual(origin);
-		}
 	});
 });

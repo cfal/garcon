@@ -30,7 +30,6 @@ pub struct GhCommandOptions {
     pub max_stderr_bytes: Option<usize>,
     pub base_environment: Option<ChildEnvironment>,
     pub env: Option<BTreeMap<OsString, Option<OsString>>>,
-    pub stdin: Option<String>,
 }
 
 impl GhCommandOptions {

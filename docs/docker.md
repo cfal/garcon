@@ -107,17 +107,22 @@ docker compose -p garcon-worker -f docker-compose.executor.yml up --no-build -d
 
 For a local build, leave `GARCON_IMAGE` unset and use `up --build -d` instead. The recipe explicitly passes `--project-base-dir /projects`: the worker does not read the controller's `GARCON_PROJECT_BASE_DIR` environment setting. Worker storage lives at `/home/garcon/.garcon/executor` in its own persistent volume. Provider credentials, skills, Git configuration, and native histories use the same container paths documented below, with independent `executor-` volume names. Supported provider API-key environment variables may be supplied in the private worker environment file.
 
-Verify readiness and grant workspace CLI access only when worker-side agents or shells need it:
+Verify readiness from the controller. A remote worker's built-in default is CLI rules Off, and it can run agents without them:
 
 ```bash
 docker compose exec garcon garcon-cli executor wait <executor-id> --ready --timeout 60
-docker compose exec garcon garcon-cli executor update <executor-id> --allow-controller-cli true
-# Run on the worker host:
+```
+
+Grant CLI access only when worker-side agents or shells need `garcon-cli`. The rules are set in the browser. Open **Settings > Server > Executors**, choose **Permissions** beside the worker, then open **CLI rules**. Pick a preset or set each action to **Allow** or **Deny**, choose an option under **Where can the CLI work**, and select **Save**. The rules apply on the worker's next operation. **Allow executor administration** is a separate switch on the same page. Leave it off unless the worker must manage executors.
+
+Once the actions it needs are allowed, test from the worker host:
+
+```bash
 docker compose -p garcon-worker -f docker-compose.executor.yml exec executor \
   garcon-cli --runtime executor list agents --json
 ```
 
-The separate executor-management grant remains off; it is not required to run agents. Existing custom provider profiles can be assigned using `garcon-cli executor assign-provider <executor-id> --provider <profile-id>` on the controller. Do not copy controller configuration stores. Native provider logins remain worker-local, and provider endpoints must be reachable from that worker. See [executor permissions and targeting](cli.md#executor-management).
+Existing custom provider profiles can be assigned using `garcon-cli executor assign-provider <executor-id> --provider <profile-id>` on the controller. Do not copy controller configuration stores. Native provider logins remain worker-local, and provider endpoints must be reachable from that worker. See [executor permissions and targeting](cli.md#executor-management).
 
 ## Controller Connects To Executor
 
@@ -172,7 +177,7 @@ docker compose exec -T garcon garcon-cli executor create \
   --connection-url - < "$HOME/.config/garcon-onboarding/listener-connection.txt"
 ```
 
-Readiness and CLI grants work as above. The listener credential survives container recreation through the worker data volume. Restart the worker after renewing TLS files. Behind a protected TLS proxy, replace both TLS flags with `--no-tls`, restrict the host-port binding to the proxy, and advertise the public `wss:` address. On a trusted private network, explicit `--no-tls` / `--no-tls true` permits `ws:` on both endpoints; Noise authentication remains mandatory. Never disable TLS implicitly. See [connection policy](cli.md#executor-connections).
+Readiness and CLI rules work as above. The listener credential survives container recreation through the worker data volume. Restart the worker after renewing TLS files. Behind a protected TLS proxy, replace both TLS flags with `--no-tls`, restrict the host-port binding to the proxy, and advertise the public `wss:` address. On a trusted private network, explicit `--no-tls` / `--no-tls true` permits `ws:` on both endpoints; Noise authentication remains mandatory. Never disable TLS implicitly. See [connection policy](cli.md#executor-connections).
 
 ## Persistent State
 

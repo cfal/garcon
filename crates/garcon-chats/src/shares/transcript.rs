@@ -468,10 +468,11 @@ fn script_status_label(
 
 fn denial_cause_text(cause: DenialCause) -> &'static str {
     match cause {
-        DenialCause::WorkspaceDisabled => "Scripts are disabled for this workspace.",
-        DenialCause::ExecutorLimit => "The originating executor does not allow workspace reads.",
-        DenialCause::TurnProfile => "The turn's script profile does not permit this operation.",
-        DenialCause::Rule => "A script permission rule denied this operation.",
+        DenialCause::ExecutorLimit => {
+            "This operation is outside the originating executor's allowed scope."
+        }
+        DenialCause::TurnProfile => "This turn's Script restrictions do not permit this operation.",
+        DenialCause::Rule => "An executor Script rule denied this operation.",
     }
 }
 
@@ -519,4 +520,31 @@ fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {
         }
     }
     lines
+}
+
+#[test]
+fn renders_script_denial_scope_turn_and_rule_separately() {
+    use garcon_contract::script_result::ScriptResultContentKind;
+    for (cause, reason) in [
+        (
+            DenialCause::ExecutorLimit,
+            "originating executor's allowed scope",
+        ),
+        (DenialCause::TurnProfile, "turn's Script restrictions"),
+        (DenialCause::Rule, "executor Script rule"),
+    ] {
+        let body = script_result_text(ScriptResultContent {
+            kind: ScriptResultContentKind::GarconScriptResult,
+            request_view_id: "00000000-0000-4000-8000-000000000001".into(),
+            request_ordinal: 1,
+            status: ScriptResultStatus::Error,
+            return_kind: ScriptReturnKind::Silent,
+            effect_count: 0,
+            code: Some("DENIED".into()),
+            line: None,
+            denial_cause: Some(cause),
+            executor_id: None,
+        });
+        assert!(body.contains(reason));
+    }
 }

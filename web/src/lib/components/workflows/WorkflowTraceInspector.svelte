@@ -100,6 +100,10 @@
 				· {operationKindLabel(node.kind)} · {operationStatusLabel(node.status, node.awaiting)}
 			</p>
 		</header>
+		{@const pendingDecision = node.capabilities.kind === 'live' && node.capabilities.canDecide}
+		{#if actions && pendingDecision}
+			<div class="border-b border-border px-3 py-2">{@render actions(node)}</div>
+		{/if}
 		<dl class="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 px-3 py-2">
 			{#if timerDeadline}
 				<dt class="text-muted-foreground">{m.workflow_timer_deadline()}</dt>
@@ -158,7 +162,7 @@
 				</dd>
 			{/if}
 		</dl>
-		{#if actions}
+		{#if actions && !pendingDecision}
 			<div class="border-t border-border px-3 py-2">{@render actions(node)}</div>
 		{/if}
 		<div class="border-t border-border px-3 py-2">

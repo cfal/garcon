@@ -88,6 +88,18 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
         expect(local.scheduledPrompt.target).toMatchObject({ type: 'new-chat', projectPath: fixture.dirs.project });
         expect(local.scheduledPrompt.target.type === 'new-chat' && (local.scheduledPrompt.target.executorId ?? 'local')).toBe('local');
         revision = (await invoke<{ revision: number }>(['delete', local.scheduledPrompt.id, '--expected-revision', String(local.revision)])).revision;
+        for (const [scope, workspace_read, read_schedules] of [
+          ['this-executor', 'deny', 'allow'],
+          ['all-executors', 'deny', 'allow'],
+          ['all-executors', 'allow', 'deny'],
+        ] as const) {
+          await setExecutorCliPolicy(fixture.client, origin, {
+            mode: 'custom', scope, rules: { workspace_read, read_schedules, transcripts: 'allow' },
+          });
+          const blocked = await runCli(fixture, ['schedule', 'list', '--json']);
+          expect(blocked).toMatchObject({ exitCode: 3, stdout: '' });
+          expect(blocked.stderr).toContain('CLI_ACCESS_DENIED');
+        }
         await setExecutorCliPolicy(fixture.client, origin, { mode: 'off' });
         const denied = await runCli(fixture, ['schedule', 'list', '--json']);
         expect(denied).toMatchObject({ exitCode: 3, stdout: '' });

@@ -1,7 +1,7 @@
 use garcon_contract::workflows::WorkflowOperationStatus;
 use rusqlite::Connection;
 
-use super::super::{codes::read_operation_status, errors::FaultResult, records::RunAttention};
+use super::super::{codes::read_operation_status, records::RunAttention};
 
 pub(super) const ATTENTION_STATUS_SQL: &str = "SELECT status, count(*)
      FROM workflow_operations
@@ -12,7 +12,10 @@ pub(super) const ATTENTION_DECISION_SQL: &str = "SELECT count(*)
      FROM workflow_operations INDEXED BY workflow_operations_status
      WHERE run_id = ? AND status = 'pending' AND kind = 'user_decision'";
 
-pub(super) fn run_attention(db: &Connection, run_id: &str) -> FaultResult<RunAttention> {
+pub(in crate::workflows) fn run_attention(
+    db: &Connection,
+    run_id: &str,
+) -> rusqlite::Result<RunAttention> {
     let mut attention = RunAttention::default();
     {
         let mut statement = db.prepare_cached(ATTENTION_STATUS_SQL)?;

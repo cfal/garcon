@@ -29,10 +29,11 @@ use garcon_ledger::{
         ProviderRowsCommitEvent, TranscriptCommitEvent, TranscriptCommitWork,
         TranscriptLedgerService, TranscriptRunRef,
     },
+    store::LedgerPin,
 };
 
-mod permissions;
-pub use permissions::ManagedPermissionWatch;
+mod scripts;
+pub use scripts::ManagedScript;
 use tokio::sync::mpsc;
 
 use crate::{chat_execution_coordinator::ChatExecutionCoordinator, turn_identity::TurnIdentity};
@@ -64,6 +65,7 @@ pub type DirectDispatchFailureListener =
     dyn Fn(&str, &TurnIdentity, DirectDispatchCertainty, &AgentRunFailureDetail);
 
 pub trait DirectDispatchFailures {
+    fn bind_managed_observer(&self, observer: Weak<ManagedTurnObserver>);
     fn subscribe_direct_dispatch_failures(
         &self,
         listener: Rc<DirectDispatchFailureListener>,
@@ -71,6 +73,10 @@ pub trait DirectDispatchFailures {
 }
 
 impl DirectDispatchFailures for ChatExecutionCoordinator {
+    fn bind_managed_observer(&self, observer: Weak<ManagedTurnObserver>) {
+        self.managed_observer.replace(observer);
+    }
+
     fn subscribe_direct_dispatch_failures(
         &self,
         listener: Rc<DirectDispatchFailureListener>,
@@ -100,30 +106,46 @@ struct CommandEvidence {
     conflicting: bool,
 }
 
+struct PendingSignal {
+    occurrence: ManagedSignalScript,
+    _writer: Rc<LedgerPin>,
+}
+
 #[derive(Default)]
 struct WatchState {
+    run: String,
+    scripts: HashMap<u64, Weak<ManagedScript>>,
+    terminal: Option<ManagedTurnEvidence>,
+    scripts_cancelled: bool,
     anchor_ordinal: Option<u64>,
     command: CommandEvidence,
     signals: usize,
     signal_bytes: usize,
     signal_limit_exceeded: bool,
-    pending_signals: BTreeMap<u64, ManagedTurnEvent>,
+    pending_signals: BTreeMap<u64, PendingSignal>,
     gap: Option<ManagedUnknownReason>,
     signal_rejected: bool,
     uncertain: bool,
     settled: bool,
 }
 
-struct Watch {
+pub(crate) struct Watch {
+    observer: Weak<ManagedTurnObserver>,
+    queued_handoff: RefCell<Option<Subscription>>,
     key: ManagedTurnKey,
     intake: ManagedSignalIntake,
     state: RefCell<WatchState>,
     events: mpsc::UnboundedSender<ManagedTurnEvent>,
     signal_intake: RefCell<Option<Subscription>>,
-    permissions: Option<ManagedPermissionWatch>,
 }
 
 impl Watch {
+    pub(crate) fn resume_handoff_on_settlement(&self, wake: impl FnOnce() + 'static) {
+        self.queued_handoff
+            .borrow_mut()
+            .get_or_insert_with(|| Subscription::new(wake));
+    }
+
     fn emit(&self, event: ManagedTurnEvent) {
         let _ = self.events.send(event);
     }
@@ -134,12 +156,21 @@ impl Watch {
             return;
         }
         state.settled = true;
+        let pending = std::mem::take(&mut state.pending_signals);
         drop(state);
-        if let Some(permissions) = &self.permissions {
-            permissions.settle(matches!(evidence, ManagedTurnEvidence::Unknown { .. }));
+        self.cancel_scripts();
+        if let Some(observer) = self.observer.upgrade() {
+            for signal in pending.into_values() {
+                observer.record_signal_terminal(
+                    &signal.occurrence,
+                    ScriptResultStatus::Unknown,
+                    None,
+                );
+            }
         }
         self.signal_intake.take();
         self.emit(ManagedTurnEvent::Settled { evidence });
+        self.queued_handoff.take();
     }
 }
 
@@ -211,6 +242,7 @@ impl ManagedTurnObserver {
             closed: Cell::new(false),
             logger: create_logger("workflow:managed-turns"),
         });
+        dispatch.bind_managed_observer(Rc::downgrade(&observer));
         let binding = observer.bind(dispatch);
         observer.binding.replace(Some(binding));
         observer
@@ -226,12 +258,9 @@ impl ManagedTurnObserver {
             .map(|(_, watch)| watch)
             .collect();
         for watch in watches {
-            self.settle_watch(
-                &watch,
-                ManagedTurnEvidence::Unknown {
-                    reason: ManagedUnknownReason::ObserverClosed,
-                },
-            );
+            watch.settle(ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::ObserverClosed,
+            });
         }
     }
 
@@ -239,7 +268,6 @@ impl ManagedTurnObserver {
         self: &Rc<Self>,
         key: ManagedTurnKey,
         intake: ManagedSignalIntake,
-        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<ManagedTurnWatch, ManagedWatchError> {
         if self.closed.get() {
             return Err(ManagedWatchError::ObserverClosed);
@@ -257,10 +285,12 @@ impl ManagedTurnObserver {
             == Some(key.turn_id.as_str());
         let (sender, receiver) = mpsc::unbounded_channel();
         let watch = Rc::new(Watch {
+            observer: Rc::downgrade(self),
+            queued_handoff: RefCell::default(),
             key: key.clone(),
             intake,
-            permissions,
             state: RefCell::new(WatchState {
+                run: key.turn_id.clone(),
                 gap: late.then_some(ManagedUnknownReason::LateAttach),
                 ..WatchState::default()
             }),
@@ -325,7 +355,7 @@ impl ManagedTurnObserver {
         })
     }
 
-    fn pending(&self, chat_id: &str) -> Option<Rc<Watch>> {
+    pub(crate) fn pending(&self, chat_id: &str) -> Option<Rc<Watch>> {
         self.watches
             .borrow()
             .get(chat_id)
@@ -334,8 +364,7 @@ impl ManagedTurnObserver {
     }
 
     fn exact(&self, chat_id: &str, run_id: &str) -> Option<Rc<Watch>> {
-        self.pending(chat_id)
-            .filter(|watch| watch.key.turn_id == run_id)
+        self.pending(chat_id).filter(|watch| watch.owns(run_id))
     }
 
     fn provider_rows_committed(&self, event: &ProviderRowsCommitEvent<'_>) {
@@ -402,7 +431,17 @@ impl ManagedTurnObserver {
                             }
                         }
                     }
-                } else {
+                } else if !event.scripts.is_empty() {
+                    let writer = match self.signal_writer(event.chat_id) {
+                        Ok(pin) => Some(Rc::new(pin)),
+                        Err(error) => {
+                            self.logger.warn(&format!(
+                                "Could not retain the signal writer for {}: {error}",
+                                event.chat_id
+                            ));
+                            None
+                        }
+                    };
                     let mut exceeded = state.signal_limit_exceeded;
                     for (index, script) in event.scripts.iter().enumerate() {
                         let ordinal = script.request_ordinal;
@@ -431,7 +470,9 @@ impl ManagedTurnObserver {
                             }
                             continue;
                         }
-                        let Some(occurrence) = occurrence(script) else {
+                        let (Some(occurrence), Some(writer)) =
+                            (occurrence(script), writer.as_ref())
+                        else {
                             state.gap = Some(ManagedUnknownReason::PublicationGap);
                             for remaining in &event.scripts[index..] {
                                 if let Some(occurrence) = occurrence(remaining) {
@@ -440,12 +481,15 @@ impl ManagedTurnObserver {
                             }
                             break;
                         };
-                        let event = ManagedTurnEvent::SignalScript {
-                            occurrence: occurrence.clone(),
-                        };
                         state.signals += 1;
                         state.signal_bytes += bytes;
-                        state.pending_signals.insert(ordinal, event);
+                        state.pending_signals.insert(
+                            ordinal,
+                            PendingSignal {
+                                occurrence,
+                                _writer: writer.clone(),
+                            },
+                        );
                     }
                 }
             }
@@ -453,6 +497,11 @@ impl ManagedTurnObserver {
         for (occurrence, status, code) in finalize {
             self.record_signal_terminal(&occurrence, status, code);
         }
+    }
+
+    fn signal_writer(&self, chat: &str) -> crate::types::ExecutionOperationResult<LedgerPin> {
+        let key = self.ledger.capture_chat_key(chat)?;
+        Ok(self.ledger.pin_installed(&key)?)
     }
 
     fn record_signal_terminal(
@@ -519,7 +568,7 @@ impl ManagedTurnObserver {
             return;
         };
         match certainty {
-            DirectDispatchCertainty::Definite => self.settle_watch(&watch, failed(Some(failure))),
+            DirectDispatchCertainty::Definite => watch.settle(failed(Some(failure))),
             DirectDispatchCertainty::Unknown => {
                 let mut state = watch.state.borrow_mut();
                 if !state.uncertain {
@@ -535,39 +584,30 @@ impl ManagedTurnObserver {
 
     fn run_abandoned(&self, run: &TranscriptRunRef) {
         if let Some(watch) = self.exact(&run.chat_id, &run.run_id) {
-            self.settle_watch(
-                &watch,
-                ManagedTurnEvidence::Unknown {
-                    reason: ManagedUnknownReason::TranscriptAbandoned,
-                },
-            );
+            watch.settle(ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::TranscriptAbandoned,
+            });
         }
-    }
-
-    fn settle_watch(&self, watch: &Watch, evidence: ManagedTurnEvidence) {
-        for occurrence in drain_pending_signals(watch) {
-            self.record_signal_terminal(&occurrence, ScriptResultStatus::Unknown, None);
-        }
-        watch.settle(evidence);
     }
 
     fn transcript_committed(&self, event: &TranscriptCommitEvent) {
         match event {
             TranscriptCommitEvent::Rows { chat_id, rows, .. } => {
                 if let Some(watch) = self.pending(chat_id) {
-                    for occurrence in release_committed_signals(&watch, rows) {
-                        self.record_signal_terminal(&occurrence, ScriptResultStatus::Unknown, None);
+                    for signal in release_committed_signals(&watch, rows) {
+                        self.record_signal_terminal(
+                            &signal.occurrence,
+                            ScriptResultStatus::Unknown,
+                            None,
+                        );
                     }
                 }
             }
             TranscriptCommitEvent::ViewReplaced { chat_id, .. } => {
                 if let Some(watch) = self.pending(chat_id) {
-                    self.settle_watch(
-                        &watch,
-                        ManagedTurnEvidence::Unknown {
-                            reason: ManagedUnknownReason::ViewReplaced,
-                        },
-                    );
+                    watch.settle(ManagedTurnEvidence::Unknown {
+                        reason: ManagedUnknownReason::ViewReplaced,
+                    });
                 }
             }
             TranscriptCommitEvent::RunEnded {
@@ -579,17 +619,6 @@ impl ManagedTurnObserver {
                 ..
             } => {
                 if let Some(watch) = self.exact(chat_id, run_id) {
-                    if let Some(permissions) = &watch.permissions
-                        && matches!(
-                            &row.data,
-                            LedgerRowData::RunEnded {
-                                origin: RunOrigin::Provider,
-                                ..
-                            }
-                        )
-                    {
-                        permissions.record_provider_terminal_commit();
-                    }
                     let epoch = self
                         .chats
                         .get_chat(chat_id)
@@ -609,76 +638,47 @@ impl ManagedTurnObserver {
                     ) {
                         self.limit_exceeded(&watch.key, "agent result", MAX_AGENT_RESULT_BYTES);
                     }
-                    self.settle_watch(&watch, evidence);
+                    if matches!(
+                        evidence,
+                        ManagedTurnEvidence::AgentSucceeded { .. }
+                            | ManagedTurnEvidence::MissingResponse
+                    ) {
+                        let mut state = watch.state.borrow_mut();
+                        if state.scripts_cancelled {
+                            drop(state);
+                            watch.settle(ManagedTurnEvidence::Interrupted);
+                            return;
+                        }
+                        if !state.scripts.is_empty() {
+                            state.terminal = Some(evidence);
+                            return;
+                        }
+                    }
+                    watch.settle(evidence);
                 }
             }
-            TranscriptCommitEvent::Permission {
-                chat_id,
-                run_id,
-                view_id,
-                row,
-                ..
-            } => {
-                let Some(watch) = self.pending(chat_id) else {
-                    return;
-                };
-                let Some(permissions) = &watch.permissions else {
-                    return;
-                };
-                let lifecycle = match &row.data {
-                    LedgerRowData::PermissionRequested { lifecycle }
-                        if run_id.as_deref() == Some(watch.key.turn_id.as_str()) =>
-                    {
-                        lifecycle
-                    }
-                    LedgerRowData::PermissionResolved { lifecycle }
-                    | LedgerRowData::PermissionCancelled { lifecycle }
-                    | LedgerRowData::PermissionExpired { lifecycle }
-                        if run_id.as_deref().is_none_or(|run| run == watch.key.turn_id) =>
-                    {
-                        lifecycle
-                    }
-                    _ => return,
-                };
-                permissions.observe(view_id.as_str(), lifecycle);
-            }
-            TranscriptCommitEvent::Session { .. } => {}
+            TranscriptCommitEvent::Permission { .. } | TranscriptCommitEvent::Session { .. } => {}
         }
     }
 }
 
-fn drain_pending_signals(watch: &Watch) -> Vec<ManagedSignalScript> {
-    std::mem::take(&mut watch.state.borrow_mut().pending_signals)
-        .into_values()
-        .filter_map(|event| match event {
-            ManagedTurnEvent::SignalScript { occurrence } => Some(occurrence),
-            _ => None,
-        })
-        .collect()
-}
-
-fn release_committed_signals(watch: &Watch, rows: &[LedgerRow]) -> Vec<ManagedSignalScript> {
+fn release_committed_signals(watch: &Watch, rows: &[LedgerRow]) -> Vec<PendingSignal> {
     let mut state = watch.state.borrow_mut();
     let mut emitted = Vec::new();
     let mut dropped = Vec::new();
     for row in rows {
         if state.gap.is_some() {
-            dropped.extend(
-                std::mem::take(&mut state.pending_signals)
-                    .into_values()
-                    .filter_map(|event| match event {
-                        ManagedTurnEvent::SignalScript { occurrence } => Some(occurrence),
-                        _ => None,
-                    }),
-            );
+            dropped.extend(std::mem::take(&mut state.pending_signals).into_values());
             break;
         }
         if is_publication_gap_row(row) {
             state.gap = Some(ManagedUnknownReason::PublicationGap);
             continue;
         }
-        if let Some(event) = state.pending_signals.remove(&row.ordinal) {
-            emitted.push(event);
+        if let Some(signal) = state.pending_signals.remove(&row.ordinal) {
+            emitted.push(ManagedTurnEvent::SignalScript {
+                occurrence: signal.occurrence,
+            });
         }
     }
     drop(state);

@@ -110,10 +110,19 @@ impl ScheduledWorkflowDispatch for UpdateDispatch {
                 }))
                 .unwrap(),
             ],
+            controller_actions: garcon_contract::workflows::WorkflowControllerActions::workspace(),
             requires_bypass_confirmation: false,
             budget: config.budget.clone(),
             diagnostics: vec![],
         })
+    }
+
+    async fn retain_pinned_revision(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        Ok(ReferenceLease::new(|| {}))
     }
 
     async fn retain_update_head(

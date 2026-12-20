@@ -6,7 +6,6 @@ use std::{cell::RefCell, collections::HashMap, future::Future, rc::Rc};
 use futures::future::{FutureExt, LocalBoxFuture};
 use garcon_base::{event_loop_stalls::ActivityTracker, subscription::Subscription};
 use garcon_chats::{
-    chat_activity_status::project_chat_activity_status,
     chat_message_reader::ResendCandidates,
     chat_processing_activity::ChatProcessingActivity,
     chat_transient_feed::{ChatTransientFeedStore, PermissionActionability, PermissionControl},
@@ -159,14 +158,26 @@ impl ServerEventWiring {
         );
     }
 
+    pub fn bind_pending_script_approval(&self, pending: impl Fn(&ChatId) -> bool + 'static) {
+        self.deps.metadata.bind_pending_script_approval(pending);
+    }
+
     pub fn notify_chat_script_permissions_invalidated(self: &Rc<Self>, chat_id: &ChatId) {
-        self.schedule_chat_event(
+        let wiring = Rc::clone(self);
+        let chat = chat_id.clone();
+        drop(self.queue.schedule(
             chat_id,
             "chat script permissions invalidation",
-            ServerWsMessage::ChatScriptPermissionsInvalidated(
-                ChatScriptPermissionsInvalidatedMessage::new(chat_id.to_string()),
-            ),
-        );
+            async move {
+                if !wiring.deps.registry.has_chat(&chat) {
+                    return Ok(());
+                }
+                (wiring.deps.publish)(ServerWsMessage::ChatScriptPermissionsInvalidated(
+                    ChatScriptPermissionsInvalidatedMessage::new(chat.to_string()),
+                ))?;
+                wiring.publish_activity(&chat)
+            },
+        ));
     }
 
     pub fn retire_permission(
@@ -243,9 +254,7 @@ impl ServerEventWiring {
             move || {
                 let remove_id = id.clone();
                 Some(queue.after_fanout_async(&id, async move {
-                    registry
-                        .remove_chat_prepared(&remove_id, ChatRemovalReason::StartCompensation)
-                        .await?;
+                    registry.remove_chat(&remove_id, ChatRemovalReason::StartCompensation)?;
                     Ok(())
                 }))
             }
@@ -659,10 +668,10 @@ impl ServerEventWiring {
         if !self.deps.registry.has_chat(chat_id) {
             return Ok(());
         }
-        let status = project_chat_activity_status(
+        let status = self.deps.metadata.activity_status(
+            chat_id,
             phase,
             self.deps.feeds.has_pending_user_action(chat_id),
-            self.deps.metadata.get_run_outcome(chat_id),
         );
         (self.deps.publish)(ServerWsMessage::ChatActivityUpdated(
             ChatActivityUpdatedMessage::new(

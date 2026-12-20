@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setNotifications } from '$lib/context';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { onMount, untrack } from 'svelte';
 	import SidebarVirtualSortableChatList from '../SidebarVirtualSortableChatList.svelte';
@@ -102,6 +103,11 @@
 	});
 	onMount(() => onRegisterReorder?.(reorder));
 
+	setNotifications({
+		error(message: string) {
+			throw new Error(message);
+		},
+	} as never);
 	setAppShell({
 		onSidebarRecenterRequested(callback: () => void) {
 			onRegisterRecenter?.(callback);
@@ -146,7 +152,7 @@
 >
 	<SidebarVirtualSortableChatList
 		{rows}
-		viewportRef={viewportAttached ? viewportOverride ?? viewportRef : null}
+		viewportRef={viewportAttached ? (viewportOverride ?? viewportRef) : null}
 		{viewportHeight}
 		{selectedChatId}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}

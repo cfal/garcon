@@ -1,6 +1,7 @@
+import { validLaunchLimit } from '../launch/workflow-launch-limit.js';
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
-import { consentedBypass, previewApproved } from '../launch/workflow-preview-approval.js';
+import { previewApproved } from '../launch/workflow-preview-approval.js';
 import type { WorkflowRunSession } from './workflow-run-session.svelte.js';
 
 const DEFAULT_BUDGET_INCREASE = 10;
@@ -19,7 +20,6 @@ export interface WorkflowBudgetPreview {
 export class WorkflowBudgetExtension {
 	preview = $state.raw<WorkflowBudgetPreview | null>(null);
 	previewing = $state(false);
-	confirmBypass = $state(false);
 	error = $state<string | null>(null);
 	#total = $state(0);
 	#controller: AbortController | null = null;
@@ -39,7 +39,7 @@ export class WorkflowBudgetExtension {
 	}
 
 	get totalValid(): boolean {
-		return Number.isSafeInteger(this.#total) && this.#total > this.#currentMax;
+		return validLaunchLimit(this.#total) && this.#total > this.#currentMax;
 	}
 
 	get canPreview(): boolean {
@@ -63,7 +63,7 @@ export class WorkflowBudgetExtension {
 			!this.previewing &&
 			this.session.active &&
 			!this.session.actionsLocked &&
-			previewApproved(response, this.confirmBypass)
+			previewApproved(response)
 		);
 	}
 
@@ -97,7 +97,7 @@ export class WorkflowBudgetExtension {
 		return this.session.extendBudget(
 			response,
 			preview.journalVersion,
-			consentedBypass(response, this.confirmBypass),
+			response.requiresBypassConfirmation,
 		);
 	}
 
@@ -109,6 +109,5 @@ export class WorkflowBudgetExtension {
 		this.#controller?.abort();
 		this.#controller = null;
 		this.previewing = false;
-		this.confirmBypass = false;
 	}
 }

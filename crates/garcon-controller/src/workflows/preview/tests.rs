@@ -182,7 +182,7 @@ fn shows_every_inherited_setting_of_an_agent_action() {
     assert_eq!(
         shown.settings,
         WorkflowSettings {
-            script_permissions: None,
+            script_permissions: Some(ScriptPermissions::default()),
             executor_id: Some("local".into()),
             project_path: Some("/projects/synthetic".into()),
             agent_id: Some("agent-a".into()),
@@ -203,6 +203,14 @@ fn shows_every_inherited_setting_of_an_agent_action() {
             "thinkingMode",
             "permissionMode"
         ]
+    );
+    assert_eq!(
+        json!(shown.settings.script_permissions),
+        json!({"mode":"executor"})
+    );
+    assert_eq!(
+        preview.resolved[0].target.script_permissions,
+        shown.settings.script_permissions
     );
     assert_eq!(shown.max_activations, 6);
 }

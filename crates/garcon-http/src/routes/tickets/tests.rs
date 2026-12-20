@@ -35,7 +35,6 @@ async fn runtime(path: &Path) -> Rc<TicketRuntime> {
             path,
             TicketServiceOptions {
                 chat_exists: Rc::new(|_| false),
-                commands_enabled: Rc::new(|| true),
                 on_invalidated: None,
                 clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
             },

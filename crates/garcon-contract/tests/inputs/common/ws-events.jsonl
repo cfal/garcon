@@ -96,7 +96,6 @@
 {"fn":"parseServerWsMessage","args":[{"type":"chat-boards-invalidated","revision":1,"reason":"reordered"}]}
 {"fn":"parseServerWsMessage","args":[{"type":"chat-boards-invalidated","revision":1,"reason":"reordered","extra":true}]}
 {"fn":"parseServerWsMessage","args":[{"type":"tickets-invalidated","revision":1}]}
-{"fn":"parseServerWsMessage","args":[{"type":"pull-request-reviews-invalidated","revision":1}]}
 {"fn":"parseServerWsMessage","args":[{"type":"settings-changed","settings":{"version":2,"features":{"transcriptSearch":{"enabled":false},"agentCommands":{"enabled":true}},"ui":{},"uiEffective":{},"paths":{"pinnedProjectPaths":[],"browseStartPath":"","recentProjectPaths":[]},"pinnedChatIds":[],"recentAgentSettings":[],"executionDefaults":{"global":{"permissionMode":"default","thinkingMode":"none","agentSettingsById":{}},"byAgent":{}},"projectBasePath":"/workspace","telegram":{"botTokenAvailable":false,"botUsername":null,"botFirstName":null,"recipientUsername":null,"recipientDisplayName":null,"recipientLinked":false,"pendingLink":false,"linkUrl":null}}}]}
 {"fn":"parseServerWsMessage","args":[{"type":"settings-changed","settings":{"version":"oops"}}]}
 {"fn":"parseServerWsMessage","args":[{"type":"settings-changed","settings":{"uiEffective":{"chatTitle":{"executorId":""}}}}]}

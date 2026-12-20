@@ -58,27 +58,6 @@ impl Identity {
                     .ok_or_else(|| invalid("The schedule slot must be a valid UTC instant."))?;
                 json!(["schedule", schedule_id, definition_id, revision, slot_utc])
             }
-            WorkflowRunOrigin::PullRequest {
-                trigger_id,
-                claim_id,
-                repo_id,
-                pr_number,
-                observed_head,
-            } => {
-                validation::id("triggerId", trigger_id)?;
-                validation::id("claimId", claim_id)?;
-                validation::id("repoId", repo_id)?;
-                if *pr_number == 0
-                    || !matches!(observed_head.len(), 40 | 64)
-                    || !observed_head.bytes().all(|byte| byte.is_ascii_hexdigit())
-                {
-                    return Err(invalid(
-                        "A pull request origin requires a positive number and full head hash.",
-                    ));
-                }
-                observed_head.make_ascii_lowercase();
-                json!(["pullRequest", trigger_id, repo_id, pr_number, observed_head])
-            }
         };
         let receipt = Receipt {
             intent_digest: workflow_json_digest(json!([

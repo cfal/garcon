@@ -3,9 +3,7 @@ import {
 	type DecideScriptApprovalRequest,
 	type ExecutorScriptPolicySnapshot,
 	type RevokeScriptGrantRequest,
-	type SetChatScriptPermissionsRequest,
 	type SetExecutorScriptPermissionsRequest,
-	type SetScriptPermissionProfileRequest,
 	type SetWorkspaceScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
@@ -35,12 +33,6 @@ export async function getChatScriptPolicy(chatId: string, signal: AbortSignal): 
 	return requireSnapshot(await apiGet<unknown>(`${policyUrl}?${new URLSearchParams({ chatId })}`, { signal }));
 }
 
-export async function setChatScriptPermissions(
-	request: SetChatScriptPermissionsRequest,
-	signal: AbortSignal,
-): Promise<ChatScriptPolicySnapshot> {
-	return requireSnapshot(await apiPut<unknown>(policyUrl, request, { signal }));
-}
 
 export async function decideScriptApproval(
 	request: DecideScriptApprovalRequest,
@@ -73,13 +65,6 @@ export async function setWorkspaceScriptPermissions(
 	signal: AbortSignal,
 ): Promise<WorkspaceScriptPolicySnapshot> {
 	return requireWorkspace(await apiPut<unknown>(workspaceUrl, request, { signal }));
-}
-
-export async function setScriptPermissionProfile(
-	request: SetScriptPermissionProfileRequest,
-	signal: AbortSignal,
-): Promise<WorkspaceScriptPolicySnapshot> {
-	return requireWorkspace(await apiPut<unknown>(`${workspaceUrl}/profile`, request, { signal }));
 }
 
 function executorUrl(executorId: string): string {

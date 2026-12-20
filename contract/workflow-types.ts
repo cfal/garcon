@@ -14,6 +14,7 @@ export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSem
 }
 
 export interface WorkflowBundle {
+  runDefaults?: WorkflowRunDefaults;
   entry: string;
   files: Record<string, string>;
   semanticsVersion: WorkflowSemanticsVersion;
@@ -44,9 +45,12 @@ export interface WorkflowAgentAdmission {
   turnId: string;
 }
 
-export interface WorkflowSettings {
+export interface WorkflowSettings extends WorkflowRunDefaults {
   executorId?: string;
   projectPath?: string;
+}
+
+export interface WorkflowRunDefaults {
   agentId?: string;
   model?: string;
   permissionMode?: PermissionMode;
@@ -247,16 +251,14 @@ export interface WorkflowPublishRequest {
   bundle: WorkflowBundle;
 }
 export interface WorkflowBundleResponse { bundleDigest: string; bundle: WorkflowBundle }
-export type WorkflowLaunchSource =
-  | { published: { definitionId: string; revision: number } }
-  | { draft: { bundle: WorkflowBundle } };
+export interface WorkflowLaunchSource { published: { definitionId: string; revision: number } }
 
 export interface WorkflowTarget {
   executorId: string;
   projectPath: string;
   agentId: string;
 }
-export interface WorkflowBudget { maxLaunches: number }
+export interface WorkflowBudget { maxLaunches?: number }
 export interface WorkflowPreviewRequest {
   source: WorkflowLaunchSource;
   target: WorkflowTarget;
@@ -271,7 +273,17 @@ export interface WorkflowPreviewAction extends WorkflowSettings {
   maxActivations: number;
   nativePointFork?: boolean;
 }
+export type WorkflowControllerCapability =
+  | 'listChats' | 'captureCheckpoint' | 'searchTranscripts' | 'readChat'
+  | 'sendMessage' | 'resumeAgent' | 'stopAgent' | 'ticketRead' | 'ticketWrite' | 'schedulePrompt';
+
+export interface WorkflowControllerActions {
+  scope: 'workspace';
+  capabilities: WorkflowControllerCapability[];
+}
+
 export interface WorkflowPreviewResponse {
+  controllerActions: WorkflowControllerActions;
   previewDigest: string;
   bundleDigest: string;
   inputsDigest: string;
@@ -290,8 +302,7 @@ export type WorkflowRunStatus =
   | 'running' | 'awaiting-decision' | 'needs-attention' | 'completed' | 'failed' | 'stopped' | 'abandoned';
 export type WorkflowRunOrigin =
   | { kind: 'manual' }
-  | { kind: 'schedule'; scheduleId: string; slotUtc: string }
-  | { kind: 'pullRequest'; triggerId: string; claimId: string; repoId: string; prNumber: number; observedHead: string };
+  | { kind: 'schedule'; scheduleId: string; slotUtc: string };
 export type WorkflowRunOriginKind = WorkflowRunOrigin['kind'];
 
 export interface WorkflowPublishedIdentity {
@@ -328,6 +339,12 @@ export interface WorkflowSidebarAttention {
   budgetLimited: number;
 }
 export interface WorkflowSidebarRun {
+  projectPath: string;
+  executorId: string;
+  isArchived: boolean;
+  isPinned: boolean;
+  childChatIds: string[];
+  ownedChatIds: string[];
   runId: string;
   name: string;
   status: WorkflowRunStatus;
@@ -341,8 +358,10 @@ export interface WorkflowSidebarRun {
   linksTruncated: boolean;
 }
 export interface WorkflowSidebarResponse {
+  orders: { pinned: string[]; normal: string[]; archived: string[] };
   revision: number;
   runs: WorkflowSidebarRun[];
+  runIds?: string[];
   hasMoreTerminal: boolean;
 }
 export interface WorkflowRunDetail extends WorkflowRunResponse {
@@ -368,6 +387,15 @@ export interface WorkflowRunAdditions {
   openSignals: Record<string, string[]>;
 }
 export interface WorkflowRunCommand { requestId: string; runId: string }
+export interface WorkflowDeleteRunRequest extends WorkflowRunCommand {
+  deleteChildChats: boolean;
+  expectedChildChatIds?: string[];
+}
+export interface WorkflowDeleteDefinitionRequest {
+  definitionId: string;
+  expectedHead: number;
+  requestId: string;
+}
 export interface WorkflowDecideRequest extends WorkflowRunCommand {
   operationId: string;
   choice: string;

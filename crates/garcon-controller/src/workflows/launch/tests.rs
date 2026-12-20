@@ -95,6 +95,60 @@ async fn plan(
 }
 
 #[tokio::test]
+async fn controller_only_plans_bind_dynamic_workspace_access_to_the_preview() {
+    let mut program = program();
+    program.actions.clear();
+    let values = inputs(json!({"topic":"synthetic","count":2}));
+    let target = target();
+    let budget = WorkflowBudget { max_launches: 1 };
+    let digest = workflow_data_digest(&values);
+    let mut planned = plan_launch(
+        &FakeContext::new(),
+        &LaunchRequest {
+            program: &program,
+            semantics: WorkflowSemanticsVersion::Monty,
+            bundle_digest: "sha256:bundle",
+            inputs_digest: &digest,
+            target: &target,
+            inputs: &values,
+            budget: &budget,
+        },
+    )
+    .await
+    .unwrap();
+    let response = planned.response(planned.preview_digest(&budget), "sha256:bundle", &budget);
+    assert!(response.actions.is_empty());
+    assert!(!response.preview_digest.is_empty());
+    assert_eq!(
+        json!(response)["controllerActions"],
+        json!({
+            "scope": "workspace",
+            "capabilities": ["listChats", "captureCheckpoint", "searchTranscripts", "readChat",
+                "sendMessage", "resumeAgent", "stopAgent", "ticketRead", "ticketWrite", "schedulePrompt"]
+        })
+    );
+    let trigger = planned
+        .trigger_preview_digest("example", 1, "sha256:bundle", &target, &budget)
+        .unwrap();
+    planned.preview.controller_actions.capabilities.pop();
+    let altered = launch_identity_digest(
+        WorkflowSemanticsVersion::Monty,
+        "sha256:bundle",
+        Some(&digest),
+        &target,
+        &planned.preview,
+    )
+    .unwrap();
+    assert_ne!(planned.launch_identity, altered);
+    assert_ne!(
+        trigger,
+        planned
+            .trigger_preview_digest("example", 1, "sha256:bundle", &target, &budget)
+            .unwrap()
+    );
+}
+
+#[tokio::test]
 async fn unavailable_scripts_block_subscribed_producers_but_allow_ordinary_agents() {
     let context = FakeContext::new();
     context.scripts_unavailable.replace(Some("local".into()));

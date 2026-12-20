@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from './garcon-script.js';
 import type { ApiProviderCatalogEntry } from '../../contract/api-providers.js';
 import type { AgentStartOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
 import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../contract/ws-events.js';
@@ -9,6 +10,7 @@ export const COMPACTION_MODEL = 'synthetic-startup-summary';
 export const CHILD_TASK = 'Perform the synthetic delegated task.';
 
 export async function prepareDelegatedHistory(fixture: IntegrationFixture): Promise<string> {
+  await setExecutorScriptRules(fixture, { start_chat: 'allow', copy_history: 'allow' });
   const agent = fixture.directAgents.openAi;
   const chatId = fixture.newChatId();
   for (let index = 0; index < 9; index++) {

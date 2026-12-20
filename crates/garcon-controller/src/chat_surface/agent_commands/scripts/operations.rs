@@ -11,13 +11,15 @@ use garcon_chats::{
 use garcon_contract::{
     chat_id::ChatId,
     executors::effective_executor_id,
+    garcon_agent_result::{AgentChildAdmissionOutcome, AgentChildRejectionReason},
     garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},
     script::{
         ScriptCall, ScriptCallResult, ScriptMessageReceipt, ScriptMessageStatus, ScriptSendMessage,
     },
     script_permissions::{
-        DenialCause, ScriptApprovalPresentation, ScriptPermissionKey, ScriptPermissionValue,
-        ScriptTurnProfile, required_script_permission, script_policy_denial_cause,
+        DenialCause, ExecutorScope, ScriptApprovalPresentation, ScriptPermissionKey,
+        ScriptPermissionValue, ScriptTurnProfile, required_script_permission,
+        script_policy_denial_cause,
     },
     script_result::{
         ScriptEffect, ScriptEffectStatus, ScriptErrorPhase, ScriptMessageEffect,
@@ -223,15 +225,118 @@ impl Operations {
         }))
     }
 
+    fn executor_scope(&self, origin: &ScriptInvocationOrigin) -> Option<ExecutorScope> {
+        let policy = self.scope.policy()?;
+        let (rules, _) = crate::script_permissions::executor_policy(
+            &self.scope.executors,
+            &policy,
+            &origin.scope.executor_id,
+        )?;
+        Some(rules.scope)
+    }
+
+    fn within_scope(&self, request: &ScriptHostRequest<'_>) -> bool {
+        let origin = &request.invocation.origin;
+        let Some(scope) = self.executor_scope(origin) else {
+            return false;
+        };
+        Self::call_in_scope(
+            &request.call,
+            scope,
+            &origin.scope.executor_id,
+            || {
+                self.scope
+                    .chats
+                    .get_chat(origin.ledger_key.chat_id())
+                    .and_then(|entry| entry.parent_chat_id)
+            },
+            |chat| {
+                self.scope
+                    .chats
+                    .get_chat(chat)
+                    .map(|entry| effective_executor_id(entry.executor_id.as_deref()))
+            },
+        )
+    }
+
+    fn call_in_scope(
+        call: &ScriptCall,
+        scope: ExecutorScope,
+        source: &str,
+        parent: impl FnOnce() -> Option<ChatId>,
+        executor: impl Fn(&ChatId) -> Option<String>,
+    ) -> bool {
+        let allowed =
+            |chat: &ChatId| executor(chat).is_none_or(|target| scope.allows(source, &target));
+        match call {
+            ScriptCall::StartChat(input) => input
+                .executor_id
+                .as_deref()
+                .is_none_or(|target| scope.allows(source, target)),
+            ScriptCall::SendMessage(input) => input.recipients.iter().all(allowed),
+            ScriptCall::WatchTurns(input) => input.turns.iter().all(|turn| allowed(&turn.chat_id)),
+            ScriptCall::ReplyParent(_) => parent().as_ref().is_none_or(allowed),
+            ScriptCall::GetTurn(input) => allowed(&input.chat_id),
+            ScriptCall::RetireChild(input) => allowed(&input.chat_id),
+            ScriptCall::ResumeChat(input) => allowed(&input.chat_id),
+            ScriptCall::StopChat(input) => allowed(&input.chat_id),
+            ScriptCall::DeleteChat(input) => allowed(&input.chat_id),
+            ScriptCall::ReadChat(input) => allowed(&input.chat_id),
+            ScriptCall::ForkChat(input) => allowed(&input.chat_id),
+            ScriptCall::AddRow(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::ChatStatus(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::RenameChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::ArchiveChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::UnarchiveChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::PinChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::UnpinChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::SetChatTags(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::ExportChat(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::ExportHandoff(input) => input.chat_id.as_ref().is_none_or(allowed),
+            ScriptCall::ChatId
+            | ScriptCall::ListChats(_)
+            | ScriptCall::ListChildren { .. }
+            | ScriptCall::SearchTranscripts(_)
+            | ScriptCall::ListAgents(_)
+            | ScriptCall::ListModels(_)
+            | ScriptCall::TicketRead { .. }
+            | ScriptCall::TicketWrite { .. }
+            | ScriptCall::ListSchedules(_)
+            | ScriptCall::GetSchedule(_)
+            | ScriptCall::ScheduleHistory(_)
+            | ScriptCall::CreateSchedule(_)
+            | ScriptCall::UpdateSchedule(_)
+            | ScriptCall::EnableSchedule(_)
+            | ScriptCall::DisableSchedule(_)
+            | ScriptCall::DeleteSchedule(_) => true,
+        }
+    }
+
+    fn scope_denial(request: &ScriptHostRequest<'_>) -> ScriptResultError {
+        let cause = ScriptPolicyError::PermissionDenied(Some(DenialCause::ExecutorLimit));
+        let error = policy_error(request.index, function_name(&request.call), cause);
+        record_denial(request, &error, cause);
+        error
+    }
+
     pub(crate) async fn call(&self, request: ScriptHostRequest<'_>) -> ScriptHostOutcome {
+        self.call_with_admission(request, &mut None).await
+    }
+
+    pub(super) async fn call_with_admission(
+        &self,
+        request: ScriptHostRequest<'_>,
+        admission: &mut Option<AgentChildAdmissionOutcome>,
+    ) -> ScriptHostOutcome {
         let result = match &request.call {
+            _ if !self.within_scope(&request) => Err(Self::scope_denial(&request)),
             ScriptCall::ReplyParent(input) => self.reply_parent(&request, input).await,
             ScriptCall::WatchTurns(input) => self.watch_turns(&request, input).await,
             ScriptCall::GetTurn(input) => self.get_turn(&request, input).await,
             ScriptCall::RetireChild(input) => self.retire_child(&request, input).await,
-            ScriptCall::ResumeChat(input) => self.resume_chat(&request, input).await,
+            ScriptCall::ResumeChat(input) => self.resume_chat(&request, input, admission).await,
             ScriptCall::SendMessage(message) => self.send_message(&request, message).await,
-            ScriptCall::StartChat(start) => self.start_chat(&request, start).await,
+            ScriptCall::StartChat(start) => self.start_chat(&request, start, admission).await,
             ScriptCall::ListChats(list) => self.list_chats(&request, list, None).await,
             ScriptCall::ListChildren { limit, offset } => {
                 self.list_chats(
@@ -396,7 +501,7 @@ impl Operations {
         if message.body.trim().is_empty()
             || message.body.len() > GARCON_MESSAGE_BODY_MAX_BYTES
             || !(1..=MAX_GARCON_MESSAGE_RECIPIENTS).contains(&message.recipients.len())
-            || message.recipients.iter().any(|id| id == &source.chat_id)
+            || (!origin.legacy && message.recipients.iter().any(|id| id == &source.chat_id))
             || message.recipients.iter().collect::<HashSet<_>>().len() != message.recipients.len()
         {
             return Err(error(
@@ -406,13 +511,16 @@ impl Operations {
                 "A message needs a body and distinct recipients other than this chat.",
             ));
         }
+        if !self.within_scope(request) {
+            return Err(Self::scope_denial(request));
+        }
         self.preflight(request, &[ScriptPermissionKey::SendMessage])?;
         let targets = message
             .recipients
             .iter()
             .map(|id| {
                 capture_target(&self.scope, id)
-                    .filter(|target| supports_conversation(&self.directory, target))
+                    .filter(|target| supports_delivery(&self.directory, target, origin))
             })
             .collect::<Option<Vec<_>>>()
             .ok_or_else(|| refused(request.index))?;
@@ -448,7 +556,7 @@ impl Operations {
                     && scope.is_current(&origin)
                     && targets.iter().all(|target| {
                         capture_target(&scope, &target.chat_id).as_ref() == Some(target)
-                            && supports_conversation(&directory, target)
+                            && supports_delivery(&directory, target, &origin)
                     })
             }
         });
@@ -578,17 +686,26 @@ fn capture_target(scope: &Scope, chat: &ChatId) -> Option<MessageTarget> {
     })
 }
 
-fn supports_conversation(
+fn supports_delivery(
     directory: &garcon_remote_client::directory::AgentDirectory,
     target: &MessageTarget,
+    origin: &ScriptInvocationOrigin,
 ) -> bool {
     directory
         .require(&target.agent_id, Some(&target.executor_id))
         .is_ok_and(|integration| {
-            !integration
-                .literal_execution
-                .as_ref()
-                .is_some_and(|literal| literal.runs_commands(&target.route.model))
+            integration.descriptor.id == target.agent_id
+                && (!integration
+                    .literal_execution
+                    .as_ref()
+                    .is_some_and(|literal| literal.runs_commands(&target.route.model))
+                    || (origin.legacy
+                        && origin.profile == ScriptTurnProfile::Interactive
+                        && garcon_execution::agent_start_selection_service::legacy_command_target(
+                            &integration,
+                            &target.route,
+                            target.permission_mode,
+                        )))
         })
 }
 
@@ -681,7 +798,7 @@ fn record_denial(
     }
 }
 
-fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {
+pub(super) fn error(index: u32, function: &str, code: &str, message: &str) -> ScriptResultError {
     ScriptResultError {
         phase: ScriptErrorPhase::Host,
         code: code.into(),

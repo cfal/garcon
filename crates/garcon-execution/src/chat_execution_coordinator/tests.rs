@@ -146,7 +146,7 @@ impl AgentTurnRunnerPort for DispatchPorts {
         })
     }
     async fn abort_session(&self, _: &str) -> ExecutionOperationResult<bool> {
-        unreachable!()
+        Ok(true)
     }
     fn is_chat_running(&self, _: &str) -> bool {
         true
@@ -546,6 +546,82 @@ async fn workflow_stop_refuses_a_revoked_claim_and_never_retargets_another_turn(
         coordinator.workflow_stop_turn(chat).as_deref(),
         Some("current-turn")
     );
+}
+
+async fn queue_inter_agent_message(fixture: &ScriptDelivery) {
+    use crate::control_state::{StoredControlInput, StoredControlReceipt};
+    use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
+
+    fixture
+        .coordinator
+        .controls
+        .enqueue_control(
+            &fixture.chat,
+            &StoredControlInput {
+                content: "queued".into(),
+                transcript_view_id: "target-view".into(),
+                created_at: "2026-07-01T00:00:00.000Z".into(),
+                receipt: Some(StoredControlReceipt {
+                    title: "Message".into(),
+                    content: "queued".into(),
+                    detail: Box::new(TranscriptNoticeDetail::InterAgentMessageReceived {
+                        from_chat_id: None,
+                    }),
+                }),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn script_child_stop_and_user_stop_differ_for_inter_agent_messages() {
+    run_local(async {
+        for paused in [false, true] {
+            let fixture = ScriptDelivery::new();
+            queue_inter_agent_message(&fixture).await;
+            if paused {
+                fixture.pause();
+            }
+            let result = fixture.coordinator.stop(&fixture.chat).await.unwrap();
+            assert_eq!(result.control.pause.is_some(), paused);
+            assert_eq!(result.control.control_entries.len(), 1);
+        }
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn script_child_stop_pauses_pending_input_only_for_the_captured_turn() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let owner = &fixture.coordinator;
+        let chat = fixture.chat.as_str();
+        queue_inter_agent_message(&fixture).await;
+        let captured = owner.capture_script_stop_turn(chat).unwrap();
+        assert_eq!(
+            owner
+                .stop_script_child(chat, None, fixture.active_guard())
+                .await
+                .unwrap(),
+            ManagedStopOutcome::NotCurrent
+        );
+        assert!(fixture.control().await.pause.is_none());
+        assert_eq!(
+            owner
+                .stop_script_child(chat, Some(captured), fixture.active_guard())
+                .await
+                .unwrap(),
+            ManagedStopOutcome::InterruptRequested
+        );
+        let control = fixture.control().await;
+        assert!(matches!(
+            control.pause.unwrap().kind,
+            QueuePauseKind::Manual { .. }
+        ));
+        assert_eq!(control.control_entries.len(), 1);
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -977,6 +1053,45 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
             "cleanup"
         ]
     );
+}
+
+#[tokio::test]
+async fn script_delivery_steers_fixed_child_receipts_once_each_only_on_the_origin_run() {
+    run_local(async {
+        let fixture = ScriptDelivery::new();
+        let guard =
+            || ScriptControlCheck::for_reply(Default::default(), false, Rc::default(), || true);
+        for content in ["accepted", "completed"] {
+            assert_eq!(
+                fixture
+                    .deliver("active-turn", content, guard())
+                    .await
+                    .unwrap(),
+                ServerControlDisposition::Delivered
+            );
+        }
+        fixture.assert_events(&[
+            "capture",
+            "prepare",
+            "steer accepted",
+            "capture",
+            "prepare",
+            "steer completed",
+        ]);
+        assert!(fixture.control().await.control_entries.is_empty());
+
+        let replacement = ScriptDelivery::new();
+        assert_eq!(
+            replacement
+                .deliver("previous-turn", "completed", guard())
+                .await
+                .unwrap(),
+            ServerControlDisposition::Queued
+        );
+        replacement.assert_events(&[]);
+        replacement.assert_queued("completed", 1).await;
+    })
+    .await;
 }
 
 #[tokio::test]

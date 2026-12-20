@@ -121,7 +121,10 @@ pub enum ManagedTurnEvent {
 }
 
 #[derive(Debug, Clone, Default)]
-pub struct ManagedAttemptFence(Rc<Cell<bool>>);
+pub struct ManagedAttemptFence {
+    closed: Rc<Cell<bool>>,
+    child: Rc<std::cell::OnceCell<garcon_chats::store::WorkflowChildReservation>>,
+}
 
 #[derive(Debug, thiserror::Error)]
 #[error("The managed attempt was stopped before dispatch")]
@@ -133,11 +136,23 @@ impl ManagedAttemptFence {
     }
 
     pub fn close(&self) {
-        self.0.set(true);
+        self.closed.set(true);
     }
 
     pub fn is_closed(&self) -> bool {
-        self.0.get()
+        self.closed.get()
+    }
+
+    pub fn bind_child(
+        &self,
+        child: garcon_chats::store::WorkflowChildReservation,
+    ) -> Result<(), ManagedAttemptFenced> {
+        self.check()?;
+        self.child.set(child).map_err(|_| ManagedAttemptFenced)
+    }
+
+    pub(crate) fn child(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+        self.child.get()
     }
 
     pub(crate) fn check(&self) -> Result<(), ManagedAttemptFenced> {
@@ -153,6 +168,7 @@ pub struct ManagedChatStart {
     pub turn_id: String,
     pub input: ChatStartInput,
     pub approved_project_path: String,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub script_permissions: Option<ScriptPermissions>,
     pub kind: ManagedStartKind,
     pub fence: ManagedAttemptFence,
@@ -198,6 +214,7 @@ pub struct ManagedPointFork {
     pub checkpoint: ManagedCheckpoint,
     pub expected_source_agent_id: String,
     pub expected_source_model: ResolvedModelSelection,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub script_permissions: Option<ScriptPermissions>,
     pub permission_policy: ManagedForkPermissionPolicy,
     pub executor_id: ExecutorId,

@@ -7,13 +7,13 @@ import type {
   WorkflowDefinition, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowSidebarResponse,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { Deferred } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { dismissWorkflowSetup, openWorkflowLibrary, runSurface, selectTab } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser.js';
 import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
-const RUN_OPTIONS = { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } };
 const CHATS_DIALOG = { name: 'Chats', exact: true } as const;
 
 function instantSource(name: string): string {
@@ -124,14 +124,8 @@ async function openSidebar(
   await page.goto(`${integration.garcon.baseUrl}${path}`);
   await dismissWorkflowSetup(page);
   const sidebar = page.locator('[data-workspace-chat-list]');
-  await browserExpect(sidebar.locator('[data-sidebar-workflow-filter]')).toBeVisible();
+  await browserExpect(sidebar).toBeVisible();
   return sidebar;
-}
-
-async function selectFilter(sidebar: Locator, name: 'All' | 'Chats' | 'Workflows'): Promise<void> {
-  const group = sidebar.locator('[data-sidebar-workflow-filter]');
-  await group.locator('label').filter({ hasText: new RegExp(`^\\s*${name}\\s*$`) }).click();
-  await browserExpect(group.getByRole('radio', { name, exact: true })).toBeChecked();
 }
 
 async function applySidebarSearch(sidebar: Locator, page: Page, query: string): Promise<void> {
@@ -159,6 +153,95 @@ function chatRow(sidebar: Locator, chatId: string): Locator {
   return sidebar.locator(`[data-sidebar-virtual-row="${chatId}"]`);
 }
 
+async function expectRunStateBadge(row: Locator, expected: 'Pinned' | 'Archived' | null): Promise<void> {
+  const badge = row.locator('[data-slot="sidebar-chat-state-badge"]');
+  if (expected === null) {
+    await browserExpect(badge).toHaveCount(0);
+    return;
+  }
+  await browserExpect(badge).toBeVisible();
+  await browserExpect(badge).toHaveText(expected);
+}
+
+async function expectRootAlignment(sidebar: Locator, chatId: string, runId: string): Promise<void> {
+  const row = workflowRow(sidebar, runId);
+  await browserExpect(row.locator('[data-sidebar-workflow-disclosure]')).toHaveCount(0);
+  await browserExpect(row.locator(':scope > button[data-sidebar-workflow-run]:first-child')).toBeVisible();
+  const chat = chatRow(sidebar, chatId).locator('[data-slot="chat-summary-header"]');
+  const title = row.locator('[data-slot="sidebar-workflow-run-title"]');
+  const left = (header: Locator) => header.evaluate(element => element.getBoundingClientRect().left);
+  await browserExpect.poll(async () => Math.abs(await left(title) - await left(chat))).toBeLessThanOrEqual(1);
+}
+
+async function expectRunHeaderParity(sidebar: Locator, chatId: string, runId: string): Promise<void> {
+  await expectRootAlignment(sidebar, chatId, runId);
+  const chatTime = chatRow(sidebar, chatId).locator('[data-slot="sidebar-chat-timestamp-badge"]');
+  const title = workflowRow(sidebar, runId).locator('[data-slot="sidebar-workflow-run-title"]');
+  const runTime = title.locator('[data-slot="sidebar-chat-timestamp-badge"]');
+  await browserExpect(chatTime).toBeVisible();
+  await browserExpect(runTime).toBeVisible();
+  const right = (element: Locator) => element.evaluate(node => node.getBoundingClientRect().right);
+  await browserExpect.poll(async () => Math.abs(await right(chatTime) - await right(runTime))).toBeLessThanOrEqual(1);
+  await browserExpect(title.locator(':scope > span[title]:first-child')).toBeVisible();
+  await browserExpect.poll(() => title.evaluate(node => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
+}
+
+async function expectSingleChildBadge(sidebar: Locator, runId: string): Promise<void> {
+  const row = workflowRow(sidebar, runId);
+  const badge = row.locator('[data-sidebar-branch-summary]');
+  await browserExpect(badge).toHaveCount(1);
+  await browserExpect(badge.locator('svg + span[aria-hidden="true"]')).toHaveText('1');
+  await browserExpect(row.locator('[data-sidebar-workflow-jump-overflow]')).toHaveCount(0);
+}
+
+async function expectDesktopMenuHover(sidebar: Locator, runId: string): Promise<void> {
+  const trigger = sidebar.locator(`[data-sidebar-run-menu="${runId}"]`);
+  const row = workflowRow(sidebar, runId);
+  const time = row.locator('[data-slot="sidebar-chat-timestamp-badge"]');
+  const visible = (element: Locator) => element.evaluate(node =>
+    node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+  );
+  const visibility = () => Promise.all([visible(trigger), visible(time)]);
+  await sidebar.page().mouse.move(0, 0);
+  await browserExpect.poll(visibility).toEqual([false, true]);
+  await row.hover();
+  await browserExpect.poll(visibility).toEqual([true, false]);
+  await sidebar.page().mouse.move(0, 0);
+  await browserExpect.poll(visibility).toEqual([false, true]);
+}
+
+async function toggleRunBranch(
+  sidebar: Locator,
+  runId: string,
+  action: 'Collapse' | 'Expand',
+): Promise<void> {
+  const trigger = sidebar.locator(`[data-sidebar-run-menu="${runId}"]`);
+  const item = sidebar.page().getByRole('menuitem', { name: `${action} delegated chats`, exact: true });
+  await trigger.click();
+  await item.click();
+  await browserExpect(item).toHaveCount(0);
+}
+
+async function expectMatchingRowHeights(sidebar: Locator, chatId: string, runId: string): Promise<void> {
+  const measure = (row: Locator) => row.evaluate(element => {
+    const item = element.closest('[data-sidebar-virtual-item]');
+    const content = element.querySelector('[data-sidebar-virtual-row-content]');
+    if (!item || !content) throw new Error('Missing virtual row or content');
+    return {
+      virtual: item.getBoundingClientRect().height,
+      wrapper: element.getBoundingClientRect().height,
+      content: content.getBoundingClientRect().height,
+    };
+  });
+  const chat = await measure(chatRow(sidebar, chatId));
+  const run = await measure(chatRow(sidebar, runId));
+  expect(chat.content).toBeGreaterThan(0);
+  expect(chat.wrapper).toBe(chat.virtual);
+  expect(run).toEqual(chat);
+  const runBody = await workflowRow(sidebar, runId).boundingBox();
+  expect(runBody?.height).toBe(chat.content);
+}
+
 async function expectNoChatOperations(page: Page, sidebar: Locator, runId: string): Promise<void> {
   const row = workflowRow(sidebar, runId);
   await browserExpect(row).toBeVisible();
@@ -181,9 +264,10 @@ async function sidebarRowOrder(sidebar: Locator): Promise<string[]> {
   return sidebar.locator('[data-sidebar-virtual-list] [data-sidebar-virtual-item]').evaluateAll((items) =>
     items.map((item) => {
       const chat = item.querySelector('[data-sidebar-virtual-row]');
-      if (chat) return `chat:${chat.getAttribute('data-sidebar-virtual-row')}`;
       const workflow = item.querySelector('[data-sidebar-workflow-key]');
       if (workflow) return `workflow:${workflow.getAttribute('data-sidebar-workflow-key')}`;
+      if (chat) return `chat:${chat.getAttribute('data-sidebar-virtual-row')}`;
+
       return '';
     }),
   );
@@ -218,7 +302,7 @@ async function topVisibleSidebarRow(page: Page): Promise<SidebarAnchor | null> {
     for (const item of viewport.querySelectorAll<HTMLElement>('[data-sidebar-virtual-item]')) {
       const rect = item.getBoundingClientRect();
       if (rect.bottom <= bounds.top + 0.5 || rect.top >= bounds.bottom - 0.5) continue;
-      const chat = item.querySelector<HTMLElement>('[data-sidebar-virtual-row]');
+      const chat = item.querySelector<HTMLElement>('[data-sidebar-virtual-item="chat"] [data-sidebar-virtual-row]');
       const workflow = item.querySelector<HTMLElement>('[data-sidebar-workflow-key]');
       const key = chat
         ? `chat:${chat.getAttribute('data-sidebar-virtual-row')}`
@@ -240,7 +324,7 @@ async function firstFullyVisibleChatId(page: Page): Promise<string> {
       .find(element => element.querySelector('[data-sidebar-virtual-list]'));
     if (!viewport) return null;
     const bounds = viewport.getBoundingClientRect();
-    for (const row of viewport.querySelectorAll<HTMLElement>('[data-sidebar-virtual-row]')) {
+    for (const row of viewport.querySelectorAll<HTMLElement>('[data-sidebar-virtual-item="chat"] [data-sidebar-virtual-row]')) {
       const rect = row.getBoundingClientRect();
       if (rect.top >= bounds.top && rect.bottom <= bounds.bottom) {
         return row.getAttribute('data-sidebar-virtual-row');
@@ -252,8 +336,82 @@ async function firstFullyVisibleChatId(page: Page): Promise<string> {
   return chatId;
 }
 
+test('manual order survives chat refresh and delayed workflow history in a mixed sidebar', async () => {
+  await withChromiumFixture('workflow-sidebar-manual-order', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual', sidebarNestDelegatedChats: false });
+    const { client } = integration;
+    const first = await seedChat(integration, 'Synthetic first chat');
+    const { runId } = await launchInstantRun(integration, 'Synthetic manual ordering');
+    await client.reorderChat({ chatId: first, placement: { kind: 'boundary', boundary: 'bottom' } });
+    const sidebar = await openSidebar(page, integration, `/chat/${first}`);
+    const order = () => sidebar.locator('[data-sidebar-virtual-row]').evaluateAll(rows =>
+      rows.map(row => row.getAttribute('data-sidebar-virtual-row')),
+    );
+    await browserExpect.poll(order).toEqual([runId, first]);
+
+    phase('refreshing manual order after another client creates and reorders chats');
+    const added = await seedChat(integration, 'Synthetic new chat');
+    await browserExpect.poll(order).toEqual([added, runId, first]);
+    await client.reorderChat({ chatId: first, placement: { kind: 'boundary', boundary: 'top' } });
+    await browserExpect.poll(order).toEqual([first, added, runId]);
+
+    phase('keeping the dragged chat below the run while the workflow snapshot is pending');
+    const release = new Deferred<void>();
+    const history = '**/api/v1/workflows/runs/sidebar*';
+    await page.route(history, async route => {
+      await release.promise;
+      await route.continue();
+    });
+    try {
+      const source = chatRow(sidebar, first);
+      const target = chatRow(sidebar, runId);
+      await source.hover();
+      const box = await target.boundingBox();
+      if (!box) throw new Error('Missing workflow row geometry');
+      await page.mouse.down();
+      await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8, { steps: 12 });
+      await browserExpect(sidebar.locator('[data-sidebar-branch-drop-indicator]')).toBeVisible();
+      const [write, chats] = await Promise.all([
+        page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/chats/reorder'),
+        page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/chats'),
+        page.waitForRequest(history),
+        page.mouse.up(),
+      ]);
+      expect(await write.json()).toMatchObject({ success: true, changed: true, chatId: first });
+      await chats.finished();
+      await settleFrames(page);
+      expect(await order()).toEqual([added, runId, first]);
+      const refreshed = page.waitForResponse(history);
+      release.resolve();
+      const response = await refreshed;
+      expect(response.ok()).toBe(true);
+      await response.finished();
+      await settleFrames(page);
+      expect(await order()).toEqual([added, runId, first]);
+    } finally {
+      release.resolve();
+      await page.unroute(history);
+    }
+
+    phase('applying an external pin and unpin after the drag settles');
+    const snapshot = await client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
+    expect(snapshot.orders.normal).toEqual([added, runId, first]);
+    await client.togglePinned(runId);
+    await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'pinned');
+    await expectRunStateBadge(chatRow(sidebar, runId), 'Pinned');
+    await browserExpect.poll(order).toEqual([runId, added, first]);
+    await client.togglePinned(runId);
+    await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'normal');
+    await expectRunStateBadge(chatRow(sidebar, runId), null);
+    const current = await client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
+    await browserExpect.poll(order).toEqual(current.orders.normal);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
 test('sidebar mixed chats and workflow runs filter, navigate, and keep chat operations off runs', async () => {
   await withChromiumFixture('workflow-sidebar-mixed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
     phase('seeding chats and workflow runs');
     const chatAlpha = await seedChat(integration, 'Synthetic Release Chat');
     const chatBeta = await seedChat(integration, 'Synthetic Beta Chat');
@@ -265,9 +423,9 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await integration.client.updateSessionName(pinned.chatId, 'Synthetic Pinned Chat');
     await integration.client.togglePinned(pinned.chatId);
 
-    phase('rendering mixed rows and filter controls');
+    phase('rendering mixed rows');
     const sidebar = await openSidebar(page, integration, `/chat/${chatAlpha}`);
-    await browserExpect(sidebar.getByRole('group', { name: 'Sidebar filter', exact: true })).toBeVisible();
+    await browserExpect(sidebar.getByRole('group', { name: 'Sidebar filter', exact: true })).toHaveCount(0);
     await browserExpect(chatRow(sidebar, chatAlpha)).toBeVisible();
     await browserExpect(chatRow(sidebar, chatBeta)).toBeVisible();
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
@@ -288,39 +446,38 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
       await expectNoChatOperations(page, sidebar, run.runId);
     }
 
-    phase('checking disclosure and keyboard controls');
-    const disclosure = workflowRow(sidebar, linked.run.runId).locator(
-      `[data-sidebar-workflow-disclosure="run:${linked.run.runId}"]`,
-    );
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'false');
-    await browserExpect(chatRow(sidebar, linked.chatId)).toHaveCount(0);
-    await disclosure.click();
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    phase('pinning and unpinning a registered execution');
+    const runMenu = sidebar.locator(`[data-sidebar-run-menu="${doneRun.runId}"]`);
+    await runMenu.click();
+    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await browserExpect(chatRow(sidebar, doneRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'pinned');
+    await expectRunStateBadge(chatRow(sidebar, doneRun.runId), 'Pinned');
+    await runMenu.click();
+    await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
+    await browserExpect(chatRow(sidebar, doneRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'normal');
+    await expectRunStateBadge(chatRow(sidebar, doneRun.runId), null);
+
+    phase('checking root alignment and delegated chats menu controls');
+    await expectRootAlignment(sidebar, chatAlpha, doneRun.runId);
+    await expectRootAlignment(sidebar, chatAlpha, linked.run.runId);
     await browserExpect(chatRow(sidebar, linked.chatId)).toBeVisible();
-    await disclosure.focus();
-    await page.keyboard.press('ArrowLeft');
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'false');
-    await page.keyboard.press('ArrowRight');
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await toggleRunBranch(sidebar, linked.run.runId, 'Collapse');
+    await browserExpect(chatRow(sidebar, linked.chatId)).toHaveCount(0);
+    await toggleRunBranch(sidebar, linked.run.runId, 'Expand');
+    await browserExpect(chatRow(sidebar, linked.chatId)).toBeVisible();
+    const linkedButton = workflowRow(sidebar, linked.run.runId).locator('[data-sidebar-workflow-run]');
+    await linkedButton.press('ArrowLeft');
+    await browserExpect(chatRow(sidebar, linked.chatId)).toHaveCount(0);
+    await linkedButton.press('ArrowRight');
     await browserExpect(chatRow(sidebar, linked.chatId)).toBeVisible();
 
-    phase('checking All, Chats and Workflows filters');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-filter-option="all"]')).toBeChecked();
-    await selectFilter(sidebar, 'Chats');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-key]')).toHaveCount(0);
     for (const chatId of [chatAlpha, chatBeta, linked.chatId, pinned.chatId]) {
       await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
     }
-    await selectFilter(sidebar, 'Workflows');
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, pinned.run.runId)).toBeVisible();
-    await browserExpect(chatRow(sidebar, chatAlpha)).toHaveCount(0);
-    await browserExpect(chatRow(sidebar, chatBeta)).toHaveCount(0);
-    await browserExpect(
-      workflowRow(sidebar, pinned.run.runId).locator(`[data-sidebar-workflow-jump-chat="${pinned.chatId}"]`),
-    ).toBeVisible();
-    await selectFilter(sidebar, 'All');
-    await browserExpect(chatRow(sidebar, chatAlpha)).toBeVisible();
+    await browserExpect(chatRow(sidebar, pinned.chatId)).toHaveCount(1);
+
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
 
     phase('checking chat, run and jump navigation');
@@ -334,7 +491,7 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatBeta}$`));
     await chatRow(sidebar, chatAlpha).locator('[data-slot="chat-summary-header"]').click();
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatAlpha}$`));
-    await workflowRow(sidebar, pinned.run.runId).locator(`[data-sidebar-workflow-jump-chat="${pinned.chatId}"]`).click();
+    await chatRow(sidebar, pinned.chatId).locator('[data-slot="chat-summary-header"]').click();
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${pinned.chatId}$`));
     await browserExpect(chatRow(sidebar, pinned.chatId).locator('[aria-current="page"]')).toHaveCount(1);
     await browserExpect(runSurface(page, `workflow-run:${pinned.run.runId}`)).toHaveCount(0);
@@ -343,7 +500,7 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await browserExpect(page.locator('[data-composer] textarea')).toBeVisible();
 
     phase('checking local run search and chat-only filtering');
-    await applySidebarSearch(sidebar, page, 'Synthetic Release');
+    await applySidebarSearch(sidebar, page, 'workflow:"Synthetic Release Check"');
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, decisionRun.runId)).toHaveCount(0);
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toHaveCount(0);
@@ -360,13 +517,11 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await clearSidebarSearch(sidebar);
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
 
-    phase('stopping the waiting run from its detail only');
-    await workflowRow(sidebar, decisionRun.runId).locator(`[data-sidebar-workflow-run="${decisionRun.runId}"]`).click();
-    const decisionSurface = runSurface(page, `workflow-run:${decisionRun.runId}`);
-    await browserExpect(decisionSurface).toBeVisible();
-    await browserExpect(decisionSurface.locator('[data-workflow-stop]')).toBeEnabled();
-    await decisionSurface.locator('[data-workflow-stop]').click();
-    const stopDialog = page.getByRole('dialog', { name: 'Stop this run?' });
+    phase('stopping the waiting run from the sidebar');
+    await sidebar.locator(`[data-sidebar-run-menu="${decisionRun.runId}"]`).click();
+    await page.getByRole('menuitem', {name:'Stop',exact:true}).click();
+    const stopDialog = page.getByRole('dialog', { name: 'Stop', exact: true });
+
     await browserExpect(stopDialog).toBeVisible();
     const [stopReply] = await Promise.all([
       page.waitForResponse(
@@ -375,10 +530,7 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
       stopDialog.getByRole('button', { name: 'Stop', exact: true }).click(),
     ]);
     expect(stopReply.ok()).toBe(true);
-    await browserExpect(decisionSurface.locator('[data-workflow-run-status]')).toHaveAttribute(
-      'data-workflow-run-status',
-      'stopped',
-    );
+
     await browserExpect(
       workflowRow(sidebar, decisionRun.runId).locator(
         `[data-sidebar-workflow-run="${decisionRun.runId}"]`,
@@ -389,7 +541,7 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     ).toHaveCount(0);
     await expectNoChatOperations(page, sidebar, decisionRun.runId);
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
 test('sidebar refreshes from authenticated workflow invalidations across companion tabs and keeps selection and anchor stable', async () => {
@@ -428,6 +580,9 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
     const sidebar = await openSidebar(page, integration, `/chat/${chats[0]}`);
     await browserExpect(workflowRow(sidebar, baselineRun.runId)).toBeVisible();
     await browserExpect.poll(() => sidebarRequests).toBeGreaterThan(0);
+    const visibleChat = await firstFullyVisibleChatId(page);
+    await expectMatchingRowHeights(sidebar, visibleChat, baselineRun.runId);
+    await expectRunHeaderParity(sidebar, visibleChat, baselineRun.runId);
 
     phase('scrolling the sidebar and preserving the selected chat composer and anchor');
     const viewport = sidebar.locator('[data-scroll-area-viewport]');
@@ -477,7 +632,7 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
     await peer.goto(`${integration.garcon.baseUrl}/chat/${targetChatId}`);
     await dismissWorkflowSetup(peer);
     const peerSidebar = peer.locator('[data-workspace-chat-list]');
-    await browserExpect(peerSidebar.locator('[data-sidebar-workflow-filter]')).toBeVisible();
+    await browserExpect(peerSidebar).toBeVisible();
     await browserExpect(workflowRow(peerSidebar, insertedRun.runId)).toBeVisible();
     await browserExpect.poll(() => peerRequests).toBeGreaterThan(0);
     const pageRequestsBefore = sidebarRequests;
@@ -505,8 +660,11 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
       archiveDialog.getByRole('button', { name: 'Archive', exact: true }).click(),
     ]);
     expect(archiveReply.ok()).toBe(true);
-    await browserExpect(workflowRow(sidebar, sharedRun.runId)).toHaveCount(0);
-    await browserExpect(workflowRow(peerSidebar, sharedRun.runId)).toHaveCount(0);
+    await applySidebarSearch(sidebar, page, 'workflow: is:archived');
+    await applySidebarSearch(peerSidebar, peer, 'workflow: is:archived');
+    await browserExpect(workflowRow(sidebar, sharedRun.runId)).toBeVisible();
+    await browserExpect(workflowRow(peerSidebar, sharedRun.runId)).toBeVisible();
+
     const archived = await integration.client.get<WorkflowRunDetail>(
       `${BASE}/runs/detail?runId=${encodeURIComponent(sharedRun.runId)}`,
     );
@@ -516,10 +674,10 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
     expect(remainingChats).toContain(targetChatId);
     await peer.close();
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
-test('sidebar and visible Library recover missed workflow revisions after reconnect', async () => {
+test('sidebar recovers missed workflow revisions after reconnect', async () => {
   await withChromiumFixture('workflow-sidebar-reconnect', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     let firstSocket: WebSocketRoute | undefined;
     let browserSocket: BrowserWebSocket | undefined;
@@ -544,34 +702,27 @@ test('sidebar and visible Library recover missed workflow revisions after reconn
     const chatId = await seedChat(integration, 'Synthetic Reconnect Chat');
     const initialRun = await launchInstantRun(integration, 'Synthetic Initial Run');
     let sidebarRequests = 0;
-    let runListRequests = 0;
     page.on('request', (request) => {
       const pathname = new URL(request.url()).pathname;
       if (pathname === `${BASE}/runs/sidebar`) sidebarRequests += 1;
-      if (pathname === `${BASE}/runs` && request.method() === 'GET') runListRequests += 1;
     });
     const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
     await browserExpect(workflowRow(sidebar, initialRun.runId)).toBeVisible();
     if (!firstSocket || !browserSocket) throw new Error('The browser WebSocket did not connect.');
-    const chatSurfaceId = await page
-      .locator('[data-workspace-window-current="true"]')
-      .getAttribute('data-workspace-window-active-surface');
-    if (!chatSurfaceId) throw new Error('The chat workspace surface is unavailable.');
+
     const composer = page.locator('[data-composer] textarea').first();
     await composer.click();
     await page.keyboard.type('Synthetic reconnect draft');
     await browserExpect(composer).toHaveValue('Synthetic reconnect draft');
 
-    phase('opening the Library and dropping the socket');
-    const library = await openWorkflowLibrary(page);
-    await browserExpect(library.locator(`[data-workflow-library-run="${initialRun.runId}"]`)).toBeVisible();
+    phase('dropping the socket');
+
     allowReconnect = false;
     dropFirstSocketMessages = true;
     const closed = new Promise<void>(resolve => browserSocket!.once('close', () => resolve()));
     firstSocket.close({ code: 1000, reason: 'Synthetic reconnect' });
     await closed;
     const requestsBeforeMissed = sidebarRequests;
-    const runListRequestsBeforeMissed = runListRequests;
 
     phase('creating and archiving runs while disconnected');
     const missedRun = await launchInstantRun(integration, 'Synthetic Missed Run');
@@ -582,27 +733,20 @@ test('sidebar and visible Library recover missed workflow revisions after reconn
     expect(archived.run.archived).toBe(true);
     await settleFrames(page);
     expect(sidebarRequests).toBe(requestsBeforeMissed);
-    expect(runListRequests).toBe(runListRequestsBeforeMissed);
     await browserExpect(workflowRow(sidebar, missedRun.runId)).toHaveCount(0);
-    await browserExpect(library.locator(`[data-workflow-library-run="${initialRun.runId}"]`)).toBeVisible();
-    await browserExpect(library.locator(`[data-workflow-library-run="${missedRun.runId}"]`)).toHaveCount(0);
 
-    phase('reconnecting and refreshing the sidebar and visible Library');
+    phase('reconnecting and refreshing sidebar history');
     allowReconnect = true;
     await browserExpect.poll(() => sidebarRequests, { timeout: 20_000 }).toBeGreaterThan(requestsBeforeMissed);
     await browserExpect(workflowRow(sidebar, missedRun.runId)).toBeVisible({ timeout: 20_000 });
-    await browserExpect(workflowRow(sidebar, initialRun.runId)).toHaveCount(0);
-    await browserExpect.poll(() => runListRequests, { timeout: 20_000 }).toBeGreaterThan(runListRequestsBeforeMissed);
-    await browserExpect(library.locator(`[data-workflow-library-run="${initialRun.runId}"]`)).toHaveCount(0);
-    await browserExpect(library.locator(`[data-workflow-library-run="${missedRun.runId}"]`)).toBeVisible();
-    await browserExpect(library).toBeVisible();
-    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
-    await selectTab(page, chatSurfaceId);
+    await browserExpect(chatRow(sidebar, initialRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'archived');
+    await expectRunStateBadge(chatRow(sidebar, initialRun.runId), 'Archived');
+
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
     await browserExpect(composer).toHaveValue('Synthetic reconnect draft');
     await browserExpect(chatRow(sidebar, chatId).locator('[aria-current="page"]')).toHaveCount(1);
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
 test('sidebar keeps workflow-linked delegated chats with their real branches', async () => {
@@ -642,14 +786,9 @@ test('sidebar keeps workflow-linked delegated chats with their real branches', a
     const parentKey = `chat:${delegated.chatId}`;
     const childKey = `chat:${runChild}`;
     await browserExpect(workflowRow(sidebar, delegated.run.runId)).toBeVisible();
-    await browserExpect(chatRow(sidebar, delegated.chatId)).toHaveCount(0);
-    await browserExpect(chatRow(sidebar, runChild)).toHaveCount(0);
-    const disclosure = workflowRow(sidebar, delegated.run.runId).locator(
-      `[data-sidebar-workflow-disclosure="run:${delegated.run.runId}"]`,
-    );
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'false');
-    await disclosure.click();
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'true');
+
+    await expectMatchingRowHeights(sidebar, otherRoot, delegated.run.runId);
+    await expectRunHeaderParity(sidebar, otherRoot, delegated.run.runId);
     await browserExpect(chatRow(sidebar, delegated.chatId)).toBeVisible();
     await browserExpect(chatRow(sidebar, runChild)).toBeVisible();
     expect(await sidebarRowDepth(sidebar, delegatedKey)).toBe(0);
@@ -663,13 +802,11 @@ test('sidebar keeps workflow-linked delegated chats with their real branches', a
     await browserExpect(chatRow(sidebar, runChild)).toHaveCount(1);
 
     phase('collapsing and restoring the workflow subtree');
-    await disclosure.click();
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'false');
+    await toggleRunBranch(sidebar, delegated.run.runId, 'Collapse');
     await browserExpect(chatRow(sidebar, delegated.chatId)).toHaveCount(0);
     await browserExpect(chatRow(sidebar, runChild)).toHaveCount(0);
     await browserExpect(chatRow(sidebar, otherRoot)).toBeVisible();
-    await disclosure.click();
-    await browserExpect(disclosure).toHaveAttribute('aria-expanded', 'true');
+    await toggleRunBranch(sidebar, delegated.run.runId, 'Expand');
     await browserExpect(chatRow(sidebar, delegated.chatId)).toBeVisible();
     await browserExpect(chatRow(sidebar, runChild)).toBeVisible();
     expect(await sidebarRowDepth(sidebar, parentKey)).toBe(1);
@@ -690,28 +827,18 @@ test('sidebar keeps workflow-linked delegated chats with their real branches', a
     await browserExpect(chatRow(sidebar, childLinked.chatId).locator('[aria-current="page"]')).toHaveCount(1);
     await browserExpect(chatRow(sidebar, otherRoot)).toBeVisible();
 
-    phase('checking delegated projections across filters');
-    await selectFilter(sidebar, 'Workflows');
     await browserExpect(workflowRow(sidebar, delegated.run.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, childLinked.run.runId)).toBeVisible();
-    await browserExpect(chatRow(sidebar, otherRoot)).toHaveCount(0);
-    await selectFilter(sidebar, 'Chats');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-key]')).toHaveCount(0);
-    await browserExpect(chatRow(sidebar, otherRoot)).toBeVisible();
-    await browserExpect(chatRow(sidebar, childLinked.chatId)).toBeVisible();
-    expect(await sidebarRowDepth(sidebar, otherRootKey)).toBe(0);
-    expect(await sidebarRowDepth(sidebar, linkedChildKey)).toBe(1);
-    await browserExpect(chatRow(sidebar, delegated.chatId)).toBeVisible();
-    await browserExpect(chatRow(sidebar, runChild)).toBeVisible();
-    expect(await sidebarRowDepth(sidebar, parentKey)).toBe(0);
-    expect(await sidebarRowDepth(sidebar, childKey)).toBe(1);
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
 test('sidebar workflow rows stay usable in compact and mobile layouts', async () => {
   await withChromiumFixture('workflow-sidebar-compact-mobile', async ({ page, integration, assertNoBrowserErrors }, phase) => {
-    await page.addInitScript(seedLocalSettings, { sidebarChatItemLayout: 'compact' });
+    await page.addInitScript(seedLocalSettings, {
+      sidebarChatItemLayout: 'compact',
+      collapseDelegatedChatsByDefault: false,
+    });
     const chatId = await seedChat(integration, 'Synthetic Compact Chat');
     const doneRun = await launchInstantRun(integration, 'Synthetic Compact Completed');
     const linked = await launchAgentRun(integration, 'Synthetic Compact Linked', 'Synthetic compact prompt');
@@ -732,8 +859,12 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
       'data-layout',
       'compact',
     );
-    const compactBounds = await compactRun.boundingBox();
-    expect(Math.round(compactBounds?.height ?? 0)).toBe(62);
+    await expectMatchingRowHeights(sidebar, chatId, doneRun.runId);
+    await expectDesktopMenuHover(sidebar, doneRun.runId);
+    await expectDesktopMenuHover(sidebar, linked.run.runId);
+    await expectRunHeaderParity(sidebar, chatId, doneRun.runId);
+    await expectRunHeaderParity(sidebar, chatId, linked.run.runId);
+    await expectSingleChildBadge(sidebar, linked.run.runId);
     const compactFit = await compactRun.evaluate((element) => {
       const panel = element.closest('[data-workspace-chat-list-panel]')?.getBoundingClientRect();
       const rect = element.getBoundingClientRect();
@@ -744,16 +875,17 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
     });
     expect(compactFit).toEqual({ fits: true, scroll: true });
 
-    phase('checking the mobile drawer, filters and navigation');
+    phase('checking the mobile drawer and navigation');
     await page.setViewportSize({ width: 390, height: 844 });
     await browserExpect(page.locator('.mobile-shell')).toHaveCount(1);
     await page.getByRole('button', { name: 'Menu', exact: true }).click();
     const drawer = page.getByRole('dialog', CHATS_DIALOG);
     await browserExpect(drawer).toBeVisible();
     const mobileSidebar = drawer;
-    await browserExpect(mobileSidebar.locator('[data-sidebar-workflow-filter]')).toBeVisible();
+    await browserExpect(mobileSidebar.getByRole('group', { name: 'Sidebar filter' })).toHaveCount(0);
     await browserExpect(workflowRow(mobileSidebar, doneRun.runId)).toBeVisible();
     await browserExpect(workflowRow(mobileSidebar, linked.run.runId)).toBeVisible();
+    await expectMatchingRowHeights(mobileSidebar, chatId, doneRun.runId);
     const mobileFit = await workflowRow(mobileSidebar, doneRun.runId).evaluate((element) => {
       const panel = element.closest('[data-workspace-chat-list]')?.getBoundingClientRect();
       const rect = element.getBoundingClientRect();
@@ -763,21 +895,20 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
       };
     });
     expect(mobileFit).toEqual({ fits: true, scroll: true });
-    const mobileDisclosure = workflowRow(mobileSidebar, linked.run.runId).locator(
-      `[data-sidebar-workflow-disclosure="run:${linked.run.runId}"]`,
-    );
-    await browserExpect(mobileDisclosure).toHaveAttribute('aria-expanded', 'false');
-    await mobileDisclosure.click();
-    await browserExpect(mobileDisclosure).toHaveAttribute('aria-expanded', 'true');
-    await mobileDisclosure.click();
-    await browserExpect(mobileDisclosure).toHaveAttribute('aria-expanded', 'false');
-    await selectFilter(mobileSidebar, 'Workflows');
+    await expectRunHeaderParity(mobileSidebar, chatId, doneRun.runId);
+    await expectRunHeaderParity(mobileSidebar, chatId, linked.run.runId);
+    await expectSingleChildBadge(mobileSidebar, linked.run.runId);
+    await page.setViewportSize({ width: 320, height: 820 });
+    await expectMatchingRowHeights(mobileSidebar, chatId, linked.run.runId);
+    await expectRunHeaderParity(mobileSidebar, chatId, linked.run.runId);
+    await expectSingleChildBadge(mobileSidebar, linked.run.runId);
+    await browserExpect(chatRow(mobileSidebar, linked.chatId)).toBeVisible();
+    await toggleRunBranch(mobileSidebar, linked.run.runId, 'Collapse');
+    await browserExpect(chatRow(mobileSidebar, linked.chatId)).toHaveCount(0);
+    await toggleRunBranch(mobileSidebar, linked.run.runId, 'Expand');
+    await browserExpect(chatRow(mobileSidebar, linked.chatId)).toBeVisible();
     await browserExpect(workflowRow(mobileSidebar, doneRun.runId)).toBeVisible();
-    await browserExpect(chatRow(mobileSidebar, chatId)).toHaveCount(0);
-    await selectFilter(mobileSidebar, 'Chats');
-    await browserExpect(mobileSidebar.locator('[data-sidebar-workflow-key]')).toHaveCount(0);
     await browserExpect(chatRow(mobileSidebar, chatId)).toBeVisible();
-    await selectFilter(mobileSidebar, 'All');
     await chatRow(mobileSidebar, chatId).locator('[data-slot="chat-summary-header"]').click();
     await browserExpect(drawer).toHaveCount(0);
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
@@ -790,10 +921,10 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
     await browserExpect(reopenedDrawer).toHaveCount(0);
     await browserExpect(runSurface(page, `workflow-run:${doneRun.runId}`)).toBeVisible();
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
-test('a run-only workspace lists workflow runs and opens the library', async () => {
+test('a run-only workspace scrolls through the entire history', async () => {
   await withChromiumFixture('workflow-sidebar-run-only', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
     const definition = await publishWorkflow(
@@ -806,38 +937,27 @@ test('a run-only workspace lists workflow runs and opens the library', async () 
       await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
     }
     const snapshot = await integration.client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
-    expect(snapshot.runs).toHaveLength(50);
-    expect(snapshot.hasMoreTerminal).toBe(true);
+    expect(snapshot.runs).toHaveLength(51);
+    expect(snapshot.hasMoreTerminal).toBe(false);
 
     phase('opening the empty-chat workspace');
     const sidebar = await openSidebar(page, integration);
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-band]')).toBeVisible();
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-library-link]')).toBeVisible();
+    expect(new Set(snapshot.orders.normal)).toEqual(new Set(snapshot.runs.map(run => run.runId)));
+    for (const run of snapshot.runs) {
+      expect(run.runId).toMatch(/^\d{16}$/);
+      expect(run.definitionId).toBe(definition.definitionId);
+    }
+    const viewport = sidebar.locator('[data-scroll-area-viewport]');
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
-    await browserExpect(page.getByRole('heading', { name: 'No chats yet', exact: true })).toHaveCount(0);
-
-    phase('collapsing and expanding the runs band');
-    const band = sidebar.locator('[data-sidebar-workflow-band]');
-    await browserExpect(band).toHaveAttribute('aria-expanded', 'true');
-    await band.click();
-    await browserExpect(band).toHaveAttribute('aria-expanded', 'false');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-run]')).toHaveCount(0);
-    await band.click();
-    await browserExpect(band).toHaveAttribute('aria-expanded', 'true');
+    const lastId = snapshot.orders.normal.at(-1);
+    if (!lastId) throw new Error('Missing last run');
+    await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await browserExpect(workflowRow(sidebar, lastId)).toBeInViewport();
+    await applySidebarSearch(sidebar, page, `workflow:id:${definition.definitionId}`);
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
 
-    phase('checking Chats empty state and returning to All');
-    await selectFilter(sidebar, 'Chats');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-run]')).toHaveCount(0);
-    await browserExpect(page.getByRole('heading', { name: 'No chats yet', exact: true })).toBeVisible();
-    await selectFilter(sidebar, 'All');
-    await browserExpect(sidebar.locator('[data-sidebar-workflow-band]')).toBeVisible();
-
-    phase('opening the library from the partial-history link');
-    await sidebar.locator('[data-sidebar-workflow-library-link]').click();
-    await browserExpect(page.locator('[data-workflow-library]')).toBeVisible();
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);
 
 test('sidebar reports workflow load failure and retries', async () => {
@@ -877,5 +997,5 @@ test('sidebar reports workflow load failure and retries', async () => {
       },
     );
     assertNoBrowserErrors();
-  }, undefined, RUN_OPTIONS);
+  });
 }, 180_000);

@@ -78,9 +78,10 @@ export class SidebarOrderController {
 	#preview: SidebarChatReorderRequest | null = null;
 	#dragPeers = $derived(this.#drag && this.#visibleScopeIds(this.#drag.scopeKey));
 	#disposed = false;
-	projection = $derived.by(() =>
-		buildSidebarChatListProjection({ ...this.#deps.input, orders: this.orders }),
-	);
+	projection = $derived.by(() => {
+		const input = this.#deps.input;
+		return buildSidebarChatListProjection({ ...input, orders: this.#ordersFor(input) });
+	});
 
 	constructor(deps: SidebarOrderDeps) {
 		this.#deps = deps;
@@ -107,7 +108,10 @@ export class SidebarOrderController {
 		return this.#phase === 'recovering';
 	}
 	get orders(): SidebarChatOrderMap {
-		const orders = buildSidebarChatOrderMap(this.#deps.input.allChats);
+		return this.#ordersFor(this.#deps.input);
+	}
+	#ordersFor(input: ProjectionInput): SidebarChatOrderMap {
+		const orders = buildSidebarChatOrderMap(input.allChats);
 		if (this.#pending) {
 			const { list, chatId, placement } = this.#pending;
 			orders[list] = applySidebarRelativeMove(orders[list], chatId, placement);

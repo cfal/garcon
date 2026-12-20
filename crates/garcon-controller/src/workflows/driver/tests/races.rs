@@ -528,14 +528,22 @@ workflow(name="Siblings", run=run)
         let interrupt = harness.managed.hold_first_stop();
         let programs = Rc::new(ProgramValidator::new(Arc::new(FixedProgramEvaluator)));
         let service = WorkflowRunService {
+            registry: garcon_chats::store::ChatRegistry::open(harness.dir.path())
+                .await
+                .unwrap(),
+            settings: garcon_stores::settings::SettingsStore::open(
+                harness.dir.path(),
+                Default::default(),
+            )
+            .await
+            .unwrap(),
+            metadata: None,
+            lifecycle: Default::default(),
             journal: harness.journal.clone(),
             driver: harness.driver.clone(),
             programs: programs.clone(),
             launch: Rc::new(FakeLaunchContext::new()),
             clock: harness.clock.clone(),
-            manual_live: false,
-            automatic_live: false,
-            emit_enabled: Rc::new(|| false),
             tickets: Rc::default(),
         };
         let stopping = tokio::task::spawn_local(async move {

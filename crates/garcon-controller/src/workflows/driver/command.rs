@@ -47,6 +47,7 @@ pub(super) struct Dispatch<'a> {
     pub(super) reservation: &'a Reservation,
     pub(super) source: Option<&'a CheckpointCapture>,
     pub(super) fence: &'a ManagedAttemptFence,
+    pub(super) script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub(super) fork_permissions: garcon_execution::managed_operation::ManagedForkPermissionPolicy,
 }
 
@@ -135,6 +136,7 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind)
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
     ManagedRequest::Start(Box::new(ManagedChatStart {
+        script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         turn_id: reservation.turn_id.clone(),
         approved_project_path: launch.project_path.clone(),
@@ -176,6 +178,7 @@ fn point_fork(
         permission_policy: dispatch.fork_permissions,
         expected_source_agent_id: launch.agent_id.clone(),
         expected_source_model: launch.selection.model_selection.clone(),
+        script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         checkpoint: ManagedCheckpoint {
             source: ManagedTurnKey {

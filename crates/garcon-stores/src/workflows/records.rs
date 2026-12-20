@@ -22,6 +22,7 @@ pub struct Receipt {
 pub enum ReceiptKind {
     Publish,
     DeleteDefinition,
+    DeleteRun,
     StartRun,
     StartTriggeredRun,
     ExtendBudget,
@@ -38,6 +39,7 @@ impl ReceiptKind {
     pub const fn as_str(self) -> &'static str {
         match self {
             Self::Publish => "publish",
+            Self::DeleteRun => "delete-run",
             Self::DeleteDefinition => "delete-definition",
             Self::StartRun => "start-run",
             Self::StartTriggeredRun => "start-triggered-run",
@@ -289,6 +291,7 @@ pub struct SidebarSnapshot {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SidebarRun {
+    pub is_archived: bool,
     pub run_id: String,
     pub name: String,
     pub status: RunStatus,
@@ -872,6 +875,7 @@ pub struct ArchiveRequest {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ArchivedRun {
+    pub pending_archive: Option<(String, Vec<String>)>,
     pub archived_at: String,
 }
 
@@ -1000,7 +1004,7 @@ pub struct JournalPage {
     pub next_cursor: Option<Cursor>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RunReferences {
     pub executors: BTreeSet<String>,
     pub api_providers: BTreeSet<String>,
@@ -1009,7 +1013,23 @@ pub struct RunReferences {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct OpenedJournal {
+    pub highest_run_id: u64,
     pub revision: u64,
     pub recovered: Vec<AttemptRef>,
     pub active_run_ids: Vec<String>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RunDeletion {
+    pub receipt: Receipt,
+    #[serde(rename = "deletionRunId")]
+    pub run_id: String,
+    pub children: Option<Vec<String>>,
+    #[serde(rename = "pendingArchive", skip_serializing_if = "Option::is_none")]
+    pub pending_archive: Option<(String, Vec<String>)>,
+    pub completed: bool,
+}
+
+impl Receipted for RunDeletion {
+    const KIND: ReceiptKind = ReceiptKind::DeleteRun;
 }

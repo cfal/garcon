@@ -33,11 +33,16 @@ async fn script_producer(harness: &Harness) -> ManagedTurnKey {
     harness.start(SIGNAL_FAN_OUT, 1).await;
     harness.driver.wake(RUN);
     harness.until_dispatched(1).await;
-    harness.managed.dispatched(0).turn
+    let dispatched = harness.managed.dispatched(0);
+    assert_eq!(
+        dispatched.script_profile,
+        garcon_contract::script_permissions::ScriptTurnProfile::EmitOnly
+    );
+    dispatched.turn
 }
 
 #[test]
-fn a_disabled_emit_only_policy_cannot_publish_or_certify_a_successful_producer() {
+fn losing_the_signal_executor_cannot_publish_or_certify_a_successful_producer() {
     on_local(async {
         for revoke_while_stepping in [false, true] {
             let harness = Harness::open().await;

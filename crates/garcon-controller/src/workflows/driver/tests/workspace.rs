@@ -1,3 +1,6 @@
+use garcon_contract::workflows::WorkflowRunOrigin;
+use garcon_stores::workflows::records::PublishRequest;
+
 use super::*;
 
 #[test]
@@ -86,6 +89,30 @@ async def run(wf, inputs):
 
 workflow(name="Schedule", run=run)
 "#;
+
+#[test]
+fn a_snapshot_without_controller_consent_cannot_claim_a_scheduled_prompt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let mut request = harness.start_request(SCHEDULE, 1);
+        request.snapshot.snapshot_version = 1;
+        harness.journal.start_run(request).await.unwrap();
+        harness.driver.wake(RUN);
+        let run = harness
+            .until_run("missing controller approval", |run| {
+                run.summary.status == RunStatus::Blocked
+            })
+            .await;
+        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
+            panic!("expected a blocked run");
+        };
+        assert_eq!(diagnostic.code, "workflow-controller-authorization");
+        assert!(harness.workspace.calls.borrow().is_empty());
+        assert!(harness.attempts().await.is_empty());
+        assert_eq!(run.summary.budget.launches_used, 0);
+        harness.close().await;
+    });
+}
 
 #[test]
 fn exhausted_schedule_does_not_claim_or_submit_a_prompt() {
@@ -523,5 +550,84 @@ workflow(name="Read then work", run=run)
         assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
         assert_eq!(harness.managed.count(), 0);
         harness.close().await;
+    });
+}
+
+async fn start_scheduled(
+    harness: &Harness,
+    mut request: StartRunRequest,
+    origin: WorkflowRunOrigin,
+) {
+    let RunSource::Draft { bundle } = request.source else {
+        unreachable!()
+    };
+    let published = harness
+        .journal
+        .publish(PublishRequest {
+            receipt: receipt("publish-scheduled"),
+            definition_id: "scheduled".into(),
+            name: request.snapshot.name.clone(),
+            expected_head: None,
+            bundle,
+        })
+        .await
+        .unwrap();
+    request.source = RunSource::Published {
+        definition_id: published.definition_id,
+        revision: published.revision,
+    };
+    harness
+        .journal
+        .start_triggered_run(request, origin, &CancellationToken::new())
+        .await
+        .unwrap();
+}
+
+#[test]
+fn only_manual_runs_dispatch_forks_with_approved_destination_permissions() {
+    const FORK: &str = r#"
+writer = agent(name="writer", prompt="Draft.")
+editor = agent(name="editor", prompt="Edit.")
+async def run(wf, inputs):
+    draft = await wf.run(writer, {})
+    return await wf.fork(editor, draft["checkpoint"], {})
+workflow(name="Fork", run=run)
+"#;
+    on_local(async {
+        let schedule = WorkflowRunOrigin::Schedule {
+            schedule_id: "synthetic".into(),
+            slot_utc: "2026-12-12T00:00:00.000Z".into(),
+        };
+        for (origin, expected) in [
+            (
+                WorkflowRunOrigin::Manual,
+                ManagedForkPermissionPolicy::ApprovedDestination,
+            ),
+            (schedule, ManagedForkPermissionPolicy::SourceCeiling),
+        ] {
+            let harness = Harness::open().await;
+            let profile = if origin == WorkflowRunOrigin::Manual {
+                garcon_contract::script_permissions::ScriptTurnProfile::Interactive
+            } else {
+                garcon_contract::script_permissions::ScriptTurnProfile::Unattended
+            };
+            if origin == WorkflowRunOrigin::Manual {
+                harness.start(FORK, 2).await;
+            } else {
+                start_scheduled(&harness, harness.start_request(FORK, 2), origin).await;
+            }
+            harness.driver.wake(RUN);
+            harness.until_dispatched(1).await;
+            harness
+                .managed
+                .succeed(&harness.managed.dispatched(0).turn, "Draft");
+            harness.until_dispatched(2).await;
+            let fork = harness.managed.dispatched(1);
+            assert_eq!(harness.managed.dispatched(0).script_profile, profile);
+            assert_eq!(fork.script_profile, profile);
+            assert_eq!(fork.fork_policy, Some(expected));
+            harness.managed.succeed(&fork.turn, "Edited");
+            harness.close().await;
+        }
     });
 }

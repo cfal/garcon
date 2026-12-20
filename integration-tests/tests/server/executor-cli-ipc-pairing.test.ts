@@ -8,56 +8,31 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 for (const executionBackend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
-  test(`inherited CLI grants require the reviewed workspace defaults (${executionBackend})`, async () => {
+  test(`new defaults leave existing executors independent (${executionBackend})`, async () => {
     await withIntegrationFixture('cli-reviewed-defaults', async ({ client }) => {
       const workspaceRoute = '/api/v1/script-permissions/workspace';
       const executorRoute = `/api/v1/script-permissions/executors/${client.executorId}`;
       const workspace = () => client.get<WorkspaceScriptPolicySnapshot>(workspaceRoute);
       const executor = () => client.get<ExecutorScriptPolicySnapshot>(executorRoute);
-      const reviewed = await workspace();
+      const before = await workspace();
       const initial = await executor();
-      expect(initial.cliPermissions).toEqual({ mode: 'off' });
-      const grant = {
-        policyRevision: initial.policyRevision,
-        scriptLimits: initial.scriptLimits,
-        allowExecutorManagement: initial.allowExecutorManagement,
-        cliPermissions: { mode: 'global' },
-      } as const;
-      const otherEditor = await workspace();
+      expect(initial.effectiveCliPermissions.rules.read_tickets).toBe('deny');
       await client.put(workspaceRoute, {
-        ...workspacePolicyRequest(otherEditor),
-        cliDefaults: { rules: { read_tickets: 'allow' }, scope: 'all-executors' },
+        ...workspacePolicyRequest(before),
+        initialCli: { rules: { ...before.initialCli.rules, read_tickets: 'allow' }, scope: 'all-executors' },
       });
       expect(await executor()).toEqual(initial);
-      const stale = { ...grant, reviewedCliDefaults: reviewed.cliDefaults };
-      const custom = { mode: 'custom', scope: 'this-executor', rules: { transcripts: 'deny' } } as const;
-      for (const request of [grant, stale, { ...stale, cliPermissions: custom }]) {
-        expect(await rejectionOf(client.put(executorRoute, request)))
-          .toMatchObject({ status: 409, body: { errorCode: 'SCRIPT_POLICY_CHANGED' } });
-        expect(await executor()).toEqual(initial);
-      }
-
-      const refreshed = await workspace();
-      const granted = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, {
-        ...grant, reviewedCliDefaults: refreshed.cliDefaults,
-      });
-      expect(granted.effectiveCliPermissions).toMatchObject({ rules: { read_tickets: 'allow' }, scope: 'all-executors' });
-      await client.put(workspaceRoute, { ...workspacePolicyRequest(refreshed), cliDefaults: reviewed.cliDefaults });
-      const current = await executor();
-      expect(current.cliPermissions).toEqual(grant.cliPermissions);
-      expect(current.effectiveCliPermissions.rules.read_tickets).toBe('deny');
-
-      const edit = {
-        ...grant, policyRevision: current.policyRevision,
-        scriptLimits: { allowWorkspaceReads: !current.scriptLimits.allowWorkspaceReads },
+      const grant = {
+        policyRevision: initial.policyRevision, script: { ...initial.script, scope: 'direct' },
+        allowExecutorManagement: false,
+        cliPermissions: { mode: 'custom', scope: 'this-executor', rules: { ...initial.effectiveCliPermissions.rules, read_tickets: 'allow' } },
       };
-      const edited = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, edit);
-      expect(edited.scriptLimits).toEqual(edit.scriptLimits);
-      const revoked = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, {
-        ...edit, policyRevision: edited.policyRevision, cliPermissions: { mode: 'off' },
-      });
-      expect(revoked.cliPermissions).toEqual({ mode: 'off' });
-      expect(await executor()).toEqual(revoked);
+      const saved = await client.put<ExecutorScriptPolicySnapshot>(executorRoute, grant);
+      expect(saved.script.scope).toBe('direct');
+      expect(saved.effectiveCliPermissions).toMatchObject({ scope: 'this-executor', rules: { read_tickets: 'allow' } });
+      expect(await rejectionOf(client.put(executorRoute, { ...grant, allowExecutorManagement: true })))
+        .toMatchObject({ status: 409 });
+      expect(await executor()).toEqual(saved);
     }, { executionBackend, windowsFinalTeardown: 'windows-ipc-forced' });
   }, 90_000);
 
@@ -94,7 +69,7 @@ for (const executionBackend of backendsForTrace(['remote-controller-dials', 'rem
       const policyRoute = `/api/v1/script-permissions/executors/${executorId}`;
       const stale = await client.put(policyRoute, {
         policyRevision: granted.policyRevision,
-        scriptLimits: granted.scriptLimits,
+        script: granted.script,
         cliPermissions: granted.cliPermissions,
         allowExecutorManagement: granted.allowExecutorManagement,
       }).then(() => null, (error: unknown) => error);

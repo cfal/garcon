@@ -7,9 +7,8 @@
 {"id":"rpcLane#6","fn":"rpcLane","args":["forking.fork",null],"result":"primary","origin":"test"}
 {"id":"rpcLane#7","fn":"rpcLane","args":["git.getStatus",null],"result":"bulk","origin":"test"}
 {"id":"rpcLane#8","fn":"rpcLane","args":["gh.getStatus",null],"result":"bulk","origin":"test"}
-{"id":"rpcLane#9","fn":"rpcLane","args":["gh.getPullRequestReviewTarget",null],"result":"bulk","origin":"test"}
-{"id":"rpcLane#10","fn":"rpcLane","args":["gh.createPullRequestComment",null],"result":"bulk","origin":"test"}
-{"id":"rpcLane#11","fn":"rpcLane","args":["gh.minimizePullRequestComment",null],"result":"bulk","origin":"test"}
+{"id":"rpcLane#9","fn":"rpcLane","args":["gh.listPullRequests",null],"result":"bulk","origin":"test"}
+{"id":"rpcLane#10","fn":"rpcLane","args":["gh.getPullRequest",null],"result":"bulk","origin":"test"}
 {"id":"rpcLane#12","fn":"rpcLane","args":["files.read",null],"result":"bulk","origin":"test"}
 {"id":"rpcLane#13","fn":"rpcLane","args":["files.save",null],"result":"bulk","origin":"test"}
 {"id":"rpcLane#14","fn":"rpcLane","args":["files.tree",null],"result":"bulk","origin":"test"}

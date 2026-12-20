@@ -310,7 +310,7 @@ impl UserInputAdmissionOptions {
     }
 
     pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
-        if self.managed_script_origin {
+        if self.managed_script_origin && self.script_profile != ScriptTurnProfile::Interactive {
             ScriptTurnProfile::EmitOnly
         } else if self.cli_authority.is_some() || self.workflow_control_guard.is_some() {
             ScriptTurnProfile::Unattended
@@ -344,6 +344,10 @@ mod script_preamble_tests {
         ));
         assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
         options.managed_script_origin = true;
+        assert_eq!(profile(&options), ScriptTurnProfile::EmitOnly);
+        options.script_control_guard = None;
+        assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
+        options.script_profile = ScriptTurnProfile::EmitOnly;
         assert_eq!(profile(&options), ScriptTurnProfile::EmitOnly);
     }
 }

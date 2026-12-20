@@ -7,6 +7,7 @@ import { dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type { ExecutorConnection, ExecutorSnapshot } from '../../../../contract/executors.ts';
 import type { ExecutorsChangedMessage } from '../../../../contract/ws-events.ts';
+import { setExecutorCliPolicy } from '../../../../integration-tests/support/cli-fixture.ts';
 import { withTimeout } from '../../../../integration-tests/support/deferred.ts';
 import { fixtureAuthToken, prepareFixtureAuth } from '../../../../integration-tests/support/fixture-auth.ts';
 import { GarconTestClient } from '../../../../integration-tests/support/garcon-client.ts';
@@ -316,7 +317,8 @@ async function realEndpointDiagnostics() {
     const registered = await client.post<{ id: string } & ExecutorConnection>('/api/v1/executors', {
       label: 'Synthetic diagnostics worker', direction: 'executor-connects', noTls: true,
     });
-    await client.patch(`/api/v1/executors/${registered.id}`, { allowControllerCli: true });
+    const granted = await setExecutorCliPolicy(client, registered.id, { mode: 'full' });
+    assert.equal(granted.allowExecutorManagement, false);
     const afterIndex = client.markEvents();
     worker = await launch(workerBinary, [...runtime, '--no-tls'], join(root, 'executor-home'),
       { GARCON_CONTROLLER_URL: registered.connectionUrl }, line => line.includes('"type":"executor-connected"') ? 'connected' : undefined);

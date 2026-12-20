@@ -17,7 +17,6 @@ use garcon_contract::{
     },
     garcon_ticket_command::{GarconTicketCommand, parse_garcon_ticket_command},
     garcon_ticket_result::parse_garcon_ticket_result,
-    settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
     ticket_commands::{parse_markup_ticket_mutation_payload, parse_ticket_mutation_payload},
     tickets::{
         TICKET_LIMITS, TicketProjectDefault, TicketProjectKind, TicketSource, TicketWriteResult,
@@ -82,8 +81,8 @@ async fn held_ticket_commit_leaves_other_requests_live_and_publishes_after_disco
             timeout(WAIT, async {
                 let chats = ticket_exchange(address, "GET", "/chats", "").await;
                 assert!(chats.starts_with("HTTP/1.1 200 "), "{chats}");
-                let reviews = ticket_exchange(address, "GET", "/pull-request-reviews", "").await;
-                assert!(reviews.starts_with("HTTP/1.1 200 "), "{reviews}");
+                let settings = ticket_exchange(address, "GET", "/app/settings", "").await;
+                assert!(settings.starts_with("HTTP/1.1 200 "), "{settings}");
                 for (number, browser) in [&mut first, &mut second].into_iter().enumerate() {
                     let id = format!("during-ticket-commit-{number}");
                     browser
@@ -557,7 +556,6 @@ async fn tickets_runtime(
             .await
             .bind(TicketServiceOptions {
                 chat_exists: context.replies.chat_exists.clone(),
-                commands_enabled: context.is_enabled.clone(),
                 clock: context.replies.clock.clone(),
                 on_invalidated: Some(Rc::new(move |_| {
                     invalidations.set(invalidations.get() + 1);
@@ -622,10 +620,7 @@ async fn assert_ticket_feedback_waits_for_the_next_turn(rejection: bool) {
     };
     let runtime = tickets_runtime(&server, &context, &Rc::default(), &Rc::default()).await;
     let commands = bind(&server, &context, &runtime);
-    let rejections = AgentCommandRejections::new(
-        context.replies.clone(),
-        Rc::new(|| DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands),
-    );
+    let rejections = AgentCommandRejections::new(context.replies.clone(), Rc::new(|_| true));
     if rejection {
         rejections.reject(
             GarconCommandRejectionSource {

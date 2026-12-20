@@ -51,11 +51,7 @@ impl AppSettingsHost for Host {
         Ok(())
     }
 
-    async fn set_search_enabled(
-        &self,
-        _: bool,
-        _: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, _: bool) -> Result<(), SearchSettingsError> {
         panic!("this request does not start transcript search")
     }
 }

@@ -21,11 +21,7 @@ import {
 	type WorkflowIntentReceiptStorage,
 	type WorkflowIntentRefusal,
 } from '../launch/workflow-intent-receipt.svelte.js';
-import {
-	parseStartIntent,
-	type WorkflowIntentRecovery,
-	type WorkflowStartReceipt,
-} from '../launch/workflow-launch.svelte.js';
+import type { WorkflowIntentRecovery } from '../launch/workflow-launch.svelte.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	WorkflowManifestState,
@@ -155,7 +151,6 @@ export class WorkflowDraftSession {
 	persistResult = $state<WorkflowDraftWriteResult>('saved');
 	persistPending = $state(false);
 	publishing = $state(false);
-	readonly startReceipt: WorkflowStartReceipt;
 	readonly publishReceipt: WorkflowIntentReceipt<WorkflowPublishIntent>;
 	readonly source: WorkflowSourceBuffer;
 	readonly view: WorkflowSourceView;
@@ -180,6 +175,7 @@ export class WorkflowDraftSession {
 		this.id = record.draftId;
 		this.ownerKey = record.ownerKey;
 		this.entry = record.entry;
+		this.runDefaults = record.runDefaults;
 		this.semanticsVersion = record.semanticsVersion;
 		this.helpers = record.helpers;
 		this.title = record.title;
@@ -195,11 +191,6 @@ export class WorkflowDraftSession {
 		this.source = new WorkflowSourceBuffer(record.entry, record.content);
 		this.source.baseline = record.baseline;
 		this.source.dirty = record.baseline !== record.content;
-		this.startReceipt = new WorkflowIntentReceipt(
-			deps.receiptStorage,
-			draftReceiptScope(this.ownerKey, this.id, 'start'),
-			parseStartIntent,
-		);
 		this.publishReceipt = new WorkflowIntentReceipt(
 			deps.receiptStorage,
 			draftReceiptScope(this.ownerKey, this.id, 'publish'),
@@ -215,9 +206,9 @@ export class WorkflowDraftSession {
 				: null;
 		if (record.published && this.manifest) {
 			const identity = this.#manifestIdentity();
-			const digest = record.published.bundleDigest ?? null;
+			const digest = this.manifest.captured?.bundleDigest;
 			this.#savedManifest =
-				identity && digest && this.manifest.captured?.bundleDigest === digest
+				identity && digest
 					? { identity, digest, captureEpoch: this.manifest.captureEpoch }
 					: null;
 		}
@@ -256,8 +247,20 @@ export class WorkflowDraftSession {
 		if (this.hasBundle) this.validation.schedule();
 	}
 
+	runDefaults = $state.raw<WorkflowBundle['runDefaults']>();
+	#defaultsRevision = $state(0);
+
+	setRunDefaults(value: NonNullable<WorkflowBundle['runDefaults']>): void {
+		const next = Object.values(value).some((field) => field !== undefined) ? value : undefined;
+		if (stableJsonStringify(this.runDefaults ?? null) === stableJsonStringify(next ?? null)) return;
+		this.runDefaults = next;
+		this.#defaultsRevision++;
+		if (this.hasBundle) this.validation.schedule();
+		this.schedulePersist();
+	}
+
 	get revision(): number {
-		return this.manifest ? this.manifest.revision : this.source.bufferVersion;
+		return this.#defaultsRevision + (this.manifest ? this.manifest.revision : this.source.bufferVersion);
 	}
 
 	get hasBundle(): boolean {
@@ -265,9 +268,13 @@ export class WorkflowDraftSession {
 	}
 
 	get bundle(): WorkflowBundle {
-		if (this.manifest) return this.manifest.bundle ?? EMPTY_BUNDLE;
+		if (this.manifest) {
+			const bundle = this.manifest.bundle ?? EMPTY_BUNDLE;
+			return this.runDefaults ? { ...bundle, runDefaults: this.runDefaults } : bundle;
+		}
 		return {
 			entry: this.entry,
+			...(this.runDefaults ? { runDefaults: this.runDefaults } : {}),
 			files: { ...this.helpers, [this.entry]: this.#entryText() },
 			semanticsVersion: this.semanticsVersion,
 		};
@@ -348,7 +355,9 @@ export class WorkflowDraftSession {
 			if (!saved) return true;
 			if (manifest.captureEpoch !== saved.captureEpoch) return true;
 			if (manifest.captured?.bundleDigest !== saved.digest) return true;
-			if (saved.digest !== savedDigest) return true;
+			if (this.runDefaults || saved.digest !== savedDigest) {
+				if (!this.validation.isCurrent(this.bundle) || this.validation.result?.response.bundleDigest !== savedDigest) return true;
+			}
 			const identity = this.#manifestIdentity();
 			return identity === null || !this.#sameManifestIdentity(identity, saved.identity);
 		}
@@ -437,7 +446,7 @@ export class WorkflowDraftSession {
 			this.#savedManifest = captured.manifest
 				? {
 						identity: captured.manifest.identity,
-						digest: definition.bundleDigest,
+						digest: captured.manifest.digest,
 						captureEpoch: captured.manifest.captureEpoch,
 					}
 				: null;
@@ -591,8 +600,8 @@ export class WorkflowDraftSession {
 		if (manifest) {
 			const identity = this.#manifestIdentity();
 			this.#savedManifest =
-				identity && link.bundleDigest
-					? { identity, digest: link.bundleDigest, captureEpoch: manifest.captureEpoch }
+				identity && manifest.captured
+					? { identity, digest: manifest.captured.bundleDigest, captureEpoch: manifest.captureEpoch }
 					: null;
 		} else {
 			this.#savedManifest = null;
@@ -661,6 +670,7 @@ export class WorkflowDraftSession {
 			title: this.title,
 			savedTitle: this.#savedTitle,
 			entry: this.entry,
+			...(this.runDefaults ? { runDefaults: this.runDefaults } : {}),
 			semanticsVersion: this.semanticsVersion,
 			helpers: this.helpers,
 			content: this.source.content,
@@ -688,7 +698,6 @@ export class WorkflowDraftSession {
 	discard(): void {
 		this.dispose();
 		this.deps.storage.remove(this.id);
-		this.deps.receiptStorage.remove(draftReceiptScope(this.ownerKey, this.id, 'start'));
 		this.deps.receiptStorage.remove(draftReceiptScope(this.ownerKey, this.id, 'publish'));
 	}
 

@@ -9,6 +9,8 @@
 > [ADR-026](#adr-026-bun-143-is-the-reference-runtime) still applies to
 > retained test tooling. [ADR-036](#adr-036-freeze-the-typescript-reference-and-end-differential-parity)
 > supersedes the requirement to maintain and compare two implementations.
+> Automatic pull request reviews and their store were removed. Their mentions
+> in ADR-016, ADR-033 and ADR-035 are historical.
 > See the [workspace guide](README.md)
 > and [engineering rules](RULES.md) for current practice.
 

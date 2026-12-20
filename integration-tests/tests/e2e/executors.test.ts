@@ -41,6 +41,13 @@ async function openExecutors(app: SpaDriver): Promise<void> {
   await app.waitForButtonEnabled('Add Executor');
 }
 
+async function waitForReadyWorker(fixture: E2eFixture, label: string, direction: string): Promise<void> {
+  await fixture.page.waitForFunction((worker, expected) => {
+    const row = document.querySelector(`[role="tabpanel"] button[aria-label="Edit ${worker}"]`)?.closest('li');
+    return row && [...row.querySelectorAll('p')].some((line) => line.textContent?.trim() === expected);
+  }, {}, label, `Ready · ${direction}`);
+}
+
 async function executorByLabel(fixture: E2eFixture, label: string): Promise<ExecutorSnapshot> {
   const { executors } = await fixture.integration.client.get<{ executors: ExecutorSnapshot[] }>('/api/v1/executors');
   const executor = executors.find((entry) => entry.label === label);
@@ -111,7 +118,7 @@ test('normal app onboarding supports both directions and sends remote chat input
       await mkdir(join(inboundDirs.project, 'remote-folder'));
       workers.push(await ExecutorProcess.start({ repoRoot, directories: inboundDirs, environment: {}, connection: { kind: 'dial', url: inboundUrl.href } }));
       await app.clickButton('Back to executors');
-      await app.waitForText('Executor connects to controller / Ready');
+      await waitForReadyWorker(fixture, 'Inbound Worker', 'Executor connects to controller');
 
       const outboundDirs = await workerDirectories(join(fixture.integration.dirs.root, 'outbound'));
       const outboundWorker = await ExecutorProcess.start({ repoRoot, directories: outboundDirs, environment: {}, connection: { kind: 'listen', port: 0 } });
@@ -129,7 +136,7 @@ test('normal app onboarding supports both directions and sends remote chat input
       await app.clickDialogButton('Add Executor');
       await app.waitForButtonEnabled('Save');
       await app.clickButton('Back to executors');
-      await app.waitForText('Controller connects to executor / Ready');
+      await waitForReadyWorker(fixture, 'Outbound Worker', 'Controller connects to executor');
       expect((await executorByLabel(fixture, 'Outbound Worker')).availability).toBe('ready');
       await app.clickDialogButton('Close');
 

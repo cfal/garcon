@@ -159,6 +159,16 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
             .await
     }
 
+    async fn retain_pinned_revision(
+        &self,
+        config: &WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        self.service()?
+            .retain_pinned_revision(config.definition_id.clone(), config.revision, signal)
+            .await
+    }
+
     async fn retain_update_head(
         &self,
         config: &WorkflowScheduleConfig,

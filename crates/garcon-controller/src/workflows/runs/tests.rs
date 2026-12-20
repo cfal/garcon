@@ -48,7 +48,7 @@ impl Harness {
 
     async fn open_with(dir: TempDir, store: WorkflowStoreOptions) -> Self {
         let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(1_790_000_000_000));
-        let (journal, _) = WorkflowJournal::open(
+        let (journal, opened) = WorkflowJournal::open(
             dir.path(),
             WorkflowJournalOptions {
                 clock: clock.clone(),
@@ -60,7 +60,17 @@ impl Harness {
         .await
         .unwrap();
         let journal = Rc::new(journal);
-        let chat_ids = Rc::new(ChatIdAllocator::new(clock.clone()));
+        let registry = garcon_chats::store::ChatRegistry::open(dir.path())
+            .await
+            .unwrap();
+        let settings = garcon_stores::settings::SettingsStore::open(dir.path(), Default::default())
+            .await
+            .unwrap();
+        let chat_ids = Rc::new(ChatIdAllocator::for_registry(
+            clock.clone(),
+            registry.clone(),
+        ));
+        chat_ids.observe_committed_run(opened.highest_run_id);
         let launch = Rc::new(FakeLaunchContext::new());
         let driver = WorkflowDriver::new(DriverDeps {
             journal: journal.clone(),
@@ -70,25 +80,42 @@ impl Harness {
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),
             }),
+            registry: Some(registry.clone()),
             allocate_chat_id: Rc::new(move || chat_ids.allocate(|_| false)),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         });
         driver.seal();
-        Self {
+        let harness = Self {
             service: WorkflowRunService {
+                metadata: None,
+                lifecycle: Default::default(),
+                registry,
+                settings,
                 journal,
                 driver,
                 programs: Rc::new(ProgramValidator::new(Arc::new(FixedProgramEvaluator))),
                 launch: launch.clone(),
                 clock,
-                manual_live: true,
-                automatic_live: true,
-                emit_enabled: Rc::new(|| false),
                 tickets: Rc::default(),
             },
             launch,
             dir,
-        }
+        };
+        harness
+            .service
+            .publish(
+                &browser(),
+                intent(WorkflowPublishRequest {
+                    request_id: "save-example".into(),
+                    definition_id: "example".into(),
+                    expected_revision: None,
+                    name: "Example".into(),
+                    bundle: revision_bundle(1),
+                }),
+            )
+            .await
+            .unwrap();
+        harness
     }
 
     async fn shut(self) -> TempDir {
@@ -120,16 +147,9 @@ fn browser() -> WorkflowRequest {
 }
 
 fn source() -> WorkflowLaunchSource {
-    WorkflowLaunchSource::Draft {
-        bundle: WorkflowBundle {
-            entry: "main.py".into(),
-            semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
-            files: BTreeMap::from([(
-                "main.py".into(),
-                "async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"
-                    .into(),
-            )]),
-        },
+    WorkflowLaunchSource::Published {
+        definition_id: "example".into(),
+        revision: 1,
     }
 }
 
@@ -194,206 +214,22 @@ async fn run_count(service: &WorkflowRunService) -> usize {
 }
 
 #[tokio::test]
-async fn producer_emission_requires_a_separate_grant_for_both_launch_modes() {
+async fn schedule_preview_accepts_standard_permissions_and_forbids_bypass() {
     LocalSet::new()
         .run_until(async {
-            let mut harness = Harness::open().await;
-            let mut producer = crate::workflows::test_support::agent_program();
-            producer.actions[0]
-                .signals
-                .insert("finding".into(), BTreeMap::new());
-            for mode in [LaunchMode::Manual, LaunchMode::Automatic] {
-                assert_eq!(
-                    harness.service.rollout_refusal(mode, &producer).unwrap().0,
-                    "workflow-live-emit-disabled"
-                );
-            }
-            harness.service.emit_enabled = Rc::new(|| true);
-            for mode in [LaunchMode::Manual, LaunchMode::Automatic] {
-                assert!(harness.service.rollout_refusal(mode, &producer).is_none());
-            }
-            harness.close().await;
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn manual_requires_explicit_rollout_but_can_replay_a_recorded_start_receipt() {
-    LocalSet::new()
-        .run_until(async {
-            let mut harness = Harness::open().await;
-            harness.service.manual_live = false;
-            let body = preview_request(1);
-            let preview = harness
-                .service
-                .preview(&browser(), intent(body.clone()))
-                .await
-                .unwrap();
-            assert!(preview.preview_digest.is_empty());
-            assert!(
-                preview
-                    .diagnostics
-                    .iter()
-                    .any(|diagnostic| diagnostic.code == "workflow-live-disabled")
-            );
-            let mut start = start_request("manual-start", 1, &preview.preview_digest);
-            start.source = body.source.clone();
-            assert!(
-                harness
-                    .service
-                    .start(&browser(), intent(start.clone()))
-                    .await
-                    .is_err()
-            );
-            assert_eq!(run_count(&harness.service).await, 0);
-
-            harness.service.manual_live = true;
-            let preview = harness
-                .service
-                .preview(&browser(), intent(body))
-                .await
-                .unwrap();
-            assert!(!preview.preview_digest.is_empty());
-            start.preview_digest = preview.preview_digest;
-            let run = harness
-                .service
-                .start(&browser(), intent(start.clone()))
-                .await
-                .unwrap();
-            assert_eq!(run.origin, WorkflowRunOrigin::Manual);
-            assert_eq!(run_count(&harness.service).await, 1);
-            harness.service.manual_live = false;
-            let known = harness
-                .service
-                .start(&browser(), intent(start))
-                .await
-                .unwrap();
-            assert_eq!(known.run_id, run.run_id);
-            assert_eq!(run_count(&harness.service).await, 1);
-            harness.close().await;
-        })
-        .await;
-}
-
-fn assert_live_disabled(error: &(dyn std::error::Error + 'static)) {
-    let refusal = error.downcast_ref::<DomainError>().unwrap();
-    assert_eq!(refusal.code, ErrorCode::WORKFLOW_CONFLICT);
-    assert_eq!(refusal.message, LIVE_DISABLED);
-}
-
-#[tokio::test]
-async fn automatic_enrollment_and_scheduled_starts_require_both_gates_but_replay_does_not() {
-    LocalSet::new()
-        .run_until(async {
-            let mut harness = Harness::open().await;
-            harness.service.manual_live = true;
-            harness.service.automatic_live = false;
-            let bundle = revision_bundle(1);
-            let signal = CancellationToken::new();
-            harness
-                .service
-                .publish(
-                    &browser(),
-                    intent(WorkflowPublishRequest {
-                        request_id: "publish-automatic".into(),
-                        definition_id: "definition-a".into(),
-                        expected_revision: None,
-                        name: "Synthetic".into(),
-                        bundle,
-                    }),
-                )
-                .await
-                .unwrap();
+            let harness = Harness::open().await;
+            let service = &harness.service;
             let preview = || TriggeredWorkflowPreview {
-                definition_id: "definition-a".into(),
+                definition_id: "example".into(),
                 revision: 1,
                 target: target(),
-                inputs: inputs("preview sample"),
+                inputs: inputs("sample"),
                 budget: WorkflowBudget { max_launches: 1 },
             };
-            assert!(
-                harness
-                    .service
-                    .preview_triggered(preview(), &signal)
-                    .await
-                    .is_err()
-            );
-            harness.service.automatic_live = true;
-            harness.service.manual_live = false;
-            let refusal = harness
-                .service
-                .preview_triggered(preview(), &signal)
-                .await
-                .unwrap_err();
-            assert_live_disabled(refusal.as_ref());
-            harness.service.manual_live = true;
-            let approved = harness
-                .service
-                .preview_triggered(preview(), &signal)
-                .await
-                .unwrap();
-            let start = || TriggeredWorkflowStart {
-                launch: TriggeredWorkflowPreview {
-                    inputs: inputs("captured sample"),
-                    ..preview()
-                },
-                preview_digest: approved.preview_digest.clone(),
-                actor: "browser:local".into(),
-                actor_username: None,
-                origin: WorkflowRunOrigin::Schedule {
-                    schedule_id: "schedule-a".into(),
-                    slot_utc: "2026-12-12T17:00:00.000Z".into(),
-                },
-                receipt: Receipt {
-                    actor: "browser:local".into(),
-                    operation_id: "slot-a".into(),
-                    intent_digest: "sha256:synthetic-slot".into(),
-                },
-            };
-            harness.service.manual_live = false;
-            let refusal = harness
-                .service
-                .start_triggered(start(), &signal)
-                .await
-                .unwrap_err();
-            assert_live_disabled(refusal.as_ref());
-            assert_eq!(run_count(&harness.service).await, 0);
-            harness.service.manual_live = true;
-            let run = harness
-                .service
-                .start_triggered(start(), &signal)
-                .await
-                .unwrap();
-            assert_eq!(run.origin, start().origin);
-            harness.service.manual_live = false;
-            let replay = harness
-                .service
-                .start_triggered(start(), &signal)
-                .await
-                .unwrap();
-            assert_eq!(replay.run_id, run.run_id);
-            harness.service.manual_live = true;
-            harness.service.automatic_live = false;
-            let original = harness
-                .service
-                .start_triggered(start(), &signal)
-                .await
-                .unwrap();
-            assert_eq!(original.run_id, run.run_id);
-            let mut next = start();
-            next.origin = WorkflowRunOrigin::Schedule {
-                schedule_id: "schedule-a".into(),
-                slot_utc: "2026-12-12T17:01:00.000Z".into(),
-            };
-            next.receipt.operation_id = "slot-b".into();
-            assert!(
-                harness
-                    .service
-                    .start_triggered(next, &signal)
-                    .await
-                    .is_err()
-            );
-            assert_eq!(run_count(&harness.service).await, 1);
+            let signal = CancellationToken::new();
+            service.preview_triggered(preview(), &signal).await.unwrap();
+            *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
+            assert!(service.preview_triggered(preview(), &signal).await.is_err());
             harness.close().await;
         })
         .await;
@@ -415,6 +251,11 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
                     &browser(),
                     intent(start_request("start-1", 2, &preview.preview_digest)),
                 )
+                .await
+                .unwrap();
+            service
+                .settings
+                .set_transcript_search_enabled(true)
                 .await
                 .unwrap();
             *harness.launch.permission_mode.borrow_mut() = PermissionMode::BypassPermissions;
@@ -442,6 +283,57 @@ async fn starts_once_per_browser_intent_even_after_settings_change() {
                 .await
                 .unwrap_err();
             assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn manual_preview_binds_saved_identity_inputs_and_optional_limit() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "copy".into(),
+                        definition_id: "definition-a".into(),
+                        expected_revision: None,
+                        name: "Copy".into(),
+                        bundle: revision_bundle(1),
+                    }),
+                )
+                .await
+                .unwrap();
+            let unlimited: WorkflowBudget = serde_json::from_value(json!({})).unwrap();
+            assert_eq!(serde_json::to_value(&unlimited).unwrap(), json!({}));
+            assert!(check_budget(&WorkflowBudget { max_launches: 0 }).is_err());
+            assert!(
+                check_budget(&WorkflowBudget {
+                    max_launches: 10_001
+                })
+                .is_ok()
+            );
+            let preview = service
+                .preview(&browser(), intent(preview_request(unlimited.max_launches)))
+                .await
+                .unwrap();
+            let start = start_request("unlimited", unlimited.max_launches, &preview.preview_digest);
+            let mut copy = start.clone();
+            copy.source = published_source(1);
+            let mut changed = start.clone();
+            changed.inputs = inputs("different");
+            for invalid in [copy, changed] {
+                let error = service
+                    .start(&browser(), intent(invalid))
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+            }
+            service.start(&browser(), intent(start)).await.unwrap();
             assert_eq!(run_count(service).await, 1);
             harness.close().await;
         })
@@ -895,6 +787,7 @@ async fn refuses_a_start_whose_folder_moved_after_preview_without_consenting() {
 
 fn revision_bundle(revision: u32) -> WorkflowBundle {
     WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([(
@@ -914,11 +807,11 @@ fn published_source(revision: u32) -> WorkflowLaunchSource {
 }
 
 #[tokio::test]
-async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs() {
+async fn scheduled_starts_validate_the_approved_plan_and_replay_the_same_slot() {
     LocalSet::new()
         .run_until(async {
-            let mut harness = Harness::open().await;
-            let service = &mut harness.service;
+            let harness = Harness::open().await;
+            let service = &harness.service;
             service
                 .publish(
                     &browser(),
@@ -935,18 +828,7 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
             let signal = CancellationToken::new();
             let target = target();
             let budget = WorkflowBudget { max_launches: 2 };
-            let sample = inputs("synthetic sample");
-            let prepared = service
-                .prepare_start(
-                    published_source(1),
-                    &target,
-                    &sample,
-                    &workflow_data_digest(&sample),
-                    &budget,
-                    &signal,
-                )
-                .await
-                .unwrap();
+            let captured = inputs("scheduled topic");
             let preview = |inputs| TriggeredWorkflowPreview {
                 definition_id: "definition-a".into(),
                 revision: 1,
@@ -955,21 +837,17 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                 budget: budget.clone(),
             };
             let approved = service
-                .preview_triggered(preview(sample), &signal)
+                .preview_triggered(preview(captured.clone()), &signal)
                 .await
                 .unwrap();
-            let captured = inputs("synthetic captured event");
             let new = || TriggeredWorkflowStart {
                 launch: preview(captured.clone()),
                 preview_digest: approved.preview_digest.clone(),
                 actor: "account:synthetic".into(),
                 actor_username: Some("synthetic-user".into()),
-                origin: WorkflowRunOrigin::PullRequest {
-                    trigger_id: "trigger-1".into(),
-                    claim_id: "claim-1".into(),
-                    repo_id: "connection-1".into(),
-                    pr_number: 1,
-                    observed_head: "a".repeat(40),
+                origin: WorkflowRunOrigin::Schedule {
+                    schedule_id: "schedule-1".into(),
+                    slot_utc: "2026-12-12T00:00:00.000Z".into(),
                 },
                 receipt: Receipt {
                     actor: "account:synthetic".into(),
@@ -977,13 +855,8 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
                     intent_digest: "sha256:synthetic".into(),
                 },
             };
-            service.manual_live = false;
-            let refusal = service.start_triggered(new(), &signal).await.unwrap_err();
-            assert_live_disabled(refusal.as_ref());
-            assert_eq!(run_count(service).await, 0);
-            service.manual_live = true;
             let mut unapproved = new();
-            unapproved.actor = "scanner".into();
+            unapproved.actor = "unapproved".into();
             unapproved.receipt.actor = unapproved.actor.clone();
             assert!(service.start_triggered(unapproved, &signal).await.is_err());
 
@@ -1022,15 +895,10 @@ async fn a_trigger_pins_the_launch_plan_but_journals_the_actual_captured_inputs(
             );
             assert_ne!(
                 detail.snapshot.consent.preview_digest,
-                prepared.plan.preview_digest(&budget)
-            );
-            assert_ne!(
-                detail.snapshot.consent.preview_digest,
                 approved.preview_digest
             );
             assert_eq!(run.origin, new().origin);
 
-            service.manual_live = false;
             let known = service.start_triggered(new(), &signal).await.unwrap();
             assert_eq!(known.run_id, run.run_id);
             signal.cancel();
@@ -1418,7 +1286,7 @@ async fn sidebar_read_projects_mixed_activity_and_confirmed_attempt_links() {
                 Some(sidebar_chat(3)),
             )
             .await;
-            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
             assert_eq!(snapshot.revision.get(), service.journal.revision());
             assert!(!snapshot.has_more_terminal);
             assert_eq!(snapshot.runs.len(), 1);
@@ -1437,7 +1305,10 @@ async fn sidebar_read_projects_mixed_activity_and_confirmed_attempt_links() {
             assert_eq!(view.links[0].attempt, 2);
             assert_eq!(view.links[0].chat_id, sidebar_chat(1));
             assert_eq!(view.links[0].attempt_count, 2);
-            assert_eq!(view.definition_id, None);
+            assert_eq!(view.definition_id.as_deref(), Some("example"));
+            assert_eq!(view.project_path, target().project_path);
+            assert_eq!(view.executor_id, target().executor_id);
+            assert!(view.child_chat_ids.is_empty());
             let detail = service.journal.run(run_id.clone()).await.unwrap().unwrap();
             assert_eq!(view.journal_version.get(), detail.summary.journal_version);
             harness.close().await;
@@ -1465,12 +1336,12 @@ async fn sidebar_read_rejects_a_cancelled_request_without_fencing_the_journal() 
             let cancelled =
                 WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
             cancelled.signal().cancel();
-            let error = service.sidebar_runs(&cancelled).await.unwrap_err();
+            let error = service.sidebar_runs(&cancelled, 0).await.unwrap_err();
             let refusal = error.downcast_ref::<DomainError>().unwrap();
             assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
             assert_eq!(refusal.status, 499);
             assert!(!refusal.retryable);
-            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
             assert_eq!(snapshot.runs.len(), 1);
             assert_eq!(snapshot.runs[0].run_id, run.run_id);
             assert_eq!(run_count(service).await, 1);
@@ -1510,12 +1381,12 @@ async fn sidebar_read_storage_failure_returns_unavailable_and_fences_the_journal
                 .await
                 .unwrap();
             fail.store(true, std::sync::atomic::Ordering::SeqCst);
-            let error = service.sidebar_runs(&browser()).await.unwrap_err();
+            let error = service.sidebar_runs(&browser(), 0).await.unwrap_err();
             let refusal = error.downcast_ref::<DomainError>().unwrap();
             assert_eq!(refusal.code, ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE);
             assert_eq!(refusal.status, 503);
             assert!(refusal.retryable);
-            let error = service.sidebar_runs(&browser()).await.unwrap_err();
+            let error = service.sidebar_runs(&browser(), 0).await.unwrap_err();
             assert_eq!(
                 code(error.as_ref()),
                 ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
@@ -1608,7 +1479,7 @@ async fn sidebar_read_cancelled_after_admission_leaves_the_journal_usable() {
             held.arm();
             let request =
                 WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
-            let mut read = Box::pin(service.sidebar_runs(&request));
+            let mut read = Box::pin(service.sidebar_runs(&request, 0));
             assert!(futures::poll!(read.as_mut()).is_pending());
             held.wait_entered();
             request.signal().cancel();
@@ -1618,7 +1489,7 @@ async fn sidebar_read_cancelled_after_admission_leaves_the_journal_usable() {
             assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
             assert_eq!(refusal.status, 499);
             assert!(!refusal.retryable);
-            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
             assert_eq!(snapshot.runs.len(), 1);
             assert_eq!(snapshot.runs[0].run_id, run.run_id);
             assert_eq!(run_count(service).await, 1);
@@ -1647,12 +1518,12 @@ async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
                 .unwrap();
             held.arm();
             let request = browser();
-            let mut read = Box::pin(service.sidebar_runs(&request));
+            let mut read = Box::pin(service.sidebar_runs(&request, 0));
             assert!(futures::poll!(read.as_mut()).is_pending());
             held.wait_entered();
             drop(read);
             held.release();
-            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
             assert_eq!(snapshot.runs.len(), 1);
             assert_eq!(snapshot.runs[0].run_id, run.run_id);
             let second = service
@@ -1664,8 +1535,552 @@ async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
                 .unwrap();
             assert_ne!(second.run_id, run.run_id);
             assert_eq!(run_count(service).await, 2);
-            let snapshot = service.sidebar_runs(&browser()).await.unwrap();
+            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
             assert_eq!(snapshot.runs.len(), 2);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn simultaneous_starts_replay_one_registry_entry_and_repair_partial_writes() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let request = browser();
+            let start = || {
+                service.start(
+                    &request,
+                    intent(start_request("same-launch", 2, &preview.preview_digest)),
+                )
+            };
+            let (first, second) = tokio::join!(start(), start());
+            let run = first.unwrap();
+            assert_eq!(second.unwrap().run_id, run.run_id);
+            let id = garcon_contract::chat_id::ChatId::parse_str(&run.run_id).unwrap();
+            assert_eq!(service.registry.snapshot().workflow_runs.len(), 1);
+            assert!(!service.registry.has_chat(&id));
+            service.registry.remove_workflow_run(&id).await.unwrap();
+            service
+                .settings
+                .remove_from_all_order_lists(&id)
+                .await
+                .unwrap();
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+            assert_eq!(
+                service.registry.snapshot().workflow_runs[&id].definition_id,
+                "example"
+            );
+            assert_eq!(
+                service.settings.snapshot().normal_chat_ids,
+                std::slice::from_ref(&run.run_id)
+            );
+            let replay = service
+                .start(
+                    &request,
+                    intent(start_request("same-launch", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            assert_eq!(replay.run_id, run.run_id);
+            let orphan = service.driver.allocate_run_id().unwrap();
+            let record = service.registry.snapshot().workflow_runs[&id].clone();
+            service
+                .registry
+                .register_workflow_run(orphan.clone(), record)
+                .await
+                .unwrap();
+            service
+                .settings
+                .ensure_workflow_order(&orphan, false)
+                .await
+                .unwrap();
+            service.recover_registry().await.unwrap();
+            assert!(!service.registry.has_entry(&orphan));
+            assert_eq!(service.settings.snapshot().normal_chat_ids, [run.run_id]);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_deleted_launch_receipt_cannot_alias_a_new_run_after_restart() {
+    use garcon_contract::workflows::WorkflowDeleteRunRequest;
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let request = browser();
+            let service = &harness.service;
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let start = |key| intent(start_request(key, 2, &preview.preview_digest));
+            let deleted = service.start(&request, start("original")).await.unwrap();
+            service
+                .stop(
+                    &request,
+                    intent(WorkflowRunCommand {
+                        request_id: "stop-original".into(),
+                        run_id: deleted.run_id.clone(),
+                    }),
+                )
+                .await
+                .unwrap();
+            let delete = |run_id: String| {
+                intent(WorkflowDeleteRunRequest {
+                    request_id: "delete-original".into(),
+                    run_id,
+                    delete_child_chats: false,
+                    expected_child_chat_ids: None,
+                })
+            };
+            service
+                .delete_run(&request, delete(deleted.run_id.clone()))
+                .await
+                .unwrap();
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+            let next = service.start(&request, start("next")).await.unwrap();
+            assert!(next.run_id > deleted.run_id);
+            service
+                .delete_run(&request, delete(deleted.run_id.clone()))
+                .await
+                .unwrap();
+            service
+                .stop(
+                    &request,
+                    intent(WorkflowRunCommand {
+                        request_id: "stop-next".into(),
+                        run_id: next.run_id.clone(),
+                    }),
+                )
+                .await
+                .unwrap();
+            assert!(
+                service
+                    .delete_run(&request, delete(next.run_id.clone()))
+                    .await
+                    .is_err()
+            );
+            assert!(service.registry.has_entry(&next.run_id));
+            assert!(service.start(&request, start("original")).await.is_err());
+            assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn retirement_and_automation_grants_exclude_each_other_for_the_same_definition() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let signal = CancellationToken::new();
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "update-example".into(),
+                        definition_id: "example".into(),
+                        expected_revision: Some(1),
+                        name: "Example".into(),
+                        bundle: revision_bundle(2),
+                    }),
+                )
+                .await
+                .unwrap();
+            let pin = service
+                .retain_pinned_revision("example".into(), 1, &signal)
+                .await
+                .unwrap();
+            assert!(
+                service
+                    .journal
+                    .begin_definition_retirement("example".into())
+                    .is_err()
+            );
+            assert!(
+                service
+                    .journal
+                    .begin_definition_retirement("other".into())
+                    .is_ok()
+            );
+            drop(pin);
+            let retirement = service
+                .journal
+                .begin_definition_retirement("example".into())
+                .unwrap();
+            assert!(
+                service
+                    .retain_pinned_revision("example".into(), 1, &signal)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                service
+                    .retain_definition_head("example".into(), 2, &signal)
+                    .await
+                    .is_err()
+            );
+            drop(retirement);
+            let delete = |expected_head| {
+                intent(
+                    garcon_contract::workflows::WorkflowDeleteDefinitionRequest {
+                        definition_id: "example".into(),
+                        request_id: "delete-example".into(),
+                        expected_head,
+                    },
+                )
+            };
+            assert!(
+                service
+                    .delete_definition(&browser(), delete(1))
+                    .await
+                    .is_err()
+            );
+            drop(
+                service
+                    .retain_definition_head("example".into(), 2, &signal)
+                    .await
+                    .unwrap(),
+            );
+            service
+                .delete_definition(&browser(), delete(2))
+                .await
+                .unwrap();
+            service
+                .delete_definition(&browser(), delete(2))
+                .await
+                .unwrap();
+            assert!(
+                service
+                    .delete_definition(&browser(), delete(1))
+                    .await
+                    .is_err()
+            );
+            assert!(
+                service
+                    .retain_pinned_revision("example".into(), 1, &signal)
+                    .await
+                    .is_err()
+            );
+            assert!(
+                service
+                    .retain_definition_head("example".into(), 2, &signal)
+                    .await
+                    .is_err()
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn abandoned_unknown_attempt_allows_branch_archive_but_prevents_deletion() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        chat_id::ChatId, preambles::ChatPreambleSelection, workflows::WorkflowDeleteRunRequest,
+    };
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &request,
+                    intent(start_request("start-abandon", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let id = run.run_id;
+            let child = ChatId::parse_str(&sidebar_chat(1)).unwrap();
+            let reservation = service
+                .registry
+                .reserve_workflow_child(child.clone(), &id)
+                .unwrap();
+            service
+                .registry
+                .register_chat(
+                    NewChatRegistryEntry::new(
+                        child.clone(),
+                        "synthetic".into(),
+                        "model".into(),
+                        "/repo".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    ),
+                    Some(&reservation),
+                )
+                .unwrap();
+            drop(reservation);
+            service.settings.ensure_in_normal(&child).await.unwrap();
+            let op = sidebar_operation(&id, 0, "probe", WorkflowOperationKind::Agent);
+            let operation_id = op.id.clone();
+            service
+                .journal
+                .commit(
+                    id.clone(),
+                    JournalCommit {
+                        expected_version: run.journal_version.get(),
+                        operations: vec![op],
+                        subscriptions: vec![],
+                        deliveries: vec![],
+                        terminal: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let attempt = sidebar_claim(
+                service,
+                &id,
+                &operation_id,
+                "abandon",
+                Some(child.to_string()),
+            )
+            .await;
+            let archive = || {
+                intent(WorkflowRunCommand {
+                    request_id: "archive-abandon".into(),
+                    run_id: id.clone(),
+                })
+            };
+            assert!(service.archive(&request, archive()).await.is_err());
+            service
+                .journal
+                .settle(SettleRequest {
+                    run_id: id.clone(),
+                    operation_id: operation_id.clone(),
+                    attempt,
+                    outcome: AttemptOutcome::Unknown {
+                        reason: "Executor disconnected".into(),
+                    },
+                })
+                .await
+                .unwrap();
+            assert!(service.archive(&request, archive()).await.is_err());
+            let journal_version = service.run_view(&id).await.unwrap().journal_version;
+            service
+                .abandon(
+                    &request,
+                    intent(WorkflowAbandonRequest {
+                        request_id: "abandon".into(),
+                        run_id: id.clone(),
+                        operation_id,
+                        attempt,
+                        journal_version,
+                        confirm: true,
+                    }),
+                )
+                .await
+                .unwrap();
+            let outstanding = service.run_detail_record(&id).await.unwrap().outstanding;
+            assert_eq!(outstanding.unknown_attempts, 1);
+            assert_eq!(outstanding.claimed_attempts, 0);
+            assert!(outstanding.can_archive);
+            assert!(service.archive(&request, archive()).await.unwrap().archived);
+            assert!(service.archive(&request, archive()).await.unwrap().archived);
+            assert!(service.settings.is_archived(&id));
+            assert!(service.settings.is_archived(&child));
+            for delete_child_chats in [false, true] {
+                let error = service
+                    .delete_run(
+                        &request,
+                        intent(WorkflowDeleteRunRequest {
+                            request_id: format!("delete-{delete_child_chats}"),
+                            run_id: id.clone(),
+                            delete_child_chats,
+                            expected_child_chat_ids: delete_child_chats
+                                .then(|| vec![child.clone()]),
+                        }),
+                    )
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            }
+            assert!(
+                service
+                    .journal
+                    .pending_deletions()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(service.registry.has_chat(&child));
+            assert!(service.registry.has_entry(&id));
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children() {
+    use garcon_chats::store::NewChatRegistryEntry;
+    use garcon_contract::{
+        chat_id::ChatId,
+        preambles::ChatPreambleSelection,
+        workflows::{WorkflowDeleteDefinitionRequest, WorkflowDeleteRunRequest},
+    };
+
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &request,
+                    intent(start_request("start-branch", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let id = run.run_id;
+            let command = |request_id: &str| {
+                intent(WorkflowRunCommand {
+                    request_id: request_id.into(),
+                    run_id: id.clone(),
+                })
+            };
+            let delete = || {
+                intent(WorkflowDeleteRunRequest {
+                    request_id: "delete".into(),
+                    run_id: id.clone(),
+                    delete_child_chats: false,
+                    expected_child_chat_ids: None,
+                })
+            };
+            assert!(
+                service
+                    .archive(&request, command("early-archive"))
+                    .await
+                    .is_err()
+            );
+            assert!(service.delete_run(&request, delete()).await.is_err());
+            let child = ChatId::parse_str("1783725900000123").unwrap();
+            let contacted = ChatId::parse_str("1783725900000456").unwrap();
+            let reservation = service
+                .registry
+                .reserve_workflow_child(child.clone(), &id)
+                .unwrap();
+            for chat in [&child, &contacted] {
+                service
+                    .registry
+                    .register_chat(
+                        NewChatRegistryEntry::new(
+                            chat.clone(),
+                            "synthetic".into(),
+                            "model".into(),
+                            "/repo".into(),
+                            ChatPreambleSelection {
+                                revision: 0,
+                                ordered_preamble_ids: vec![],
+                            },
+                        ),
+                        (chat == &child).then_some(&reservation),
+                    )
+                    .unwrap();
+                service.settings.ensure_in_normal(chat).await.unwrap();
+            }
+            drop(reservation);
+            service.stop(&request, command("stop")).await.unwrap();
+            let error = service
+                .delete_run(
+                    &request,
+                    intent(WorkflowDeleteRunRequest {
+                        request_id: "unavailable".into(),
+                        run_id: id.clone(),
+                        delete_child_chats: true,
+                        expected_child_chat_ids: Some(vec![child.clone()]),
+                    }),
+                )
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            assert!(!service.run_view(&id).await.unwrap().archived);
+            assert!(!service.settings.is_archived(&id));
+            assert!(
+                service
+                    .journal
+                    .pending_deletions()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            service.registry.flush().await.unwrap();
+            service
+                .journal
+                .archive_branch(
+                    ArchiveRequest {
+                        receipt: receipt(&request, "archive", command("archive").digest),
+                        run_id: id.clone(),
+                    },
+                    Some(vec![child.to_string()]),
+                )
+                .await
+                .unwrap();
+            assert!(!service.settings.is_archived(&child));
+            let harness = harness.reopen().await;
+            let service = &harness.service;
+            service.recover_registry().await.unwrap();
+            assert!(service.settings.is_archived(&id));
+            assert!(service.journal.pending_archives().await.unwrap().is_empty());
+            service
+                .delete_definition(
+                    &request,
+                    intent(WorkflowDeleteDefinitionRequest {
+                        definition_id: "example".into(),
+                        request_id: "delete-example".into(),
+                        expected_head: 1,
+                    }),
+                )
+                .await
+                .unwrap();
+            let history = service.sidebar_runs(&request, 0).await.unwrap();
+            assert_eq!(history.runs.len(), 1);
+            assert!(history.runs[0].is_archived);
+            assert_eq!(history.runs[0].child_chat_ids, std::slice::from_ref(&child));
+            assert!(service.settings.is_archived(&child));
+            assert!(!service.settings.is_archived(&contacted));
+            service
+                .settings
+                .set_archived(child.to_string(), false, |_| true)
+                .await
+                .unwrap();
+            service.archive(&request, command("archive")).await.unwrap();
+            assert!(!service.settings.is_archived(&child));
+            service.delete_run(&request, delete()).await.unwrap();
+            assert!(service.registry.has_chat(&child));
+            assert!(service.registry.has_chat(&contacted));
+            assert!(service.registry.snapshot().workflow_parents.is_empty());
+            assert!(!service.registry.has_entry(&id));
+            assert!(
+                service
+                    .sidebar_runs(&request, 0)
+                    .await
+                    .unwrap()
+                    .runs
+                    .is_empty()
+            );
             harness.close().await;
         })
         .await;

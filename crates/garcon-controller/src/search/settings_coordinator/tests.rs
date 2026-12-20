@@ -5,7 +5,6 @@ use std::{
 };
 
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::settings::{AgentCommandsFeatureSettings, DEFAULT_REMOTE_FEATURE_SETTINGS};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -22,11 +21,7 @@ struct SettingsScript {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", tag = "operation")]
 enum Step {
-    Enable {
-        enabled: bool,
-        #[serde(default)]
-        patch: bool,
-    },
+    Enable { enabled: bool },
     ToggleTogether,
     Rebuild,
 }
@@ -71,16 +66,8 @@ impl TranscriptSearchFeatureStore for Harness {
         self.enabled.get()
     }
 
-    async fn set_features(&self, patch: SettingsFeaturePatch) -> ExecutorResult<()> {
-        let enabled = patch.transcript_search.unwrap().enabled;
-        self.record(
-            "persist",
-            json!({
-                "persist": enabled,
-                "agentCommands": patch.agent_commands.map(|commands| commands.enabled),
-            }),
-        )
-        .await?;
+    async fn persist_enabled(&self, enabled: bool) -> ExecutorResult<()> {
+        self.record("persist", json!({"persist": enabled})).await?;
         self.enabled.set(enabled);
         Ok(())
     }
@@ -108,26 +95,12 @@ async fn run_script(script: SettingsScript) -> Value {
     let mut results = Vec::new();
     for step in script.steps {
         let result = match step {
-            Step::Enable { enabled, patch } => {
-                coordinator
-                    .set_enabled(
-                        enabled,
-                        SettingsFeaturePatch {
-                            agent_commands: patch.then_some(AgentCommandsFeatureSettings {
-                                enabled: false,
-                                chat_id_discovery: false,
-                                ..DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands
-                            }),
-                            ..Default::default()
-                        },
-                    )
-                    .await
-            }
+            Step::Enable { enabled } => coordinator.set_enabled(enabled).await,
             Step::Rebuild => coordinator.rebuild().await,
             Step::ToggleTogether => {
                 let (enable, disable) = tokio::join!(
-                    coordinator.set_enabled(true, Default::default()),
-                    coordinator.set_enabled(false, Default::default()),
+                    coordinator.set_enabled(true),
+                    coordinator.set_enabled(false),
                 );
                 enable.and(disable)
             }

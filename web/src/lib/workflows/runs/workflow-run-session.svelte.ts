@@ -691,6 +691,11 @@ export class WorkflowRunSession {
 		}
 		if (current && sameDetail(current, detail)) return;
 		this.detail = detail;
+		if (!current && this.pane === 'trace' && this.traceView.selectedId === null && detail.pending.length) {
+			const firstDecision = this.model.nodes.find((node) =>
+				node.capabilities.kind === 'live' && node.capabilities.canDecide);
+			if (firstDecision) this.traceView.select(firstDecision.id);
+		}
 	}
 
 	#acceptSummary(next: WorkflowRun, current: WorkflowRun): boolean {

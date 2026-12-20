@@ -309,10 +309,7 @@ async fn disposed_search_rebuild_cannot_delete_the_index() {
             let (_root, workspace, mut controller) = start_with_http_chats(&[]).await;
             let surface = controller.resources.chats.take().unwrap();
             let coordinator = surface.search_settings();
-            coordinator
-                .set_enabled(true, Default::default())
-                .await
-                .unwrap();
+            coordinator.set_enabled(true).await.unwrap();
             let quiesced = surface.quiesce_execution();
             surface.dispose(quiesced).await.unwrap();
             let marker = workspace

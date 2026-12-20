@@ -10,7 +10,7 @@
 		disabled = false,
 		fixedCheckout = false,
 		layout = 'trigger',
-		targetForExecutor,
+		showExecutor = true,
 		ontarget,
 		onbudget,
 	}: {
@@ -18,8 +18,8 @@
 		maxLaunches: number | undefined;
 		disabled?: boolean;
 		fixedCheckout?: boolean;
-		layout?: 'trigger' | 'launch';
-		targetForExecutor?: (executorId: string) => WorkflowTarget;
+		layout?: 'trigger' | 'location' | 'options';
+		showExecutor?: boolean;
 		ontarget: (target: WorkflowTarget) => void;
 		onbudget: (value: WorkflowBudget['maxLaunches'] | undefined) => void;
 	} = $props();
@@ -28,10 +28,10 @@
 	const fieldId = $props.id();
 	const targetCatalog = $derived(catalog.forExecutor(target.executorId));
 	const agents = $derived(targetCatalog.getSelectableAgents());
-	const launchLayout = $derived(layout === 'launch');
+	const launchLayout = $derived(layout !== 'trigger');
 
 	$effect(() => {
-		if (!executors.isReady(target.executorId)) return;
+		if (layout === 'location' || !executors.isReady(target.executorId)) return;
 		const selectedCatalog = targetCatalog;
 		void selectedCatalog.version;
 		untrack(() => void selectedCatalog.refreshIfStale());
@@ -39,7 +39,7 @@
 
 	function selectExecutor(executorId: string): void {
 		if (executorId === target.executorId) return;
-		ontarget(targetForExecutor?.(executorId) ?? { executorId, projectPath: '', agentId: '' });
+		ontarget({ executorId, projectPath: '', agentId: '' });
 	}
 </script>
 
@@ -50,6 +50,7 @@
 		</label>
 		<select
 			id={`${fieldId}-agent`}
+			data-workflow-launch-agent={launchLayout || undefined}
 			class="workflow-input text-base mt-1 block w-full"
 			value={target.agentId}
 			onchange={(event) => ontarget({ ...target, agentId: event.currentTarget.value })}
@@ -71,6 +72,8 @@
 		<span class:text-muted-foreground={launchLayout}>{m.workflow_launch_folder()}</span>
 		<input
 			class="workflow-input text-base mt-1 block w-full"
+			data-workflow-launch-folder={launchLayout || undefined}
+			required={launchLayout}
 			value={target.projectPath}
 			readonly={fixedCheckout}
 			oninput={(event) => ontarget({ ...target, projectPath: event.currentTarget.value })}
@@ -80,46 +83,51 @@
 
 <fieldset
 	{disabled}
-	class={['grid min-w-0 gap-2', launchLayout ? 'sm:grid-cols-3' : 'sm:grid-cols-2']}
+	class={['grid min-w-0 gap-2', layout === 'location' && showExecutor ? 'sm:grid-cols-3' : 'sm:grid-cols-2']}
 >
-	<div class="min-w-0">
-		<label for={`${fieldId}-executor`} class:text-muted-foreground={launchLayout}>
-			{m.workflow_launch_executor()}
-		</label>
-		<select
-			id={`${fieldId}-executor`}
-			class="workflow-input text-base mt-1 block w-full"
-			value={target.executorId}
-			disabled={fixedCheckout}
-			onchange={(event) => selectExecutor(event.currentTarget.value)}
-		>
-			{#if !executors.executors.some((executor) => executor.id === target.executorId)}
-				<option value={target.executorId} disabled>{target.executorId}</option>
-			{/if}
-			{#each executors.executors as executor (executor.id)}
-				<option value={executor.id}>{executor.label}</option>
-			{/each}
-		</select>
-	</div>
-	{#if launchLayout}
-		{@render folderField()}
+	{#if layout !== 'options' && showExecutor}
+		<div class="min-w-0">
+			<label for={`${fieldId}-executor`} class:text-muted-foreground={launchLayout}>
+				{m.workflow_launch_executor()}
+			</label>
+			<select
+				id={`${fieldId}-executor`}
+				data-workflow-launch-executor={launchLayout || undefined}
+				class="workflow-input text-base mt-1 block w-full"
+				value={target.executorId}
+				disabled={fixedCheckout}
+				onchange={(event) => selectExecutor(event.currentTarget.value)}
+			>
+				{#if !executors.executors.some((executor) => executor.id === target.executorId)}
+					<option value={target.executorId} disabled>{target.executorId}</option>
+				{/if}
+				{#each executors.executors as executor (executor.id)}
+					<option value={executor.id}>{executor.label}</option>
+				{/each}
+			</select>
+		</div>
+	{/if}
+	{#if layout !== 'location'}
 		{@render agentField()}
-	{:else}
-		{@render agentField()}
+	{/if}
+	{#if layout !== 'options'}
 		{@render folderField()}
 	{/if}
-	<label class="block min-w-0">
-		<span class:text-muted-foreground={launchLayout}>{m.workflow_launch_budget()}</span>
-		<input
-			class="workflow-input text-base mt-1 block w-full"
-			type="number"
-			min="1"
-			step="1"
-			value={maxLaunches ?? ''}
-			oninput={(event) => {
-				const value = event.currentTarget.valueAsNumber;
-				onbudget(Number.isNaN(value) ? undefined : value);
-			}}
-		/>
-	</label>
+	{#if layout !== 'location'}
+		<label class="block min-w-0">
+			<span class:text-muted-foreground={launchLayout}>{m.workflow_launch_budget()}</span>
+			<input
+				class="workflow-input text-base mt-1 block w-full"
+				type="number"
+				min="1"
+				step="1"
+				placeholder={m.workflow_unlimited()}
+				value={maxLaunches ?? ''}
+				oninput={(event) => {
+					const value = event.currentTarget.valueAsNumber;
+					onbudget(event.currentTarget.validity.badInput ? NaN : Number.isNaN(value) ? undefined : value);
+				}}
+			/>
+		</label>
+	{/if}
 </fieldset>

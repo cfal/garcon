@@ -9,7 +9,7 @@ If the browser is unavailable, check the executor connection and install Chromiu
 
 ## Preview a remote change from your phone
 
-For agent navigation, the site must allow agent access. In the worker's [CLI permissions](/executors/connect/#cli-grants), **Custom** with **Start and resume** allowed for **This executor only** is sufficient. This also lets the worker account start and resume chats.
+For agent navigation, the site must allow agent access. In the worker's [CLI rules](/executors/connect/#cli-grants), **Custom** with **Start and resume chats** allowed for **This executor only** is sufficient. This also lets the worker account start and resume chats.
 
 1. [Connect a Linux or macOS worker](/executors/connect/#verify-the-connection) with Chromium or Chrome installed. Open a terminal on that worker in the project directory and start the development server. Keep it running and note the port.
 2. In a chat on that worker, ask an agent with shell access to use `garcon-cli browser open http://localhost:5173`, navigate to the changed screen and leave the tab open under agent control. Substitute your server's port. The worker reaches its own loopback address, so you can keep the server bound to localhost.

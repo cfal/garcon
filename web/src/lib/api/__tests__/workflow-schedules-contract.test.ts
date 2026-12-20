@@ -59,6 +59,7 @@ const preview: WorkflowSchedulePreviewResponse = {
 		inputsDigest: 'sha256:synthetic-inputs',
 		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 		actions: [],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
 		budget: { maxLaunches: 1 },
 		diagnostics: [],

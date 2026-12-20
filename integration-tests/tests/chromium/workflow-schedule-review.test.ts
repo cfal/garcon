@@ -11,7 +11,6 @@ import type {
 } from '../../../contract/scheduled-prompts.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { openWorkflowLibrary } from '../../support/workflow-browser.js';
 
 const DEFINITIONS_PATH = '/api/v1/workflows/definitions/publish';
 const SCHEDULES_PATH = '/api/v1/scheduled-prompts/workflows';
@@ -93,10 +92,12 @@ test('a schedule review reloads a newer save after a failed detail refresh and u
     bunExpect(second.bundleDigest).not.toBe(first.bundleDigest);
 
     await openWorkspace(page, integration.garcon.baseUrl);
-    const library = await openWorkflowLibrary(page);
-    const scheduleRow = library.locator(`[data-workflow-library-schedule="${promptId}"]`);
+    await page.getByRole('button', { name: 'More actions', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Scheduled prompts', exact: true }).click();
+    const schedules = page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true });
+    const scheduleRow = schedules.getByRole('article').filter({ hasText: name });
     await expect(scheduleRow).toBeVisible();
-    const status = scheduleRow.getByRole('status');
+    const status = scheduleRow.locator('[data-slot="workflow-schedule-status"]');
     await expect(status).toHaveText('Uses earlier save');
     const reviewButton = scheduleRow.locator('[data-workflow-schedule-review-update]');
     await expect(reviewButton).toBeEnabled();
@@ -273,6 +274,5 @@ test('a schedule review reloads a newer save after a failed detail refresh and u
     assertNoBrowserErrors();
   }, undefined, {
     executionBackend: 'local',
-    serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' },
   });
 }, 180_000);

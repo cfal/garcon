@@ -26,10 +26,7 @@ use garcon_contract::{
     error_codes::ErrorCode,
     executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
-    script_permissions::{
-        ExecutorScriptLimits, ScriptPermissionMode, ScriptPermissions, ScriptTurnProfile,
-        is_script_policy_narrower, resolve_script_policy,
-    },
+    script_permissions::ScriptPermissions,
     start_selection::ResolvedModelSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
@@ -115,6 +112,7 @@ pub struct ForkChatInput<'a> {
 }
 
 pub(crate) struct ManagedForkProject {
+    pub(crate) fence: crate::managed_operation::ManagedAttemptFence,
     pub(crate) inspector: Rc<dyn ManagedProjectInspector>,
     pub(crate) executor_id: ExecutorId,
     pub(crate) requested: String,
@@ -175,7 +173,6 @@ impl LockedForkProject<'_> {
     async fn check(
         &self,
         registry: &ChatRegistry,
-        settings: &SettingsStore,
         signal: TranscriptReadSignal<'_>,
         deadline: Option<f64>,
     ) -> ExecutionOperationResult<()> {
@@ -196,35 +193,6 @@ impl LockedForkProject<'_> {
             )?;
             if approval.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
                 require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
-            }
-            if approval.permission_policy == ManagedForkPermissionPolicy::SourceCeiling
-                && approval.script_permissions.mode() != ScriptPermissionMode::Off
-            {
-                let workspace = settings
-                    .script_policy()
-                    .ok_or_else(stale_managed_fork_project)?;
-                let resolve = |permissions| {
-                    resolve_script_policy(
-                        workspace.master_enabled && workspace.scripts_enabled,
-                        &workspace.script_defaults,
-                        permissions,
-                        ExecutorScriptLimits {
-                            allow_workspace_reads: true,
-                        },
-                        ScriptTurnProfile::Unattended,
-                    )
-                };
-                if !is_script_policy_narrower(
-                    &resolve(&current.script_permissions),
-                    &resolve(&approval.script_permissions),
-                ) {
-                    return Err(validation(
-                        ErrorCode::STALE_CHAT_OWNERSHIP,
-                        "A managed fork cannot widen the current source's script permissions.",
-                        409,
-                    )
-                    .into());
-                }
             }
             Ok(current.project_path)
         };
@@ -494,12 +462,7 @@ impl ForkChatService {
         });
         let approved_source = if let Some(project) = &locked_project {
             project
-                .check(
-                    &self.registry,
-                    &self.settings,
-                    signal,
-                    Some(project.approval.deadline),
-                )
+                .check(&self.registry, signal, Some(project.approval.deadline))
                 .await?;
             let mut approved = source.clone();
             approved.project_path.clone_from(&project.approval.approved);
@@ -592,7 +555,10 @@ impl ForkChatService {
             if let Some(check) = authority {
                 check()?;
             }
-            if self.registry.has_chat(target_chat_id) {
+            if !self.registry.can_register_chat(
+                target_chat_id,
+                approval.and_then(|project| project.fence.child()),
+            ) {
                 return Err(collision());
             }
             let target = self.ledger.reserve_prospective_chat(target_chat_id).await?;
@@ -694,7 +660,10 @@ impl ForkChatService {
                 rows: &drafts,
             };
             signal.check()?;
-            if self.registry.has_chat(target_chat_id) {
+            if !self.registry.can_register_chat(
+                target_chat_id,
+                approval.and_then(|project| project.fence.child()),
+            ) {
                 return Err(collision());
             }
             if let Some(check) = authority {
@@ -738,7 +707,9 @@ impl ForkChatService {
             .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
         let mut entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
         if let Some(approval) = approval {
-            entry.script_permissions = approval.script_permissions.clone();
+            entry.script_permissions = source
+                .script_permissions
+                .intersect(&approval.script_permissions);
         }
         let binding = ForkChildBinding::capture(&entry);
         let entry = NewChatRegistryEntry {
@@ -836,15 +807,14 @@ impl ForkChatService {
                 .await?
                 .ok_or("Seeded fork target is no longer available")?;
             if let Some(project) = project {
-                project
-                    .check(&self.registry, &self.settings, signal, None)
-                    .await?;
+                project.check(&self.registry, signal, None).await?;
             }
             signal.check()?;
             if let Some(check) = authority {
                 check()?;
             }
-            if self.registry.has_chat(&chat) {
+            let child = project.and_then(|project| project.approval.fence.child());
+            if !self.registry.can_register_chat(&chat, child) {
                 return Err(collision());
             }
             if self
@@ -858,7 +828,7 @@ impl ForkChatService {
             if self.ledger.register_chat_key(&chat)? != *key {
                 return Err("Fork registration did not promote the seeded ledger".into());
             }
-            if !self.registry.add_chat(entry)? {
+            if !self.registry.register_chat(entry, child)? {
                 return Err(collision());
             }
             Ok(())

@@ -34,6 +34,11 @@ it('accepts exhausted workflow targets only on disabled saved rows', () => {
     schedule: { type: 'once', nextRunAt: '2030-01-01T09:00:00.000Z' },
     createdAt: '2029-01-01T00:00:00.000Z', updatedAt: '2029-01-01T00:00:00.000Z',
   };
+  const unlimited = { ...row, enabled: false, target: { ...target, budget: {} } };
+  expect(normalizeScheduledPrompt(unlimited)).toEqual(unlimited);
+  for (const maxLaunches of [0, -1, 1.5, null, 2 ** 32]) {
+    expect(normalizeScheduledPrompt({ ...unlimited, target: { ...target, budget: { maxLaunches } } })).toBeNull();
+  }
   expect(normalizeScheduledPrompt({ ...row, enabled: false })).toEqual({ ...row, enabled: false });
   expect(normalizeScheduledPrompt({ ...row, enabled: true })).toBeNull();
   expect(normalizeScheduledPrompt(row)).toBeNull();

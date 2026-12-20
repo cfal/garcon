@@ -1,4 +1,4 @@
-use std::cell::{Cell, RefCell};
+use std::cell::RefCell;
 use std::fs;
 use std::path::Path;
 use std::{
@@ -55,7 +55,6 @@ fn caller(from_chat: Option<&str>) -> TicketCaller {
 fn options() -> TicketServiceOptions {
     TicketServiceOptions {
         chat_exists: Rc::new(|_| false),
-        commands_enabled: Rc::new(|| true),
         on_invalidated: None,
         clock: Rc::new(ManualClock::new(1_735_776_000_000)),
     }
@@ -788,16 +787,11 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
         .unwrap();
     first.close();
 
-    let allow_commands = Rc::new(Cell::new(true));
     let events = Rc::new(RefCell::new(Vec::new()));
     let clock = Rc::new(ManualClock::new(i64::MAX));
     let tickets = TicketService::new(
         root.path(),
         TicketServiceOptions {
-            commands_enabled: Rc::new({
-                let flag = allow_commands.clone();
-                move || flag.get()
-            }),
             on_invalidated: Some(Rc::new({
                 let events = events.clone();
                 move |revision| {
@@ -811,7 +805,7 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
     );
     assert_eq!(
         tickets
-            .execute_http(from_chat.clone(), caller(Some(chat)), &signal)
+            .execute_http(from_chat, caller(Some(chat)), &signal)
             .unwrap(),
         created
     );
@@ -838,17 +832,6 @@ fn checks_unknown_chats_after_admission_and_operation_lookup_without_consuming_s
         ),
         ErrorCode::TICKET_STORE_CHANGED
     );
-    allow_commands.set(false);
-    assert_eq!(
-        code(
-            tickets
-                .execute_http(from_chat, caller(Some(chat)), &signal)
-                .unwrap_err()
-        ),
-        ErrorCode::TICKET_COMMANDS_DISABLED
-    );
-    allow_commands.set(true);
-
     let before = database_bytes(root.path());
     for from_chat in [None, Some(chat)] {
         let deferred = request(tickets.store_id(), 2, payload.clone(), from_chat);

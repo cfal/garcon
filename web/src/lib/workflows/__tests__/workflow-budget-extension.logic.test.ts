@@ -12,6 +12,7 @@ function previewResponse(overrides: Partial<WorkflowPreviewResponse> = {}): Work
 		inputsDigest: 'sha256:synthetic-inputs',
 		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 		actions: [],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
 		budget: { maxLaunches: 15 },
 		diagnostics: [],
@@ -66,7 +67,7 @@ describe('workflow budget extension', () => {
 		expect(session.extendBudget).not.toHaveBeenCalled();
 	});
 
-	it('refuses previews with error diagnostics and requires bypass consent', async () => {
+	it('refuses previews with error diagnostics and sends the previewed bypass choice', async () => {
 		const { session, previews } = fakeSession();
 		const extension = new WorkflowBudgetExtension(session);
 		void extension.runPreview();
@@ -91,8 +92,6 @@ describe('workflow budget extension', () => {
 			}),
 		);
 		await settle();
-		expect(extension.canExtend).toBe(false);
-		extension.confirmBypass = true;
 		expect(extension.canExtend).toBe(true);
 		expect(await extension.extend()).toBe(true);
 		expect(session.extendBudget).toHaveBeenCalledWith(

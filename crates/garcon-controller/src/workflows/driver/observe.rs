@@ -2,12 +2,9 @@ use std::rc::Rc;
 
 use garcon_base::log::Logger;
 use garcon_contract::workflows::WorkflowOperationKind;
-use garcon_execution::managed_operation::{
-    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, observer::ManagedPermissionWatch,
-};
+use garcon_execution::managed_operation::{ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey};
 use garcon_stores::workflows::records::{
-    AttemptOutcome, AttemptRef, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest,
-    Settlement,
+    AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
 };
 
 use super::{
@@ -17,7 +14,6 @@ use super::{
     bounded,
     pass::RunContext,
     ports::{SignalScriptExecutor, TurnEvents},
-    pr_permissions::wait_for_expiry,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +38,6 @@ pub(super) struct Watched {
     pub(super) intake: Option<SignalIntake>,
     pub(super) live: Rc<LiveAttempt>,
     pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
-    pub(super) permissions: Option<ManagedPermissionWatch>,
 }
 
 impl Watched {
@@ -63,7 +58,6 @@ impl WorkflowDriver {
     pub(super) async fn observe(
         &self,
         watched: &Watched,
-        attempt: &AttemptRef,
         mut events: Box<dyn TurnEvents>,
         mut recorded: Recorded,
     ) {
@@ -72,10 +66,6 @@ impl WorkflowDriver {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return,
-                () = wait_for_expiry(watched.permissions.as_ref()) => {
-                    self.stop_permission_timeout(watched, attempt, events, recorded).await;
-                    return;
-                }
                 event = events.next() => event,
             };
             match event {
@@ -106,7 +96,6 @@ impl WorkflowDriver {
             && tokio::select! {
                     biased;
                     () = watched.live.cancelling.cancelled() => false,
-                    () = wait_for_expiry(watched.permissions.as_ref()) => false,
                     unfenced = self.wait_unfenced(&watched.run_id) => {
                         unfenced && self.dispatch_barrier(watched).is_none()
                     }

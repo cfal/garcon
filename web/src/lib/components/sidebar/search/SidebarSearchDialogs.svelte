@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { hasWorkflowFilter } from '$lib/sidebar/display/sidebar-workflow-rows';
 	import { onMount, untrack } from 'svelte';
 	import type { SearchResultSelection } from '$lib/sidebar/search/search-result-navigation-controller.js';
 	import { Button } from '$lib/components/ui/button';
@@ -39,8 +40,9 @@
 	let transcriptSearchTarget = $derived(
 		sidebarSearch.searchDialogOpen ? sidebarSearch.draftQuery : sidebarSearch.activeQuery,
 	);
+	const workflowFilter = $derived(hasWorkflowFilter(transcriptSearchTarget));
 	let transcriptSearchEnabled = $derived(
-		remoteSettings.snapshot?.features?.transcriptSearch.enabled === true,
+		!workflowFilter && remoteSettings.snapshot?.features?.transcriptSearch.enabled === true,
 	);
 	let transcriptSearchInvalidation = $derived.by(() => {
 		if (!transcriptSearchEnabled) return EMPTY_TRANSCRIPT_SEARCH_INVALIDATION;
@@ -115,7 +117,9 @@
 	<SidebarSearchDialog
 		open={sidebarSearch.searchDialogOpen}
 		query={sidebarSearch.draftQuery}
-		filteredChats={sidebarSearch.dialogDisplayChats}
+		filteredChats={workflowFilter ? [] : sidebarSearch.dialogDisplayChats}
+		{workflowFilter}
+		onApplyFilter={() => sidebarSearch.confirmSearchDialog()}
 		savedSearches={sidebarSearch.searchDialogSavedSearches}
 		transcriptMatchesByChatId={sidebarSearch.transcript.transcriptSearchResultsByChatId}
 		{transcriptSearchEnabled}

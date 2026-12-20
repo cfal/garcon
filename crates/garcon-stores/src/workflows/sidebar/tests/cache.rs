@@ -14,8 +14,8 @@ use super::super::super::{
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
     store::SidebarChange,
 };
-use super::super::{MAX_CACHED_RUNS, SidebarCache, cached_sidebar_runs};
-use super::sidebar_runs;
+use super::super::{MAX_CACHED_RUNS, SidebarCache};
+use super::{cached_sidebar_runs, sidebar_runs};
 
 struct AttemptSpec<'a> {
     run_id: &'a str,
@@ -418,7 +418,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     assert_eq!(cache.entries.len(), 6);
 
     db.execute(
-        "UPDATE workflow_runs SET updated_at = '2026-01-01T00:00:20.000Z', name = 'Renamed live-b'
+        "UPDATE execution_state SET updated_at = '2026-01-01T00:00:20.000Z', name = 'Renamed live-b'
          WHERE id = 'live-b'",
         [],
     )
@@ -526,15 +526,15 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     assert_eq!(revision, 39);
     cache.commit(revision, SidebarChange::Run("term-new".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
-    assert_eq!(snapshot.runs.len(), 51);
-    assert!(snapshot.has_more_terminal);
-    assert!(snapshot.runs.iter().all(|run| run.run_id != "term-00"));
-    assert_eq!(cache.entries.len(), 51);
-    assert!(!cache.entries.contains_key("term-00"));
+    assert_eq!(snapshot.runs.len(), 52);
+    assert!(!snapshot.has_more_terminal);
+    assert!(snapshot.runs.iter().any(|run| run.run_id == "term-00"));
+    assert_eq!(cache.entries.len(), 52);
+    assert!(cache.entries.contains_key("term-00"));
     assert!(cache.entries.contains_key("term-new"));
 
     db.execute(
-        "UPDATE workflow_runs SET archived = 1, archived_json = ? WHERE id = 'term-49'",
+        "UPDATE execution_state SET archived = 1, archived_json = ? WHERE id = 'term-49'",
         [r#"{"actor":"actor","at":"t0"}"#],
     )
     .unwrap();
@@ -550,7 +550,7 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     assert!(cache.entries.contains_key("term-00"));
 
     let bounded = super::database();
-    for index in 0..310u32 {
+    for index in 0..MAX_CACHED_RUNS + 4 {
         super::insert_simple(
             &bounded,
             &format!("live-{index:03}"),
@@ -561,7 +561,7 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     }
     let mut bounded_cache = SidebarCache::default();
     let snapshot = assert_matches_uncached(&bounded, &mut bounded_cache, &signal);
-    assert_eq!(snapshot.runs.len(), 310);
+    assert_eq!(snapshot.runs.len(), MAX_CACHED_RUNS + 4);
     assert_eq!(bounded_cache.entries.len(), MAX_CACHED_RUNS);
     assert_matches_uncached(&bounded, &mut bounded_cache, &signal);
     assert_eq!(bounded_cache.entries.len(), MAX_CACHED_RUNS);
@@ -598,7 +598,7 @@ fn fair_link_allocation_is_recomputed_from_cached_candidates() {
     assert_eq!(cache.entries.len(), 36);
 
     db.execute(
-        "UPDATE workflow_runs SET status = 'active' WHERE id = 'run-10'",
+        "UPDATE execution_state SET status = 'active' WHERE id = 'run-10'",
         [],
     )
     .unwrap();
@@ -652,7 +652,7 @@ fn cancellation_leaves_cache_unchanged() {
     let (result, matched) = cancel_cached_on_sql_statement(
         &mut db,
         &mut cache,
-        "FROM workflow_attempts a",
+        "SELECT summary_json FROM workflow_runs",
         &attempt_signal,
     );
     assert!(matched);
@@ -684,8 +684,12 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cache.entries.len(), 1);
 
     let link_signal = CancellationToken::new();
-    let (result, matched) =
-        cancel_cached_on_sql_statement(&mut db, &mut cache, "a.sequence < ?2", &link_signal);
+    let (result, matched) = cancel_cached_on_sql_statement(
+        &mut db,
+        &mut cache,
+        "SELECT links_json FROM workflow_runs",
+        &link_signal,
+    );
     assert!(matched);
     assert!(matches!(
         result,
@@ -728,7 +732,7 @@ fn failed_reads_leave_cache_unchanged() {
     assert_eq!(cache.entries.len(), 2);
 
     db.execute(
-        "UPDATE workflow_runs SET name = ? WHERE id = 'run-a'",
+        "UPDATE execution_state SET name = ? WHERE id = 'run-a'",
         ["x".repeat(2 * 1024 * 1024)],
     )
     .unwrap();
@@ -746,7 +750,7 @@ fn failed_reads_leave_cache_unchanged() {
     assert_eq!(cache.entries.len(), 1);
 
     db.execute(
-        "UPDATE workflow_runs SET name = 'Run run-a' WHERE id = 'run-a'",
+        "UPDATE execution_state SET name = 'Run run-a' WHERE id = 'run-a'",
         [],
     )
     .unwrap();

@@ -5,7 +5,6 @@ import { getFileRevision, resolveFileIdentity, saveText } from '$lib/api/files.j
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
-import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
 import {
 	createLocalSettingsStore,
@@ -146,7 +145,6 @@ function assembleWorkspaceServices(
 	const executors = new ExecutorsStore();
 	executors.applySnapshot([localExecutor]);
 	const services = createWorkspaceServices({
-		pullRequestReviews: new PullRequestReviewsStore(),
 		executors,
 		localProjectBasePath: () => '/workspace',
 		appShell: createAppShellStore(),

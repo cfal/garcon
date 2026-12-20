@@ -40,12 +40,12 @@ export function settingsSearchEntries({
 		section: [m.sidebar_display_configure(), ...path].join(' › '),
 		sidebar: section,
 	});
-	const permissionsSection = m.settings_permissions_nav_tab();
+	const permissionsSection = m.settings_tab_executors();
 	const permissionsEntry = (
 		label: string,
 		permissionTarget: PermissionSettingsTarget,
 	): SettingsSearchEntry => ({
-		tab: 'permissions',
+		tab: 'executors',
 		label,
 		section: permissionsSection,
 		permissionTarget,
@@ -158,13 +158,6 @@ export function settingsSearchEntries({
 			m.sidebar_chats_pinned_insert_position(),
 			m.settings_hidden_bash_commands_title(),
 			m.settings_transcript_search(),
-			m.settings_enable_agent_commands(),
-			m.settings_enable_chat_id_discovery(),
-			m.settings_enable_send_message(),
-			m.settings_enable_start_agent(),
-			m.settings_enable_resume_agent(),
-			m.settings_enable_schedule(),
-			m.settings_enable_tickets(),
 			m.settings_use_custom_app_title(),
 		].map((label) => ({ tab: 'general' as const, label, section: m.settings_tab_general() })),
 		...[
@@ -189,14 +182,7 @@ export function settingsSearchEntries({
 			label,
 			section: m.settings_tab_notifications(),
 		})),
-		...[
-			m.settings_tab_github(),
-			m.settings_gh_title(),
-			m.pull_request_repositories(),
-			m.pull_request_repository_connect(),
-			m.pull_request_repository_column_auto_review(),
-			m.pull_request_repository_recent_runs(),
-		].map((label) => ({
+		...[m.settings_tab_github(), m.settings_gh_title()].map((label) => ({
 			tab: 'github' as const,
 			label,
 			section: m.settings_tab_github(),
@@ -216,14 +202,11 @@ export function settingsSearchEntries({
 				section: 'scripts',
 				ruleKey: 'read_chat',
 			}),
-			permissionsEntry(m.settings_permissions_nav_workspace_reads(), { section: 'executors' }),
-			permissionsEntry(m.permission_profile_name_read_only(), { section: 'scripts' }),
-			permissionsEntry(m.permission_profile_name_user(), { section: 'scripts' }),
-			permissionsEntry(m.permission_profile_name_delegator(), { section: 'scripts' }),
-			permissionsEntry(m.permission_profile_name_admin(), { section: 'scripts' }),
 			permissionsEntry(m.settings_permissions_nav_executors(), { section: 'executors' }),
 			permissionsEntry(m.settings_permissions_nav_management(), { section: 'executors' }),
-			permissionsEntry(m.settings_permissions_nav_cli(), { section: 'cli' }),
+			permissionsEntry(m.executor_policy_initial(), { section: 'defaults' }),
+			permissionsEntry(m.executor_policy_defaults_button(), { section: 'defaults' }),
+			permissionsEntry(m.executor_policy_cli(), { section: 'executors' }),
 			...executors.map((executor) =>
 				permissionsEntry(executor.label, {
 					section: 'executors',

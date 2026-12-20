@@ -196,7 +196,7 @@ describe('ConversationUiState', () => {
 
 	it('only reports failed or uncertain pending steers once across refreshes and server changes', () => {
 		const notice = vi.fn();
-		const ui = new ConversationUiState(undefined, undefined, notice);
+		const ui = new ConversationUiState(undefined, notice);
 		const dispatch = { revision: 1, dispatchedAt: 'now' };
 		const earlier = { ...dispatch, entryId: 'earlier', steerOutcome: 'unknown' as const };
 		ui.setExecutionControlFromRefresh('chat', makeControl(makeQueue({ recentlyDispatched: [earlier] })));

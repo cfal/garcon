@@ -4,25 +4,20 @@ use std::future::{Future, pending};
 use std::io;
 use std::path::Path;
 use std::process::{ExitStatus, Stdio};
-use std::sync::LazyLock;
 use std::time::Duration;
 
 use futures::TryStreamExt;
 use garcon_base::bounded_text_stream::{read_text_stream_prefix, read_text_stream_with_limit};
-use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode as Code};
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{json, trim};
 use serde_json::Value;
-use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use tokio::time::{Instant, sleep_until};
 use tokio_util::io::ReaderStream;
 use tokio_util::sync::CancellationToken;
 
 use crate::cancellation::check_cancelled;
-use crate::git::operation_context::{
-    ScopedGitOptions, git_operation_options, mark_git_mutation_dispatched, track_git_process,
-};
+use crate::git::operation_context::{ScopedGitOptions, git_operation_options, track_git_process};
 use crate::git::types::GitCommandOptions;
 
 use super::gh_types::{GhCommandOptions, GhCommandResult, GhProcessError};
@@ -153,7 +148,6 @@ async fn read_and_wait(
     mut child: Child,
     args: Vec<String>,
     scoped: ScopedGitOptions,
-    stdin: Option<String>,
     deadline: Instant,
 ) -> ExecutorResult<GhCommandResult> {
     let ScopedGitOptions {
@@ -170,12 +164,6 @@ async fn read_and_wait(
         .take()
         .map(|pipe| ReaderStream::new(pipe).map_err(OutputError::Io));
     let mut stderr = child.stderr.take().map(ReaderStream::new);
-    let mut input = child.stdin.take();
-    let write_input = async move {
-        if let (Some(pipe), Some(input)) = (input.as_mut(), stdin) {
-            let _ = pipe.write_all(input.as_bytes()).await;
-        }
-    };
     let stdout_limit = options
         .max_stdout_bytes
         .unwrap_or(GH_DEFAULT_MAX_STDOUT_BYTES);
@@ -199,9 +187,9 @@ async fn read_and_wait(
             () = cancelled(context_signal.as_ref()) => (),
         }
     };
-    tokio::pin!(write_input, read_stdout, read_stderr, timeout, caller_abort);
+    tokio::pin!(read_stdout, read_stderr, timeout, caller_abort);
     let (mut stdout, mut stderr, mut status, mut limit) = (None, None, None, None);
-    let (mut written, mut timed_out, mut aborted) = (false, false, false);
+    let (mut timed_out, mut aborted) = (false, false);
     let mut escalation = None;
     let mut terminating = false;
     while stdout.is_none() || stderr.is_none() || status.is_none() {
@@ -225,7 +213,6 @@ async fn read_and_wait(
             }
             result = &mut read_stderr, if stderr.is_none() => stderr = Some(result.unwrap_or_default()),
             result = child.wait(), if status.is_none() && stdout.is_some() && stderr.is_some() && escalation.is_none() => status = Some(result?),
-            () = &mut write_input, if !written => written = true,
             () = async {
                 match escalation {
                     Some(deadline) => sleep_until(deadline).await,
@@ -290,11 +277,9 @@ fn start_gh(
     cwd: &str,
     args: Vec<String>,
     options: GhCommandOptions,
-    dispatched: fn(),
 ) -> impl Future<Output = ExecutorResult<impl Future<Output = ExecutorResult<GhCommandResult>> + use<>>>
 + use<> {
     let cwd = cwd.to_owned();
-    let stdin = options.stdin;
     let started = (|| {
         let scoped = git_operation_options(GitCommandOptions {
             timeout_ms: options.timeout_ms,
@@ -314,20 +299,13 @@ fn start_gh(
         command
             .args(&args)
             .current_dir(&cwd)
-            .stdin(if stdin.is_some() {
-                Stdio::piped()
-            } else {
-                Stdio::null()
-            })
+            .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true);
         #[cfg(unix)]
         command.process_group(0);
         let child = crate::command_spawn::spawn(&mut command, Some(&environment));
-        if child.is_ok() {
-            dispatched();
-        }
         Ok::<_, Box<dyn std::error::Error>>((child, environment, scoped, deadline))
     })();
     async move {
@@ -336,7 +314,7 @@ fn start_gh(
             Ok(child) => child,
             Err(error) => return Err(spawn_error(cwd, environment, error).await),
         };
-        Ok(read_and_wait(child, args, scoped, stdin, deadline))
+        Ok(read_and_wait(child, args, scoped, deadline))
     }
 }
 
@@ -345,60 +323,11 @@ pub fn run_gh(
     args: Vec<String>,
     options: GhCommandOptions,
 ) -> impl Future<Output = ExecutorResult<GhCommandResult>> + use<> {
-    let command = start_gh(cwd, args, options, || {});
+    let command = start_gh(cwd, args, options);
     track_git_process(async move { command.await?.await })
 }
 
-static HTTP_REJECTION: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(concat!(
-        r"\Agh: [^\r\n]*\(HTTP (4[0-9]{2})\)[\s\x{FEFF}--\x{85}]*",
-        r"(?:\z|[\n\r\x{2028}\x{2029}])",
-    ))
-    .expect("valid HTTP rejection pattern")
-});
-
-fn http_rejection_status(stderr: &str) -> Option<&str> {
-    let line_starts = stderr
-        .char_indices()
-        .filter(|(_, character)| matches!(character, '\n' | '\r' | '\u{2028}' | '\u{2029}'))
-        .map(|(index, character)| index + character.len_utf8());
-    std::iter::once(0).chain(line_starts).find_map(|start| {
-        let captures = HTTP_REJECTION.captures(&stderr[start..])?;
-        captures.get(1).map(|status| status.as_str())
-    })
-}
-
-fn is_definite_http_rejection(error: &(dyn std::error::Error + 'static)) -> bool {
-    error.downcast_ref::<GhProcessError>().is_some_and(|error| {
-        !error.timed_out
-            && !error.aborted
-            && http_rejection_status(&error.stderr).is_some_and(|status| status != "408")
-    })
-}
-
-pub fn run_gh_mutation(
-    cwd: &str,
-    args: Vec<String>,
-    options: GhCommandOptions,
-) -> impl Future<Output = ExecutorResult<GhCommandResult>> + use<> {
-    let command = start_gh(cwd, args, options, mark_git_mutation_dispatched);
-    track_git_process(async move {
-        let command = command
-            .await
-            .map_err(|error| GitServiceError::new(Code::GH_MUTATION_REJECTED, error.to_string()))?;
-        command.await.map_err(|error| {
-            if is_definite_http_rejection(error.as_ref()) {
-                GitServiceError::new(Code::GH_MUTATION_REJECTED, error.to_string()).into()
-            } else {
-                GitServiceError::new(Code::GIT_MUTATION_OUTCOME_UNKNOWN,
-                    "GitHub did not confirm the mutation after dispatch. Check its outcome before trying again.",
-                ).into()
-            }
-        })
-    })
-}
-
-pub(crate) fn parse_gh_json(stdout: &str, command: &str) -> ExecutorResult<Value> {
+fn parse_gh_json(stdout: &str, command: &str) -> ExecutorResult<Value> {
     json::from_str(stdout)
         .map_err(|_| format!("gh {command} returned malformed JSON output.").into())
 }
@@ -439,19 +368,5 @@ mod tests {
         ] {
             assert_eq!(gh_command_timeout(timeout_ms), expected, "{timeout_ms:?}");
         }
-    }
-
-    #[test]
-    fn reads_the_http_rejection_from_any_ecmascript_line() {
-        assert_eq!(
-            http_rejection_status("warning\u{2028}gh: failed (HTTP 404)\u{FEFF}\r\nmore"),
-            Some("404")
-        );
-        assert_eq!(
-            http_rejection_status("gh: a (HTTP 409) b (HTTP 422)  "),
-            Some("422")
-        );
-        assert_eq!(http_rejection_status("gh: failed (HTTP 404)\u{85}"), None);
-        assert_eq!(http_rejection_status("x gh: failed (HTTP 404)"), None);
     }
 }

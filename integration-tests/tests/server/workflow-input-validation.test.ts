@@ -6,13 +6,13 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-import { singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
 
-function draft(fixture: IntegrationFixture, source: WorkflowBundle, inputs: WorkflowPreviewRequest['inputs']): WorkflowPreviewRequest {
+async function savedIntent(fixture: IntegrationFixture, source: WorkflowBundle, inputs: WorkflowPreviewRequest['inputs']): Promise<WorkflowPreviewRequest> {
   return {
-    source: { draft: { bundle: source } }, inputs, budget: { maxLaunches: 3 },
+    source: await saveWorkflowSource(fixture.client, source), inputs, budget: { maxLaunches: 3 },
     target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
   };
 }
@@ -23,7 +23,7 @@ test('rejecting a first decision preserves the pending choice and allows correct
 async def run(wf, inputs):
     return (await wf.ask(q, {}))["choice"]
 workflow(name="Choice", run=run)`);
-    const intent = draft(fixture, source, {});
+    const intent = await savedIntent(fixture, source, {});
     const preview = await fixture.client.post<WorkflowPreviewResponse>(api + '/preview', intent);
     const { run } = await fixture.client.post<WorkflowRunResponse>(api + '/runs', {
       ...intent, requestId: crypto.randomUUID(), previewDigest: preview.previewDigest, confirmBypass: false,
@@ -53,7 +53,7 @@ workflow(name="Choice", run=run)`);
     expect(settled.result).toBe('yes');
     expect((await decide(answer)).run.runId).toBe(run.runId);
     expect((await waitForRunDetail(fixture, run.runId, () => true)).run.journalVersion).toBe(settled.run.journalVersion);
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 60_000);
 
 test('Preview, Start and simulation agree on JSON inputs without creating runs on rejection', async () => {
@@ -64,7 +64,7 @@ test('Preview, Start and simulation agree on JSON inputs without creating runs o
       [null, false], [{ wrapped: [null] }, false], [[{ nested: null }], false], [{ list: [false, 0, {}, []] }, true],
     ];
     for (const [payload, valid] of cases) {
-      const intent = draft(fixture, source, { payload });
+      const intent = await savedIntent(fixture, source, { payload });
       const preview = await fixture.client.post<WorkflowPreviewResponse>(api + '/preview', intent);
       const simulated = await fixture.client.post<WorkflowSimulateResponse>(api + '/simulate', {
         draftRevision: 1, bundle: source, inputs: intent.inputs, scenario: [], limits: { maxOperations: 3 },
@@ -84,5 +84,5 @@ test('Preview, Start and simulation agree on JSON inputs without creating runs o
         expect((await fixture.client.get<WorkflowRunsResponse>(api + '/runs')).runs).toEqual([]);
       }
     }
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 60_000);

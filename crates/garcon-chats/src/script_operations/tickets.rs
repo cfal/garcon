@@ -37,27 +37,35 @@ pub enum TicketOperationError {
     Unknown { reference: Option<String> },
 }
 
+pub enum TicketReadFormat {
+    Script,
+    Markup { identity: serde_json::Value },
+}
+
 pub async fn read(
     service: &TicketService,
     chat_id: &str,
     payload: TicketReadPayload,
+    format: TicketReadFormat,
     signal: &CancellationToken,
     check: impl FnOnce() -> ExecutorResult<()>,
 ) -> Result<ScriptCallResult, TicketOperationError> {
-    let result = service
+    let reader = service
         .reader(signal, || {
             check_cancel(signal)?;
             check()
         })
         .await
-        .map_err(|error| refused(error.into()))?
-        .read_bounded(
-            payload,
-            TicketAuthority::Chat {
-                chat_id: chat_id.to_owned(),
-            },
-        )
-        .await;
+        .map_err(|error| refused(error.into()))?;
+    let authority = TicketAuthority::Chat {
+        chat_id: chat_id.to_owned(),
+    };
+    let result = match format {
+        TicketReadFormat::Script => reader.read_bounded(payload, authority).await,
+        TicketReadFormat::Markup { identity } => {
+            reader.read_command(payload, authority, identity).await
+        }
+    };
     match result.map_err(|error| refused(error.into()))? {
         TicketResultData::List(page) => Ok(ScriptCallResult::TicketList(page)),
         TicketResultData::Read(detail) => Ok(ScriptCallResult::TicketRead(detail)),

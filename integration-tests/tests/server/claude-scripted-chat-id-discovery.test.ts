@@ -1,7 +1,8 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage, SettingsChangedMessage } from '../../../contract/ws-events.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -113,9 +114,7 @@ describe('scripted Claude chat ID discovery', () => {
 
     try {
       await withIntegrationFixture('claude-chat-id-disabled', async (fixture) => {
-        await fixture.client.updateSettings({
-          features: { agentCommands: { chatIdDiscovery: false } },
-        });
+        await setExecutorScriptRules(fixture, { chat_id: 'deny' });
         try {
           const chatId = fixture.newChatId();
           const started = await fixture.client.startChat(liveClaudeStartRequest({
@@ -133,31 +132,14 @@ describe('scripted Claude chat ID discovery', () => {
           const page = await fixture.client.getMessages(chatId);
           expect(JSON.stringify(page.messages)).not.toContain(REQUEST_MARKER);
           expect(messagesOfType(page.messages, 'transcript-notice')
-            .filter((message) => message.detail?.type.startsWith('chat-id-')))
-            .toEqual([expect.objectContaining({
-              title: 'Chat ID auto-discovery',
-              content: 'Chat ID auto-discovery is disabled.',
-              detail: { type: 'chat-id-discovery-failure', reason: 'disabled' },
-            })]);
+            .filter((message) => message.detail?.type === 'chat-id-disclosure'))
+            .toEqual([]);
           expect(testEnvironment.model.requestsSince(requestCursor).some(
             (request) => JSON.stringify(request).includes('<garcon-chat-id>'),
           )).toBe(false);
           testEnvironment.model.assertSettled();
         } finally {
-          const beforeRestore = fixture.client.markEvents();
-          const restored = await fixture.client.updateSettings({
-            features: { agentCommands: { chatIdDiscovery: true } },
-          });
-          const revision = restored.settings.version;
-          expect(restored.settings.features.agentCommands.chatIdDiscovery).toBe(true);
-          const publication = await fixture.client.waitForEvent(
-            (event): event is SettingsChangedMessage => event.type === 'settings-changed'
-              && event.settings.version === revision && event.settings.features.agentCommands.chatIdDiscovery === true,
-            `settings-changed v${revision} restoring Claude chat ID discovery`, { afterIndex: beforeRestore },
-          );
-          const rawIndex = fixture.client.events().indexOf(publication);
-          expect(fixture.client.rawEvents()[rawIndex], `settings-changed v${revision} restores discovery on the wire`)
-            .toMatchObject({ settings: { features: { agentCommands: { chatIdDiscovery: true } } } });
+          await setExecutorScriptRules(fixture, { chat_id: 'allow' });
         }
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {

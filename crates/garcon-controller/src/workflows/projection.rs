@@ -188,6 +188,39 @@ fn run_status(status: RunStatus, attention: &RunAttention) -> WorkflowRunStatus 
     }
 }
 
+pub(super) fn decorate_sidebar_page(
+    response: &mut WorkflowSidebarResponse,
+    offset: usize,
+    registry: &garcon_chats::store::ChatRegistry,
+    settings: &std::rc::Rc<garcon_stores::settings::ProjectSettings>,
+) {
+    let snapshot = registry.snapshot();
+    response.run_ids = (offset == 0).then(|| snapshot.workflow_runs.keys().cloned().collect());
+    if offset == 0 {
+        response.orders.pinned.clone_from(&settings.pinned_chat_ids);
+        response.orders.normal.clone_from(&settings.normal_chat_ids);
+        response
+            .orders
+            .archived
+            .clone_from(&settings.archived_chat_ids);
+    }
+    let pinned = registry.pinned_chat_ids(settings);
+    for run in &mut response.runs {
+        if let Some(entry) = snapshot.workflow_runs.get(run.run_id.as_str()) {
+            run.executor_id.clone_from(&entry.executor_id);
+            run.project_path.clone_from(&entry.project_path);
+        }
+        run.is_pinned = pinned.contains(&run.run_id);
+        run.owned_chat_ids = registry.workflow_owned_branch(&run.run_id);
+        run.child_chat_ids = run
+            .owned_chat_ids
+            .iter()
+            .filter(|id| snapshot.workflow_parents.contains_key(*id))
+            .cloned()
+            .collect();
+    }
+}
+
 pub(crate) fn sidebar_view(
     snapshot: SidebarSnapshot,
 ) -> Result<WorkflowSidebarResponse, DomainError> {
@@ -197,6 +230,8 @@ pub(crate) fn sidebar_view(
         has_more_terminal,
     } = snapshot;
     let response = WorkflowSidebarResponse {
+        run_ids: None,
+        orders: Default::default(),
         revision: JsSafeU64::saturating_from_u64(revision),
         runs: runs.into_iter().map(sidebar_run_view).collect(),
         has_more_terminal,
@@ -215,6 +250,7 @@ pub(crate) fn sidebar_view(
 
 fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
     let SidebarRun {
+        is_archived,
         run_id,
         name,
         status,
@@ -228,6 +264,12 @@ fn sidebar_run_view(run: SidebarRun) -> WorkflowSidebarRun {
         links_truncated,
     } = run;
     WorkflowSidebarRun {
+        project_path: Default::default(),
+        executor_id: Default::default(),
+        is_pinned: Default::default(),
+        is_archived,
+        child_chat_ids: Default::default(),
+        owned_chat_ids: Default::default(),
         run_id,
         name,
         status: run_status(status, &attention),

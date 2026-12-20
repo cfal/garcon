@@ -5,7 +5,6 @@ mod evaluation;
 mod observe;
 mod pass;
 pub(crate) mod ports;
-mod pr_permissions;
 mod recovery;
 mod signal_scripts;
 mod snapshot;
@@ -63,6 +62,7 @@ pub(crate) struct DriverDeps {
     pub(crate) workspace: Rc<dyn WorkspaceWorkflowOperations>,
     pub(crate) managed: Rc<dyn ManagedExecution>,
     pub(crate) admission: Rc<dyn LaunchAdmission>,
+    pub(crate) registry: Option<Rc<garcon_chats::store::ChatRegistry>>,
     pub(crate) allocate_chat_id: Rc<dyn Fn() -> Result<ChatId, AllocationError>>,
     pub(crate) new_id: Rc<dyn Fn() -> String>,
 }
@@ -160,6 +160,10 @@ impl WorkflowDriver {
         if let Some(token) = token {
             token.cancel();
         }
+    }
+
+    pub(super) fn allocate_run_id(&self) -> Result<ChatId, AllocationError> {
+        (self.deps.allocate_chat_id)()
     }
 
     pub(crate) fn wake(&self, run_id: &str) {

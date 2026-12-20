@@ -4,6 +4,7 @@ export class AppShellWorkflowSidebarStub {
 	snapshot = $state.raw<WorkflowSidebarResponse | null>(null);
 	loading = $state(false);
 	stale = $state(false);
+	ownershipPending = $state(false);
 	failed = $state(false);
 	generation = $state(0);
 	ownerGeneration = $state(0);

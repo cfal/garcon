@@ -136,7 +136,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -154,9 +154,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-not-string",
@@ -164,7 +162,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: id: invalid type: number, expected a string",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -182,9 +180,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-with-space",
@@ -192,7 +188,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: id: expected 1 to 80 ASCII letters, digits, '_' or '-'",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -210,9 +206,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-81-characters",
@@ -220,7 +214,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: id: expected 1 to 80 ASCII letters, digits, '_' or '-'",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -238,9 +232,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-array-body",
@@ -248,7 +240,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: invalid type: array, expected struct CreateCanvasRequest",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -266,9 +258,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-scalar-body",
@@ -276,7 +266,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: invalid type: string, expected struct CreateCanvasRequest",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -294,9 +284,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-content-missing",
@@ -304,7 +292,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `content`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -322,9 +310,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-content-scalar",
@@ -332,7 +318,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -350,9 +336,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-missing",
@@ -360,7 +344,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -378,9 +362,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-blank",
@@ -388,7 +370,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -406,9 +388,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-121-characters",
@@ -416,7 +396,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -434,9 +414,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-not-string",
@@ -444,7 +422,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -462,9 +440,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-missing",
@@ -472,7 +448,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -490,9 +466,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-not-array",
@@ -500,7 +474,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -518,9 +492,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-too-many",
@@ -528,7 +500,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -546,9 +518,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-1000-all-invalid",
@@ -556,7 +526,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -574,9 +544,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-missing",
@@ -584,7 +552,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -602,9 +570,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-not-array",
@@ -612,7 +578,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -630,9 +596,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-too-many",
@@ -640,7 +604,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -658,9 +622,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-2000-all-invalid",
@@ -668,7 +630,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -686,9 +648,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-scalar",
@@ -696,7 +656,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -714,9 +674,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-array",
@@ -724,7 +682,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -742,9 +700,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-missing",
@@ -752,7 +708,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -770,9 +726,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-not-canvas-id",
@@ -780,7 +734,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -798,9 +752,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-duplicate",
@@ -808,7 +760,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -826,9 +778,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-type-unknown",
@@ -836,7 +786,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -854,9 +804,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-type-missing",
@@ -864,7 +812,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -882,9 +830,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-missing",
@@ -892,7 +838,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -910,9 +856,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-scalar",
@@ -920,7 +864,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -938,9 +882,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-x-string",
@@ -948,7 +890,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -966,9 +908,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-y-missing",
@@ -976,7 +916,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -994,9 +934,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-beyond-limit",
@@ -1004,7 +942,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1022,9 +960,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-negative-beyond-limit",
@@ -1032,7 +968,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1050,9 +986,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-huge",
@@ -1060,7 +994,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid or duplicate canvas node",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1078,9 +1012,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-missing",
@@ -1088,7 +1020,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1106,9 +1038,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-blank",
@@ -1116,7 +1046,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1134,9 +1064,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-121-characters",
@@ -1144,7 +1072,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1162,9 +1090,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-missing",
@@ -1172,7 +1098,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Chat ID must be a valid 16-digit Unix-microsecond timestamp",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1190,9 +1116,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-not-16-digits",
@@ -1200,7 +1124,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Chat ID must be a valid 16-digit Unix-microsecond timestamp",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1218,9 +1142,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-not-numeric",
@@ -1228,7 +1150,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Chat ID must be a valid 16-digit Unix-microsecond timestamp",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1246,9 +1168,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-box-id-not-canvas-id",
@@ -1256,7 +1176,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas node content",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1274,9 +1194,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-box-unknown",
@@ -1284,7 +1202,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Canvas chat references an unknown box",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1302,9 +1220,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-scalar",
@@ -1312,7 +1228,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1330,9 +1246,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-missing",
@@ -1340,7 +1254,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1358,9 +1272,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-not-canvas-id",
@@ -1368,7 +1280,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1386,9 +1298,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-duplicate",
@@ -1396,7 +1306,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1414,9 +1324,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-equals-node-id",
@@ -1424,7 +1332,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1442,9 +1350,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-source-unknown",
@@ -1452,7 +1358,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1470,9 +1376,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-target-not-string",
@@ -1480,7 +1384,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1498,9 +1402,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-to-itself",
@@ -1508,7 +1410,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1526,9 +1428,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-source-side-unknown",
@@ -1536,7 +1436,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1554,9 +1454,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-target-side-missing",
@@ -1564,7 +1462,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1582,9 +1480,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-missing",
@@ -1592,7 +1488,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1610,9 +1506,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-301-characters",
@@ -1620,7 +1514,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1638,9 +1532,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-not-string",
@@ -1648,7 +1540,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas connection",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -1666,9 +1558,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-before-its-box",
@@ -2116,274 +2006,28 @@
                   },
                   "title": "Garcon: Captain",
                   "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "content": "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.",
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid8}}",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "Garcon: Script (overlap)",
+                  "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [],
               "revision": 1,
               "version": 2
             }
-          },
-          "workspace/pull-request-reviews.sqlite": {
-            "kind": "sqlite",
-            "mode": "0600",
-            "schema": [
-              {
-                "name": "review_meta",
-                "sql": "CREATE TABLE review_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  revision INTEGER NOT NULL\n) STRICT",
-                "table": "review_meta",
-                "type": "table"
-              },
-              {
-                "name": "review_repositories",
-                "sql": "CREATE TABLE review_repositories (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  scan_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
-                "table": "review_repositories",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_repositories_1",
-                "sql": null,
-                "table": "review_repositories",
-                "type": "index"
-              },
-              {
-                "name": "review_repositories_identity",
-                "sql": "CREATE UNIQUE INDEX review_repositories_identity ON review_repositories(executor_id, repository_host, repository_name)",
-                "table": "review_repositories",
-                "type": "index"
-              },
-              {
-                "name": "pr_connections",
-                "sql": "CREATE TABLE pr_connections (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
-                "table": "pr_connections",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_connections_1",
-                "sql": null,
-                "table": "pr_connections",
-                "type": "index"
-              },
-              {
-                "name": "pr_connections_identity",
-                "sql": "CREATE UNIQUE INDEX pr_connections_identity ON pr_connections(executor_id, repository_host, repository_name)",
-                "table": "pr_connections",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_triggers",
-                "sql": "CREATE TABLE pr_workflow_triggers (\n  id TEXT PRIMARY KEY,\n  connection_id TEXT NOT NULL REFERENCES pr_connections(id) UNIQUE,\n  generation INTEGER NOT NULL CHECK (generation > 0),\n  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),\n  grant_json TEXT NOT NULL,\n  baseline_json TEXT,\n  observations_json TEXT NOT NULL\n) STRICT",
-                "table": "pr_workflow_triggers",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_triggers_1",
-                "sql": null,
-                "table": "pr_workflow_triggers",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_triggers_2",
-                "sql": null,
-                "table": "pr_workflow_triggers",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims",
-                "sql": "CREATE TABLE pr_workflow_claims (\n  id TEXT PRIMARY KEY,\n  trigger_id TEXT NOT NULL REFERENCES pr_workflow_triggers(id),\n  generation INTEGER NOT NULL,\n  number INTEGER NOT NULL CHECK (number > 0),\n  head_sha TEXT NOT NULL,\n  claimed_at_ms INTEGER NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('claimed', 'started', 'refused', 'unknown')),\n  run_id TEXT,\n  UNIQUE (trigger_id, number, head_sha),\n  CHECK ((state = 'started') = (run_id IS NOT NULL))\n) STRICT",
-                "table": "pr_workflow_claims",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_claims_1",
-                "sql": null,
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_claims_2",
-                "sql": null,
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims_quota",
-                "sql": "CREATE INDEX pr_workflow_claims_quota ON pr_workflow_claims(trigger_id, claimed_at_ms)",
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims_run",
-                "sql": "CREATE UNIQUE INDEX pr_workflow_claims_run ON pr_workflow_claims(run_id) WHERE run_id IS NOT NULL",
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_posts",
-                "sql": "CREATE TABLE pr_workflow_posts (\n  claim_id TEXT PRIMARY KEY REFERENCES pr_workflow_claims(id),\n  payload_json TEXT NOT NULL\n) STRICT",
-                "table": "pr_workflow_posts",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_posts_1",
-                "sql": null,
-                "table": "pr_workflow_posts",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls",
-                "sql": "CREATE TABLE review_pulls (\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  revision INTEGER NOT NULL DEFAULT 0,\n  closed_at TEXT,\n  PRIMARY KEY (repository_id, number)\n) STRICT",
-                "table": "review_pulls",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_pulls_1",
-                "sql": null,
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls_open",
-                "sql": "CREATE INDEX review_pulls_open ON review_pulls(repository_id, number) WHERE closed_at IS NULL",
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls_closed",
-                "sql": "CREATE INDEX review_pulls_closed ON review_pulls(repository_id, closed_at, number) WHERE closed_at IS NOT NULL",
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_runs",
-                "sql": "CREATE TABLE review_runs (\n  id TEXT PRIMARY KEY,\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  head_sha TEXT NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('queued','reviewing','needs-input','completed','outdated','failed','stopped','interrupted')),\n  created_at TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  review TEXT,\n  reviewed_sha TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.reviewedSha')) VIRTUAL,\n  trigger TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.trigger')) VIRTUAL,\n  chat_id TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.chatId')) VIRTUAL,\n  chat_archived INTEGER GENERATED ALWAYS AS (json_extract(payload_json, '$.chatArchived')) VIRTUAL\n) STRICT",
-                "table": "review_runs",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_runs_1",
-                "sql": null,
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_pull",
-                "sql": "CREATE INDEX review_runs_pull ON review_runs(repository_id, number, created_at)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_head",
-                "sql": "CREATE INDEX review_runs_head ON review_runs(repository_id, number, head_sha)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_reviewed",
-                "sql": "CREATE INDEX review_runs_reviewed ON review_runs(repository_id, number, reviewed_sha)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_recent",
-                "sql": "CREATE INDEX review_runs_recent ON review_runs(created_at)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_state",
-                "sql": "CREATE INDEX review_runs_state ON review_runs(state)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_active",
-                "sql": "CREATE INDEX review_runs_active ON review_runs(repository_id, number) WHERE state IN ('queued','reviewing','needs-input')",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_completed",
-                "sql": "CREATE INDEX review_runs_completed ON review_runs(repository_id, number, reviewed_sha) WHERE state = 'completed'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_auto",
-                "sql": "CREATE INDEX review_runs_auto ON review_runs(repository_id, json_extract(payload_json, '$.startedAt')) WHERE trigger = 'auto'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_queued_auto",
-                "sql": "CREATE INDEX review_runs_queued_auto ON review_runs(repository_id) WHERE trigger = 'auto' AND state = 'queued'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_chat",
-                "sql": "CREATE INDEX review_runs_chat ON review_runs(chat_id) WHERE chat_id IS NOT NULL",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_unknown_post",
-                "sql": "CREATE INDEX review_runs_unknown_post ON review_runs(repository_id) WHERE json_extract(payload_json, '$.post.status') = 'unknown'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_post_recovery",
-                "sql": "CREATE INDEX review_runs_post_recovery ON review_runs(created_at) WHERE (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_archive",
-                "sql": "CREATE INDEX review_runs_archive ON review_runs(repository_id, number)\n  WHERE chat_id IS NOT NULL AND chat_archived = 0 AND state NOT IN ('queued','reviewing','needs-input')",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_prunable",
-                "sql": "CREATE INDEX review_runs_prunable ON review_runs(repository_id, number)\n  WHERE (chat_id IS NULL OR chat_archived = 1) AND state NOT IN ('queued','reviewing','needs-input')\n    AND NOT (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_revision_insert",
-                "sql": "CREATE TRIGGER review_runs_revision_insert\n  AFTER INSERT ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              },
-              {
-                "name": "review_runs_revision_update",
-                "sql": "CREATE TRIGGER review_runs_revision_update\n  AFTER UPDATE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              },
-              {
-                "name": "review_runs_revision_delete",
-                "sql": "CREATE TRIGGER review_runs_revision_delete\n  AFTER DELETE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = OLD.repository_id AND number = OLD.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              }
-            ],
-            "tables": {
-              "pr_connections": [],
-              "pr_workflow_claims": [],
-              "pr_workflow_posts": [],
-              "pr_workflow_triggers": [],
-              "review_meta": [
-                [
-                  1,
-                  0
-                ]
-              ],
-              "review_pulls": [],
-              "review_repositories": [],
-              "review_runs": []
-            },
-            "userVersion": 0
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -2519,7 +2163,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid8}}",
+                  "{{uuid9}}",
                   0
                 ]
               ],
@@ -2528,13 +2172,13 @@
             },
             "userVersion": 1
           },
-          "workspace/workflow-journal.sqlite": {
+          "workspace/workflows.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
             "schema": [
               {
                 "name": "workflow_meta",
-                "sql": "CREATE TABLE workflow_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  store_id TEXT NOT NULL UNIQUE,\n  revision INTEGER NOT NULL CHECK (revision >= 0)\n) STRICT",
+                "sql": "CREATE TABLE workflow_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  store_id TEXT NOT NULL UNIQUE,\n  revision INTEGER NOT NULL CHECK (revision >= 0),\n  highest_run_id INTEGER NOT NULL DEFAULT 0 CHECK (highest_run_id >= 0)\n) STRICT",
                 "table": "workflow_meta",
                 "type": "table"
               },
@@ -2587,8 +2231,26 @@
                 "type": "table"
               },
               {
+                "name": "workflow_archive_pending",
+                "sql": "CREATE INDEX workflow_archive_pending ON workflow_receipts(actor,operation_id)\n       WHERE json_extract(result_json,'$.pendingArchive') IS NOT NULL",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_deletion_run",
+                "sql": "CREATE UNIQUE INDEX workflow_deletion_run ON workflow_receipts(json_extract(result_json,'$.deletionRunId'))\n       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_deletion_pending",
+                "sql": "CREATE INDEX workflow_deletion_pending ON workflow_receipts(actor,operation_id)\n       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL AND json_extract(result_json,'$.completed')=0",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES workflow_bundles(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','pullRequest')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  FOREIGN KEY (definition_id, revision) REFERENCES workflow_revisions(definition_id, revision),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -2596,6 +2258,30 @@
                 "name": "sqlite_autoindex_workflow_runs_1",
                 "sql": null,
                 "table": "workflow_runs",
+                "type": "index"
+              },
+              {
+                "name": "pending_cleanup",
+                "sql": "CREATE TABLE pending_cleanup (id TEXT PRIMARY KEY) STRICT",
+                "table": "pending_cleanup",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pending_cleanup_1",
+                "sql": null,
+                "table": "pending_cleanup",
+                "type": "index"
+              },
+              {
+                "name": "unresolved_attempts",
+                "sql": "CREATE TABLE unresolved_attempts (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,\n      operation_id TEXT NOT NULL,\n      number INTEGER NOT NULL,\n      executor_id TEXT NOT NULL,\n      chat_id TEXT,\n      request_id TEXT NOT NULL,\n      turn_id TEXT NOT NULL,\n      client_message_id TEXT NOT NULL,\n      UNIQUE(run_id,operation_id,number)\n    ) STRICT",
+                "table": "unresolved_attempts",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_unresolved_attempts_1",
+                "sql": null,
+                "table": "unresolved_attempts",
                 "type": "index"
               },
               {
@@ -2617,111 +2303,9 @@
                 "type": "index"
               },
               {
-                "name": "workflow_run_targets",
-                "sql": "CREATE TABLE workflow_run_targets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),\n  target_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, kind, target_id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_run_targets",
-                "type": "table"
-              },
-              {
-                "name": "workflow_budgets",
-                "sql": "CREATE TABLE workflow_budgets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  scope TEXT NOT NULL,\n  launch_limit INTEGER NOT NULL CHECK (launch_limit >= 0),\n  used INTEGER NOT NULL CHECK (used >= 0 AND used <= launch_limit),\n  PRIMARY KEY (run_id, scope)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_budgets",
-                "type": "table"
-              },
-              {
-                "name": "workflow_operations",
-                "sql": "CREATE TABLE workflow_operations (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL,\n  branch_key TEXT NOT NULL,\n  sequence INTEGER NOT NULL CHECK (sequence >= 0),\n  action_id TEXT NOT NULL,\n  occurrence INTEGER NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork','timer','workspace','start-agent')),\n  origin TEXT NOT NULL CHECK (origin IN ('program','run-only')),\n  status TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed','unknown','stopped','budget-limited')),\n  intent_digest TEXT NOT NULL,\n  data_json TEXT NOT NULL,\n  fork_source TEXT,\n  causes_json TEXT NOT NULL,\n  source_json TEXT,\n  attempts INTEGER NOT NULL CHECK (attempts >= 0),\n  result_sequence INTEGER,\n  created_version INTEGER NOT NULL,\n  PRIMARY KEY (run_id, id),\n  UNIQUE (run_id, ordinal),\n  UNIQUE (run_id, branch_key, sequence),\n  FOREIGN KEY (run_id, fork_source) REFERENCES workflow_checkpoints(run_id, id),\n  CHECK ((kind = 'fork') = (fork_source IS NOT NULL))\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_operations",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_2",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_3",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_operations_status",
-                "sql": "CREATE INDEX workflow_operations_status ON workflow_operations(run_id, status)",
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts",
-                "sql": "CREATE TABLE workflow_attempts (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  number INTEGER NOT NULL CHECK (number >= 1),\n  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),\n  executor_id TEXT,\n  chat_id TEXT,\n  request_id TEXT,\n  turn_id TEXT,\n  client_message_id TEXT,\n  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),\n  claimed_at TEXT NOT NULL,\n  settled_at TEXT,\n  reason TEXT,\n  late_outcome_json TEXT,\n  UNIQUE (run_id, operation_id, number),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),\n  CHECK ((status = 'claimed') = (settled_at IS NULL)),\n  CHECK ((executor_id IS NULL AND chat_id IS NULL AND request_id IS NULL AND turn_id IS NULL\n          AND client_message_id IS NULL AND chat_confirmed = 0)\n         OR (executor_id IS NOT NULL AND request_id IS NOT NULL AND turn_id IS NOT NULL\n             AND client_message_id IS NOT NULL))\n) STRICT",
-                "table": "workflow_attempts",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_attempts_1",
-                "sql": null,
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_run",
-                "sql": "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_claimed",
-                "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_unknown",
-                "sql": "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_checkpoints",
-                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_checkpoints",
-                "type": "table"
-              },
-              {
-                "name": "workflow_events",
-                "sql": "CREATE TABLE workflow_events (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  version INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  operation_id TEXT,\n  at TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  PRIMARY KEY (run_id, sequence)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_events",
-                "type": "table"
-              },
-              {
-                "name": "workflow_intakes",
-                "sql": "CREATE TABLE workflow_intakes (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  closed_sequence INTEGER,\n  closed_attempt INTEGER,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id),\n  FOREIGN KEY (run_id, producer_operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_intakes",
-                "type": "table"
-              },
-              {
-                "name": "workflow_subscriptions",
-                "sql": "CREATE TABLE workflow_subscriptions (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  subscription_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, subscription_id),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id) REFERENCES workflow_intakes(run_id, producer_operation_id, signal_id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_subscriptions",
-                "type": "table"
-              },
-              {
-                "name": "workflow_signals",
-                "sql": "CREATE TABLE workflow_signals (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  item_key TEXT NOT NULL,\n  digest TEXT NOT NULL,\n  event_sequence INTEGER NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, item_key),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id) REFERENCES workflow_intakes(run_id, producer_operation_id, signal_id),\n  FOREIGN KEY (run_id, event_sequence) REFERENCES workflow_events(run_id, sequence)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_signals",
-                "type": "table"
-              },
-              {
-                "name": "workflow_deliveries",
-                "sql": "CREATE TABLE workflow_deliveries (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  item_key TEXT NOT NULL,\n  subscription_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, item_key, subscription_id),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, item_key) REFERENCES workflow_signals(run_id, producer_operation_id, signal_id, item_key),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, subscription_id) REFERENCES workflow_subscriptions(run_id, producer_operation_id, signal_id, subscription_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_deliveries",
-                "type": "table"
-              },
-              {
-                "name": "workflow_attempts_native_unknown",
-                "sql": "CREATE INDEX workflow_attempts_native_unknown ON workflow_attempts(sequence)\n       WHERE status = 'unknown' AND late_outcome_json IS NULL AND executor_id IS NOT NULL",
-                "table": "workflow_attempts",
+                "name": "workflow_history",
+                "sql": "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -2732,7 +2316,7 @@
               },
               {
                 "name": "workflow_triggered_starts",
-                "sql": "CREATE TABLE workflow_triggered_starts (\n  start_key TEXT PRIMARY KEY,\n  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_runs(id),\n  intent_digest TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_triggered_starts (\n  start_key TEXT PRIMARY KEY,\n  run_id TEXT NOT NULL UNIQUE,\n  intent_digest TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_triggered_starts",
                 "type": "table"
               },
@@ -2744,7 +2328,7 @@
               },
               {
                 "name": "workflow_pending_timers",
-                "sql": "CREATE TABLE workflow_pending_timers (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  due_at_ms INTEGER NOT NULL,\n  PRIMARY KEY (run_id, operation_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_pending_timers (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  due_at_ms INTEGER NOT NULL,\n  PRIMARY KEY (run_id, operation_id),\n  FOREIGN KEY (run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_pending_timers",
                 "type": "table"
               },
@@ -2753,43 +2337,29 @@
                 "sql": "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
                 "table": "workflow_pending_timers",
                 "type": "index"
-              },
-              {
-                "name": "workflow_attempt_signal_usage",
-                "sql": "CREATE TABLE workflow_attempt_signal_usage (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  items INTEGER NOT NULL CHECK (items > 0),\n  bytes INTEGER NOT NULL CHECK (bytes > 0),\n  PRIMARY KEY (run_id, operation_id, attempt),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_attempt_signal_usage",
-                "type": "table"
               }
             ],
             "tables": {
+              "pending_cleanup": [],
               "sqlite_sequence": [],
-              "workflow_attempt_signal_usage": [],
-              "workflow_attempts": [],
-              "workflow_budgets": [],
+              "unresolved_attempts": [],
               "workflow_bundles": [],
-              "workflow_checkpoints": [],
               "workflow_definitions": [],
-              "workflow_deliveries": [],
-              "workflow_events": [],
-              "workflow_intakes": [],
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid9}}",
+                  "{{uuid10}}",
+                  0,
                   0
                 ]
               ],
-              "workflow_operations": [],
               "workflow_pending_timers": [],
               "workflow_receipts": [],
               "workflow_revisions": [],
-              "workflow_run_targets": [],
               "workflow_runs": [],
-              "workflow_signals": [],
-              "workflow_subscriptions": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 4
+            "userVersion": 5
           },
           "workspace/workspace-version.json": {
             "kind": "json",
@@ -2903,7 +2473,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2921,9 +2491,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-missing-revision",
@@ -2931,7 +2499,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `expectedRevision`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2949,9 +2517,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-zero",
@@ -2959,7 +2525,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: expectedRevision: invalid value: number, expected a safe integer of at least 1",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -2977,9 +2543,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-negative",
@@ -2987,7 +2551,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: expectedRevision: invalid value: number, expected a non-negative integer no larger than 2^53 - 1",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3005,9 +2569,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-fractional",
@@ -3015,7 +2577,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: expectedRevision: invalid value: number, expected a non-negative integer no larger than 2^53 - 1",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3033,9 +2595,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-string",
@@ -3043,7 +2603,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: expectedRevision: invalid type: string, expected a non-negative integer no larger than 2^53 - 1",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3061,9 +2621,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-missing-content",
@@ -3071,7 +2629,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `content`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3089,9 +2647,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-invalid-content",
@@ -3099,7 +2655,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3117,9 +2673,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-unknown-id",
@@ -3153,7 +2707,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: content: Invalid canvas title or element count",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3171,9 +2725,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-identical-content-ignores-revision",
@@ -3706,7 +3258,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3724,9 +3276,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-missing-revision",
@@ -3734,7 +3284,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `expectedRevision`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3752,9 +3302,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-revision-zero",
@@ -3762,7 +3310,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: expectedRevision: invalid value: number, expected a safe integer of at least 1",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -3780,9 +3328,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-unknown-id",
@@ -4972,7 +4518,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -4990,9 +4536,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-not-string~unauthenticated",
@@ -5078,7 +4622,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5096,9 +4640,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-with-space~unauthenticated",
@@ -5184,7 +4726,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5202,9 +4744,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-id-81-characters~unauthenticated",
@@ -5290,7 +4830,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5308,9 +4848,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-array-body~unauthenticated",
@@ -5396,7 +4934,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5414,9 +4952,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-scalar-body~unauthenticated",
@@ -5502,7 +5038,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5520,9 +5056,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-content-missing~unauthenticated",
@@ -5608,7 +5142,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5626,9 +5160,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-content-scalar~unauthenticated",
@@ -5714,7 +5246,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5732,9 +5264,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-missing~unauthenticated",
@@ -5820,7 +5350,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5838,9 +5368,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-blank~unauthenticated",
@@ -5926,7 +5454,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -5944,9 +5472,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-121-characters~unauthenticated",
@@ -6032,7 +5558,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6050,9 +5576,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-title-not-string~unauthenticated",
@@ -6138,7 +5662,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6156,9 +5680,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-missing~unauthenticated",
@@ -6244,7 +5766,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6262,9 +5784,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-not-array~unauthenticated",
@@ -6350,7 +5870,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6368,9 +5888,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-too-many~unauthenticated",
@@ -6456,7 +5974,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6474,9 +5992,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-nodes-1000-all-invalid~unauthenticated",
@@ -6562,7 +6078,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6580,9 +6096,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-missing~unauthenticated",
@@ -6668,7 +6182,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6686,9 +6200,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-not-array~unauthenticated",
@@ -6774,7 +6286,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6792,9 +6304,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-too-many~unauthenticated",
@@ -6880,7 +6390,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -6898,9 +6408,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connections-2000-all-invalid~unauthenticated",
@@ -6986,7 +6494,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7004,9 +6512,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-scalar~unauthenticated",
@@ -7092,7 +6598,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7110,9 +6616,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-array~unauthenticated",
@@ -7198,7 +6702,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7216,9 +6720,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-missing~unauthenticated",
@@ -7304,7 +6806,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7322,9 +6824,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-not-canvas-id~unauthenticated",
@@ -7410,7 +6910,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7428,9 +6928,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-id-duplicate~unauthenticated",
@@ -7516,7 +7014,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7534,9 +7032,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-type-unknown~unauthenticated",
@@ -7622,7 +7118,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7640,9 +7136,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-type-missing~unauthenticated",
@@ -7728,7 +7222,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7746,9 +7240,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-missing~unauthenticated",
@@ -7834,7 +7326,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7852,9 +7344,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-scalar~unauthenticated",
@@ -7940,7 +7430,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -7958,9 +7448,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-x-string~unauthenticated",
@@ -8046,7 +7534,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8064,9 +7552,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-y-missing~unauthenticated",
@@ -8152,7 +7638,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8170,9 +7656,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-beyond-limit~unauthenticated",
@@ -8258,7 +7742,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8276,9 +7760,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-negative-beyond-limit~unauthenticated",
@@ -8364,7 +7846,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8382,9 +7864,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-node-position-huge~unauthenticated",
@@ -8470,7 +7950,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8488,9 +7968,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-missing~unauthenticated",
@@ -8576,7 +8054,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8594,9 +8072,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-blank~unauthenticated",
@@ -8682,7 +8158,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8700,9 +8176,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-box-title-121-characters~unauthenticated",
@@ -8788,7 +8262,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8806,9 +8280,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-missing~unauthenticated",
@@ -8894,7 +8366,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -8912,9 +8384,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-not-16-digits~unauthenticated",
@@ -9000,7 +8470,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9018,9 +8488,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-chat-id-not-numeric~unauthenticated",
@@ -9106,7 +8574,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9124,9 +8592,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-box-id-not-canvas-id~unauthenticated",
@@ -9212,7 +8678,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9230,9 +8696,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-box-unknown~unauthenticated",
@@ -9318,7 +8782,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9336,9 +8800,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-scalar~unauthenticated",
@@ -9424,7 +8886,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9442,9 +8904,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-missing~unauthenticated",
@@ -9530,7 +8990,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9548,9 +9008,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-not-canvas-id~unauthenticated",
@@ -9636,7 +9094,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9654,9 +9112,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-duplicate~unauthenticated",
@@ -9742,7 +9198,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9760,9 +9216,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-id-equals-node-id~unauthenticated",
@@ -9848,7 +9302,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9866,9 +9320,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-source-unknown~unauthenticated",
@@ -9954,7 +9406,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -9972,9 +9424,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-target-not-string~unauthenticated",
@@ -10060,7 +9510,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10078,9 +9528,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-to-itself~unauthenticated",
@@ -10166,7 +9614,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10184,9 +9632,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-source-side-unknown~unauthenticated",
@@ -10272,7 +9718,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10290,9 +9736,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-target-side-missing~unauthenticated",
@@ -10378,7 +9822,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10396,9 +9840,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-missing~unauthenticated",
@@ -10484,7 +9926,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10502,9 +9944,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-301-characters~unauthenticated",
@@ -10590,7 +10030,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10608,9 +10048,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-connection-label-not-string~unauthenticated",
@@ -10696,7 +10134,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10714,9 +10152,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-chat-node-before-its-box~unauthenticated",
@@ -10802,7 +10238,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10820,9 +10256,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-identical-content-is-idempotent~unauthenticated",
@@ -10908,7 +10342,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -10926,9 +10360,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-same-id-other-content~unauthenticated",
@@ -11014,7 +10446,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11032,9 +10464,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-ignores-unknown-fields~unauthenticated",
@@ -11120,7 +10550,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11138,9 +10568,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "canvas-by-id~unauthenticated",
@@ -11640,7 +11068,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11658,9 +11086,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-missing-revision~unauthenticated",
@@ -11746,7 +11172,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11764,9 +11190,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-zero~unauthenticated",
@@ -11852,7 +11276,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11870,9 +11294,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-negative~unauthenticated",
@@ -11958,7 +11380,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -11976,9 +11398,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-fractional~unauthenticated",
@@ -12064,7 +11484,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12082,9 +11502,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-revision-string~unauthenticated",
@@ -12170,7 +11588,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12188,9 +11606,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-missing-content~unauthenticated",
@@ -12276,7 +11692,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12294,9 +11710,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-invalid-content~unauthenticated",
@@ -12382,7 +11796,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12400,9 +11814,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-unknown-id~unauthenticated",
@@ -12488,7 +11900,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12506,9 +11918,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-unknown-id-invalid-content~unauthenticated",
@@ -12594,7 +12004,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12612,9 +12022,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-identical-content-ignores-revision~unauthenticated",
@@ -12700,7 +12108,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12718,9 +12126,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-stale-revision~unauthenticated",
@@ -12806,7 +12212,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12824,9 +12230,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-content~unauthenticated",
@@ -12912,7 +12316,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -12930,9 +12334,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-again-with-old-revision~unauthenticated",
@@ -13018,7 +12420,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13036,9 +12438,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-identical-content-ignores-revision-after-update~unauthenticated",
@@ -13124,7 +12524,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13142,9 +12542,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "update-again~unauthenticated",
@@ -13230,7 +12628,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13248,9 +12646,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "canvas-after-update~unauthenticated",
@@ -13554,7 +12950,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13572,9 +12968,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-wrong-revision~unauthenticated",
@@ -13660,7 +13054,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13678,9 +13072,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-connection-label-canvas~unauthenticated",
@@ -13766,7 +13158,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13784,9 +13176,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-at-limits~unauthenticated",
@@ -13872,7 +13262,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13890,9 +13280,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "create-identical-at-limits-is-idempotent~unauthenticated",
@@ -13978,7 +13366,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -13996,9 +13384,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-at-limits~unauthenticated",
@@ -14084,7 +13470,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14102,9 +13488,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "canvas-deleted~unauthenticated",
@@ -14391,7 +13775,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14409,9 +13793,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-missing-revision~unauthenticated",
@@ -14497,7 +13879,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14515,9 +13897,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-revision-zero~unauthenticated",
@@ -14603,7 +13983,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14621,9 +14001,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-unknown-id~unauthenticated",
@@ -14709,7 +14087,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14727,9 +14105,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "delete-stale-revision~unauthenticated",
@@ -14815,7 +14191,7 @@
         "body": {
           "kind": "json",
           "value": {
-            "error": "[..]",
+            "error": "Invalid request body: missing field `id`",
             "errorCode": "CANVAS_INVALID",
             "retryable": false,
             "success": false
@@ -14833,9 +14209,7 @@
         },
         "status": 400
       },
-      "noise": [
-        "$.body.value.error"
-      ]
+      "noise": []
     },
     {
       "name": "canvases-at-end~unauthenticated",
@@ -15331,274 +14705,28 @@
                   },
                   "title": "Garcon: Captain",
                   "updatedAt": "{{timestamp}}"
+                },
+                {
+                  "agentIds": [],
+                  "content": "Garcon supplies current Script capabilities when applying this explicitly selected preamble. Editing this text converts it to an ordinary custom preamble.",
+                  "createdAt": "{{timestamp}}",
+                  "enabled": false,
+                  "id": "{{uuid8}}",
+                  "scope": {
+                    "type": "global"
+                  },
+                  "tagFilter": {
+                    "mode": "any",
+                    "tags": []
+                  },
+                  "title": "Garcon: Script (overlap)",
+                  "updatedAt": "{{timestamp}}"
                 }
               ],
               "retiredPreambleIds": [],
               "revision": 1,
               "version": 2
             }
-          },
-          "workspace/pull-request-reviews.sqlite": {
-            "kind": "sqlite",
-            "mode": "0600",
-            "schema": [
-              {
-                "name": "review_meta",
-                "sql": "CREATE TABLE review_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  revision INTEGER NOT NULL\n) STRICT",
-                "table": "review_meta",
-                "type": "table"
-              },
-              {
-                "name": "review_repositories",
-                "sql": "CREATE TABLE review_repositories (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  scan_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
-                "table": "review_repositories",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_repositories_1",
-                "sql": null,
-                "table": "review_repositories",
-                "type": "index"
-              },
-              {
-                "name": "review_repositories_identity",
-                "sql": "CREATE UNIQUE INDEX review_repositories_identity ON review_repositories(executor_id, repository_host, repository_name)",
-                "table": "review_repositories",
-                "type": "index"
-              },
-              {
-                "name": "pr_connections",
-                "sql": "CREATE TABLE pr_connections (\n  id TEXT PRIMARY KEY,\n  payload_json TEXT NOT NULL,\n  pulls_json TEXT NOT NULL,\n  executor_id TEXT NOT NULL,\n  repository_host TEXT NOT NULL,\n  repository_name TEXT NOT NULL\n) STRICT",
-                "table": "pr_connections",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_connections_1",
-                "sql": null,
-                "table": "pr_connections",
-                "type": "index"
-              },
-              {
-                "name": "pr_connections_identity",
-                "sql": "CREATE UNIQUE INDEX pr_connections_identity ON pr_connections(executor_id, repository_host, repository_name)",
-                "table": "pr_connections",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_triggers",
-                "sql": "CREATE TABLE pr_workflow_triggers (\n  id TEXT PRIMARY KEY,\n  connection_id TEXT NOT NULL REFERENCES pr_connections(id) UNIQUE,\n  generation INTEGER NOT NULL CHECK (generation > 0),\n  enabled INTEGER NOT NULL CHECK (enabled IN (0, 1)),\n  grant_json TEXT NOT NULL,\n  baseline_json TEXT,\n  observations_json TEXT NOT NULL\n) STRICT",
-                "table": "pr_workflow_triggers",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_triggers_1",
-                "sql": null,
-                "table": "pr_workflow_triggers",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_triggers_2",
-                "sql": null,
-                "table": "pr_workflow_triggers",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims",
-                "sql": "CREATE TABLE pr_workflow_claims (\n  id TEXT PRIMARY KEY,\n  trigger_id TEXT NOT NULL REFERENCES pr_workflow_triggers(id),\n  generation INTEGER NOT NULL,\n  number INTEGER NOT NULL CHECK (number > 0),\n  head_sha TEXT NOT NULL,\n  claimed_at_ms INTEGER NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('claimed', 'started', 'refused', 'unknown')),\n  run_id TEXT,\n  UNIQUE (trigger_id, number, head_sha),\n  CHECK ((state = 'started') = (run_id IS NOT NULL))\n) STRICT",
-                "table": "pr_workflow_claims",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_claims_1",
-                "sql": null,
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_claims_2",
-                "sql": null,
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims_quota",
-                "sql": "CREATE INDEX pr_workflow_claims_quota ON pr_workflow_claims(trigger_id, claimed_at_ms)",
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_claims_run",
-                "sql": "CREATE UNIQUE INDEX pr_workflow_claims_run ON pr_workflow_claims(run_id) WHERE run_id IS NOT NULL",
-                "table": "pr_workflow_claims",
-                "type": "index"
-              },
-              {
-                "name": "pr_workflow_posts",
-                "sql": "CREATE TABLE pr_workflow_posts (\n  claim_id TEXT PRIMARY KEY REFERENCES pr_workflow_claims(id),\n  payload_json TEXT NOT NULL\n) STRICT",
-                "table": "pr_workflow_posts",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_pr_workflow_posts_1",
-                "sql": null,
-                "table": "pr_workflow_posts",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls",
-                "sql": "CREATE TABLE review_pulls (\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  revision INTEGER NOT NULL DEFAULT 0,\n  closed_at TEXT,\n  PRIMARY KEY (repository_id, number)\n) STRICT",
-                "table": "review_pulls",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_pulls_1",
-                "sql": null,
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls_open",
-                "sql": "CREATE INDEX review_pulls_open ON review_pulls(repository_id, number) WHERE closed_at IS NULL",
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_pulls_closed",
-                "sql": "CREATE INDEX review_pulls_closed ON review_pulls(repository_id, closed_at, number) WHERE closed_at IS NOT NULL",
-                "table": "review_pulls",
-                "type": "index"
-              },
-              {
-                "name": "review_runs",
-                "sql": "CREATE TABLE review_runs (\n  id TEXT PRIMARY KEY,\n  repository_id TEXT NOT NULL REFERENCES review_repositories(id) ON DELETE CASCADE,\n  number INTEGER NOT NULL,\n  head_sha TEXT NOT NULL,\n  state TEXT NOT NULL CHECK (state IN ('queued','reviewing','needs-input','completed','outdated','failed','stopped','interrupted')),\n  created_at TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  review TEXT,\n  reviewed_sha TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.reviewedSha')) VIRTUAL,\n  trigger TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.trigger')) VIRTUAL,\n  chat_id TEXT GENERATED ALWAYS AS (json_extract(payload_json, '$.chatId')) VIRTUAL,\n  chat_archived INTEGER GENERATED ALWAYS AS (json_extract(payload_json, '$.chatArchived')) VIRTUAL\n) STRICT",
-                "table": "review_runs",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_review_runs_1",
-                "sql": null,
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_pull",
-                "sql": "CREATE INDEX review_runs_pull ON review_runs(repository_id, number, created_at)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_head",
-                "sql": "CREATE INDEX review_runs_head ON review_runs(repository_id, number, head_sha)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_reviewed",
-                "sql": "CREATE INDEX review_runs_reviewed ON review_runs(repository_id, number, reviewed_sha)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_recent",
-                "sql": "CREATE INDEX review_runs_recent ON review_runs(created_at)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_state",
-                "sql": "CREATE INDEX review_runs_state ON review_runs(state)",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_active",
-                "sql": "CREATE INDEX review_runs_active ON review_runs(repository_id, number) WHERE state IN ('queued','reviewing','needs-input')",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_completed",
-                "sql": "CREATE INDEX review_runs_completed ON review_runs(repository_id, number, reviewed_sha) WHERE state = 'completed'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_auto",
-                "sql": "CREATE INDEX review_runs_auto ON review_runs(repository_id, json_extract(payload_json, '$.startedAt')) WHERE trigger = 'auto'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_queued_auto",
-                "sql": "CREATE INDEX review_runs_queued_auto ON review_runs(repository_id) WHERE trigger = 'auto' AND state = 'queued'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_chat",
-                "sql": "CREATE INDEX review_runs_chat ON review_runs(chat_id) WHERE chat_id IS NOT NULL",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_unknown_post",
-                "sql": "CREATE INDEX review_runs_unknown_post ON review_runs(repository_id) WHERE json_extract(payload_json, '$.post.status') = 'unknown'",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_post_recovery",
-                "sql": "CREATE INDEX review_runs_post_recovery ON review_runs(created_at) WHERE (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_archive",
-                "sql": "CREATE INDEX review_runs_archive ON review_runs(repository_id, number)\n  WHERE chat_id IS NOT NULL AND chat_archived = 0 AND state NOT IN ('queued','reviewing','needs-input')",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_prunable",
-                "sql": "CREATE INDEX review_runs_prunable ON review_runs(repository_id, number)\n  WHERE (chat_id IS NULL OR chat_archived = 1) AND state NOT IN ('queued','reviewing','needs-input')\n    AND NOT (json_extract(payload_json, '$.post.status') = 'unknown'\n  OR (json_extract(payload_json, '$.post.status') = 'posted' AND json_extract(payload_json, '$.post.message') IS NOT NULL))",
-                "table": "review_runs",
-                "type": "index"
-              },
-              {
-                "name": "review_runs_revision_insert",
-                "sql": "CREATE TRIGGER review_runs_revision_insert\n  AFTER INSERT ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              },
-              {
-                "name": "review_runs_revision_update",
-                "sql": "CREATE TRIGGER review_runs_revision_update\n  AFTER UPDATE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = NEW.repository_id AND number = NEW.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              },
-              {
-                "name": "review_runs_revision_delete",
-                "sql": "CREATE TRIGGER review_runs_revision_delete\n  AFTER DELETE ON review_runs BEGIN\n    UPDATE review_pulls SET revision = revision + 1\n      WHERE repository_id = OLD.repository_id AND number = OLD.number;\n  END",
-                "table": "review_runs",
-                "type": "trigger"
-              }
-            ],
-            "tables": {
-              "pr_connections": [],
-              "pr_workflow_claims": [],
-              "pr_workflow_posts": [],
-              "pr_workflow_triggers": [],
-              "review_meta": [
-                [
-                  1,
-                  0
-                ]
-              ],
-              "review_pulls": [],
-              "review_repositories": [],
-              "review_runs": []
-            },
-            "userVersion": 0
           },
           "workspace/tickets.sqlite": {
             "kind": "sqlite",
@@ -15734,7 +14862,7 @@
               "ticket_meta": [
                 [
                   1,
-                  "{{uuid8}}",
+                  "{{uuid9}}",
                   0
                 ]
               ],
@@ -15743,13 +14871,13 @@
             },
             "userVersion": 1
           },
-          "workspace/workflow-journal.sqlite": {
+          "workspace/workflows.sqlite": {
             "kind": "sqlite",
             "mode": "0600",
             "schema": [
               {
                 "name": "workflow_meta",
-                "sql": "CREATE TABLE workflow_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  store_id TEXT NOT NULL UNIQUE,\n  revision INTEGER NOT NULL CHECK (revision >= 0)\n) STRICT",
+                "sql": "CREATE TABLE workflow_meta (\n  singleton INTEGER PRIMARY KEY CHECK (singleton = 1),\n  store_id TEXT NOT NULL UNIQUE,\n  revision INTEGER NOT NULL CHECK (revision >= 0),\n  highest_run_id INTEGER NOT NULL DEFAULT 0 CHECK (highest_run_id >= 0)\n) STRICT",
                 "table": "workflow_meta",
                 "type": "table"
               },
@@ -15802,8 +14930,26 @@
                 "type": "table"
               },
               {
+                "name": "workflow_archive_pending",
+                "sql": "CREATE INDEX workflow_archive_pending ON workflow_receipts(actor,operation_id)\n       WHERE json_extract(result_json,'$.pendingArchive') IS NOT NULL",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_deletion_run",
+                "sql": "CREATE UNIQUE INDEX workflow_deletion_run ON workflow_receipts(json_extract(result_json,'$.deletionRunId'))\n       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
+                "name": "workflow_deletion_pending",
+                "sql": "CREATE INDEX workflow_deletion_pending ON workflow_receipts(actor,operation_id)\n       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL AND json_extract(result_json,'$.completed')=0",
+                "table": "workflow_receipts",
+                "type": "index"
+              },
+              {
                 "name": "workflow_runs",
-                "sql": "CREATE TABLE workflow_runs (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  id TEXT NOT NULL UNIQUE,\n  name TEXT NOT NULL,\n  status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),\n  definition_id TEXT,\n  revision INTEGER,\n  bundle_digest TEXT NOT NULL REFERENCES workflow_bundles(digest),\n  snapshot_version INTEGER NOT NULL,\n  evaluator_version TEXT NOT NULL,\n  snapshot_json TEXT NOT NULL,\n  journal_version INTEGER NOT NULL CHECK (journal_version >= 0),\n  journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),\n  last_event INTEGER NOT NULL CHECK (last_event >= 0),\n  terminal_json TEXT,\n  stopped_json TEXT,\n  abandoned_json TEXT,\n  archived_json TEXT,\n  archived INTEGER NOT NULL CHECK (archived IN (0, 1)),\n  created_at TEXT NOT NULL,\n  updated_at TEXT NOT NULL,\n  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','pullRequest')),\n  origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),\n  FOREIGN KEY (definition_id, revision) REFERENCES workflow_revisions(definition_id, revision),\n  CHECK ((definition_id IS NULL) = (revision IS NULL)),\n  CHECK ((archived = 1) = (archived_json IS NOT NULL))\n) STRICT",
+                "sql": "CREATE TABLE workflow_runs (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      id TEXT NOT NULL UNIQUE,\n      evaluator_version TEXT NOT NULL,\n      status TEXT NOT NULL,\n      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),\n      archived INTEGER NOT NULL,\n      updated_at TEXT NOT NULL,\n      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),\n      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),\n      summary_json TEXT NOT NULL,\n      links_json TEXT NOT NULL,\n      references_json TEXT\n    ) STRICT",
                 "table": "workflow_runs",
                 "type": "table"
               },
@@ -15811,6 +14957,30 @@
                 "name": "sqlite_autoindex_workflow_runs_1",
                 "sql": null,
                 "table": "workflow_runs",
+                "type": "index"
+              },
+              {
+                "name": "pending_cleanup",
+                "sql": "CREATE TABLE pending_cleanup (id TEXT PRIMARY KEY) STRICT",
+                "table": "pending_cleanup",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_pending_cleanup_1",
+                "sql": null,
+                "table": "pending_cleanup",
+                "type": "index"
+              },
+              {
+                "name": "unresolved_attempts",
+                "sql": "CREATE TABLE unresolved_attempts (\n      sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n      run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,\n      operation_id TEXT NOT NULL,\n      number INTEGER NOT NULL,\n      executor_id TEXT NOT NULL,\n      chat_id TEXT,\n      request_id TEXT NOT NULL,\n      turn_id TEXT NOT NULL,\n      client_message_id TEXT NOT NULL,\n      UNIQUE(run_id,operation_id,number)\n    ) STRICT",
+                "table": "unresolved_attempts",
+                "type": "table"
+              },
+              {
+                "name": "sqlite_autoindex_unresolved_attempts_1",
+                "sql": null,
+                "table": "unresolved_attempts",
                 "type": "index"
               },
               {
@@ -15832,111 +15002,9 @@
                 "type": "index"
               },
               {
-                "name": "workflow_run_targets",
-                "sql": "CREATE TABLE workflow_run_targets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),\n  target_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, kind, target_id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_run_targets",
-                "type": "table"
-              },
-              {
-                "name": "workflow_budgets",
-                "sql": "CREATE TABLE workflow_budgets (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  scope TEXT NOT NULL,\n  launch_limit INTEGER NOT NULL CHECK (launch_limit >= 0),\n  used INTEGER NOT NULL CHECK (used >= 0 AND used <= launch_limit),\n  PRIMARY KEY (run_id, scope)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_budgets",
-                "type": "table"
-              },
-              {
-                "name": "workflow_operations",
-                "sql": "CREATE TABLE workflow_operations (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL,\n  branch_key TEXT NOT NULL,\n  sequence INTEGER NOT NULL CHECK (sequence >= 0),\n  action_id TEXT NOT NULL,\n  occurrence INTEGER NOT NULL,\n  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork','timer','workspace','start-agent')),\n  origin TEXT NOT NULL CHECK (origin IN ('program','run-only')),\n  status TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed','unknown','stopped','budget-limited')),\n  intent_digest TEXT NOT NULL,\n  data_json TEXT NOT NULL,\n  fork_source TEXT,\n  causes_json TEXT NOT NULL,\n  source_json TEXT,\n  attempts INTEGER NOT NULL CHECK (attempts >= 0),\n  result_sequence INTEGER,\n  created_version INTEGER NOT NULL,\n  PRIMARY KEY (run_id, id),\n  UNIQUE (run_id, ordinal),\n  UNIQUE (run_id, branch_key, sequence),\n  FOREIGN KEY (run_id, fork_source) REFERENCES workflow_checkpoints(run_id, id),\n  CHECK ((kind = 'fork') = (fork_source IS NOT NULL))\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_operations",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_2",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_operations_3",
-                "sql": null,
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_operations_status",
-                "sql": "CREATE INDEX workflow_operations_status ON workflow_operations(run_id, status)",
-                "table": "workflow_operations",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts",
-                "sql": "CREATE TABLE workflow_attempts (\n  sequence INTEGER PRIMARY KEY AUTOINCREMENT,\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  number INTEGER NOT NULL CHECK (number >= 1),\n  status TEXT NOT NULL CHECK (status IN ('claimed','succeeded','failed','unknown')),\n  executor_id TEXT,\n  chat_id TEXT,\n  request_id TEXT,\n  turn_id TEXT,\n  client_message_id TEXT,\n  chat_confirmed INTEGER NOT NULL CHECK (chat_confirmed IN (0, 1)),\n  claimed_at TEXT NOT NULL,\n  settled_at TEXT,\n  reason TEXT,\n  late_outcome_json TEXT,\n  UNIQUE (run_id, operation_id, number),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),\n  CHECK ((status = 'claimed') = (settled_at IS NULL)),\n  CHECK ((executor_id IS NULL AND chat_id IS NULL AND request_id IS NULL AND turn_id IS NULL\n          AND client_message_id IS NULL AND chat_confirmed = 0)\n         OR (executor_id IS NOT NULL AND request_id IS NOT NULL AND turn_id IS NOT NULL\n             AND client_message_id IS NOT NULL))\n) STRICT",
-                "table": "workflow_attempts",
-                "type": "table"
-              },
-              {
-                "name": "sqlite_autoindex_workflow_attempts_1",
-                "sql": null,
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_run",
-                "sql": "CREATE INDEX workflow_attempts_run ON workflow_attempts(run_id, sequence)",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_claimed",
-                "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_attempts_unknown",
-                "sql": "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL",
-                "table": "workflow_attempts",
-                "type": "index"
-              },
-              {
-                "name": "workflow_checkpoints",
-                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_checkpoints",
-                "type": "table"
-              },
-              {
-                "name": "workflow_events",
-                "sql": "CREATE TABLE workflow_events (\n  run_id TEXT NOT NULL REFERENCES workflow_runs(id),\n  sequence INTEGER NOT NULL CHECK (sequence >= 1),\n  version INTEGER NOT NULL,\n  kind TEXT NOT NULL,\n  operation_id TEXT,\n  at TEXT NOT NULL,\n  payload_json TEXT NOT NULL,\n  PRIMARY KEY (run_id, sequence)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_events",
-                "type": "table"
-              },
-              {
-                "name": "workflow_intakes",
-                "sql": "CREATE TABLE workflow_intakes (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  closed_sequence INTEGER,\n  closed_attempt INTEGER,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id),\n  FOREIGN KEY (run_id, producer_operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_intakes",
-                "type": "table"
-              },
-              {
-                "name": "workflow_subscriptions",
-                "sql": "CREATE TABLE workflow_subscriptions (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  subscription_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, subscription_id),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id) REFERENCES workflow_intakes(run_id, producer_operation_id, signal_id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_subscriptions",
-                "type": "table"
-              },
-              {
-                "name": "workflow_signals",
-                "sql": "CREATE TABLE workflow_signals (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  item_key TEXT NOT NULL,\n  digest TEXT NOT NULL,\n  event_sequence INTEGER NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, item_key),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id) REFERENCES workflow_intakes(run_id, producer_operation_id, signal_id),\n  FOREIGN KEY (run_id, event_sequence) REFERENCES workflow_events(run_id, sequence)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_signals",
-                "type": "table"
-              },
-              {
-                "name": "workflow_deliveries",
-                "sql": "CREATE TABLE workflow_deliveries (\n  run_id TEXT NOT NULL,\n  producer_operation_id TEXT NOT NULL,\n  signal_id TEXT NOT NULL,\n  item_key TEXT NOT NULL,\n  subscription_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  PRIMARY KEY (run_id, producer_operation_id, signal_id, item_key, subscription_id),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, item_key) REFERENCES workflow_signals(run_id, producer_operation_id, signal_id, item_key),\n  FOREIGN KEY (run_id, producer_operation_id, signal_id, subscription_id) REFERENCES workflow_subscriptions(run_id, producer_operation_id, signal_id, subscription_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_deliveries",
-                "type": "table"
-              },
-              {
-                "name": "workflow_attempts_native_unknown",
-                "sql": "CREATE INDEX workflow_attempts_native_unknown ON workflow_attempts(sequence)\n       WHERE status = 'unknown' AND late_outcome_json IS NULL AND executor_id IS NOT NULL",
-                "table": "workflow_attempts",
+                "name": "workflow_history",
+                "sql": "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
+                "table": "workflow_runs",
                 "type": "index"
               },
               {
@@ -15947,7 +15015,7 @@
               },
               {
                 "name": "workflow_triggered_starts",
-                "sql": "CREATE TABLE workflow_triggered_starts (\n  start_key TEXT PRIMARY KEY,\n  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_runs(id),\n  intent_digest TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_triggered_starts (\n  start_key TEXT PRIMARY KEY,\n  run_id TEXT NOT NULL UNIQUE,\n  intent_digest TEXT NOT NULL,\n  result_json TEXT NOT NULL\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_triggered_starts",
                 "type": "table"
               },
@@ -15959,7 +15027,7 @@
               },
               {
                 "name": "workflow_pending_timers",
-                "sql": "CREATE TABLE workflow_pending_timers (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  due_at_ms INTEGER NOT NULL,\n  PRIMARY KEY (run_id, operation_id),\n  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_pending_timers (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  due_at_ms INTEGER NOT NULL,\n  PRIMARY KEY (run_id, operation_id),\n  FOREIGN KEY (run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_pending_timers",
                 "type": "table"
               },
@@ -15968,43 +15036,29 @@
                 "sql": "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
                 "table": "workflow_pending_timers",
                 "type": "index"
-              },
-              {
-                "name": "workflow_attempt_signal_usage",
-                "sql": "CREATE TABLE workflow_attempt_signal_usage (\n  run_id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  items INTEGER NOT NULL CHECK (items > 0),\n  bytes INTEGER NOT NULL CHECK (bytes > 0),\n  PRIMARY KEY (run_id, operation_id, attempt),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
-                "table": "workflow_attempt_signal_usage",
-                "type": "table"
               }
             ],
             "tables": {
+              "pending_cleanup": [],
               "sqlite_sequence": [],
-              "workflow_attempt_signal_usage": [],
-              "workflow_attempts": [],
-              "workflow_budgets": [],
+              "unresolved_attempts": [],
               "workflow_bundles": [],
-              "workflow_checkpoints": [],
               "workflow_definitions": [],
-              "workflow_deliveries": [],
-              "workflow_events": [],
-              "workflow_intakes": [],
               "workflow_meta": [
                 [
                   1,
-                  "{{uuid9}}",
+                  "{{uuid10}}",
+                  0,
                   0
                 ]
               ],
-              "workflow_operations": [],
               "workflow_pending_timers": [],
               "workflow_receipts": [],
               "workflow_revisions": [],
-              "workflow_run_targets": [],
               "workflow_runs": [],
-              "workflow_signals": [],
-              "workflow_subscriptions": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 4
+            "userVersion": 5
           },
           "workspace/workspace-version.json": {
             "kind": "json",

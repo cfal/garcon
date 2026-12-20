@@ -22,8 +22,14 @@ import {
 
 const SIDEBAR_MAX_LINKS_PER_RUN = 32;
 const SIDEBAR_MAX_LINKS = 1024;
-const SIDEBAR_RESPONSE_KEYS = ['revision', 'runs', 'hasMoreTerminal'] as const;
+const SIDEBAR_RESPONSE_KEYS = ['revision', 'runs', 'runIds', 'orders', 'hasMoreTerminal'] as const;
 const SIDEBAR_RUN_KEYS = [
+	'projectPath',
+	'executorId',
+	'isArchived',
+	'isPinned',
+	'childChatIds',
+	'ownedChatIds',
 	'runId',
 	'name',
 	'status',
@@ -68,6 +74,12 @@ function sidebarAttention(value: unknown, path: string): WorkflowSidebarAttentio
 	};
 }
 
+function uniqueIds(value: unknown, path: string): string[] {
+	const ids = list(value, path, liveChatId);
+	if (new Set(ids).size !== ids.length) throw new WorkflowDecodeError(path);
+	return ids;
+}
+
 function sidebarRun(value: unknown, path: string): WorkflowSidebarRun {
 	const source = record(value, path);
 	rejectUnknownKeys(source, path, SIDEBAR_RUN_KEYS);
@@ -86,11 +98,23 @@ function sidebarRun(value: unknown, path: string): WorkflowSidebarRun {
 		operationAttempts.add(link.attempt);
 		attempts.set(link.operationId, operationAttempts);
 	});
+	const childChatIds = uniqueIds(source.childChatIds, `${path}.childChatIds`);
+	const ownedChatIds = uniqueIds(source.ownedChatIds, `${path}.ownedChatIds`);
+	const owned = new Set(ownedChatIds);
+	if (childChatIds.some((id) => !owned.has(id))) {
+		throw new WorkflowDecodeError(`${path}.ownedChatIds`);
+	}
 	const definitionId =
 		source.definitionId === undefined
 			? undefined
 			: text(source.definitionId, `${path}.definitionId`);
 	return {
+		projectPath: text(source.projectPath, `${path}.projectPath`),
+		executorId: text(source.executorId, `${path}.executorId`),
+		isArchived: flag(source.isArchived, `${path}.isArchived`),
+		isPinned: flag(source.isPinned, `${path}.isPinned`),
+		childChatIds,
+		ownedChatIds,
 		runId: text(source.runId, `${path}.runId`),
 		name: text(source.name, `${path}.name`),
 		status: runStatus(source.status, `${path}.status`),
@@ -118,9 +142,17 @@ export function decodeSidebarResponse(value: unknown): WorkflowSidebarResponse {
 		if (linkCount > SIDEBAR_MAX_LINKS) throw new WorkflowDecodeError(`${path}.links`);
 		return decoded;
 	});
+	const orders = record(source.orders, 'sidebar.orders');
+	rejectUnknownKeys(orders, 'sidebar.orders', ['pinned', 'normal', 'archived']);
 	return {
+		orders: {
+			pinned: list(orders.pinned, 'sidebar.orders.pinned', liveChatId),
+			normal: list(orders.normal, 'sidebar.orders.normal', liveChatId),
+			archived: list(orders.archived, 'sidebar.orders.archived', liveChatId),
+		},
 		revision: nonNegativeInteger(source.revision, 'sidebar.revision'),
 		runs,
+		...(source.runIds === undefined ? {} : { runIds: uniqueIds(source.runIds, 'sidebar.runIds') }),
 		hasMoreTerminal: flag(source.hasMoreTerminal, 'sidebar.hasMoreTerminal'),
 	};
 }

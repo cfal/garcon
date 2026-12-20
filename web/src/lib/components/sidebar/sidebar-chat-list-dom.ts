@@ -62,13 +62,10 @@ export function sidebarScrollTargetForChat(
 	if (branchRow?.type === 'chat') return { index: branchIndex, chatId: branchRow.chat.id };
 
 	const workflowIndex = rows.findLastIndex(
-		(row) =>
-			(row.type === 'workflow-run' || row.type === 'workflow-group') &&
-			row.isCollapsed &&
-			row.containsChat(chatId),
+		(row) => row.type === 'workflow-run' && row.isCollapsed && row.containsChat(chatId),
 	);
 	const workflowRow = rows[workflowIndex];
-	if (workflowRow?.type === 'workflow-run' || workflowRow?.type === 'workflow-group') {
+	if (workflowRow?.type === 'workflow-run') {
 		return { index: workflowIndex, workflowKey: workflowRow.key };
 	}
 

@@ -445,6 +445,16 @@ export async function captureStep(server: StartedServer, step: ScenarioStep, pla
       await server.waitForModelRequest();
     }
     if (step.http.waitForChatMetadata) await waitForChatMetadata(server, step.http, placeholders);
+    if (step.http.waitForWorkflowCompletion) {
+      const signal = AbortSignal.timeout(10_000);
+      for (;;) {
+        const capture = await captureHttp(server, step.http, placeholders, signal);
+        if (capture.status !== 200 || capture.body.kind !== 'json') return capture;
+        const body = capture.body.value;
+        if (!isObject(body) || !isObject(body.run) || body.run.status !== 'running') return capture;
+        await Bun.sleep(25);
+      }
+    }
     if (step.http.waitForQueueFailure) {
       const entryId = expandPlaceholders(step.http.waitForQueueFailure, placeholders.values);
       const signal = AbortSignal.timeout(10_000);

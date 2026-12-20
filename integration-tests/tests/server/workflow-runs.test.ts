@@ -3,12 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   WorkflowBudgetPreviewRequest, WorkflowDefinition, WorkflowExtendBudgetRequest, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
-  WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
+  WorkflowRunResponse, WorkflowRunsResponse, WorkflowSidebarResponse, WorkflowSimulateRequest,
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -33,7 +33,7 @@ const fixtureFor = (actionId: string, occurrence: number, observation: WorkflowF
 
 test('workflow authoring requires a browser session before reading the request', async () => {
   await withIntegrationFixture('workflow-browser-authority', async fixture => {
-    for (const path of ['/validate', '/simulate']) {
+    for (const path of ['/validate', '/simulate', '/preview', '/runs', '/runs/delete', '/definitions/delete']) {
       const refused = await fetch(fixture.client.baseUrl + base + path, {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{',
       });
@@ -43,7 +43,7 @@ test('workflow authoring requires a browser session before reading the request',
     }
     const validated = await fixture.client.post<WorkflowValidateResponse>(base + '/validate', { draftRevision: 1, bundle: review });
     expect(validated.program?.actions).toHaveLength(3);
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 60_000);
 
 test('an unreadable workflow journal fences live routes and deletion but leaves simulation and chat working', async () => {
@@ -70,10 +70,10 @@ test('an unreadable workflow journal fences live routes and deletion but leaves 
     await fixture.client.waitForProcessing(chatId, false);
     expect(await rejectionOf(fixture.client.deleteChat(chatId))).toMatchObject(unavailable);
     expect((await fixture.client.listChats()).sessions.some(s => s.id === chatId)).toBe(true);
-    expect(await readFile(join(fixture.dirs.workspace, 'workflow-journal.sqlite'), 'utf8')).toBe(damaged);
+    expect(await readFile(join(fixture.dirs.workspace, 'workflows.sqlite'), 'utf8')).toBe(damaged);
   }, { projectRoots: 'separate', prepareControllerWorkspace: async dirs => {
     await seedCurrentWorkspace(dirs.workspace);
-    await writeFile(join(dirs.workspace, 'workflow-journal.sqlite'), damaged, { mode: 0o600 });
+    await writeFile(join(dirs.workspace, 'workflows.sqlite'), damaged, { mode: 0o600 });
   } });
 }, 60_000);
 
@@ -109,7 +109,7 @@ test('scenario forks use exact prior completions and never create chats or live 
     const liveAfter = await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
     expect(liveAfter.runs).toEqual(liveBefore.runs);
     expect((await fixture.client.listChats()).sessions.map(s => s.id)).toEqual(sessions.map(s => s.id));
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 60_000);
 
 test('two subscribers see the same keyed occurrences once, before producer completion', async () => {
@@ -149,7 +149,7 @@ workflow(name="Findings", run=run)`);
     const conflicting = await simulate([signal('F-7', 'first'), signal('F-7', 'different')]);
     expect(conflicting.diagnostics.length).toBeGreaterThan(0);
     expect(conflicting.status).not.toBe('completed');
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 60_000);
 
 test('a published run keeps its pending decision across restart, republish and duplicate submissions', async () => {
@@ -185,6 +185,7 @@ workflow(name="Synthetic choice", run=run)`);
       expectedRevision: published.revision, bundle: bundle('async def run(wf, inputs):\n    return "different"\nworkflow(name="Changed", run=run)') });
     expect(updated.bundleDigest).not.toBe(published.bundleDigest);
     await fixture.crashAndRestartGarcon();
+    expect((await post<WorkflowRunResponse>('/runs', start)).run.runId).toBe(run.runId);
     expect((await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1)).pending).toEqual([choice]);
     if (fixture.client.executorId !== 'local') {
       expect((await fixture.client.listChats()).sessions).toHaveLength(0);
@@ -200,10 +201,10 @@ workflow(name="Synthetic choice", run=run)`);
     expect(settled).toMatchObject({ result: 'yes', run: { status: 'completed', bundleDigest: published.bundleDigest } });
     expect(settled.trace).toHaveLength(1);
     expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toHaveLength(1);
-  }, { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  }, { projectRoots: 'separate' });
 }, 90_000);
 
-test('an inherited bypass needs one confirmation bound to the displayed source and budget', async () => {
+test('Run with bypass binds inherited provider permissions to the displayed source and budget', async () => {
   const environment = await startScriptedClaudeTestEnvironment();
   environment.model.scriptTurn([claudeText('First synthetic reply')]);
   environment.model.scriptTurn([claudeText('Approved synthetic reply')]);
@@ -215,7 +216,7 @@ async def run(wf, inputs):
     return (await wf.run(writer, {"previous": first["text"]}))["text"]
 workflow(name="Synthetic request", run=run)`);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: source } }, inputs: {}, budget: { maxLaunches: 1 },
+        source: await saveWorkflowSource(fixture.client, source), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await fixture.client.post<WorkflowPreviewResponse>(base + '/preview', intent);
@@ -252,7 +253,7 @@ workflow(name="Synthetic request", run=run)`);
       expect((await fixture.client.listChats()).sessions).toHaveLength(previous.length + 2);
       environment.model.assertSettled();
     }, {
-      projectRoots: 'separate', serverEnvironment: { ...environment.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' },
+      projectRoots: 'separate', serverEnvironment: environment.serverEnvironment,
       prepareControllerWorkspace: async dirs => {
         await seedCurrentWorkspace(dirs.workspace);
         await writeFile(join(dirs.workspace, 'project-settings.json'), JSON.stringify({
@@ -273,7 +274,7 @@ async def run(wf, inputs):
 workflow(name="Inspect data", inputs={"label": "text"}, run=run)`);
     const label = 'a $name; b "quoted"';
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: source } }, inputs: { label }, budget: { maxLaunches: 1 },
+      source: await saveWorkflowSource(fixture.client, source), inputs: { label }, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
     };
     const preview = await fixture.client.post<WorkflowPreviewResponse>(base + '/preview', intent);
@@ -289,11 +290,17 @@ workflow(name="Inspect data", inputs={"label": "text"}, run=run)`);
     expect(await rejectionOf(fixture.client.deleteChat(attempt.chatId))).toMatchObject({
       status: 409, body: { errorCode: 'WORKFLOW_CHAT_IN_USE' },
     });
-    await fixture.client.post(base + '/runs/archive', { runId: run.runId, requestId: crypto.randomUUID() });
-    expect(await fixture.client.deleteChat(attempt.chatId)).toEqual({ success: true });
+    const ownedChatIds = (await fixture.client.get<WorkflowSidebarResponse>(base + '/runs/sidebar')).runs
+      .find(item => item.runId === run.runId)?.ownedChatIds;
+    expect(ownedChatIds).toEqual([attempt.chatId]);
+    await fixture.client.post(base + '/runs/delete', {
+      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: ownedChatIds,
+    });
+    expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).not.toContain(attempt.chatId);
+    expect((await fixture.client.get<WorkflowRunsResponse>(base + '/runs')).runs).toEqual([]);
     expect(JSON.parse(await readFile(join(fixture.executionDirs.project, 'workflow-output.json'), 'utf8'))).toEqual({ label });
     if (fixture.executionDirs.project !== fixture.dirs.project) {
       expect(await Bun.file(join(fixture.dirs.project, 'workflow-output.json')).exists()).toBe(false);
     }
-  }, { projectRoots: 'separate', serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  }, { projectRoots: 'separate' });
 }, 60_000);

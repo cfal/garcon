@@ -1,8 +1,8 @@
 import { readdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import {
-  MODEL_FIXTURES, PROJECT_FIXTURES, WORKFLOW_LIVE_FIXTURES,
-  type ModelFixture, type ProjectFixture, type WorkflowLiveFixture,
+  MODEL_FIXTURES, PROJECT_FIXTURES,
+  type ModelFixture, type ProjectFixture,
 } from './environment.js';
 import { isObject, type Json } from './wildcard.js';
 
@@ -18,6 +18,7 @@ export interface HttpStep {
   body?: string;
   auth?: RequestAuth;
   waitForModelRequest?: true;
+  waitForWorkflowCompletion?: true;
   waitForTurnReceipt?: true;
   waitForQueueFailure?: string;
   waitForChatMetadata?: true;
@@ -63,7 +64,6 @@ export interface Scenario {
     terminalFixture?: 'quiet-shell';
     agentCliFixture?: 'fail-start';
     modelFixture?: ModelFixture;
-    workflowLive?: WorkflowLiveFixture;
     account?: 'provisioned' | 'none';
     auth?: 'enabled' | 'disabled';
   };
@@ -78,11 +78,8 @@ export function assertScenario(value: unknown, file: string): asserts value is S
   if (typeof scenario?.name !== 'string' || !Array.isArray(scenario.steps)) {
     throw new Error(`${file}: a scenario needs a name and steps`);
   }
-  if (typeof scenario.server === 'object' && scenario.server !== null && Object.hasOwn(scenario.server, 'environment')) {
-    throw new Error(`${file}: server.environment is not supported; use workflowLive`);
-  }
-  if (scenario.server?.workflowLive !== undefined && !WORKFLOW_LIVE_FIXTURES.includes(scenario.server.workflowLive)) {
-    throw new Error(`${file}: server.workflowLive must be one of ${WORKFLOW_LIVE_FIXTURES.join(', ')}`);
+  if (scenario.server && Object.hasOwn(scenario.server, 'environment')) {
+    throw new Error(`${file}: server.environment is not supported`);
   }
   if (scenario.server?.account !== undefined && scenario.server.account !== 'provisioned' && scenario.server.account !== 'none') {
     throw new Error(`${file}: server.account is "provisioned" or "none"`);
@@ -133,6 +130,10 @@ export function assertScenario(value: unknown, file: string): asserts value is S
     if (rawHeaders !== undefined && (!Array.isArray(rawHeaders)
       || rawHeaders.some((pair) => !Array.isArray(pair) || pair.length !== 2 || pair.some((item) => typeof item !== 'string')))) {
       throw new Error(`${file}: ${step.name}: rawHeaders must be an array of [name, value] string pairs`);
+    }
+    if (step.http?.waitForWorkflowCompletion !== undefined && (step.http.waitForWorkflowCompletion !== true
+      || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/workflows/runs/detail')) {
+      throw new Error(`${file}: ${step.name}: waitForWorkflowCompletion applies only to GET /api/v1/workflows/runs/detail`);
     }
     if (step.http?.waitForTurnReceipt !== undefined && (step.http.waitForTurnReceipt !== true
       || step.http.method !== 'GET' || step.http.path?.split('?')[0] !== '/api/v1/chats/turn-receipt')) {

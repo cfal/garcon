@@ -43,11 +43,8 @@ afterEach(() => {
 });
 
 describe('ScriptPermissionDenialNavigationController', () => {
-	it('opens master script settings and captured executor settings only', () => {
+	it('opens captured executor settings only', () => {
 		const { navigation, executors, openSettings } = setup();
-
-		navigation.openScriptPermissions();
-		expect(openSettings).toHaveBeenLastCalledWith('permissions', { section: 'scripts' });
 
 		expect(navigation.executorDestination(remoteExecutor.id)).toEqual({
 			executorId: remoteExecutor.id,
@@ -60,12 +57,12 @@ describe('ScriptPermissionDenialNavigationController', () => {
 		expect(navigation.executorDestination(undefined)).toBeNull();
 
 		navigation.openExecutorPermissions(remoteExecutor.id);
-		expect(openSettings).toHaveBeenLastCalledWith('permissions', {
+		expect(openSettings).toHaveBeenLastCalledWith('executors', {
 			section: 'executors',
 			executorId: remoteExecutor.id,
 		});
 		navigation.openExecutorPermissions('local');
-		expect(openSettings).toHaveBeenLastCalledWith('permissions', {
+		expect(openSettings).toHaveBeenLastCalledWith('executors', {
 			section: 'executors',
 			executorId: 'local',
 		});

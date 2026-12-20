@@ -314,6 +314,15 @@ describe('diskNormalizer', () => {
     expect(named({ id: 'f4e1d2c3-b5a6-4789-9abc-def012345678' }, anyUuid)).toEqual({ id: '{{show.body.comment.id}}' });
   });
 
+  test('binds the numeric workflow high-water mark only to a captured run ID', () => {
+    const runId = '{{launch.body.run.runId}}';
+    const normalize = diskNormalizer(server, {
+      carried: [['1796947943196000', runId], ['1796947943196001', '{{chat.body.chatId}}']],
+    });
+    expect(normalize([0, 1796947943196000, 1796947943196001, 1796947943196002], anyUuid))
+      .toEqual([0, runId, 1796947943196001, 1796947943196002]);
+  });
+
   test('shows a number that holds a day in epoch milliseconds under that day, unless the scenario fixed it', () => {
     const normalize = diskNormalizer(server, { clock: new Date('2026-11-27T23:30:00.000Z'), fixed: [1762243200000] });
     expect(normalize({ expiresAtMs: 1798414200000, seededAtMs: 1762243200000, outside: 10000000000000, revision: 42 }, anyUuid))

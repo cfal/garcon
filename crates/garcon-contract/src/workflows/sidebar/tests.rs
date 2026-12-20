@@ -34,6 +34,7 @@ fn valid_response() -> Value {
                     "chatId": CHAT_A,
                     "attemptCount": 3
                 }],
+                "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                 "linksTruncated": false
             },
             {
@@ -57,9 +58,11 @@ fn valid_response() -> Value {
                 },
                 "hasUnresolvedAttempts": false,
                 "links": [],
+                "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                 "linksTruncated": true
             }
         ],
+        "orders":{"pinned":[],"normal":[],"archived":[]},
         "hasMoreTerminal": true
     })
 }
@@ -109,8 +112,8 @@ fn sidebar_serialization_keeps_field_order_and_omits_absent_definition_id() {
             r#""updatedAt":"2026-12-11T00:00:00.000Z","journalVersion":3,"#,
             r#""attention":{"running":1,"awaitingDecision":2,"failed":0,"unknown":0,"#,
             r#""budgetLimited":0},"hasUnresolvedAttempts":true,"links":[{"operationId":"run/run-a/1","#,
-            r#""attempt":2,"chatId":"1783725900000123","attemptCount":3}],"linksTruncated":false}],"#,
-            r#""hasMoreTerminal":true}"#
+            r#""attempt":2,"chatId":"1783725900000123","attemptCount":3}],"linksTruncated":false,"childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":""}],"#,
+            r#""orders":{"pinned":[],"normal":[],"archived":[]},"hasMoreTerminal":true}"#
         )
     );
     let mut with_definition = body;
@@ -125,7 +128,7 @@ fn sidebar_serialization_keeps_field_order_and_omits_absent_definition_id() {
             r#""scheduleId":"schedule-a","slotUtc":"2026-12-11T00:00:00.000Z"},"definitionId":"release-check","#,
             r#""updatedAt":"2026-12-10T23:59:59.999Z","journalVersion":0,"#,
             r#""attention":{"running":0,"awaitingDecision":0,"failed":1,"unknown":1,"budgetLimited":1},"#,
-            r#""hasUnresolvedAttempts":false,"links":[],"linksTruncated":true}],"hasMoreTerminal":true}"#
+            r#""hasUnresolvedAttempts":false,"links":[],"linksTruncated":true,"childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":""}],"orders":{"pinned":[],"normal":[],"archived":[]},"hasMoreTerminal":true}"#
         )
     );
 }
@@ -310,6 +313,8 @@ fn rejects_unknown_missing_and_malformed_run_fields() {
         "hasUnresolvedAttempts",
         "links",
         "linksTruncated",
+        "childChatIds",
+        "ownedChatIds",
     ] {
         let mut missing = body.clone();
         missing["runs"][0].as_object_mut().unwrap().remove(field);
@@ -380,14 +385,6 @@ fn origin_round_trips_and_rejects_malformed_shapes() {
     for origin in [
         json!({"kind": "manual"}),
         json!({"kind": "schedule", "scheduleId": "schedule-a", "slotUtc": "2026-12-11T00:00:00.000Z"}),
-        json!({
-            "kind": "pullRequest",
-            "triggerId": "trigger-a",
-            "claimId": "claim-a",
-            "repoId": "repo-a",
-            "prNumber": 12,
-            "observedHead": "0123456789abcdef"
-        }),
     ] {
         let typed: WorkflowRunOrigin = serde_json::from_value(origin.clone()).unwrap();
         assert_eq!(serde_json::to_value(&typed).unwrap(), origin);
@@ -400,11 +397,7 @@ fn origin_round_trips_and_rejects_malformed_shapes() {
         json!({"kind": "schedule", "scheduleId": "schedule-a"}),
         json!({"kind": "schedule", "slotUtc": "2026-12-11T00:00:00.000Z"}),
         json!({"kind": "schedule", "scheduleId": "schedule-a", "slotUtc": null}),
-        json!({"kind": "schedule", "scheduleId": "schedule-a", "slotUtc": "2026-12-11T00:00:00.000Z", "triggerId": "t"}),
-        json!({"kind": "pullRequest", "triggerId": "t", "claimId": "c", "repoId": "r", "prNumber": 12}),
-        json!({"kind": "pullRequest", "triggerId": "t", "claimId": "c", "repoId": "r", "prNumber": "12", "observedHead": "h"}),
-        json!({"kind": "pullRequest", "triggerId": "t", "claimId": "c", "repoId": "r", "prNumber": 12, "observedHead": "h", "scheduleId": "s"}),
-        json!({"kind": "pullRequest", "triggerId": "t", "claimId": "c", "repoId": "r", "prNumber": 12, "observedHead": "h", "extra": true}),
+        json!({"kind": "schedule", "scheduleId": "schedule-a", "slotUtc": "2026-12-11T00:00:00.000Z", "extra": true}),
         json!({"kind": "other"}),
         json!({"kind": 1}),
         json!({}),
@@ -507,6 +500,11 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
     let mut too_many_total_links = response.clone();
     too_many_total_links.runs = (0..33_usize)
         .map(|run_index| WorkflowSidebarRun {
+            project_path: Default::default(),
+            executor_id: Default::default(),
+            is_pinned: Default::default(),
+            is_archived: Default::default(),
+            child_chat_ids: Default::default(),
             run_id: format!("run-{run_index}"),
             links: (0..32_usize)
                 .map(|link_index| SidebarAttemptLink {
@@ -562,6 +560,7 @@ fn capped_run_json(run_id: &str, links: Value) -> Value {
         },
         "hasUnresolvedAttempts": false,
         "links": links,
+        "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
         "linksTruncated": false
     })
 }
@@ -571,6 +570,7 @@ fn enforces_sidebar_link_caps() {
     let at_run_limit = json!({
         "revision": 1,
         "runs": [capped_run_json("run-a", links_json(32, 0))],
+        "orders":{"pinned":[],"normal":[],"archived":[]},
         "hasMoreTerminal": false
     });
     assert!(serde_json::from_value::<WorkflowSidebarResponse>(at_run_limit.clone()).is_ok());
@@ -580,6 +580,7 @@ fn enforces_sidebar_link_caps() {
     let over_run_limit = json!({
         "revision": 1,
         "runs": [capped_run_json("run-a", links_json(33, 0))],
+        "orders":{"pinned":[],"normal":[],"archived":[]},
         "hasMoreTerminal": false
     });
     rejects("33 run links", &over_run_limit);
@@ -592,6 +593,7 @@ fn enforces_sidebar_link_caps() {
     let at_total_limit = json!({
         "revision": 1,
         "runs": runs_at_limit,
+        "orders":{"pinned":[],"normal":[],"archived":[]},
         "hasMoreTerminal": false
     });
     let response: WorkflowSidebarResponse = strict_json::decode(&at_total_limit).unwrap();
@@ -612,4 +614,32 @@ fn enforces_sidebar_link_caps() {
         .unwrap()
         .push(capped_run_json("run-extra", links_json(1, 0)));
     rejects("1025 response links", &over_total_limit);
+}
+
+#[test]
+fn sidebar_membership_and_detached_owned_chats_round_trip() {
+    let mut body = valid_response();
+    body["runs"][0]["runId"] = json!("1783725900001111");
+    body["runs"][1]["runId"] = json!("1783725900002222");
+    body["runIds"] = json!(["1783725900001111", "1783725900002222", "1783725900003333"]);
+    body["runs"][0]["ownedChatIds"] = json!([CHAT_A, CHAT_B]);
+    for direct in [json!([CHAT_A]), json!([])] {
+        body["runs"][0]["childChatIds"] = direct;
+        let response: WorkflowSidebarResponse = strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&response).unwrap(), body);
+        assert_eq!(response.runs[0].owned_chat_ids.len(), 2);
+    }
+    for invalid in [Value::Null, json!(["invalid"]), json!([CHAT_A, CHAT_A])] {
+        let mut bad = body.clone();
+        bad["runIds"] = invalid.clone();
+        rejects("invalid runIds", &bad);
+        for field in ["childChatIds", "ownedChatIds"] {
+            let mut bad = body.clone();
+            bad["runs"][0][field] = invalid.clone();
+            rejects(field, &bad);
+        }
+    }
+    body["runs"][0]["childChatIds"] = json!([CHAT_B]);
+    body["runs"][0]["ownedChatIds"] = json!([CHAT_A]);
+    rejects("unowned direct chat", &body);
 }

@@ -20,6 +20,7 @@ use garcon_chats::store::{
 };
 use garcon_contract::{
     chat_id::{ChatId, parse_chat_id},
+    chat_modes::PermissionMode,
     error_codes::ErrorCode,
     executors::LOCAL_EXECUTOR_ID,
     preambles::ChatPreambleSelection,
@@ -157,7 +158,9 @@ fn assert_untouched(registry: &ChatRegistry, successor: &Successor) {
     let policy = registry.script_policy(LOCAL).unwrap();
     assert_eq!(policy.script_permissions, successor.permissions);
     assert_eq!(policy.revision, successor.revision);
-    assert!(registry.get_chat(LOCAL).unwrap().tags.is_empty());
+    let entry = registry.get_chat(LOCAL).unwrap();
+    assert!(entry.tags.is_empty());
+    assert_eq!(entry.permission_mode, PermissionMode::Default);
 }
 
 fn assert_reopened(registry: &ChatRegistry, successor: &Successor) {
@@ -165,7 +168,9 @@ fn assert_reopened(registry: &ChatRegistry, successor: &Successor) {
         registry.get_chat(LOCAL).unwrap().agent_ownership_epoch,
         successor.epoch
     );
-    assert!(registry.get_chat(LOCAL).unwrap().tags.is_empty());
+    let entry = registry.get_chat(LOCAL).unwrap();
+    assert!(entry.tags.is_empty());
+    assert_eq!(entry.permission_mode, PermissionMode::Default);
     let policy = registry.script_policy(LOCAL).unwrap();
     assert_eq!(policy.script_permissions, successor.permissions);
     assert_eq!(policy.revision, successor.revision);
@@ -223,7 +228,7 @@ async fn a_write_waiting_for_the_writer_lock_cannot_reach_a_same_id_successor() 
 async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown() {
     LocalSet::new()
         .run_until(bounded(async {
-            for policy_write in [false, true] {
+            for permission_write in [false, true] {
                 let root = directory();
                 let writer = Rc::new(RecordingWriter::default());
                 let registry = registry_with_writer(root.path(), writer.clone()).await;
@@ -233,9 +238,15 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                 let gate = hold_rename(registry.path(), 0);
                 let writing = registry.clone();
                 let pending = tokio::task::spawn_local(async move {
-                    let written = if policy_write {
+                    let written = if permission_write {
                         writing
-                            .set_script_permissions(LOCAL, 0, ScriptPermissions::OFF)
+                            .update_chat_flushed(
+                                LOCAL,
+                                ChatRegistryPatch {
+                                    permission_mode: Some(PermissionMode::Plan),
+                                    ..Default::default()
+                                },
+                            )
                             .await
                             .map(|_| ())
                     } else {
@@ -262,8 +273,8 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                     original.agent_ownership_epoch
                 );
                 assert_ne!(candidate.agent_ownership_epoch, replacement.epoch);
-                if policy_write {
-                    assert_eq!(candidate.script_permissions, ScriptPermissions::OFF);
+                if permission_write {
+                    assert_eq!(candidate.permission_mode, PermissionMode::Plan);
                 } else {
                     assert_eq!(candidate.tags, ["stale"]);
                 }
@@ -275,7 +286,7 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
                         .unwrap()
                         .script_permissions
                         .mode(),
-                    ScriptPermissionMode::Global
+                    ScriptPermissionMode::Executor
                 );
                 assert_only_replacement_events(&events.borrow());
                 registry.flush().await.unwrap();
@@ -324,21 +335,29 @@ async fn phased_tags_preserve_session_metadata_changed_during_io() {
 }
 
 #[tokio::test]
-async fn concurrent_policy_writes_report_the_revision_conflict() {
+async fn queued_executor_handoff_cannot_replace_new_script_authority() {
     LocalSet::new().run_until(bounded(async {
         let root = directory();
         let registry = settled_registry(root.path()).await;
         let gate = hold_rename(registry.path(), 0);
-        let write = || registry.set_script_permissions(LOCAL, 0, ScriptPermissions::OFF);
-        let mut first = std::pin::pin!(write());
+        let write = |executor: &str| registry.install_agent_ownership(LOCAL, Some(executor.into()), "/workspace/project".into(), ChatRegistryPatch::default());
+        let destination = "3502b645-222b-49d2-ac39-1c91f9fb1174";
+        let mut first = std::pin::pin!(write(destination));
         assert!(futures::poll!(&mut first).is_pending());
         gate.entered.await.unwrap();
-        let mut second = std::pin::pin!(write());
+        let mut second = std::pin::pin!(write("7d0c2a51-5b7e-4c3a-9f1e-2b6d8c4a0e93"));
         assert!(futures::poll!(&mut second).is_pending());
         gate.release.send(Ok(())).unwrap();
         first.await.unwrap().unwrap();
-        assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::SCRIPT_POLICY_CHANGED));
-        assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 1);
+        assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP));
+        let authority = registry.script_policy(LOCAL).unwrap();
+        assert_eq!(authority.revision, 1);
+        assert_eq!(authority.executor_id, destination);
+        assert_eq!(authority.script_permissions.mode(), ScriptPermissionMode::Executor);
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        assert_eq!(reopened.script_policy(LOCAL).unwrap().executor_id, destination);
+        reopened.drain().await;
+        registry.drain().await;
     })).await;
 }
 

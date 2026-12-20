@@ -1,7 +1,7 @@
 use garcon_cases::{CaseError, round_tripped, unknown};
 use garcon_contract::gh::GhRepositoryIdentity;
 use garcon_contract::gh_identity::{
-    gh_repository_identity, is_gh_actor_identity, is_gh_repository_identity, same_gh_repository,
+    gh_repository_identity, is_gh_repository_identity, same_gh_repository,
 };
 use serde_json::{Value, json};
 
@@ -20,10 +20,6 @@ fn dispatch_gh_identity(function: &str, args: &[Value]) -> Result<Value, CaseErr
         "isGhRepositoryIdentity" => {
             let value = unknown(function, args.first())?;
             Ok(json!(is_gh_repository_identity(&value)))
-        }
-        "isGhActorIdentity" => {
-            let value = unknown(function, args.first())?;
-            Ok(json!(is_gh_actor_identity(&value)))
         }
         "ghRepositoryIdentity" => {
             let repository = round_tripped(function, args.first())?;

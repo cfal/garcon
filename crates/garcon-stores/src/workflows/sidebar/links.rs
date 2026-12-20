@@ -15,13 +15,12 @@ const MAX_TOTAL_LINKS: usize = 1024;
 const LINK_BATCH_ROWS: usize = 256;
 const MAX_SIDEBAR_BYTES: usize = 2 * 1024 * 1024;
 const SNAPSHOT_ENVELOPE_BYTES: usize = 512;
-const RUN_FIXED_BYTES: usize = 150;
+const RUN_FIXED_BYTES: usize = 169;
 const STATUS_BYTES: usize = 32;
 const ATTENTION_FIXED_BYTES: usize = 70;
 const LINK_FIXED_BYTES: usize = 53;
 const ORIGIN_MANUAL_BYTES: usize = 17;
 const ORIGIN_SCHEDULE_FIXED_BYTES: usize = 44;
-const ORIGIN_PULL_REQUEST_FIXED_BYTES: usize = 84;
 const BOOLEAN_BYTES: usize = 5;
 const EMPTY_LINKS_BYTES: usize = 2;
 
@@ -60,14 +59,14 @@ struct LinkRow {
     unresolved: bool,
 }
 
-#[derive(Default)]
-pub(super) struct RunLinkCandidates {
-    pub(super) links: Vec<SidebarLink>,
-    pub(super) has_unresolved_attempts: bool,
-    pub(super) has_more: bool,
+#[derive(Default, serde::Serialize, serde::Deserialize)]
+pub(crate) struct RunLinkCandidates {
+    pub(crate) links: Vec<SidebarLink>,
+    pub(crate) has_unresolved_attempts: bool,
+    pub(crate) has_more: bool,
 }
 
-pub(super) fn reserve_link_bytes(runs: &[SidebarRun]) -> FaultResult<usize> {
+pub(crate) fn reserve_link_bytes(runs: &[SidebarRun]) -> FaultResult<usize> {
     let mut reserved_bytes = SNAPSHOT_ENVELOPE_BYTES;
     for run in runs.iter() {
         reserved_bytes = reserved_bytes.saturating_add(summary_bound(run));
@@ -80,7 +79,7 @@ pub(super) fn reserve_link_bytes(runs: &[SidebarRun]) -> FaultResult<usize> {
     Ok(MAX_SIDEBAR_BYTES - reserved_bytes)
 }
 
-pub(super) fn collect_run_links(
+pub(crate) fn collect_run_links(
     db: &Connection,
     signal: &CancellationToken,
     run_id: &str,
@@ -160,7 +159,7 @@ fn link_row(row: &rusqlite::Row<'_>) -> rusqlite::Result<LinkRow> {
     })
 }
 
-pub(super) fn admit_links(
+pub(crate) fn admit_links(
     runs: &[SidebarRun],
     candidates: &[&RunLinkCandidates],
     remaining_bytes: &mut usize,
@@ -199,7 +198,7 @@ pub(super) fn admit_links(
     admitted
 }
 
-pub(super) fn apply_admitted(
+pub(crate) fn apply_admitted(
     run: &mut SidebarRun,
     candidates: &RunLinkCandidates,
     admitted: usize,
@@ -239,18 +238,6 @@ fn origin_bound(origin: &WorkflowRunOrigin) -> usize {
         } => ORIGIN_SCHEDULE_FIXED_BYTES
             .saturating_add(quoted_bytes(schedule_id))
             .saturating_add(quoted_bytes(slot_utc)),
-        WorkflowRunOrigin::PullRequest {
-            trigger_id,
-            claim_id,
-            repo_id,
-            pr_number,
-            observed_head,
-        } => ORIGIN_PULL_REQUEST_FIXED_BYTES
-            .saturating_add(quoted_bytes(trigger_id))
-            .saturating_add(quoted_bytes(claim_id))
-            .saturating_add(quoted_bytes(repo_id))
-            .saturating_add(decimal_digits(u64::from(*pr_number)))
-            .saturating_add(quoted_bytes(observed_head)),
     }
 }
 

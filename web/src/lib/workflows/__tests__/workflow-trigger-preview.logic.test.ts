@@ -5,6 +5,7 @@ import { WorkflowTriggerPreviewState } from '../triggers/workflow-trigger-previe
 const safe: WorkflowPreviewResponse = {
 	previewDigest: 'sha256:plan', bundleDigest: 'sha256:bundle', inputsDigest: 'sha256:inputs',
 	semanticsVersion: 'garcon-workflows/3 monty-1.7.0', actions: [],
+	controllerActions: { scope: 'workspace', capabilities: [] },
 	requiresBypassConfirmation: false, budget: { maxLaunches: 1 }, diagnostics: [],
 };
 const response = { configDigest: 'sha256:config', preview: safe };

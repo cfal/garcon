@@ -39,6 +39,7 @@ workflow(name="Endless", run=run)
 #[test]
 fn changing_pinned_source_blocks_live_evaluation() {
     let mut bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), ONE_AGENT.into())]),
@@ -84,6 +85,7 @@ fn changing_pinned_source_blocks_live_evaluation() {
 #[test]
 fn an_unknown_snapshot_tag_blocks_before_replay() {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "workflow.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("workflow.py".into(), ONE_AGENT.into())]),

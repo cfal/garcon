@@ -152,7 +152,6 @@ export function runOriginLabel(origin: WorkflowRunOriginKind): string {
 	switch (origin) {
 		case 'manual': return m.workflow_run_origin_manual();
 		case 'schedule': return m.workflow_run_origin_schedule();
-		case 'pullRequest': return m.workflow_run_origin_pr();
 	}
 }
 

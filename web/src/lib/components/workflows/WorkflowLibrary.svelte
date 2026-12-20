@@ -1,19 +1,33 @@
 <script lang="ts">
 	import { onMount, untrack } from 'svelte';
-	import FileCode from '@lucide/svelte/icons/file-code';
+	import WorkflowRunDefaults from './WorkflowRunDefaults.svelte';
+	import Sliders from '@lucide/svelte/icons/sliders-horizontal';
+	import WorkflowSaveDialog from './WorkflowSaveDialog.svelte';
+	import { createRandomId } from '$lib/utils/random-id.js';
+	import { deleteWorkflowDefinition } from '$lib/api/workflows.js';
+	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
+	import {
+		DropdownMenu,
+		DropdownMenuTrigger,
+		DropdownMenuContent,
+		DropdownMenuItem,
+	} from '$lib/components/ui/dropdown-menu';
+	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import FileUp from '@lucide/svelte/icons/file-up';
 	import Plus from '@lucide/svelte/icons/plus';
 	import Copy from '@lucide/svelte/icons/copy';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
-	import GitPullRequest from '@lucide/svelte/icons/git-pull-request';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+	import Clock from '@lucide/svelte/icons/clock';
+	import Pencil from '@lucide/svelte/icons/pencil';
+	import Play from '@lucide/svelte/icons/play';
 	import Search from '@lucide/svelte/icons/search';
 	import {
 		WORKFLOW_MAX_BUNDLE_BYTES,
 		WORKFLOW_MAX_BUNDLE_FILES,
 		type WorkflowDefinition,
+		type WorkflowDeleteDefinitionRequest,
 		type WorkflowRun,
-		type WorkflowRunOriginKind,
 	} from '$shared/workflow-types';
 	import {
 		getAppShell,
@@ -21,8 +35,9 @@
 		getScheduledPrompts,
 		getWorkflowWorkspace,
 		getWorkspaceCoordinator,
+		getWorkspaceContext,
 	} from '$lib/context';
-	import { appPath } from '$lib/deployment/paths';
+
 	import { formatScheduledInstant } from '$lib/scheduling/local-schedule';
 	import * as m from '$lib/paraglide/messages.js';
 	import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
@@ -35,12 +50,7 @@
 		parseWorkflowSourceFile,
 		type WorkflowSourceFileProblem,
 	} from '$lib/workflows/source/workflow-source-file.js';
-	import {
-		WORKFLOW_TEMPLATES,
-		type WorkflowTemplate,
-	} from '$lib/workflows/simulation/workflow-templates.js';
-	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
-	import { groupAutomaticWorkflowRuns } from '$lib/workflows/runs/workflow-run-groups.js';
+
 	import {
 		workflowEditorSurface,
 		workflowRunSurface,
@@ -48,27 +58,28 @@
 	} from '$lib/workspace/surface-types.js';
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowDefinitionDetails from './WorkflowDefinitionDetails.svelte';
-	import WorkflowFromFilesDialog from './WorkflowFromFilesDialog.svelte';
+
 	import WorkflowSavedLaunch from './WorkflowSavedLaunch.svelte';
 	import WorkflowScheduleReview from './WorkflowScheduleReview.svelte';
-	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
-	import { runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
+
 	import './workflows.css';
 
 	let {
 		visible,
 		presentation,
-	}: { visible: boolean; presentation: Exclude<PresentationHostId, 'dialog'> } = $props();
+		onviewruns,
+	}: {
+		visible: boolean;
+		onviewruns: (id: string) => void;
+		presentation: Exclude<PresentationHostId, 'dialog'>;
+	} = $props();
 	const workflows = getWorkflowWorkspace();
 	const appShell = getAppShell();
 	const schedules = getScheduledPrompts();
 	const workspace = getWorkspaceCoordinator();
+	const workspaceContext = getWorkspaceContext();
 	const notifications = getNotifications();
-	const runOrigins = [
-		'manual',
-		'schedule',
-		'pullRequest',
-	] as const satisfies readonly WorkflowRunOriginKind[];
+
 	interface DialogAttempt {
 		readonly prepared: WorkflowPreparedRevision;
 		readonly earlier: boolean;
@@ -78,12 +89,16 @@
 	}
 	let search = $state('');
 	let launching = $state.raw<DialogAttempt | null>(null);
-	let configuringPr = $state.raw<DialogAttempt | null>(null);
-	let configuringSchedule = $state.raw<{
-		prepared: WorkflowPreparedRevision;
+	let saving = $state.raw<{
+		session: WorkflowDraftSession;
+		action: 'import' | 'duplicate' | 'defaults';
+	} | null>(null);
+	let deleting = $state.raw<{
+		name: string;
+		request: WorkflowDeleteDefinitionRequest;
 		epoch: number;
 	} | null>(null);
-	let fromFiles = $state.raw<{ epoch: number } | null>(null);
+	let preparing = $state(false);
 	let removingDraft = $state.raw<{ id: string; epoch: number } | null>(null);
 	let draftError = $state<string | null>(null);
 	let importInput = $state<HTMLInputElement | null>(null);
@@ -93,19 +108,9 @@
 	let selectedEpoch: number | null = null;
 	let disposed = false;
 	let transientGeneration = 0;
-	const prTriggerSetup = lazyRenderer(() => import('./WorkflowPullRequestTriggerSetup.svelte'));
-	const scheduleSetup = lazyRenderer(() => import('./WorkflowScheduleDialog.svelte'));
-	const templates = $derived(
-		WORKFLOW_TEMPLATES.map((template) => ({
-			template,
-			name:
-				template.id === 'auto-review'
-					? m.workflow_template_auto_review()
-					: m.workflow_template_release_note(),
-		})),
-	);
+
 	const searchText = $derived(search.trim().toLocaleLowerCase());
-	const shownTemplates = $derived(templates.filter(({ name }) => matches(name, searchText)));
+
 	const shownDrafts = $derived(
 		[
 			...Object.values(workflows.drafts).map((draft) => ({
@@ -123,8 +128,7 @@
 	const shownDefinitions = $derived(
 		catalog.definitions.filter((definition) => matches(definition.name, searchText)),
 	);
-	const shownRuns = $derived(workflows.runList.filter((run) => matches(run.name, searchText)));
-	const runGroups = $derived(groupAutomaticWorkflowRuns(shownRuns));
+
 	const schedulesByDefinition = $derived.by(() => {
 		const result = new Map<string, { id: string; name?: string; next: string | null }[]>();
 		for (const schedule of schedules.prompts) {
@@ -140,32 +144,14 @@
 		}
 		return result;
 	});
-	const lastRunByDefinition = $derived.by(() => {
-		const result = new Map<string, WorkflowRun>();
-		if (workflows.runOrigin || workflows.hasNewerRuns || workflows.runListError) return result;
-		for (const run of workflows.runList) {
-			const id = run.published?.definitionId;
-			if (!id) continue;
-			const current = result.get(id);
-			if (!current || Date.parse(current.updatedAt) < Date.parse(run.updatedAt))
-				result.set(id, run);
-		}
-		return result;
-	});
+
 	const windowId = $derived(presentation === 'mobile' ? undefined : presentation);
-	const canInteract = $derived(visible && workflows.ownerReady);
+	const canInteract = $derived(visible && workflows.ownerReady && !preparing);
 
 	onMount(() => () => {
 		disposed = true;
+		closeSave();
 		catalog.dispose();
-	});
-
-	$effect(() => {
-		if (!visible || !workflows.ownerReady) return;
-		workflows.setLibraryVisible(true);
-		return () => {
-			workflows.setLibraryVisible(false);
-		};
 	});
 
 	$effect(() => {
@@ -213,9 +199,9 @@
 		catalog.clearSelection();
 		selectedEpoch = null;
 		launching = null;
-		configuringPr = null;
-		configuringSchedule = null;
-		fromFiles = null;
+		closeSave();
+		deleting = null;
+		preparing = false;
 		removingDraft = null;
 		draftError = null;
 	}
@@ -231,7 +217,6 @@
 	function refresh(): void {
 		if (!visible || !workflows.ownerReady || disposed) return;
 		workflows.invalidateDefinitionCatalog();
-		void workflows.refreshRunList();
 		void schedules.refreshInBackground();
 	}
 
@@ -289,9 +274,7 @@
 
 	function openEditor(draftId: string, epoch: number): void {
 		if (!isCurrent(epoch)) return;
-		void workspace
-			.openWorkflowSurface(workflowEditorSurface(draftId), windowId)
-			.catch((error) => reportFailure(error, epoch));
+		workflows.showEditor(draftId);
 	}
 
 	function openDraft(draftId: string, epoch: number): void {
@@ -308,13 +291,6 @@
 		const epoch = actionEpoch();
 		if (epoch === null) return;
 		const session = workflows.createDraft();
-		openEditor(session.id, epoch);
-	}
-
-	function openTemplate(template: WorkflowTemplate): void {
-		const epoch = actionEpoch();
-		if (epoch === null) return;
-		const session = workflows.createDraft(template);
 		openEditor(session.id, epoch);
 	}
 
@@ -339,15 +315,11 @@
 
 	function openRun(runId: string, epoch: number): void {
 		if (!isCurrent(epoch)) return;
+		workflows.closeLibrary();
 		workflows.openRun(runId);
 		void workspace
 			.openWorkflowSurface(workflowRunSurface(runId), windowId)
 			.catch((error) => reportFailure(error, epoch));
-	}
-
-	function openRunFromClick(runId: string): void {
-		const epoch = actionEpoch();
-		if (epoch !== null) openRun(runId, epoch);
 	}
 
 	function openDefinition(definitionId: string): void {
@@ -386,20 +358,6 @@
 		launching = { prepared, earlier, epoch, windowId, generation: transientGeneration };
 	}
 
-	function configurePr(prepared: WorkflowPreparedRevision, earlier: boolean): void {
-		const epoch = selectedEpoch;
-		if (epoch === null || !isCurrent(epoch)) return;
-		closeDetails();
-		configuringPr = { prepared, earlier, epoch, windowId, generation: transientGeneration };
-	}
-
-	function configureSchedule(prepared: WorkflowPreparedRevision): void {
-		const epoch = selectedEpoch;
-		if (epoch === null || !isCurrent(epoch)) return;
-		closeDetails();
-		configuringSchedule = { prepared, epoch };
-	}
-
 	function attemptCurrent(attempt: DialogAttempt): boolean {
 		return (
 			isCurrent(attempt.epoch) &&
@@ -408,66 +366,20 @@
 		);
 	}
 
-	function noNewerStartDialog(): boolean {
-		return launching === null && configuringPr === null;
-	}
-
-	async function finishStart(run: WorkflowRun, attempt: DialogAttempt): Promise<void> {
-		if (!attemptCurrent(attempt) || !noNewerStartDialog()) return;
-		await workflows.showLatestRuns();
-		if (!attemptCurrent(attempt) || !noNewerStartDialog()) return;
-		openRun(run.runId, attempt.epoch);
-	}
-
 	function started(run: WorkflowRun, attempt: DialogAttempt): void {
 		if (launching !== attempt) return;
 		launching = null;
-		void finishStart(run, attempt);
-	}
-
-	function startedFromPr(run: WorkflowRun, attempt: DialogAttempt): void {
-		if (configuringPr !== attempt) return;
-		configuringPr = null;
-		void finishStart(run, attempt);
+		if (attemptCurrent(attempt)) openRun(run.runId, attempt.epoch);
 	}
 
 	function closeLaunch(attempt: DialogAttempt): void {
 		if (launching === attempt) launching = null;
 	}
 
-	function closePr(attempt: DialogAttempt): void {
-		if (configuringPr === attempt) configuringPr = null;
-	}
-
 	function viewSchedule(scheduleId?: string): void {
 		if (actionEpoch() === null) return;
+		workflows.closeLibrary();
 		appShell.openScheduledPrompts(scheduleId);
-	}
-
-	function viewScheduleFromDialog(scheduleId?: string): void {
-		const pending = configuringSchedule;
-		configuringSchedule = null;
-		if (!pending || !isCurrent(pending.epoch)) return;
-		appShell.openScheduledPrompts(scheduleId);
-	}
-
-	function openFromFiles(): void {
-		const epoch = actionEpoch();
-		if (epoch === null) return;
-		fromFiles = { epoch };
-	}
-
-	function createFromFiles(manifest: {
-		executorId: string;
-		projectPath: string;
-		entry: string;
-		helpers: string[];
-	}): void {
-		const pending = fromFiles;
-		if (!pending || !isCurrent(pending.epoch)) return;
-		fromFiles = null;
-		const session = workflows.createManifestDraft(manifest);
-		openEditor(session.id, pending.epoch);
 	}
 
 	function chooseImport(): void {
@@ -530,105 +442,106 @@
 			return;
 		}
 		const session = workflows.importDraft(parsed.bundle);
-		openEditor(session.id, epoch);
+		session.setTitle(file.name.replace(/\.json$/i, ''));
+		saving = { session, action: 'import' };
+	}
+	function closeSave(): void {
+		const pending = saving;
+		saving = null;
+		if (
+			!pending ||
+			pending.session.publishing ||
+			pending.session.publishReceipt.pending ||
+			workflows.draft(pending.session.id) !== pending.session
+		)
+			return;
+		const id = pending.session.id;
+		workflows.disposeSurface(workflowEditorSurface(id));
+		workflows.removeClosedDraft(id);
 	}
 
-	function changeRunOrigin(value: string): void {
+	async function deleteDefinition(): Promise<boolean> {
+		const pending = deleting;
+		if (!pending || !isCurrent(pending.epoch)) return false;
+		try {
+			await deleteWorkflowDefinition(pending.request);
+			if (isCurrent(pending.epoch)) workflows.invalidateDefinitionCatalog();
+			return true;
+		} catch (error) {
+			reportFailure(error, pending.epoch);
+			return false;
+		}
+	}
+
+	async function quickAction(
+		definition: WorkflowDefinition,
+		action: 'edit' | 'duplicate' | 'run' | 'defaults',
+	): Promise<void> {
 		const epoch = actionEpoch();
-		if (epoch === null) return;
-		void workflows.setRunOrigin(runOrigins.find((origin) => origin === value));
-	}
-
-	function showNewerRuns(): void {
-		if (actionEpoch() === null) return;
-		void workflows.showNewerRuns();
-	}
-
-	function showOlderRuns(): void {
-		if (actionEpoch() === null) return;
-		void workflows.showOlderRuns();
+		if (epoch === null || preparing) return;
+		const current = catalog;
+		const generation = transientGeneration;
+		const active = () =>
+			isCurrent(epoch) && generation === transientGeneration && current === catalog;
+		selectedEpoch = epoch;
+		preparing = true;
+		await current.selectDefinition(definition.definitionId, { prepareHead: false });
+		if (!active()) return;
+		const head = current.selectedDefinition;
+		if (head && !current.error) await current.selectRevision(head);
+		if (!active()) return;
+		preparing = false;
+		const prepared = current.prepared;
+		if (!current.ready || !prepared) return;
+		if (action === 'edit') return openAsDraft(prepared, false);
+		if (action === 'duplicate' || action === 'defaults') {
+			closeDetails();
+			const session = workflows.createDraftFromDefinition(
+				prepared.revision,
+				prepared.bundle,
+				action === 'duplicate',
+			);
+			saving = { session, action };
+			return;
+		}
+		if (!prepared.program || prepared.diagnostics.some((d) => d.severity === 'error')) return;
+		prepareStart(prepared, false);
 	}
 </script>
-
-{#snippet runRow(run: WorkflowRun)}
-	<li>
-		<a
-			href={appPath(workflowRunHref(run.runId))}
-			class="library-row"
-			data-workflow-library-run={run.runId}
-			onclick={(event) => {
-				if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
-				event.preventDefault();
-				openRunFromClick(run.runId);
-			}}
-		>
-			<span class="min-w-0 break-words">{run.name}</span>
-			<span class="flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-				<span>{runOriginLabel(run.origin.kind)}</span>
-				{#if run.isDraftTest}<span>{m.workflow_run_draft_test()}</span>{/if}
-				<span class="flex items-center gap-1.5"
-					><span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"
-					></span>{runStatusLabel(run.status)}</span
-				>
-			</span>
-		</a>
-	</li>
-{/snippet}
 
 <section
 	class="flex h-full min-w-0 flex-col bg-background"
 	aria-label={m.workflow_sidebar_title()}
 	data-workflow-library
 >
-	<header
-		class="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-border px-4 py-3"
-	>
-		<h1 class="text-base font-semibold">{m.workflow_sidebar_title()}</h1>
-		<div class="flex min-w-0 flex-wrap items-center gap-2">
-			<label class="relative min-w-0">
-				<Search
-					class="pointer-events-none absolute start-2 top-2 size-3.5 text-muted-foreground"
-					aria-hidden="true"
-				/>
-				<input
-					type="search"
-					bind:value={search}
-					aria-label={m.workflow_library_search()}
-					placeholder={m.workflow_library_search()}
-					class="workflow-input w-44 max-w-full ps-7"
-				/>
-			</label>
-			<button
-				type="button"
-				class="workflow-button"
-				title={m.workflow_library_refresh()}
-				aria-label={m.workflow_library_refresh()}
-				disabled={!canInteract || catalog.loadingDefinitions || workflows.runListLoading}
-				onclick={refresh}
-				data-workflow-library-refresh
-			>
-				<RefreshCw class="size-3.5" aria-hidden="true" />
-			</button>
-			<button
-				type="button"
-				class="workflow-button"
-				title={m.workflow_new()}
-				disabled={!canInteract}
-				onclick={newWorkflow}
-				data-workflow-new
-			>
-				<Plus class="size-3.5" aria-hidden="true" />{m.workflow_library_action_new()}
-			</button>
-			<button
-				type="button"
-				class="workflow-button"
-				title={m.workflow_from_files_title()}
-				disabled={!canInteract}
-				onclick={openFromFiles}
-				data-workflow-from-files-open
-			>
-				<FileCode class="size-3.5" aria-hidden="true" />{m.workflow_library_action_from_files()}
-			</button>
+	<header class="shrink-0 border-b border-border px-4 py-3">
+		<div class="library-toolbar mx-auto max-w-4xl">
+			<div class="library-search">
+				<label class="relative min-w-0 flex-1">
+					<Search
+						class="pointer-events-none absolute start-2 top-1/2 size-3.5 -translate-y-1/2 text-muted-foreground"
+						aria-hidden="true"
+					/>
+					<input
+						type="search"
+						bind:value={search}
+						aria-label={m.workflow_library_search()}
+						placeholder={m.workflow_library_search()}
+						class="workflow-input w-full"
+					/>
+				</label>
+				<button
+					type="button"
+					class="workflow-button"
+					title={m.workflow_library_refresh()}
+					aria-label={m.workflow_library_refresh()}
+					disabled={!canInteract || catalog.loadingDefinitions}
+					onclick={refresh}
+					data-workflow-library-refresh
+				>
+					<RefreshCw class="size-3.5" aria-hidden="true" />
+				</button>
+			</div>
 			<button
 				type="button"
 				class="workflow-button"
@@ -639,6 +552,17 @@
 			>
 				<FileUp class="size-3.5" aria-hidden="true" />{m.workflow_library_action_import()}
 			</button>
+			<button
+				type="button"
+				class="workflow-button workflow-button-primary"
+				title={m.workflow_new()}
+				disabled={!canInteract}
+				onclick={newWorkflow}
+				data-workflow-new
+			>
+				<Plus class="size-3.5" aria-hidden="true" />{m.workflow_library_action_new()}
+			</button>
+
 			<input
 				bind:this={importInput}
 				type="file"
@@ -654,35 +578,7 @@
 	<div class="min-h-0 flex-1 overflow-auto px-4 py-3">
 		<div class="mx-auto grid max-w-4xl gap-5 pb-5">
 			{#if draftError}<p class="text-xs text-destructive" role="alert">{draftError}</p>{/if}
-			{#if shownTemplates.length > 0}
-				<section aria-label={m.workflow_templates_title()}>
-					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">
-						{m.workflow_templates_title()}
-					</h2>
-					<ul class="divide-y divide-border border-y border-border">
-						{#each shownTemplates as { template, name } (template.id)}
-							<li class="flex flex-wrap items-center justify-between gap-2 px-2 py-2 text-sm">
-								<span class="flex min-w-0 items-center gap-2 break-words">
-									{#if template.id === 'auto-review'}<GitPullRequest
-											class="size-4 shrink-0"
-											aria-hidden="true"
-										/>
-									{:else}<FileCode class="size-4 shrink-0" aria-hidden="true" />{/if}
-									{name}
-								</span>
-								<button
-									type="button"
-									class="workflow-button"
-									disabled={!canInteract}
-									aria-label={m.workflow_template_use_named({ name })}
-									data-workflow-template={template.id}
-									onclick={() => openTemplate(template)}>{m.workflow_template_use()}</button
-								>
-							</li>
-						{/each}
-					</ul>
-				</section>
-			{/if}
+
 			{#if shownDrafts.length > 0}
 				<section aria-label={m.workflow_library_drafts()}>
 					<h2 class="mb-1 text-xs font-semibold text-muted-foreground">
@@ -776,27 +672,87 @@
 						class:hidden={shownDefinitions.length === 0}
 					>
 						{#each shownDefinitions as definition (definition.definitionId)}
-							{@const lastRun = lastRunByDefinition.get(definition.definitionId)}
 							<li>
-								<button
-									type="button"
-									class="library-row"
-									data-workflow-library-definition={definition.definitionId}
-									disabled={!canInteract}
-									onclick={() => openDefinition(definition.definitionId)}
-								>
-									<span class="min-w-0 break-words">{definition.name}</span>
-								</button>
-								{#if lastRun}
+								<div class="saved-workflow">
 									<button
 										type="button"
-										class="library-row ps-4 text-xs text-muted-foreground"
+										class="saved-name text-start text-sm font-semibold hover:underline"
 										disabled={!canInteract}
-										onclick={() => openRunFromClick(lastRun.runId)}
+										onclick={() => quickAction(definition, 'edit')}>{definition.name}</button
 									>
-										{m.workflow_library_recent_outcome({ status: runStatusLabel(lastRun.status) })}
-									</button>
-								{/if}
+
+									<button
+										type="button"
+										class="saved-history text-xs text-muted-foreground hover:underline"
+										data-workflow-library-definition={definition.definitionId}
+										disabled={!canInteract}
+										onclick={() => openDefinition(definition.definitionId)}
+										>{m.workflow_launch_revision({ revision: definition.revision })} · {m.workflow_detail_history()}</button
+									>
+									<button
+										type="button"
+										class="saved-runs text-xs text-primary hover:underline"
+										disabled={!canInteract}
+										onclick={() => onviewruns(definition.definitionId)}
+										><Clock
+											class="size-3.5"
+											aria-hidden="true"
+										/>{m.workflow_library_view_runs()}</button
+									>
+									<div class="saved-actions">
+										<button
+											type="button"
+											class="workflow-button"
+											disabled={!canInteract}
+											onclick={() => quickAction(definition, 'edit')}
+											><Pencil
+												class="size-3.5"
+												aria-hidden="true"
+											/>{m.workflow_library_edit()}</button
+										>
+										<button
+											type="button"
+											class="workflow-button workflow-button-primary"
+											disabled={!canInteract}
+											onclick={() => quickAction(definition, 'run')}
+											><Play
+												class="size-3.5"
+												aria-hidden="true"
+											/>{m.workflow_editor_action_run()}</button
+										>
+										<DropdownMenu>
+											<DropdownMenuTrigger
+												class="workflow-button"
+												disabled={!canInteract}
+												aria-label={m.workflow_library_more({ name: definition.name })}
+												><Ellipsis class="size-4" /></DropdownMenuTrigger
+											>
+											<DropdownMenuContent align="end">
+												<DropdownMenuItem onSelect={() => void quickAction(definition, 'duplicate')}
+													><Copy class="size-4" />{m.workflow_library_duplicate()}</DropdownMenuItem
+												>
+												<DropdownMenuItem onSelect={() => void quickAction(definition, 'defaults')}
+													><Sliders class="size-4" />{m.workflow_run_defaults()}</DropdownMenuItem
+												>
+												<DropdownMenuItem
+													class="text-destructive"
+													onSelect={() => {
+														deleting = {
+															name: definition.name,
+															epoch: workflows.ownerEpoch,
+															request: {
+																definitionId: definition.definitionId,
+																expectedHead: definition.revision,
+																requestId: createRandomId(),
+															},
+														};
+													}}
+													><Trash2 class="size-4" />{m.workflow_library_delete()}</DropdownMenuItem
+												>
+											</DropdownMenuContent>
+										</DropdownMenu>
+									</div>
+								</div>
 								{#each schedulesByDefinition.get(definition.definitionId) ?? [] as schedule (schedule.id)}
 									<div
 										class="flex flex-wrap items-center gap-1 ps-4"
@@ -838,91 +794,15 @@
 					{/if}
 				{/if}
 			</section>
-			<section aria-label={m.workflow_runs_title()}>
-				<div class="mb-1 flex flex-wrap items-center justify-between gap-2">
-					<h2 class="text-xs font-semibold text-muted-foreground">{m.workflow_runs_title()}</h2>
-					<select
-						class="workflow-input"
-						value={workflows.runOrigin ?? ''}
-						aria-label={m.workflow_run_origin_filter()}
-						disabled={!canInteract}
-						onchange={(event) => changeRunOrigin(event.currentTarget.value)}
-						data-workflow-run-origin-filter
-					>
-						<option value="">{m.workflow_run_origin_all()}</option>
-						{#each runOrigins as origin (origin)}<option value={origin}
-								>{runOriginLabel(origin)}</option
-							>{/each}
-					</select>
-				</div>
-				{#if !workflows.ownerReady}
-					<p class="text-xs text-muted-foreground" role="status">{m.workflow_loading()}</p>
-				{:else if workflows.runListError}<p class="text-xs text-destructive" role="alert">
-						{workflows.runListError}
-					</p>
-				{:else if workflows.runListLoading && workflows.runList.length === 0}<p
-						class="text-xs text-muted-foreground"
-						role="status"
-					>
-						{m.workflow_loading()}
-					</p>
-				{:else if workflows.runList.length === 0}<p class="text-xs text-muted-foreground">
-						{m.workflow_runs_page_empty()}
-					</p>
-				{:else if shownRuns.length === 0}<p class="text-xs text-muted-foreground">
-						{m.workflow_library_no_matches()}
-					</p>{/if}
-				<ul
-					class="divide-y divide-border border-y border-border"
-					class:hidden={shownRuns.length === 0}
-				>
-					{#each runGroups.individual as run (run.runId)}
-						{@render runRow(run)}
-					{/each}
-					{#each runGroups.automatic as group (group.definitionId)}
-						<li>
-							<details
-								data-workflow-automatic-runs={group.definitionId}
-								open={Boolean(workflows.runOrigin && workflows.runOrigin !== 'manual')}
-							>
-								<summary
-									class="cursor-pointer break-words px-2 py-2 text-sm focus-visible:ring-2 focus-visible:ring-ring"
-								>
-									{m.workflow_automatic_run_group({ name: group.name, count: group.runs.length })}
-								</summary>
-								<ul class="divide-y divide-border border-t border-border ps-3">
-									{#each group.runs as run (run.runId)}{@render runRow(run)}{/each}
-								</ul>
-							</details>
-						</li>
-					{/each}
-				</ul>
-				<div class="mt-2 flex flex-wrap gap-2">
-					{#if workflows.hasNewerRuns}<button
-							type="button"
-							class="workflow-button"
-							disabled={!canInteract}
-							onclick={showNewerRuns}>{m.workflow_runs_newer()}</button
-						>{/if}
-					{#if workflows.hasOlderRuns}<button
-							type="button"
-							class="workflow-button"
-							disabled={!canInteract}
-							onclick={showOlderRuns}>{m.workflow_runs_older()}</button
-						>{/if}
-				</div>
-			</section>
 		</div>
 	</div>
 </section>
 
-{#if visible && workflows.ownerReady && catalog.selectedDefinitionId}
+{#if visible && workflows.ownerReady && !preparing && catalog.selectedDefinitionId}
 	<WorkflowDefinitionDetails
 		browser={catalog}
 		onopendraft={openAsDraft}
 		onstart={prepareStart}
-		onconfigurepr={configurePr}
-		onconfigureschedule={configureSchedule}
 		onrestore={restoreDefinition}
 		onclose={closeDetails}
 	/>
@@ -934,26 +814,34 @@
 		onstarted={(run) => started(run, pendingLaunch)}
 		onclose={() => closeLaunch(pendingLaunch)}
 	/>
-{:else if visible && configuringPr}
-	{@const pendingPr = configuringPr}
-	{#await prTriggerSetup() then Setup}
-		<Setup
-			prepared={pendingPr.prepared}
-			earlier={pendingPr.earlier}
-			onstarted={(run) => startedFromPr(run, pendingPr)}
-			onclose={() => closePr(pendingPr)}
-		/>
-	{/await}
-{:else if visible && configuringSchedule}
-	{#await scheduleSetup() then Setup}
-		<Setup
-			prepared={configuringSchedule.prepared}
-			onclose={() => (configuringSchedule = null)}
-			onviewschedules={viewScheduleFromDialog}
-		/>
-	{/await}
-{:else if visible && fromFiles}
-	<WorkflowFromFilesDialog oncreate={createFromFiles} onclose={() => (fromFiles = null)} />
+{:else if visible && saving}
+	{@const pending = saving}
+	<WorkflowSaveDialog
+		session={pending.session}
+		action={pending.action === 'defaults' ? undefined : pending.action}
+		onsaved={() => {}}
+		onclose={closeSave}
+	>
+		{#snippet defaultsEditor()}
+			{#if pending.action === 'defaults'}
+				<WorkflowRunDefaults
+					defaults={pending.session.runDefaults}
+					onchange={(value) => pending.session.setRunDefaults(value)}
+					executorId={workspaceContext.current?.executorId ?? 'local'}
+				/>
+				<p class="text-muted-foreground">{m.workflow_defaults_help()}</p>
+			{/if}
+		{/snippet}
+	</WorkflowSaveDialog>
+{:else if visible && deleting}
+	<WorkflowConfirmDialog
+		title={m.workflow_library_delete()}
+		description={m.workflow_library_delete_scope({ name: deleting.name })}
+		confirmLabel={m.workflow_library_delete()}
+		destructive
+		onconfirm={deleteDefinition}
+		onclose={() => (deleting = null)}
+	/>
 {:else if visible && removingDraft}
 	<WorkflowConfirmDialog
 		title={m.workflow_close_draft_title()}
@@ -966,6 +854,86 @@
 {/if}
 
 <style>
+	.library-toolbar,
+	.saved-workflow {
+		display: grid;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.library-toolbar {
+		grid-template-columns: minmax(0, 16rem) auto auto;
+		justify-content: start;
+	}
+	.library-search,
+	.saved-actions {
+		display: flex;
+		align-items: center;
+		gap: 0.5rem;
+	}
+	.library-search input.workflow-input {
+		padding-inline-start: 1.875rem;
+	}
+	.library-toolbar :global(.workflow-button),
+	.library-search input,
+	.saved-actions :global(.workflow-button) {
+		min-height: 2rem;
+		justify-content: center;
+	}
+	.saved-workflow {
+		grid-template-areas: 'name name actions' 'history runs actions';
+		grid-template-columns: auto 1fr auto;
+		justify-items: start;
+		padding-block: 1rem;
+		column-gap: 0.875rem;
+	}
+	.saved-name {
+		grid-area: name;
+		max-width: 100%;
+		overflow-wrap: anywhere;
+	}
+	.saved-history {
+		grid-area: history;
+		white-space: nowrap;
+	}
+	.saved-runs {
+		grid-area: runs;
+		display: inline-flex;
+		align-items: center;
+		gap: 0.375rem;
+		white-space: nowrap;
+	}
+	.saved-actions {
+		grid-area: actions;
+	}
+	@media (max-width: 36rem) {
+		.library-toolbar {
+			grid-template-columns: repeat(2, minmax(0, 1fr));
+		}
+		.library-search {
+			grid-column: 1 / -1;
+		}
+		.library-toolbar :global(.workflow-button),
+		.library-search input,
+		.saved-actions :global(.workflow-button) {
+			min-height: 2.25rem;
+		}
+		.saved-workflow {
+			grid-template-areas: 'name name' 'history history' 'runs actions';
+			grid-template-columns: minmax(0, 1fr) auto;
+			gap: 0.375rem;
+		}
+		.saved-actions {
+			gap: 0.375rem;
+		}
+		.saved-history,
+		.saved-runs {
+			min-height: 1.5rem;
+		}
+		.saved-actions :global(.workflow-button) {
+			padding-inline: 0.5rem;
+		}
+	}
+
 	.library-row {
 		display: flex;
 		width: 100%;

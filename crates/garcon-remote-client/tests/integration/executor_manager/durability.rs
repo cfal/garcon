@@ -17,13 +17,12 @@ use garcon_contract::{
         SetExecutorScriptPermissionsRequest, SetWorkspaceScriptPermissionsRequest,
         WorkspaceScriptPolicySnapshot,
     },
-    settings::TranscriptSearchFeatureSettings,
 };
 use garcon_link::{
     noise_ws::{NoiseClientOptions, NoiseConnection, NoiseMessage, connect_noise_web_socket},
     websocket_link::{EXECUTOR_NOISE_CONTEXT, LinkFailure},
 };
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::SettingsStore;
 use garcon_test_doubles::{LogLevel, RecordingLogger};
 use tempfile::TempDir;
 use tokio::{
@@ -406,17 +405,76 @@ fn workspace_cli_defaults(
     cli_defaults: CliDefaults,
 ) -> SetWorkspaceScriptPermissionsRequest {
     SetWorkspaceScriptPermissionsRequest {
-        policy_revision: current.policy_revision,
-        configure_script_policy: false,
-        scripts_enabled: current.scripts_enabled,
-        script_defaults: current.script_defaults,
-        local_script_limits: current.local_script_limits,
-        cli_defaults,
+        initial_cli: cli_defaults,
+        ..current
     }
 }
 
 #[tokio::test]
-async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link() {
+async fn registration_copies_confirmed_defaults_during_an_unrelated_settings_write() {
+    LocalSet::new()
+        .run_until(timeout(Duration::from_secs(30), async {
+            let (root, manager, _remote) = fixture().await;
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            manager.set_cli_permission_settings(settings.clone());
+            let mut policy = settings.script_policy().unwrap();
+            policy.initial_script = policy.local_script.clone();
+            policy
+                .initial_cli
+                .rules
+                .insert(CliPermissionKey::Control, CliPermissionValue::Allow);
+            let saved = settings.set_script_policy(policy).await.unwrap();
+            let mut gate = hold_rename(&root.path().join("project-settings.json"), 0);
+            let write = tokio::task::spawn_local({
+                let settings = settings.clone();
+                async move { settings.set_transcript_search_enabled(true).await }
+            });
+            (&mut gate.entered).await.unwrap();
+            assert!(settings.script_policy_editor().is_none());
+            let register = |label: &str| {
+                manager.create(
+                    json!({"direction":"executor-connects","label":label,"noTls":true}),
+                    None,
+                    None,
+                )
+            };
+            let created = register("During unrelated write").await.unwrap();
+            gate.release.send(Ok(())).unwrap();
+            write.await.unwrap().unwrap();
+            assert_eq!(created.script, saved.initial_script);
+            assert_eq!(
+                created.cli_permissions,
+                CliPermissions::from_defaults(&saved.initial_cli)
+            );
+
+            let mut change = settings.script_policy().unwrap();
+            change.initial_cli = CliDefaults::default();
+            let failure = fail_directory_sync(root.path());
+            assert!(settings.set_script_policy(change).await.is_err());
+            drop(failure);
+            let count = manager.list().len();
+            let error = register("Unconfirmed").await.err().unwrap();
+            let error = as_domain_error(error.as_ref()).unwrap();
+            assert_eq!(error.code, ErrorCode::SCRIPT_POLICY_UNAVAILABLE);
+            assert_eq!(error.status, 503);
+            assert!(error.retryable);
+            assert_eq!(manager.list().len(), count);
+            settings.confirm_durability().await.unwrap();
+            let recovered = register("Confirmed").await.unwrap();
+            assert_eq!(
+                recovered.cli_permissions,
+                CliPermissions::from_defaults(&CliDefaults::default())
+            );
+            manager.dispose().await.unwrap();
+        }))
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn only_executor_edits_revoke_an_admitted_call_without_replacing_the_link() {
     LocalSet::new()
         .run_until(timeout(Duration::from_secs(30), async {
             for controller_dials in [false, true] {
@@ -438,24 +496,21 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                     .unwrap();
                 live.manager.set_cli_permission_settings(settings.clone());
                 let executor = live.config.require(&live.id).unwrap();
-                let global: CliPermissions =
-                    garcon_js::json::from_str(r#"{"mode":"global"}"#).unwrap();
                 let executor = live
                     .manager
                     .set_script_policy(
                         live.id.clone(),
                         SetExecutorScriptPermissionsRequest {
-                            reviewed_cli_defaults: Some(granted.clone()),
                             policy_revision: executor.script_policy_revision,
-                            script_limits: executor.script_limits,
-                            cli_permissions: global,
+                            script: executor.script,
+                            cli_permissions: CliPermissions::from_defaults(&granted),
                             allow_executor_management: false,
                         },
                         Rc::new(|| Ok(())),
                     )
                     .await
                     .unwrap();
-                assert_eq!(executor.cli_permissions.mode(), CliPermissionMode::Global);
+                assert_eq!(executor.cli_permissions.mode(), CliPermissionMode::Custom);
                 let (send, mut entered) = mpsc::unbounded_channel();
                 live.manager
                     .set_cli_dispatcher(Rc::new(ControllerCliDispatcher::new(
@@ -501,14 +556,11 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                 let AdmittedCliRead { signal, release } = entered.recv().await.unwrap();
                 let enabled = !settings.feature_settings().transcript_search.enabled;
                 let changed = settings
-                    .set_feature_settings(SettingsFeaturePatch {
-                        transcript_search: Some(TranscriptSearchFeatureSettings { enabled }),
-                        ..Default::default()
-                    })
+                    .set_transcript_search_enabled(enabled)
                     .await
                     .unwrap();
                 assert_eq!(changed.transcript_search.enabled, enabled);
-                assert_eq!(settings.cli_defaults(), Some(granted));
+                assert_eq!(settings.script_policy().unwrap().initial_cli, granted);
                 assert!(!signal.is_cancelled());
                 release.send(()).unwrap();
                 let accepted = pending.await.unwrap().unwrap();
@@ -523,6 +575,20 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                         settings.script_policy().unwrap(),
                         CliDefaults::default(),
                     ))
+                    .await
+                    .unwrap();
+                assert!(!signal.is_cancelled());
+                live.manager
+                    .set_script_policy(
+                        live.id.clone(),
+                        SetExecutorScriptPermissionsRequest {
+                            policy_revision: executor.policy_revision.clone(),
+                            script: executor.script,
+                            cli_permissions: CliPermissions::default(),
+                            allow_executor_management: false,
+                        },
+                        Rc::new(|| Ok(())),
+                    )
                     .await
                     .unwrap();
                 assert!(
@@ -547,7 +613,7 @@ async fn global_cli_defaults_revoke_an_admitted_call_without_replacing_the_link(
                     Err(mpsc::error::TryRecvError::Empty)
                 ));
                 assert!(live.rpc.active() && live.manager.is_ready(&live.id));
-                assert_eq!(
+                assert_ne!(
                     live.config
                         .require(&live.id)
                         .unwrap()

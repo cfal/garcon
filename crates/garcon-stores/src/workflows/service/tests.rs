@@ -27,7 +27,7 @@ impl WorkflowJournal {
         let count = Arc::new(AtomicUsize::new(0));
         let observed = Arc::clone(&count);
         self.trace_statements(move |sql| {
-            if sql.contains("FROM workflow_attempts") {
+            if sql.contains("SELECT links_json FROM workflow_runs") {
                 observed.fetch_add(1, Ordering::Relaxed);
             }
         })

@@ -3,13 +3,13 @@ import { test } from 'bun:test';
 import { expect, type Locator, type Page } from 'playwright/test';
 import type {
   WorkflowBundle, WorkflowBundleResponse, WorkflowDefinition, WorkflowDefinitionResponse,
-  WorkflowLaunchSource, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowPublishRequest,
+  WorkflowLaunchSource, WorkflowPreviewResponse, WorkflowPublishRequest,
   WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import {
-  dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface, sourceContent,
+  configureLaunch, refreshLaunchPreview, saveAndRun, dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface, sourceContent,
 } from '../../support/workflow-browser.js';
 import { waitForRunDetail } from '../../support/workflow-runs.js';
 
@@ -49,24 +49,12 @@ async function launchFromDialog(
   source: WorkflowLaunchSource,
   inputs: Record<string, string>,
 ): Promise<{ preview: WorkflowPreviewResponse; run: WorkflowRunResponse['run'] }> {
-  await dialog.getByLabel('Folder', { exact: true }).fill(project);
-  await dialog.getByRole('combobox', { name: /^Agent\b/ }).selectOption('shell');
+  await configureLaunch(dialog, { projectPath: project, agentId: 'shell' });
   const start = dialog.locator('[data-workflow-start]');
-  await expect(start).toBeDisabled();
-  const [previewResponse] = await Promise.all([
-    page.waitForResponse(response =>
-      new URL(response.url()).pathname === `${BASE}/preview` && response.request().method() === 'POST'),
-    dialog.locator('[data-workflow-preview]').click(),
-  ]);
-  const previewRequest: WorkflowPreviewRequest = previewResponse.request().postDataJSON();
+  const { request: previewRequest, preview } = await refreshLaunchPreview(dialog);
   expect(previewRequest.source).toEqual(source);
   expect(previewRequest.inputs).toEqual(inputs);
-  expect(previewResponse.ok()).toBe(true);
-  const preview: WorkflowPreviewResponse = await previewResponse.json();
-  await expect(dialog.locator('[data-workflow-preview-summary]')).toBeVisible();
-  if (preview.requiresBypassConfirmation) {
-    await dialog.getByRole('checkbox', { name: /allow every bypass-permission action/i }).check();
-  }
+  await expect(start).toHaveText(preview.requiresBypassConfirmation ? 'Run with bypass' : /^(Run|Start earlier save)$/);
   await expect(start).toBeEnabled();
 
   const [startResponse] = await Promise.all([
@@ -91,16 +79,15 @@ async function expectPinnedRun(
   bundleDigest: string,
   bundle: WorkflowBundle,
   result: string,
-  isDraftTest: boolean,
 ): Promise<void> {
   const detail = await waitForRunDetail(fixture, runId, ({ run }) => run.status !== 'running');
-  expect(detail).toMatchObject({ result, run: { status: 'completed', isDraftTest, bundleDigest } });
+  expect(detail).toMatchObject({ result, run: { status: 'completed', bundleDigest } });
   expect(await fixture.client.get<WorkflowBundleResponse>(`${BASE}/bundles?digest=${bundleDigest}`))
     .toEqual({ bundleDigest, bundle });
   const surface = runSurface(page, `workflow-run:${runId}`);
   await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'completed');
-  await expect(surface.getByText('Live run', { exact: true })).toBeVisible();
-  await expect(surface.getByText('Draft test', { exact: true })).toHaveCount(isDraftTest ? 1 : 0);
+  await expect(surface.getByRole('heading', { level: 2, name: detail.run.name, exact: true })).toBeVisible();
+  await expect(surface.getByText('Draft test', { exact: true })).toHaveCount(0);
   await surface.getByRole('tab', { name: 'Pinned source', exact: true }).click();
   const lines = bundle.files[bundle.entry].split('\n');
   await expect(sourceContent(surface).locator('.cm-line')).toHaveText(lines);
@@ -135,7 +122,6 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     await dismissWorkflowSetup(page);
     const library = await openWorkflowLibrary(page);
     await expect(library.getByRole('button', { name: 'New', exact: true })).toBeVisible();
-    await expect(library.getByRole('button', { name: 'From files', exact: true })).toBeVisible();
     await expect(library.getByRole('button', { name: 'Import', exact: true })).toBeVisible();
     await expect(library.getByRole('button', { name: /publish/i })).toHaveCount(0);
     await expect(page.locator('[data-workflow-definitions]')).toHaveCount(0);
@@ -182,7 +168,7 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     await expect(earlierNotice).toContainText('Selected earlier save');
     await expect(earlierNotice).toContainText(NAME);
     await expect(earlierNotice).toContainText('1 save earlier');
-    await expect(earlierNotice).toContainText('use this save, not the latest save');
+    await expect(earlierNotice).toContainText('You are viewing an earlier save.');
     const runEarlier = details.getByRole('button', { name: 'Run this earlier save', exact: true });
     await expect(runEarlier).toBeEnabled();
     await expect(details.locator('[data-workflow-revision-status]')).toHaveText(`${NAME} is ready.`);
@@ -210,7 +196,7 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     await expect(context).toHaveAttribute('data-workflow-launch-context', 'earlier');
     await expect(context).toContainText('earlier save');
     await expect(context).toContainText('latest save is not changed');
-    await expect(launch).not.toContainText(/\bRevision\s+\d+/);
+    await expect(context).toContainText('Revision 1');
     await expect(launch.getByRole('button', { name: /publish/i })).toHaveCount(0);
     const launchInputs = launch.locator('[data-workflow-launch-inputs]');
     await launchInputs.getByLabel('first_value (text)', { exact: true }).fill('from the browser');
@@ -219,9 +205,9 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     const published = await launchFromDialog(page, launch, executionDirs.project,
       { published: { definitionId, revision: 1 } }, { first_value: 'from the browser' });
     expect(published.preview.bundleDigest).toBe(first.bundleDigest);
-    expect(published.run).toMatchObject({ bundleDigest: first.bundleDigest, isDraftTest: false });
+    expect(published.run).toMatchObject({ bundleDigest: first.bundleDigest, published: { definitionId, revision: 1 } });
     await expectPinnedRun(page, integration, published.run.runId, first.bundleDigest, firstBundle,
-      'published revision one\r\nfrom the browser', false);
+      'published revision one\r\nfrom the browser');
     expect(await definition()).toEqual(before);
 
     phase('opening and editing a separate draft from the earlier save');
@@ -264,22 +250,38 @@ workflow(name="${NAME}", run=run)`,
     await page.keyboard.insertText(draftBundle.files[draftBundle.entry]);
     await expect(source).toContainText('edited draft');
     await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
-    await draft.locator('[data-workflow-test-draft]').click();
-    const tested = await launchFromDialog(page, page.getByRole('dialog', { name: 'Test draft as a live run', exact: true }),
-      executionDirs.project, { draft: { bundle: draftBundle } }, {});
+    const [reply] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === BASE + '/definitions/publish'),
+      saveAndRun(draft, 'Independent copy'),
+    ]);
+    expect(reply.ok()).toBe(true);
+    const copy: WorkflowDefinition = await reply.json();
+    expect(copy.definitionId).not.toBe(definitionId);
+    expect(copy.revision).toBe(1);
+    const tested = await launchFromDialog(page, page.getByRole('dialog', { name: 'Run Independent copy', exact: true }),
+      executionDirs.project, { published: { definitionId: copy.definitionId, revision: 1 } }, {});
     expect(tested.run.runId).not.toBe(published.run.runId);
     expect(tested.preview.bundleDigest).not.toBe(first.bundleDigest);
     expect(tested.preview.bundleDigest).not.toBe(second.bundleDigest);
-    await expectPinnedRun(page, integration, tested.run.runId, tested.preview.bundleDigest, draftBundle, 'edited draft', true);
+    await expectPinnedRun(page, integration, tested.run.runId, tested.preview.bundleDigest, draftBundle, 'edited draft');
 
     expect(await definition()).toEqual(before);
     expect(await client.get<WorkflowBundleResponse>(`${BASE}/bundles?digest=${second.bundleDigest}`))
       .toEqual({ bundleDigest: second.bundleDigest, bundle: secondBundle });
+    phase('restoring the earlier source into an unsaved draft without moving the head');
+    const restore = await openSavedDetails(page, definitionId);
+    await restore.getByRole('button', { name: 'History', exact: true }).click();
+    await restore.locator(`[data-workflow-revision="${first.revision}"]`).check();
+    await restore.locator('[data-workflow-restore-save]').click();
+    await page.locator('[data-workflow-restore-confirm-button]').click();
+    await expect(sourceContent(draft)).toContainText('first_value');
+    await expect(draft.locator('[data-workflow-save]')).toBeEnabled();
+    expect(await definition()).toEqual(before);
     const listed = (await runs()).runs;
     expect(listed).toHaveLength(2);
     expect(listed).toEqual(expect.arrayContaining([
-      expect.objectContaining({ runId: published.run.runId, isDraftTest: false }),
-      expect.objectContaining({ runId: tested.run.runId, isDraftTest: true }),
+      expect.objectContaining({ runId: published.run.runId, published: { definitionId, revision: 1 } }),
+      expect.objectContaining({ runId: tested.run.runId, published: { definitionId: copy.definitionId, revision: 1 } }),
     ]));
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 180_000);

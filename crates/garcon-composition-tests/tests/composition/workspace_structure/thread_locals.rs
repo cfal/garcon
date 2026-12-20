@@ -4,7 +4,7 @@ use super::crates_root;
 use super::panic_sites::{crate_panic_sites, shipping_crate_roots, test_code};
 use super::syntax::Source;
 
-const THREAD_LOCALS: [(&str, &[&str]); 38] = [
+const THREAD_LOCALS: [(&str, &[&str]); 37] = [
     ("garcon-agent-amp", &[]),
     ("garcon-agent-antigravity", &[]),
     ("garcon-agent-claude", &[]),
@@ -41,7 +41,6 @@ const THREAD_LOCALS: [(&str, &[&str]); 38] = [
     ("garcon-link", &[]),
     ("garcon-monty-worker", &[]),
     ("garcon-outbound", &[]),
-    ("garcon-pull-request-reviews", &[]),
     ("garcon-remote-client", &[]),
     ("garcon-runtime", &[]),
     ("garcon-script", &[]),

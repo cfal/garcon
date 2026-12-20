@@ -157,6 +157,7 @@ fn loaded_engine() -> Engine {
     CLOSED.set(0);
     OPENED.set(0);
     let source = WorkflowBundle {
+        run_defaults: None,
         entry: "workflow.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("workflow.py".into(), "pass".into())]),
@@ -308,6 +309,7 @@ fn failed_member_stays_parked_while_sibling_completes() {
 #[test]
 fn source_ranges_follow_original_utf8_and_crlf_bytes() {
     let source = WorkflowBundle {
+        run_defaults: None,
         entry: "workflow.py".into(),
         files: BTreeMap::from([("workflow.py".into(), "é\r\n文x\n".into())]),
         semantics_version: WorkflowSemanticsVersion::Monty,
@@ -352,6 +354,7 @@ impl EvaluatorPass for FailedPass {
 fn declaration_diagnostics_require_a_clean_close_and_advance_errors_are_final() {
     let bundle = Bundle::capture(
         &WorkflowBundle {
+            run_defaults: None,
             entry: "workflow.py".into(),
             files: BTreeMap::from([("workflow.py".into(), "pass".into())]),
             semantics_version: WorkflowSemanticsVersion::Monty,
@@ -433,6 +436,7 @@ fn declaration_diagnostics_require_a_clean_close_and_advance_errors_are_final() 
 fn repeated_prompts_stop_at_the_aggregate_program_budget() {
     let bundle = Bundle::capture(
         &WorkflowBundle {
+            run_defaults: None,
             entry: "workflow.py".into(),
             files: BTreeMap::from([("workflow.py".into(), "pass".into())]),
             semantics_version: WorkflowSemanticsVersion::Monty,
@@ -510,6 +514,7 @@ fn bundled_text_checks_json_escaping_before_replying() {
     let reply = |text: String| {
         let bundle = Bundle::capture(
             &WorkflowBundle {
+                run_defaults: None,
                 entry: "main.py".into(),
                 files: BTreeMap::from([
                     ("main.py".into(), "bundled_text('data.txt')".into()),

@@ -74,7 +74,7 @@ export const SINGLE_RUN_SUITES: Readonly<Record<string, string>> = Object.freeze
     'executor-shutdown', 'executor-shutdown-features',
     'executor-terminals', 'executor-ticket-defaults',
     'executor-unknown-agent', 'git-input-boundaries',
-    'lazy-native-sessions', 'pull-request-reviews', 'shell-notes', 'shell-offline-fork', 'shell-schedules',
+    'lazy-native-sessions', 'shell-notes', 'shell-offline-fork', 'shell-schedules',
     'workflow-bundle-capture',
   ].map(name => [name, 'Owns its Local/remote fixtures or explicit transport/management matrix.'])),
   ...Object.fromEntries([

@@ -1,4 +1,4 @@
-import { cleanup, render, screen } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { WorkflowPreviewResponse } from '$shared/workflow-types';
 import WorkflowPreviewSummary from '../WorkflowPreviewSummary.svelte';
@@ -49,6 +49,7 @@ function preview(): WorkflowPreviewResponse {
 				maxActivations: 2,
 			},
 		],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: true,
 		budget: { maxLaunches: 7 },
 		diagnostics: [],
@@ -56,6 +57,38 @@ function preview(): WorkflowPreviewResponse {
 }
 
 describe('WorkflowPreviewSummary', () => {
+	it('shows workspace scope and dynamic targets even with no declared steps', async () => {
+		const response = preview();
+		response.actions = [];
+		response.requiresBypassConfirmation = false;
+		response.controllerActions.capabilities = [
+			'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
+			'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+		];
+		const { container } = render(WorkflowPreviewSummary, { preview: response });
+		const summary = screen.getByText(/schedule prompts across the workspace/);
+		const details = summary.closest('details')!;
+		expect(details.open).toBe(false);
+		expect(screen.queryByText('Steps')).toBeNull();
+		expect(container.querySelector('input, [role="alert"]')).toBeNull();
+		await fireEvent.click(summary);
+		expect(details.open).toBe(true);
+		expect(details.textContent).toContain('chats on any executor');
+		expect(details.querySelectorAll('li')).toHaveLength(10);
+		for (const label of ['Send message', 'Stop chat', 'Write ticket', 'Schedule prompt']) {
+			expect(details.textContent).toContain(label);
+		}
+	});
+
+	it('shows no limit instead of the internal activation maximum', () => {
+		const response = preview();
+		response.budget = {};
+		response.actions[0].maxActivations = 0xffffffff;
+		render(WorkflowPreviewSummary, { preview: response });
+		expect(screen.getByText(/No launch limit/)).toBeTruthy();
+		expect(document.body.textContent).not.toContain('4294967295');
+	});
+
 	it('shows every consent-relevant setting, route and bypass level', () => {
 		const rendered = render(WorkflowPreviewSummary, {
 			preview: preview(),
@@ -71,9 +104,11 @@ describe('WorkflowPreviewSummary', () => {
 			),
 		).toBe('true');
 		expect(text).toContain('Budget: 7 launches');
+		expect(rendered.container.querySelector('table, [class*="status-warning"]')).toBeNull();
+		expect(rendered.container.querySelectorAll('li > details:not([open])')).toHaveLength(3);
 		expect(
-			[...rendered.container.querySelectorAll('tbody tr')].map((row) =>
-				row.querySelector('td span:nth-child(2)')?.textContent,
+			[...rendered.container.querySelectorAll('[data-workflow-step-kind]')].map((row) =>
+				row.textContent,
 			),
 		).toEqual(['Agent', 'Agent', 'Shell']);
 		expect(text).toContain('executor-remote (inherited)');

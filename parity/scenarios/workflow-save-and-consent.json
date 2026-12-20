@@ -2,7 +2,6 @@
   "name": "workflow-save-and-consent",
   "description": "Deterministic workflow saves, lost-reply retry, stale head refusal, immutable history and earlier bundles, pinned schedule creation, distinct update preview, schedule update conflicts and reapproval, restart and disk state.",
   "server": {
-    "workflowLive": "automatic",
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
       "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}"

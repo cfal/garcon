@@ -53,7 +53,7 @@ fn example_commands(title: &str) -> Vec<Value> {
 }
 
 #[test]
-fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
+fn defines_seven_valid_unique_disabled_global_entries_within_the_shared_budget() {
     let entries = definitions().unwrap();
     assert!(
         entries
@@ -66,6 +66,7 @@ fn defines_six_valid_unique_disabled_global_entries_within_the_shared_budget() {
                 "Garcon: Scheduled prompts",
                 "Garcon: Tickets",
                 "Garcon: Captain",
+                "Garcon: Script (overlap)",
             ])
     );
     assert_eq!(

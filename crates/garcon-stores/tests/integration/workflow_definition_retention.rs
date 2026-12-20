@@ -79,6 +79,7 @@ fn receipt(operation: &str) -> Receipt {
 
 fn bundle(source: &str) -> PinnedBundle {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), source.into())]),

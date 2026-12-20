@@ -15,7 +15,6 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
-import WorkflowLaunchDialogTestHost from './WorkflowLaunchDialogTestHost.svelte';
 import WorkflowSavedLaunchTestHost from './WorkflowSavedLaunchTestHost.svelte';
 
 const server = vi.hoisted(() => ({
@@ -37,7 +36,8 @@ vi.mock('$lib/api/workflows.js', () => ({
 			inputsDigest: 'sha256:inputs',
 			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 			actions: [],
-			requiresBypassConfirmation: false,
+			controllerActions: { scope: 'workspace', capabilities: [] },
+			requiresBypassConfirmation: revision === 99,
 			budget: request.budget,
 			diagnostics: [],
 		};
@@ -89,7 +89,7 @@ async function preview(topic = 'Synthetic topic'): Promise<void> {
 	await waitFor(() => expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull());
 }
 
-async function previewAndStart(label = 'Start live run', topic?: string): Promise<void> {
+async function previewAndStart(label = 'Run', topic?: string): Promise<void> {
 	await preview(topic);
 	const start = screen.getByRole('button', { name: label });
 	await waitFor(() => expect(start).toHaveProperty('disabled', false));
@@ -101,6 +101,41 @@ function folder(): HTMLInputElement {
 }
 
 describe('saved launch', () => {
+	it('shows the only executor in the heading and keeps its default folder editable', async () => {
+		const executors = new ExecutorsStore();
+		executors.applySnapshot([localExecutor]);
+		const catalog = new ModelCatalogStore();
+		catalog.reconcileExecutors([localExecutor]);
+		catalog.lastValidatedAt = Date.now();
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: { executors, catalog },
+		});
+		expect(element('[data-workflow-launch-context]').textContent?.trim()).toBe('Revision 1 · Local');
+		expect(document.querySelector('[data-workflow-launch-executor]')).toBeNull();
+		expect(element('[data-workflow-launch-folder]').closest('details')).toBeNull();
+		expect(folder().value).toBe('/synthetic/project');
+		await fireEvent.input(folder(), { target: { value: '/local/edit' } });
+		expect(folder().value).toBe('/local/edit');
+	});
+
+	it('asks for a missing folder outside advanced options on the selected executor', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(),
+			project: { executorId: 'remote-shared', projectPath: '' },
+		});
+		expect(element('[data-workflow-launch-context]').textContent?.trim()).toBe('Revision 1');
+		expect(element('[data-workflow-launch-executor]').closest('details')).toBeNull();
+		expect(element('[data-workflow-launch-executor]')).toHaveProperty('value', 'remote-shared');
+		expect(screen.getByRole('option', { name: 'Shared executor' })).toBeTruthy();
+		expect(folder().closest('details')).toBeNull();
+		expect(element('[data-workflow-launch] details')).toHaveProperty('open', false);
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		await fireEvent.input(folder(), { target: { value: '/remote/work' } });
+		await waitFor(() => expect(server.previews[0]?.target).toEqual({
+			executorId: 'remote-shared', projectPath: '/remote/work', agentId: 'synthetic-other',
+		}));
+	});
+
 	it('keeps unavailable recovered executor and agent values visible without substituting defaults', () => {
 		const storage = new MemoryIntentReceiptStorage();
 		const target = { executorId: 'missing-executor', projectPath: '/synthetic/recovery/', agentId: 'missing-agent' };
@@ -123,11 +158,11 @@ describe('saved launch', () => {
 		expect(within(agent).getByRole('option', { name: target.agentId })).toHaveProperty('disabled', true);
 		expect(folder().value).toBe(target.projectPath);
 		expect(screen.getByRole('spinbutton', { name: 'Launch budget' })).toHaveProperty('value', '7');
-		expect(screen.getByRole('button', { name: 'Start live run' })).toHaveProperty('disabled', true);
+		expect(screen.getByRole('button', { name: 'Run' })).toHaveProperty('disabled', true);
 		expect(server.previews).toEqual([]);
 	});
 
-	it('keeps the folder and available agent on an executor change and otherwise selects the new default', async () => {
+	it('isolates folder and agent drafts by executor and requires a new destination before preview', async () => {
 		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 1, inputSchema: {}, onstarted: vi.fn() });
 		const executor = screen.getByRole('combobox', { name: 'Executor' });
 		const agent = screen.getByRole('combobox', { name: 'Agent' });
@@ -136,17 +171,27 @@ describe('saved launch', () => {
 		await fireEvent.input(folder(), { target: { value: '/synthetic/custom/' } });
 		await fireEvent.change(executor, { target: { value: 'remote-shared' } });
 		expect(agent).toHaveProperty('value', 'shell');
+		expect(folder().value).toBe('');
+		expect(previewButton).toHaveProperty('disabled', true);
+		await fireEvent.input(folder(), { target: { value: '/remote/shared' } });
+		await fireEvent.change(agent, { target: { value: 'synthetic-other' } });
+		await fireEvent.change(executor, { target: { value: 'local' } });
 		expect(folder().value).toBe('/synthetic/custom/');
+		expect(agent).toHaveProperty('value', 'shell');
+		await fireEvent.change(executor, { target: { value: 'remote-shared' } });
+		expect(folder().value).toBe('/remote/shared');
+		expect(agent).toHaveProperty('value', 'synthetic-other');
 		await fireEvent.change(executor, { target: { value: 'remote-default' } });
 		expect(agent).toHaveProperty('value', 'synthetic-default');
-		expect(folder().value).toBe('/synthetic/custom/');
+		expect(folder().value).toBe('');
+		await fireEvent.input(folder(), { target: { value: '/other/project' } });
 		await fireEvent.input(budget, { target: { value: '' } });
-		expect(previewButton).toHaveProperty('disabled', true);
+		expect(previewButton).toHaveProperty('disabled', false);
 		await fireEvent.input(budget, { target: { value: '7' } });
 		await fireEvent.click(previewButton);
 		await waitFor(() => expect(server.previews).toHaveLength(1));
 		expect(server.previews[0]).toMatchObject({
-			target: { executorId: 'remote-default', projectPath: '/synthetic/custom/', agentId: 'synthetic-default' },
+			target: { executorId: 'remote-default', projectPath: '/other/project', agentId: 'synthetic-default' },
 			budget: { maxLaunches: 7 },
 		});
 	});
@@ -175,6 +220,8 @@ describe('saved launch', () => {
 		const agent = screen.getByRole('combobox', { name: 'Agent' });
 		const previewButton = screen.getByRole('button', { name: 'Preview' });
 		await fireEvent.change(executor, { target: { value: remoteExecutor.id } });
+		expect(folder().value).toBe('');
+		await fireEvent.input(folder(), { target: { value: '/worker/project' } });
 		expect(fetcher).not.toHaveBeenCalled();
 		expect(previewButton).toHaveProperty('disabled', true);
 		await act(() => publishInventory(remoteExecutor));
@@ -204,7 +251,7 @@ describe('saved launch', () => {
 		expect(agent).toHaveProperty('value', 'worker-agent');
 		await fireEvent.click(previewButton);
 		expect(server.previews[0]?.target).toEqual({
-			executorId: remoteExecutor.id, projectPath: '/synthetic/project', agentId: 'worker-agent',
+			executorId: remoteExecutor.id, projectPath: '/worker/project', agentId: 'worker-agent',
 		});
 		expect(fetcher).toHaveBeenCalledTimes(2);
 	});
@@ -270,6 +317,26 @@ describe('saved launch', () => {
 		expect(storage.entries.size).toBe(0);
 	});
 
+	it('keeps a retry bound to the original worker even when another preview has the same digest', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const onstarted = vi.fn();
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await previewAndStart();
+		await waitFor(() => expect(element('[data-workflow-start-uncertain]')).toBeTruthy());
+		const executor = element('[data-workflow-launch-executor]');
+		await fireEvent.change(executor, { target: { value: 'remote-shared' } });
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project' } });
+		await preview();
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked');
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		await fireEvent.change(executor, { target: { value: 'local' } });
+		await previewAndStart('Retry start');
+		await waitFor(() => expect(server.starts).toHaveLength(2));
+		expect(server.starts[1]).toEqual(server.starts[0]);
+	});
+
 	it('blocks other inputs until the unknown start is explicitly discarded', async () => {
 		server.failures.push(new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT'));
 		const onstarted = vi.fn();
@@ -288,7 +355,7 @@ describe('saved launch', () => {
 		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
 		await fireEvent.click(element('[data-workflow-start-discard]'));
 		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
-		await previewAndStart('Start live run', 'Other topic');
+		await previewAndStart('Run', 'Other topic');
 		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
 		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
 	});
@@ -337,7 +404,7 @@ describe('saved launch', () => {
 		expect(server.starts).toHaveLength(1);
 		expect(onstarted).not.toHaveBeenCalled();
 		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Start live run' }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
 		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-2' })));
 		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
 	});
@@ -358,11 +425,11 @@ describe('saved launch', () => {
 		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', false);
 	});
 
-	it('uses saved launch titles without revision or publish wording', () => {
+	it('shows the frozen revision alongside the saved launch title', () => {
 		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, inputSchema: {}, onstarted: vi.fn() });
 		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
 		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('saved');
-		expect(document.querySelector('[role="dialog"]')?.textContent).not.toMatch(/revision|publish/i);
+		expect(document.querySelector('[role="dialog"]')?.textContent).toContain('Revision 2');
 	});
 
 	it('labels an earlier saved launch with explicit context and keeps the exact pinned revision', async () => {
@@ -388,36 +455,28 @@ describe('saved launch', () => {
 		expect(server.starts[0].source).toEqual({ published: { definitionId: 'definition-synthetic', revision: 2 } });
 	});
 
-	it('titles run once launches for the selected save without a numeric revision', () => {
-		const once = {
-			target: { executorId: 'local', projectPath: '/synthetic/project', agentId: 'shell' },
-			inputs: { topic: 'Synthetic topic' },
-			maxLaunches: 1,
-			subject: 'example/project #42',
-		};
-		const first = render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, once, onstarted: vi.fn() });
-		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice for example/project #42' })).toBeTruthy();
-		first.unmount();
-		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 2, once, earlier: true, onstarted: vi.fn() });
-		expect(screen.getByRole('dialog', { name: 'Run an earlier save of Synthetic choice for example/project #42' })).toBeTruthy();
+	it('drops the previous preview quietly while inputs change', async () => {
+		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 99, inputSchema: { topic: 'text' }, onstarted: vi.fn() });
+		await preview();
+		await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Changed' } });
+		expect(document.querySelector('[data-workflow-preview-summary]')).toBeNull();
+		expect(document.querySelector('[data-workflow-bypass-context]')).toBeNull();
+		expect(document.querySelector('[data-workflow-start-uncertain]')).toBeNull();
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
 	});
 
-	it('labels a draft launch as a live test with real effects and a draft-test run', async () => {
-		const onstarted = vi.fn();
-		render(WorkflowLaunchDialogTestHost, { receipt: receiptFor(), onstarted });
-		expect(screen.getByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
-		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('draft');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('live test');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('real effects');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('draft-test run');
-		const start = screen.getByRole('button', { name: 'Start live test' });
-		expect(start).toHaveProperty('disabled', true);
-		await fireEvent.click(screen.getByRole('button', { name: 'Preview' }));
-		await waitFor(() => expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull());
-		await waitFor(() => expect(start).toHaveProperty('disabled', false));
-		await fireEvent.click(start);
-		await waitFor(() => expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: 'run-1' })));
-		expect(server.previews[0].source).toMatchObject({ draft: { bundle: { entry: 'main.py' } } });
-		expect(server.starts[0].source).toMatchObject({ draft: { bundle: { entry: 'main.py' } } });
+	it('starts the pinned bypass revision without a forced limit or checkbox', async () => {
+		render(WorkflowSavedLaunchTestHost, { receipt: receiptFor(), revision: 99, inputSchema: { topic: 'text' }, onstarted: vi.fn() });
+		await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Synthetic topic' } });
+		const run = await screen.findByRole('button', { name: 'Run with bypass' });
+		expect(screen.queryByRole('checkbox')).toBeNull();
+		expect(document.querySelectorAll('[data-workflow-bypass-context]')).toHaveLength(1);
+		expect(document.querySelector('[data-workflow-launch] [class*="status-warning"]')).toBeNull();
+		expect(screen.getByText('Advanced options').closest('details')?.open).toBe(false);
+		expect(server.starts).toHaveLength(0);
+		await fireEvent.click(run);
+		expect(server.starts[0]).toMatchObject({ source: { published: { revision: 99 } }, confirmBypass: true });
+		expect(server.starts[0].budget).toEqual({});
 	});
 });

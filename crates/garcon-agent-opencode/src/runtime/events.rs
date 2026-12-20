@@ -405,6 +405,22 @@ impl OpenCodeRuntime {
             }
             return Ok(());
         };
+        if let Some(session) = self.session(id).filter(|session| {
+            let data = session.borrow();
+            (data.status == SessionStatus::Running && data.deferred_terminal.is_some())
+                || (data.status == SessionStatus::Aborted && data.active_steering_deliveries > 0)
+        }) {
+            if event.kind == "message.part.updated"
+                && accept_unique_open_code_turn_event(
+                    &session.borrow().turn,
+                    &event,
+                    self.logger.as_ref(),
+                )
+            {
+                self.steering.observe_acknowledgement(&session, &event);
+            }
+            return Ok(());
+        }
         if event.kind == "session.status" {
             return self.handle_session_status_event(id, &event);
         }

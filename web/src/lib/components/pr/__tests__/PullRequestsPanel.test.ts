@@ -1,5 +1,6 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { tick } from 'svelte';
 import { getExecutors, getLocalSettings } from '$lib/context';
 import type { MinuteClockStore } from '$lib/stores/minute-clock.svelte.js';
@@ -10,9 +11,8 @@ import { installGitVirtualDiffTestLayout } from '$lib/components/git/__tests__/g
 import PullRequestsPanel from '../PullRequestsPanel.svelte';
 import {
 	PullRequestsStore,
-	type PullRequestBrowserApi,
+	type PullRequestsApi,
 } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-import type { PullRequestConnection } from '$shared/pull-request-browser';
 import type { PullRequestSummary } from '$shared/gh';
 import type { PullRequestDetail } from '$lib/api/pull-requests';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -26,6 +26,8 @@ afterEach(() => {
 vi.mock('$lib/context', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/context')>()),
 	getExecutors: vi.fn(),
+	getRemoteSettings: () => ({ snapshot: null }),
+	getTransientLayers: () => ({}),
 	getLocalSettings: vi.fn(),
 	getMinuteClock: () =>
 		({ currentTime: new Date('2026-01-01T00:00:00Z') }) satisfies Pick<
@@ -65,37 +67,32 @@ function pull(number: number, overrides: Partial<PullRequestSummary>): PullReque
 	};
 }
 
-const connection: PullRequestConnection = {
-	id: 'repo',
-	executorId: 'local',
-	projectPath: '/work/app',
-	repository: { host: 'github.com', nameWithOwner: 'acme/app' },
-	url: 'https://github.com/acme/app',
-	viewerLogin: 'viewer',
-	updatedAt: '2026-01-01T00:00:00Z',
-	scan: { status: 'ok', scannedAt: '2026-01-01T00:00:00Z', message: null },
-};
-
+const target = { executorId: 'local', projectPath: '/work/app' };
 const snapshot = {
-	connections: [connection],
+	repo: { url: 'https://github.com/acme/app', nameWithOwner: 'acme/app' },
+	viewerLogin: 'viewer',
+	instanceId: 'instance',
+	executorId: 'local',
 	pulls: [pull(7, { reviewRequest: 'me' }), pull(8, { authoredByViewer: true, isDraft: true })],
 };
 
 function setup(
-	options: { getDetail?: PullRequestBrowserApi['detail']; snapshot?: typeof snapshot } = {},
+	options: {
+		absent?: boolean;
+		mobile?: boolean;
+		getDetail?: PullRequestsApi['detail'];
+		snapshot?: typeof snapshot;
+	} = {},
 ) {
 	let current = structuredClone(options.snapshot ?? snapshot);
 	const getDetail = vi.fn(options.getDetail ?? (() => new Promise<never>(() => {})));
 	const api = {
-		connections: vi.fn(async () => ({ connections: current.connections })),
-		connect: vi.fn<PullRequestBrowserApi['connect']>(),
-		list: vi.fn(async (id: string) => ({
-			connection: current.connections.find((connection) => connection.id === id)!,
-			pulls: current.pulls,
+		list: vi.fn<PullRequestsApi['list']>(async (project) => ({
+			...current,
+			executorId: project.executorId,
 		})),
 		detail: getDetail,
-		scan: vi.fn<PullRequestBrowserApi['scan']>(async () => ({ accepted: true })),
-	} satisfies PullRequestBrowserApi;
+	} satisfies PullRequestsApi;
 	const controller = new PullRequestsStore({ api });
 	controllers.push(controller);
 	const executors = new ExecutorsStore();
@@ -111,8 +108,9 @@ function setup(
 		},
 	]);
 	vi.mocked(getExecutors).mockReturnValue(executors);
+	if (!options.absent) controller.selection.selectResolvedProject(target);
 	controller.setPresentationVisible(true);
-	render(PullRequestsPanel, { controller });
+	render(PullRequestsPanel, { controller, isMobile: options.mobile ?? false });
 	async function refresh(next: typeof snapshot): Promise<void> {
 		current = next;
 		await controller.refresh();
@@ -211,54 +209,43 @@ describe('PullRequestsPanel', () => {
 			};
 		}
 
-		it.each(['head', 'executor', 'project', 'repository', 'host'])(
-			'discards mounted detail and fences a pending metadata reply when %s changes',
-			async (change) => {
-				const original = diffDetail();
-				const stale = Promise.withResolvers<PullRequestDetail>();
-				const replacement = Promise.withResolvers<PullRequestDetail>();
-				const getDetail = vi
-					.fn<PullRequestBrowserApi['detail']>()
-					.mockResolvedValueOnce(original)
-					.mockReturnValueOnce(stale.promise)
-					.mockReturnValue(replacement.promise);
-				const { controller, refresh } = setup({ getDetail });
-				await fireEvent.click((await screen.findAllByText('Change 7'))[0]);
-				await fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
-				await waitFor(() =>
-					expect(document.querySelector('[data-git-diff-review-row]')).not.toBeNull(),
-				);
-				const refreshed = refreshedSnapshot({ updatedAt: '2026-01-02T00:00:00Z' });
-				await refresh(refreshed);
-				await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
-				const changed = structuredClone(refreshed);
-				if (change === 'head') changed.pulls[0].headRefOid = 'b'.repeat(40);
-				if (change === 'executor')
-					changed.connections[0].executorId = '11111111-1111-4111-8111-111111111111';
-				if (change === 'project') changed.connections[0].projectPath = '/other/app';
-				if (change === 'repository') {
-					changed.connections[0].repository.nameWithOwner = 'acme/other';
-					changed.connections[0].url = 'https://github.com/acme/other';
-				}
-				if (change === 'host') changed.connections[0].repository.host = 'git.example.invalid';
-				await refresh(changed);
-				await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(3));
-				await tick();
-				expect(controller.detail).toBeNull();
-				expect(document.querySelector('[data-git-virtual-diff-root]')).toBeNull();
-				expect(getDetail.mock.calls[1][2]?.signal?.aborted).toBe(true);
-				stale.resolve(original);
-				await tick();
-				expect(controller.detail).toBeNull();
-				replacement.resolve({
-					...original,
-					documentId: 'replacement',
-					headRefOid: changed.pulls[0].headRefOid,
-				});
-				await waitFor(() => expect(controller.detail?.documentId).toBe('replacement'));
-				controller.dispose();
-			},
-		);
+		it('discards mounted detail and fences a pending metadata reply when the head changes', async () => {
+			const original = diffDetail();
+			const stale = Promise.withResolvers<PullRequestDetail>();
+			const replacement = Promise.withResolvers<PullRequestDetail>();
+			const getDetail = vi
+				.fn<PullRequestsApi['detail']>()
+				.mockResolvedValueOnce(original)
+				.mockReturnValueOnce(stale.promise)
+				.mockReturnValue(replacement.promise);
+			const { controller, refresh } = setup({ getDetail });
+			await fireEvent.click((await screen.findAllByText('Change 7'))[0]);
+			await fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
+			await waitFor(() =>
+				expect(document.querySelector('[data-git-diff-review-row]')).not.toBeNull(),
+			);
+			const refreshed = refreshedSnapshot({ updatedAt: '2026-01-02T00:00:00Z' });
+			await refresh(refreshed);
+			await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
+			const changed = structuredClone(refreshed);
+			changed.pulls[0].headRefOid = 'b'.repeat(40);
+			await refresh(changed);
+			await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(3));
+			await tick();
+			expect(controller.detail).toBeNull();
+			expect(document.querySelector('[data-git-virtual-diff-root]')).toBeNull();
+			expect(getDetail.mock.calls[1][2]?.signal?.aborted).toBe(true);
+			stale.resolve(original);
+			await tick();
+			expect(controller.detail).toBeNull();
+			replacement.resolve({
+				...original,
+				documentId: 'replacement',
+				headRefOid: changed.pulls[0].headRefOid,
+			});
+			await waitFor(() => expect(controller.detail?.documentId).toBe('replacement'));
+			controller.dispose();
+		});
 
 		it.each([
 			{ updatedAt: '2026-01-02T00:00:00Z' },
@@ -482,156 +469,100 @@ describe('PullRequestsPanel', () => {
 			},
 		);
 
-		it.each(['initial', 'head', 'executor'])(
-			'keeps detail empty when the %s load fails',
-			async (change) => {
-				const replacement = Promise.withResolvers<PullRequestDetail>();
-				const getDetail = vi.fn<PullRequestBrowserApi['detail']>();
-				if (change !== 'initial') getDetail.mockResolvedValueOnce(diffDetail());
-				getDetail.mockReturnValue(replacement.promise);
-				const { controller, refresh } = setup({ getDetail });
-				await fireEvent.click((await screen.findAllByText('Change 7'))[0]);
-				await fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
-				if (change !== 'initial') {
-					await waitFor(() =>
-						expect(document.querySelector('[data-git-diff-review-row]')).not.toBeNull(),
-					);
-					const changed = structuredClone(refreshedSnapshot({}));
-					if (change === 'head') changed.pulls[0].headRefOid = 'b'.repeat(40);
-					else changed.connections[0].executorId = '11111111-1111-4111-8111-111111111111';
-					await refresh(changed);
-					await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
-				}
-				replacement.reject(new Error('Detail unavailable.'));
-				await screen.findByText('Detail unavailable.');
-				expect(controller.detail).toBeNull();
-				expect(document.querySelector('[data-git-virtual-diff-root]')).toBeNull();
+		it.each(['initial', 'head'])('keeps detail empty when the %s load fails', async (change) => {
+			const replacement = Promise.withResolvers<PullRequestDetail>();
+			const getDetail = vi.fn<PullRequestsApi['detail']>();
+			if (change !== 'initial') getDetail.mockResolvedValueOnce(diffDetail());
+			getDetail.mockReturnValue(replacement.promise);
+			const { controller, refresh } = setup({ getDetail });
+			await fireEvent.click((await screen.findAllByText('Change 7'))[0]);
+			await fireEvent.click(screen.getByRole('tab', { name: /Changes/ }));
+			if (change !== 'initial') {
+				await waitFor(() =>
+					expect(document.querySelector('[data-git-diff-review-row]')).not.toBeNull(),
+				);
+				const changed = structuredClone(refreshedSnapshot({}));
+				if (change === 'head') changed.pulls[0].headRefOid = 'b'.repeat(40);
+				await refresh(changed);
+				await waitFor(() => expect(getDetail).toHaveBeenCalledTimes(2));
+			}
+			replacement.reject(new Error('Detail unavailable.'));
+			await screen.findByText('Detail unavailable.');
+			expect(controller.detail).toBeNull();
+			expect(document.querySelector('[data-git-virtual-diff-root]')).toBeNull();
 
-				controller.dispose();
-			},
-		);
-	});
-	it('distinguishes repository hosts and keeps compact navigation usable', async () => {
-		const { controller } = setup({
-			snapshot: {
-				...snapshot,
-				connections: [
-					connection,
-					{
-						...connection,
-						id: 'enterprise',
-						repository: { ...connection.repository, host: 'git.example.invalid' },
-					},
-				],
-			},
+			controller.dispose();
 		});
-		await screen.findByRole('option', { name: 'acme/app' });
-		await screen.findByRole('option', { name: 'git.example.invalid/acme/app' });
-		controller.repositoryFilter = 'repo';
+	});
+
+	it('cancels stale lists and details when selecting a remote checkout', async () => {
+		const { controller, api, getDetail } = setup();
 		await fireEvent.click(await screen.findByRole('button', { name: /Change 7/ }));
-		const title = await screen.findByRole('link', { name: 'Change 7' });
-		expect(title.getAttribute('href')).toBe('https://github.com/acme/app/pull/7');
-		expect(title.getAttribute('target')).toBe('_blank');
-		expect(screen.queryByRole('tab', { name: 'Review' })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'All pull requests' }));
-		expect(screen.getByRole('textbox', { name: 'Search or paste a PR link' })).not.toBeNull();
+		const stale = Promise.withResolvers<typeof snapshot>();
+		api.list.mockReturnValueOnce(stale.promise);
+		const pending = controller.refresh();
+		const remote = { ...target, executorId: REMOTE };
+		controller.selection.selectResolvedProject(remote);
+		expect(controller.selectedEntry).toBeNull();
+		expect(getDetail.mock.calls[0][2]?.signal?.aborted).toBe(true);
+		expect(api.list.mock.calls[1][1]?.signal?.aborted).toBe(true);
+		expect(api.list.mock.calls[2][0]).toEqual(remote);
+		stale.resolve({ ...snapshot, pulls: [] });
+		await pending;
+		await fireEvent.click(await screen.findByRole('button', { name: /Change 7/ }));
+		expect(getDetail.mock.calls[1][0]).toEqual({
+			...remote,
+			repository: { host: 'github.com', nameWithOwner: 'acme/app' },
+		});
 	});
-
-	it('connects an explicit remote checkout without sending review settings', async () => {
-		const { api, executors, controller } = setup({ snapshot: { connections: [], pulls: [] } });
-		const pending = Promise.withResolvers<{ connection: PullRequestConnection }>();
-		api.connect.mockReturnValueOnce(pending.promise);
-		await fireEvent.click(await screen.findByRole('button', { name: 'Connect repository' }));
-		const select = screen.getByRole<HTMLSelectElement>('combobox', { name: 'Executor' });
-		const path = screen.getByRole('textbox', { name: 'Absolute checkout path' });
-		select.selectedIndex = 2;
-		await fireEvent.change(select);
-		await fireEvent.input(path, { target: { value: '/remote/app' } });
-		executors.applySnapshot(
-			executors.executors.map((executor) => ({
-				...executor,
-				enabled: executor.id !== REMOTE,
-			})),
-		);
-		const dialog = within(await screen.findByRole('dialog', { name: 'Repositories' }));
-		const submit = dialog.getByRole('button', { name: 'Connect repository' });
-		expect(submit).toHaveProperty('disabled', true);
-		expect(select).toHaveProperty('value', REMOTE);
-		expect(api.connect).not.toHaveBeenCalled();
-		executors.applySnapshot(
-			executors.executors.map((executor) => ({ ...executor, enabled: true })),
-		);
+	it('returns to the list on mobile after changing folders and ignores a late detail', async () => {
+		const stale = Promise.withResolvers<PullRequestDetail>();
+		const { controller, api } = setup({ mobile: true, getDetail: () => stale.promise });
+		await fireEvent.click(await screen.findByRole('button', { name: /Change 7/ }));
+		expect(document.querySelector('[data-pr-list]')?.hasAttribute('inert')).toBe(true);
+		const next = { ...target, projectPath: '/different' };
+		controller.selection.selectResolvedProject(next);
+		stale.resolve({
+			...snapshot.pulls[0],
+			documentId: 'old',
+			reviewId: 'old',
+			body: 'Old description',
+			mergeable: 'mergeable',
+			checks: [],
+			files: [],
+			fileBodies: {},
+			threads: [],
+		});
+		await screen.findByRole('button', { name: /Change 7/ });
+		expect(api.list.mock.calls[1][0]).toEqual(next);
+		expect(controller.detail).toBeNull();
+		expect(controller.selectedKey).toBeNull();
+	});
+	it('refreshes only for the visible executor and once on reopening', async () => {
+		const { controller, api } = setup();
+		await screen.findByText('Change 7');
+		gitProjectInvalidations.markChanged(REMOTE);
 		await tick();
-		expect(submit).toHaveProperty('disabled', false);
-		await fireEvent.submit(submit.closest('form')!);
-		expect(api.connect).toHaveBeenCalledExactlyOnceWith({
-			executorId: REMOTE,
-			projectPath: '/remote/app',
-		});
-		expect(screen.getByRole('button', { name: 'Saving...' })).toHaveProperty('disabled', true);
-		const connected = {
-			...connection,
-			executorId: REMOTE,
-			projectPath: '/remote/resolved',
-			viewerLogin: 'resolved-login',
-		};
-		api.connections.mockResolvedValue({ connections: [connected] });
-		api.list.mockResolvedValue({ connection: connected, pulls: snapshot.pulls });
-		pending.resolve({ connection: connected });
-		await screen.findByText('Remote · @resolved-login');
-		expect(screen.getByText('/remote/resolved')).not.toBeNull();
-		expect(screen.queryByRole('button', { name: 'Disconnect' })).toBeNull();
-		expect(api.scan).not.toHaveBeenCalled();
-		expect(controller.connections).toEqual([connected]);
+		expect(api.list).toHaveBeenCalledTimes(1);
+		gitProjectInvalidations.markChanged(target.executorId);
+		await tick();
+		expect(api.list).toHaveBeenCalledTimes(2);
+		controller.setPresentationVisible(false);
+		gitProjectInvalidations.markChanged(target.executorId);
+		await tick();
+		expect(api.list).toHaveBeenCalledTimes(2);
+		controller.setPresentationVisible(true);
+		expect(api.list).toHaveBeenCalledTimes(3);
 	});
-
-	it('waits for a scan result and retains the last good rows on a failure', async () => {
-		const { api, controller, refresh } = setup();
-		await screen.findByRole('button', { name: /Change 7/ });
-		await fireEvent.click(screen.getByRole('button', { name: 'Repositories' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Scan now' }));
-		expect(api.scan).toHaveBeenCalledExactlyOnceWith({ connectionId: connection.id });
-		expect(controller.isScanning).toBe(true);
-		await waitFor(() => expect(controller.refreshing).toBe(false));
-		await refresh({
-			...snapshot,
-			connections: [{ ...connection, scan: { ...connection.scan, status: 'pending' } }],
-		});
-		expect(controller.isScanning).toBe(true);
-		api.list.mockRejectedValueOnce(new Error('List temporarily unavailable'));
-		await refresh({
-			...snapshot,
-			connections: [
-				{
-					...connection,
-					scan: {
-						status: 'failed',
-						scannedAt: connection.scan.scannedAt,
-						message: 'Synthetic scan failure',
-					},
-				},
-			],
-		});
-		await screen.findByText('Synthetic scan failure');
-		expect(controller.isScanning).toBe(false);
-		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
-		expect(screen.getByRole('button', { name: /Change 7/ })).not.toBeNull();
-		expect(screen.getByText(/Showing their last saved pull requests/)).not.toBeNull();
+	it('waits for a project and retries a failed list', async () => {
+		const { controller, api } = setup({ absent: true });
+		expect(api.list).not.toHaveBeenCalled();
+		api.list.mockRejectedValueOnce(new Error('Offline'));
+		controller.selection.selectResolvedProject(target);
+		await screen.findByText('Offline');
+		await fireEvent.click(screen.getByRole('button', { name: /Retry/ }));
+		await screen.findByText('Change 7');
 	});
-
-	it("never labels a previous host's cached list as the replacement repository", async () => {
-		const { api, controller, refresh } = setup();
-		await screen.findByRole('button', { name: /Change 7/ });
-		api.list.mockRejectedValueOnce(new Error('List unavailable'));
-		await refresh({
-			...snapshot,
-			connections: [
-				{ ...connection, repository: { ...connection.repository, host: 'git.example.invalid' } },
-			],
-		});
-		expect(controller.entries).toEqual([]);
-	});
-
 	it('counts neutral and skipped checks separately', async () => {
 		setup({
 			getDetail: async () => ({

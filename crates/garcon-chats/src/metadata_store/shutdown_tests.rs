@@ -107,3 +107,64 @@ async fn reports_the_await_holding_metadata_shutdown() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn workflow_metadata_is_separate_from_chat_previews_and_pruned_on_detach() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let id = ChatId::parse_str("1787000000000001").unwrap();
+            registry
+                .register_workflow_run(
+                    id.clone(),
+                    crate::registry_contracts::WorkflowRunEntry {
+                        definition_id: "definition".into(),
+                        project_path: "/fixture".into(),
+                        executor_id: "local".into(),
+                        title: "Example".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let path = root.path().join(METADATA_FILE);
+            let index = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(HeldPreview(RefCell::new(None))),
+                MetadataIndexOptions {
+                    path: Some(path.clone()),
+                    ..Default::default()
+                },
+            )
+            .await;
+            let entry = WorkflowMetadata {
+                updated_at: "2027-01-01T00:00:00.000Z".into(),
+                journal_version: garcon_contract::js_safe_u64::JsSafeU64::new(2).unwrap(),
+                status: garcon_contract::workflows::WorkflowRunStatus::Completed,
+            };
+            index.record_workflow(&id, entry.clone());
+            index.record_workflow(
+                &id,
+                WorkflowMetadata {
+                    journal_version: garcon_contract::js_safe_u64::JsSafeU64::ONE,
+                    status: garcon_contract::workflows::WorkflowRunStatus::Running,
+                    ..entry.clone()
+                },
+            );
+            index.flush().await.unwrap();
+            let snapshot = load_persisted(Some(&path)).await;
+            assert_eq!(snapshot.workflows[&id], entry);
+            let metadata = index.validated_metadata();
+            let compare = crate::chat_order_ranking::build_entry_order_comparator(
+                garcon_contract::chat_order_sort::ChatOrderSortKey::Activity,
+                &metadata,
+            );
+            assert!(compare(&id, "1787000010000001") < 0.0);
+            assert!(snapshot.chats.is_empty());
+            registry.remove_workflow_run(&id).await.unwrap();
+            index.remove_workflow(&id);
+            index.flush().await.unwrap();
+            assert!(load_persisted(Some(&path)).await.workflows.is_empty());
+        })
+        .await;
+}

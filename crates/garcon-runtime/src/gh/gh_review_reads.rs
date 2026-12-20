@@ -1,8 +1,6 @@
 use std::collections::HashSet;
 
-use garcon_contract::gh::{
-    GhActorIdentity, GhRepositoryIdentity, PullRequestListResult, PullRequestReviewTarget,
-};
+use garcon_contract::gh::{GhRepositoryIdentity, PullRequestListResult};
 use garcon_contract::gh_identity::{gh_repository_identity, same_gh_repository};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode as Code};
 use garcon_interface::resources::ExecutorResult;
@@ -10,13 +8,37 @@ use garcon_js::number_to_string;
 use serde_json::{Value, json};
 use tokio_util::sync::CancellationToken;
 
-use super::gh_mappers::{build_pull_request_list, build_review_target, text};
-use super::gh_repository::{assert_gh_actor, repository_fields, require_gh_actor};
-use super::gh_review_queries::{
-    LABELS_QUERY, LIST_QUERY, REQUESTED_QUERY, REVIEW_REQUESTS_QUERY, REVIEW_TARGET_QUERY,
-};
-use super::gh_types::{GhCommandOptions, GhDomainError};
+use super::gh_mappers::{build_pull_request_list, text};
+use super::gh_repository::repository_fields;
+use super::gh_review_queries::{LABELS_QUERY, LIST_QUERY, REQUESTED_QUERY, REVIEW_REQUESTS_QUERY};
+use super::gh_types::GhCommandOptions;
 use super::run::run_gh_json;
+
+struct Viewer {
+    id: String,
+    login: String,
+}
+
+impl Viewer {
+    fn parse(raw: &Value) -> Result<Self, GitServiceError> {
+        let id = text(raw, "id");
+        let login = text(raw, "login");
+        if raw.as_object().is_none_or(|object| object.len() != 2)
+            || [id, login].iter().any(|value| {
+                value.is_empty() || garcon_js::utf16::len(value) > 256 || value.contains('\0')
+            })
+        {
+            return Err(GitServiceError::new(
+                Code::GIT_INVALID_RESULT,
+                "GitHub returned an invalid account identity.",
+            ));
+        }
+        Ok(Self {
+            id: id.into(),
+            login: login.into(),
+        })
+    }
+}
 
 struct ReadContext<'a> {
     project: &'a str,
@@ -37,7 +59,7 @@ impl ReadContext<'_> {
         query: &str,
         fields: &[String],
         cursor: Option<&str>,
-        viewer: Option<&GhActorIdentity>,
+        viewer: Option<&Viewer>,
     ) -> ExecutorResult<Value> {
         let mut args = vec![
             "api".into(),
@@ -57,9 +79,17 @@ impl ReadContext<'_> {
         )
         .await?;
         let data = &raw["data"];
-        let actor = require_gh_actor(&data["viewer"])?;
-        if let Some(viewer) = viewer {
-            assert_gh_actor(&actor, viewer)?;
+        if let Some(viewer) = viewer
+            && Viewer::parse(&data["viewer"])?.id != viewer.id
+        {
+            return Err(GitServiceError::new(
+                Code::GIT_CONFLICT,
+                format!(
+                    "The GitHub account has changed. Switch back to {} before continuing.",
+                    viewer.login
+                ),
+            )
+            .into());
         }
         let repo = &data["repository"];
         if !repo.is_null()
@@ -124,7 +154,7 @@ pub(crate) async fn read_pull_request_list(
     };
     let fields = repository_fields(identity);
     let mut raw = context.graphql(LIST_QUERY, &fields, None, None).await?;
-    let viewer = require_gh_actor(&raw["data"]["viewer"])?;
+    let viewer = Viewer::parse(&raw["data"]["viewer"])?;
     let repository = &mut raw["data"]["repository"];
     if repository.is_null() {
         return Err("GitHub returned no repository for this project.".into());
@@ -183,47 +213,4 @@ pub(crate) async fn read_pull_request_list(
         })
         .await?;
     build_pull_request_list(&raw)
-}
-
-fn pull_not_found() -> GhDomainError {
-    GhDomainError::new("NOT_FOUND", "Pull request not found.")
-}
-
-pub(crate) async fn read_review_target(
-    project: &str,
-    identity: &GhRepositoryIdentity,
-    number: u64,
-    marker: &str,
-    signal: Option<&CancellationToken>,
-) -> ExecutorResult<PullRequestReviewTarget> {
-    let context = ReadContext {
-        project,
-        identity,
-        signal,
-    };
-    let mut fields = repository_fields(identity);
-    fields.extend(["-F".into(), format!("number={number}")]);
-    let mut raw = context
-        .graphql(REVIEW_TARGET_QUERY, &fields, None, None)
-        .await?;
-    let viewer = require_gh_actor(&raw["data"]["viewer"])?;
-    let pull = &mut raw["data"]["repository"]["pullRequest"];
-    if pull.is_null() {
-        return Err(pull_not_found().into());
-    }
-    let comments = complete_connection(take(pull, "comments"), async |cursor| {
-        let page = context
-            .graphql(REVIEW_TARGET_QUERY, &fields, Some(cursor), Some(&viewer))
-            .await?;
-        let current = &page["data"]["repository"]["pullRequest"];
-        if current.is_null() {
-            return Err(pull_not_found().into());
-        }
-        pull["state"] = current["state"].clone();
-        pull["headRefOid"] = current["headRefOid"].clone();
-        Ok(current["comments"].clone())
-    })
-    .await?;
-    pull["comments"] = comments;
-    Ok(build_review_target(&raw, marker).ok_or_else(pull_not_found)?)
 }

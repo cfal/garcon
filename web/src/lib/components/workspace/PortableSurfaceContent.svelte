@@ -36,9 +36,6 @@
 	);
 	const ticketsRenderer = lazyRenderer(() => import('$lib/components/tickets/TicketsPanel.svelte'));
 	const usageRenderer = lazyRenderer(() => import('$lib/components/usage/UsagePanel.svelte'));
-	const workflowLibraryRenderer = lazyRenderer(
-		() => import('$lib/components/workflows/WorkflowLibrary.svelte'),
-	);
 	const workflowEditorRenderer = lazyRenderer(
 		() => import('$lib/components/workflows/WorkflowEditorSurface.svelte'),
 	);
@@ -48,8 +45,6 @@
 </script>
 
 <script lang="ts">
-	import { page } from '$app/state';
-	import { workflowOriginFromUrl } from '$lib/workflows/runs/workflow-origin-link.js';
 	import {
 		getChatSessions,
 		getTicketSourceNavigation,
@@ -210,11 +205,9 @@
 	{:else if surface.type === 'singleton' && surface.kind === 'pull-requests'}
 		{@const controller = singletonSurfaces.pullRequests()}
 		{#await pullRequestsRenderer() then PullRequestsPanel}
-			{@const origin = visible ? workflowOriginFromUrl(page.url.searchParams) : null}
 			<PullRequestsPanel
 				{controller}
 				isMobile={presentation === 'mobile'}
-				focusPull={origin?.kind === 'pullRequest' ? origin : null}
 			/>
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'commit'}
@@ -268,9 +261,9 @@
 			<UsagePanel {controller} {presentation} />
 		{/await}
 	{:else if surface.type === 'singleton' && surface.kind === 'workflows'}
-		{#await workflowLibraryRenderer() then WorkflowLibrary}
-			<WorkflowLibrary {visible} {presentation} />
-		{/await}
+		<button type="button" onclick={() => void workspace.openSingleton('workflows')}
+			>{m.workflow_open_library()}</button
+		>
 	{:else if surface.type === 'singleton' && surface.kind === 'chat-board'}
 		{@const controller = singletonSurfaces.chatBoard()}
 		{#await chatBoardRenderer() then ChatBoardPanel}

@@ -18,7 +18,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
 import type { WorkflowDefinitionApi, WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
-import WorkflowScheduleDialog from '../WorkflowScheduleDialog.svelte';
+import WorkflowScheduleUpdateDialog from '../WorkflowScheduleUpdateDialog.svelte';
 import { loadPinnedRevisionBundle, MAX_PINNED_DETAIL_PAGES } from '../workflow-schedule-update.js';
 
 const definitionMocks = vi.hoisted(() => ({
@@ -141,6 +141,7 @@ function previewResponse(configDigest = 'sha256:update-config'): WorkflowSchedul
 			inputsDigest: 'sha256:inputs',
 			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 			budget: { maxLaunches: 2 },
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,
 			actions: [],
 			diagnostics: [],
@@ -212,7 +213,7 @@ afterEach(() => {
 async function renderDialog() {
 	const onviewschedules = vi.fn();
 	const onclose = vi.fn();
-	render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules, onclose });
+	render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules, onclose });
 	await screen.findByRole('heading', { name: 'Update schedule Nightly review' });
 	await waitFor(() => expect(screen.getByLabelText('Previous').textContent).toContain('return {}'), { timeout: 5000 });
 	return { onviewschedules, onclose };
@@ -731,7 +732,7 @@ describe('workflow schedule update consent', () => {
 			{ at: '2030-01-02T09:00:00.000Z', scheduledPromptId: 'schedule-test', promptLabel: 'Nightly review', outcome: 'failed', chatId: null, message: 'Executor refused admission' },
 			{ at: '2030-01-03T09:00:00.000Z', scheduledPromptId: 'other-schedule', promptLabel: 'Other', outcome: 'failed', chatId: null, message: 'Other failure' },
 		]));
-		render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
 		const history = await screen.findByRole('region', { name: 'Earlier firings and refusals' });
 		expect(history.textContent).toContain('Started workflow');
 		expect(history.textContent).toContain('Failed');
@@ -743,7 +744,7 @@ describe('workflow schedule update consent', () => {
 	it('shows spent schedule state without offering an update', async () => {
 		prompts = new ScheduledPromptsStore();
 		prompts.applySnapshot(snapshot([storedPrompt({ remainingFirings: 0 })]));
-		render(WorkflowScheduleDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
+		render(WorkflowScheduleUpdateDialog, { prepared, scheduleId: 'schedule-test', onviewschedules: vi.fn(), onclose: vi.fn() });
 		expect(await screen.findByText(/^This schedule has no firings left to update/)).toBeTruthy();
 		expect(screen.getByRole('button', { name: 'Preview update' })).toHaveProperty('disabled', true);
 		expect(fetcher).not.toHaveBeenCalled();

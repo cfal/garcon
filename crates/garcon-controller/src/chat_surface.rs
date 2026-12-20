@@ -134,7 +134,8 @@ impl ChatReadStorage {
         workspace: &Path,
         clock: Rc<dyn Clock>,
     ) -> ExecutorResult<(Rc<MetadataIndex>, Rc<LedgerMetadataSource>)> {
-        let registered = self.registry.list_chat_ids();
+        let mut registered = self.registry.list_chat_ids();
+        registered.extend(self.registry.snapshot().workflow_runs.keys().cloned());
         self.settings.reconcile_with_registry(&registered).await?;
         let source = Rc::new(LedgerMetadataSource::new(self.transcript.store.clone()));
         let metadata = MetadataIndex::open(

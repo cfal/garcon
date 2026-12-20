@@ -35,6 +35,30 @@ impl SettingsStore {
         .await
     }
 
+    pub async fn ensure_workflow_order(&self, id: &ChatId, archived: bool) -> StoreResult<()> {
+        self.mutate(|settings| {
+            if [
+                &settings.pinned_chat_ids,
+                &settings.normal_chat_ids,
+                &settings.archived_chat_ids,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|entry| entry == id.as_str())
+            {
+                return Ok(Mutation::Unchanged(()));
+            }
+            let group = if archived {
+                &mut settings.archived_chat_ids
+            } else {
+                &mut settings.normal_chat_ids
+            };
+            group.insert(0, id.to_string());
+            Ok(Mutation::Save((), vec![list_change("chat-added", id)]))
+        })
+        .await
+    }
+
     pub async fn ensure_in_normal(&self, chat_id: &ChatId) -> StoreResult<()> {
         let chat_id = chat_id.as_str();
         self.mutate(|settings| {
@@ -118,6 +142,30 @@ impl SettingsStore {
             .archived_chat_ids
             .iter()
             .any(|id| id == chat_id)
+    }
+
+    pub async fn archive_workflow_branch(self: &Rc<Self>, ids: Vec<String>) -> StoreResult<()> {
+        self.mutate_detached(move |settings| {
+            let archived = settings.archived_chat_ids.iter().collect::<HashSet<_>>();
+            let mut added = ids
+                .into_iter()
+                .filter(|id| !archived.contains(id))
+                .collect::<Vec<_>>();
+            if added.is_empty() {
+                return Ok(Mutation::Unchanged(()));
+            }
+            let before = pinned_order(settings);
+            let moving = added.iter().collect::<HashSet<_>>();
+            settings.pinned_chat_ids.retain(|id| !moving.contains(id));
+            settings.normal_chat_ids.retain(|id| !moving.contains(id));
+            let mut events = pinned_version_change(settings, &before);
+            events.extend(added.iter().map(|id| list_change("archive-toggled", id)));
+            added.reverse();
+            added.append(&mut settings.archived_chat_ids);
+            settings.archived_chat_ids = added;
+            Ok(Mutation::Save((), events))
+        })
+        .await
     }
 
     pub async fn set_archived(

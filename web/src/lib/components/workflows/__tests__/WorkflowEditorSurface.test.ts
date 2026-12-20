@@ -1,6 +1,14 @@
 import { workflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
-import { cleanup, fireEvent, render, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
+import type { WorkflowSimulateRequest, WorkflowValidateRequest } from '$shared/workflow-types';
+import {
+	pendingDecision,
+	reviewLoopTrace,
+	simulateResponse,
+} from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { stubNarrowLayout } from './workflow-narrow-layout-stub.js';
 
 const scrollRegions = vi.hoisted(() => ({ registered: 0, released: 0 }));
 vi.mock('$lib/workspace/workspace-scroll-region.js', () => ({
@@ -11,15 +19,22 @@ vi.mock('$lib/workspace/workspace-scroll-region.js', () => ({
 		};
 	},
 }));
+vi.mock('../WorkflowRunDefaults.svelte', async () => ({
+	default: (await import('./WorkflowEditorRunDefaultsStub.svelte')).default,
+}));
 import { CompositeRendererProvider } from '$lib/workspace/composite-renderer-provider.js';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 import { WORKFLOW_MAX_BUNDLE_BYTES } from '$shared/workflow-types';
 import { workflowDraftStorageKey } from '$lib/utils/local-persistence.js';
-import { browserWorkflowDraftStorage, parsePersistedWorkflowDraft, type WorkflowDraftStorage } from '$lib/workflows/drafts/workflow-draft-storage.js';
+import {
+	browserWorkflowDraftStorage,
+	parsePersistedWorkflowDraft,
+	type WorkflowDraftStorage,
+} from '$lib/workflows/drafts/workflow-draft-storage.js';
 import { memoryRunReceiptStorage } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
-import { validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { validateResponse, SYNTHETIC_DIGEST } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import { workflowEditorSurface } from '$lib/workspace/surface-types.js';
 import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelte';
@@ -27,8 +42,9 @@ import WorkflowEditorSurfaceTestHost from './WorkflowEditorSurfaceTestHost.svelt
 afterEach(cleanup);
 
 function workspace(
-	loadEditorRuntime: () => Promise<typeof import('$lib/workflows/source/workflow-editor-runtime.js')> = () =>
-		import('$lib/workflows/source/workflow-editor-runtime.js'),
+	loadEditorRuntime: () => Promise<
+		typeof import('$lib/workflows/source/workflow-editor-runtime.js')
+	> = () => import('$lib/workflows/source/workflow-editor-runtime.js'),
 	storage?: WorkflowDraftStorage,
 	overrides: Partial<ConstructorParameters<typeof WorkflowWorkspace>[0]> = {},
 ): WorkflowWorkspace {
@@ -48,12 +64,26 @@ function workspace(
 		simulate: never,
 		loadEditorRuntime,
 		draftStorage,
-		runViewStorage: { read: () => null, write: () => undefined, remove: () => undefined, removeAll: () => undefined },
+		runViewStorage: {
+			read: () => null,
+			write: () => undefined,
+			remove: () => undefined,
+			removeAll: () => undefined,
+		},
 		receiptStorage: new MemoryIntentReceiptStorage(),
 		runReceiptStorage: memoryRunReceiptStorage(),
 		runApi: {
-			getRun: never, getBundle: never, decide: never, addItem: never, addOperation: never, stop: never, retry: never,
-			abandon: never, archive: never, previewBudget: never, extendBudget: never,
+			getRun: never,
+			getBundle: never,
+			decide: never,
+			addItem: never,
+			addOperation: never,
+			stop: never,
+			retry: never,
+			abandon: never,
+			archive: never,
+			previewBudget: never,
+			extendBudget: never,
 		},
 		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
@@ -69,10 +99,17 @@ describe('WorkflowEditorSurface', () => {
 		const draft = workflows.createDraft();
 		const original = draft.source.content;
 		const bridge = new SurfaceFrameBridge();
-		render(WorkflowEditorSurfaceTestHost, { workflows, settings: createLocalSettingsStore(), bridge, draftId: draft.id });
+		render(WorkflowEditorSurfaceTestHost, {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge,
+			draftId: draft.id,
+		});
 		await waitFor(() => expect(draft.editor?.isAttached).toBe(true), { timeout: 3000 });
 		expect(draft.editor?.insertAtSelection(workflowSnippet('agent') + '\n')).toBe(true);
-		expect(draft.source.content).toBe(`step = agent(name="step", prompt="Write a summary.")\n${original}`);
+		expect(draft.source.content).toBe(
+			`step = agent(name="step", prompt="Write a summary.")\n${original}`,
+		);
 		expect(draft.editor?.run('undo')).toBe(true);
 		expect(draft.source.content).toBe(original);
 		workflows.destroy();
@@ -108,29 +145,34 @@ describe('WorkflowEditorSurface', () => {
 		workflows.destroy();
 	});
 
-	it.each([true, false])('attaches the source editor through the frame bridge (activate first: %s)', async (activateFirst) => {
-		const workflows = workspace();
-		const draft = workflows.createDraft();
-		const bridge = new SurfaceFrameBridge();
-		if (activateFirst) await bridge.activate(false);
-		const rendered = render(WorkflowEditorSurfaceTestHost, {
-			workflows,
-			settings: createLocalSettingsStore(),
-			bridge,
-			draftId: draft.id,
-		});
-		const detach = vi.spyOn(CompositeRendererProvider.prototype, 'detach');
-		if (!activateFirst) await bridge.activate(false);
-		await waitFor(() => expect(rendered.container.querySelector('.cm-content')).not.toBeNull(), { timeout: 3000 });
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(detach).not.toHaveBeenCalled();
-		expect(draft.editor?.isAttached).toBe(true);
-		bridge.deactivate();
-		expect(detach).toHaveBeenCalledTimes(1);
-		detach.mockRestore();
-		expect(draft.editor?.isAttached).toBe(false);
-		workflows.destroy();
-	});
+	it.each([true, false])(
+		'attaches the source editor through the frame bridge (activate first: %s)',
+		async (activateFirst) => {
+			const workflows = workspace();
+			const draft = workflows.createDraft();
+			const bridge = new SurfaceFrameBridge();
+			if (activateFirst) await bridge.activate(false);
+			const rendered = render(WorkflowEditorSurfaceTestHost, {
+				workflows,
+				settings: createLocalSettingsStore(),
+				bridge,
+				draftId: draft.id,
+			});
+			const detach = vi.spyOn(CompositeRendererProvider.prototype, 'detach');
+			if (!activateFirst) await bridge.activate(false);
+			await waitFor(() => expect(rendered.container.querySelector('.cm-content')).not.toBeNull(), {
+				timeout: 3000,
+			});
+			await new Promise((resolve) => setTimeout(resolve, 50));
+			expect(detach).not.toHaveBeenCalled();
+			expect(draft.editor?.isAttached).toBe(true);
+			bridge.deactivate();
+			expect(detach).toHaveBeenCalledTimes(1);
+			detach.mockRestore();
+			expect(draft.editor?.isAttached).toBe(false);
+			workflows.destroy();
+		},
+	);
 });
 
 describe('workflow draft browser storage', () => {
@@ -211,7 +253,9 @@ describe('workflow draft browser storage', () => {
 		draft.source.replaceContent(latest);
 		workflows.persistAll();
 		expect(draft.persistFailed).toBe(false);
-		expect(browserWorkflowDraftStorage.read(draft.id)?.content.length).toBe(WORKFLOW_MAX_BUNDLE_BYTES);
+		expect(browserWorkflowDraftStorage.read(draft.id)?.content.length).toBe(
+			WORKFLOW_MAX_BUNDLE_BYTES,
+		);
 		draft.source.replaceContent(`${latest}x`);
 		const surface = workflowEditorSurface(draft.id);
 		expect(workflows.needsCloseConfirmation(surface)).toBe(true);
@@ -240,7 +284,9 @@ describe('WorkflowEditorSurface restored presentation', () => {
 		expect(bridge.active).toBe(true);
 		expect(bridge.focusPrimary()).toBe(true);
 		await waitFor(() =>
-			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(true),
+			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(
+				true,
+			),
 		);
 		workflows.destroy();
 	});
@@ -264,7 +310,8 @@ describe('WorkflowEditorSurface restored presentation', () => {
 
 describe('WorkflowEditorSurface occlusion', () => {
 	it('does not attach a late editor while occluded and attaches with focus when shown again', async () => {
-		const runtime = Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
+		const runtime =
+			Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
 		const workflows = workspace(() => runtime.promise);
 		const draft = workflows.createDraft();
 		const bridge = new SurfaceFrameBridge();
@@ -287,7 +334,9 @@ describe('WorkflowEditorSurface occlusion', () => {
 		await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
 		expect(bridge.focusPrimary()).toBe(true);
 		await waitFor(() =>
-			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(true),
+			expect(rendered.container.querySelector('.cm-editor')?.contains(document.activeElement)).toBe(
+				true,
+			),
 		);
 		workflows.destroy();
 	});
@@ -315,7 +364,8 @@ describe('WorkflowEditorSurface occlusion', () => {
 	});
 
 	it('does not reattach a late editor load after a renderer transfer', async () => {
-		const runtime = Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
+		const runtime =
+			Promise.withResolvers<typeof import('$lib/workflows/source/workflow-editor-runtime.js')>();
 		const workflows = workspace(() => runtime.promise);
 		const draft = workflows.createDraft();
 		const bridge = new SurfaceFrameBridge();
@@ -333,5 +383,483 @@ describe('WorkflowEditorSurface occlusion', () => {
 		expect(draft.editor?.isAttached).toBe(false);
 		rendered.unmount();
 		workflows.destroy();
+	});
+});
+
+describe('WorkflowEditorSurface authoring layout', () => {
+	afterEach(() => {
+		vi.restoreAllMocks();
+	});
+
+	const resolving = {
+		validate: async (request: WorkflowValidateRequest) =>
+			validateResponse({ draftRevision: request.draftRevision }),
+		simulate: async (request: WorkflowSimulateRequest) =>
+			simulateResponse({ draftRevision: request.draftRevision }),
+	};
+	const pane = (container: HTMLElement, name: 'source' | 'simulation') =>
+		container.querySelector<HTMLElement>(`[data-workflow-editor-pane="${name}"]`);
+
+	function surfaceOptions(
+		workflows: WorkflowWorkspace,
+		draft: WorkflowDraftSession,
+		extra: { presentation?: 'window-main' | 'mobile'; heading?: 'inline' | 'external' } = {},
+	) {
+		return {
+			workflows,
+			settings: createLocalSettingsStore(),
+			bridge: new SurfaceFrameBridge(),
+			draftId: draft.id,
+			...extra,
+		};
+	}
+
+	async function openEditor(
+		workflows: WorkflowWorkspace,
+		draft: WorkflowDraftSession,
+		extra: { presentation?: 'window-main' | 'mobile'; heading?: 'inline' | 'external' } = {},
+	) {
+		const rendered = render(WorkflowEditorSurfaceTestHost, surfaceOptions(workflows, draft, extra));
+		await waitFor(() => expect(draft.editor?.isAttached).toBe(true), { timeout: 3000 });
+		return rendered;
+	}
+
+	async function showSimulation(rendered: { container: HTMLElement }, draft: WorkflowDraftSession) {
+		await waitFor(() => expect(draft.canLaunch).toBe(true));
+		await fireEvent.click(screen.getByRole('tab', { name: 'Simulate' }));
+		const simulate = rendered.container.querySelector<HTMLElement>('[data-workflow-simulate]');
+		if (!simulate) throw new Error('missing simulate action');
+		await fireEvent.click(simulate);
+		await waitFor(() => expect(draft.simulation.result).not.toBeNull());
+		return rendered.container.querySelector<HTMLElement>('[data-workflow-simulation]')!;
+	}
+
+	it('offers Editor and Simulate as tabs and swaps the visible pane', async () => {
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		const tabs = screen.getByRole('tablist', { name: 'Workflow authoring views' });
+		expect(
+			within(tabs)
+				.getAllByRole('tab')
+				.map((tab) => tab.textContent?.trim()),
+		).toEqual(['Editor', 'Simulate']);
+		expect(within(tabs).getByRole('tab', { name: 'Editor' }).getAttribute('aria-selected')).toBe(
+			'true',
+		);
+		expect(
+			pane(rendered.container, 'source')?.querySelector('[data-workflow-source-editor]'),
+		).not.toBeNull();
+		expect(rendered.container.querySelector('[data-workflow-simulation]')).toBeNull();
+		expect(
+			rendered.container.querySelector('[data-workflow-editor-tools] [data-workflow-run]'),
+		).not.toBeNull();
+
+		await fireEvent.click(within(tabs).getByRole('tab', { name: 'Simulate' }));
+
+		expect(draft.pane).toBe('simulation');
+		expect(within(tabs).getByRole('tab', { name: 'Simulate' }).getAttribute('aria-selected')).toBe(
+			'true',
+		);
+		expect(
+			pane(rendered.container, 'simulation')?.querySelector('[data-workflow-simulation]'),
+		).not.toBeNull();
+		expect(rendered.container.querySelector('[data-workflow-source-editor]')).toBeNull();
+		expect(
+			rendered.container.querySelector('[data-workflow-editor-tools] [data-workflow-run]'),
+		).not.toBeNull();
+		workflows.destroy();
+	});
+
+	it('stacks the graph above the scenario without a splitter on phones and narrow panes', async () => {
+		for (const presentation of ['mobile', 'window-main'] as const) {
+			vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(
+				presentation === 'mobile' ? 1100 : 500,
+			);
+			const workflows = workspace(undefined, undefined, resolving);
+			const draft = workflows.createDraft();
+			const rendered = await openEditor(workflows, draft, { presentation });
+			const simulation = await showSimulation(rendered, draft);
+			expect(simulation.dataset.workflowSimulationLayout).toBe('stacked');
+			expect(screen.queryByRole('separator')).toBeNull();
+			expect(
+				simulation.querySelector('[data-workflow-simulation-graph] [data-workflow-node]'),
+			).not.toBeNull();
+			expect(
+				simulation.querySelector('[data-workflow-simulation-controls] [data-workflow-scenario]'),
+			).not.toBeNull();
+			rendered.unmount();
+			workflows.destroy();
+			cleanup();
+		}
+	});
+
+	it('splits the graph from the scenario with an accessible splitter on wide surfaces', async () => {
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100);
+		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+		const workflows = workspace(undefined, undefined, resolving);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft, { presentation: 'window-main' });
+		const simulation = await showSimulation(rendered, draft);
+		expect(simulation.dataset.workflowSimulationLayout).toBe('split');
+		const graph = simulation.querySelector<HTMLElement>('[data-workflow-simulation-graph]')!;
+		const splitter = screen.getByRole('separator', { name: 'Resize graph and scenario' });
+		expect(splitter.getAttribute('aria-orientation')).toBe('vertical');
+		expect(splitter.getAttribute('aria-controls')).toBe(graph.id);
+		expect(splitter.getAttribute('aria-valuenow')).toBe('50');
+
+		await fireEvent.keyDown(splitter, { key: 'ArrowRight' });
+		expect(draft.sourceRatio).toBe(0.55);
+		expect(splitter.getAttribute('aria-valuenow')).toBe('55');
+
+		vi.spyOn(simulation, 'getBoundingClientRect').mockReturnValue({
+			left: 0,
+			right: 1100,
+			width: 1100,
+			top: 0,
+			bottom: 700,
+			height: 700,
+			x: 0,
+			y: 0,
+			toJSON: () => ({}),
+		} as DOMRect);
+		await fireEvent.pointerDown(splitter, { pointerId: 1, button: 0, isPrimary: true });
+		await fireEvent.pointerMove(splitter, { pointerId: 1, clientX: 770 });
+		expect(draft.sourceRatio).toBeCloseTo(0.7, 10);
+		await fireEvent.pointerUp(splitter, { pointerId: 1 });
+		expect(
+			simulation.querySelector('[data-workflow-simulation-controls] [data-workflow-scenario]'),
+		).not.toBeNull();
+		workflows.destroy();
+	});
+
+	it('renders the name and save state inline unless the shell owns the heading', async () => {
+		const workflows = workspace(undefined, undefined, resolving);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		await waitFor(() => expect(draft.canLaunch).toBe(true));
+		const heading = rendered.container.querySelector<HTMLElement>(
+			'[data-workflow-editor-heading]',
+		)!;
+		const name = within(heading).getByLabelText('Workflow name');
+		const saveStatus = heading.querySelector<HTMLElement>('[data-workflow-save-status]')!;
+		expect(saveStatus.dataset.saveState).toBe('unsaved');
+		expect(saveStatus.textContent).toContain('Unsaved');
+
+		name.focus();
+		await fireEvent.input(name, { target: { value: 'Renamed workflow' } });
+
+		expect(draft.title).toBe('Renamed workflow');
+		expect(document.activeElement).toBe(name);
+
+		draft.setPublished({
+			definitionId: 'definition-synthetic',
+			revision: 1,
+			bundleDigest: SYNTHETIC_DIGEST,
+		});
+		await waitFor(() => expect(saveStatus.dataset.saveState).toBe('saved'));
+		expect(saveStatus.textContent).toContain('Saved');
+		await fireEvent.input(name, { target: { value: 'Renamed again' } });
+		expect(saveStatus.dataset.saveState).toBe('unsaved');
+
+		await rendered.rerender(surfaceOptions(workflows, draft, { heading: 'external' }));
+
+		expect(rendered.container.querySelector('[data-workflow-editor-heading]')).toBeNull();
+		expect(rendered.container.querySelector('[data-workflow-editor-tools]')).not.toBeNull();
+		workflows.destroy();
+	});
+
+	it('reports a draft that cannot be stored in this browser next to the save state', async () => {
+		const workflows = workspace(
+			undefined,
+			{
+				read: () => null,
+				write: () => 'failed',
+				remove: () => undefined,
+				removeAll: () => undefined,
+			},
+			resolving,
+		);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		const heading = rendered.container.querySelector<HTMLElement>(
+			'[data-workflow-editor-heading]',
+		)!;
+		expect(heading.querySelector('[data-workflow-draft-status]')).toBeNull();
+		expect(heading.querySelector('[data-workflow-persist-failed]')).not.toBeNull();
+		expect(heading.querySelector('[data-workflow-persist-failed]')?.textContent).toContain(
+			'could not be saved',
+		);
+		workflows.destroy();
+	});
+
+	it('summarizes validation in the status bar and keeps problems collapsible', async () => {
+		const validate = vi.fn(async (request: WorkflowValidateRequest) =>
+			validateResponse({
+				draftRevision: request.draftRevision,
+				diagnostics: [
+					{
+						severity: 'warning',
+						code: 'synthetic',
+						message: 'Synthetic warning',
+						source: { bundleDigest: SYNTHETIC_DIGEST, relativeFile: 'workflow.py', line: 2 },
+					},
+				],
+			}),
+		);
+		const workflows = workspace(undefined, undefined, { ...resolving, validate });
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		const status = rendered.container.querySelector<HTMLElement>('[data-workflow-editor-status]')!;
+		const text = status.querySelector<HTMLElement>('[data-workflow-validation-status]')!;
+		await waitFor(() => expect(text.textContent).toContain('1 warnings'));
+		expect(text.dataset.status).toBe('warnings');
+		expect(within(status).getByText('Synthetic warning')).toBeTruthy();
+
+		const toggle = status.querySelector<HTMLElement>('[data-workflow-problems-toggle]')!;
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		await fireEvent.click(toggle);
+
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(screen.queryByText('Synthetic warning')).toBeNull();
+		expect(text.textContent).toContain('1 warnings');
+		expect(status.querySelector('[data-workflow-check]')).toBeNull();
+		workflows.destroy();
+	});
+
+	it('offers a check retry after a failed validation request', async () => {
+		const validate = vi
+			.fn<(request: WorkflowValidateRequest) => Promise<ReturnType<typeof validateResponse>>>()
+			.mockRejectedValueOnce(new Error('Synthetic executor offline'))
+			.mockImplementation(async (request) =>
+				validateResponse({ draftRevision: request.draftRevision }),
+			);
+		const workflows = workspace(undefined, undefined, { ...resolving, validate });
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		const status = rendered.container.querySelector<HTMLElement>('[data-workflow-editor-status]')!;
+		await waitFor(() => expect(status.textContent).toContain('Check failed'));
+		const retry = status.querySelector<HTMLButtonElement>('[data-workflow-check]')!;
+		expect(retry.disabled).toBe(false);
+		const calls = validate.mock.calls.length;
+
+		await fireEvent.click(retry);
+
+		await waitFor(() => expect(status.textContent).toContain('No problems'));
+		expect(validate.mock.calls.length).toBeGreaterThan(calls);
+		expect(status.querySelector('[data-workflow-check]')).toBeNull();
+		workflows.destroy();
+	});
+
+	it('opens the file and action outline from the source bar', async () => {
+		const workflows = workspace(undefined, undefined, resolving);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		await waitFor(() => expect(draft.canLaunch).toBe(true));
+		const tools = rendered.container.querySelector<HTMLElement>('[data-workflow-source-tools]')!;
+		expect(tools.textContent).toContain('workflow.py');
+		const toggle = tools.querySelector<HTMLElement>('[data-workflow-outline-toggle]')!;
+		expect(toggle.getAttribute('aria-expanded')).toBe('false');
+		expect(tools.querySelector('[data-workflow-outline]')).toBeNull();
+
+		await fireEvent.click(toggle);
+
+		expect(toggle.getAttribute('aria-expanded')).toBe('true');
+		const outline = tools.querySelector<HTMLElement>('[data-workflow-outline]')!;
+		expect(outline.id).toBe(toggle.getAttribute('aria-controls'));
+		expect(outline.textContent).toContain('review · Decision');
+		workflows.destroy();
+	});
+
+	it('summarizes a simulated trace next to the scenario controls', async () => {
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100);
+		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+		const workflows = workspace(undefined, undefined, resolving);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft, { presentation: 'window-main' });
+		const simulation = await showSimulation(rendered, draft);
+		const scenario = simulation.querySelector<HTMLElement>('[data-workflow-scenario]')!;
+		expect(within(scenario).getByRole('heading', { name: 'Scenario' })).toBeTruthy();
+		expect(scenario.querySelector<HTMLSelectElement>('[data-workflow-preset]')?.value).toBe(
+			'approve-immediately',
+		);
+		expect(within(scenario).getByLabelText('Topic')).toHaveProperty(
+			'value',
+			'Synthetic release topic',
+		);
+		expect(scenario.querySelector('[data-workflow-scenario-responses]')?.textContent).toContain(
+			'Simulated responses',
+		);
+		const result = simulation.querySelector<HTMLElement>('[data-workflow-simulation-result]')!;
+		expect(result.querySelector('[data-workflow-simulation-status-text]')?.textContent).toContain(
+			'Complete ·',
+		);
+		expect(result.querySelector('[data-workflow-simulation-status-text]')?.textContent).toContain(
+			'steps',
+		);
+		expect(
+			simulation.querySelector('[data-workflow-simulation-graph] [data-workflow-node]'),
+		).not.toBeNull();
+		workflows.destroy();
+	});
+
+	it('retains a panned graph viewport and the edited source with its undo history across tab switches', async () => {
+		const width = vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100);
+		const height = vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+		try {
+			const workflows = workspace(undefined, undefined, resolving);
+			const draft = workflows.createDraft();
+			const rendered = await openEditor(workflows, draft, { presentation: 'window-main' });
+			expect(draft.editor?.insertAtSelection('marker = True\n')).toBe(true);
+			await waitFor(() => expect(draft.editor?.currentContent()).toContain('marker = True'));
+			const camera = { x: 300, y: 60, zoom: 0.9 };
+			draft.traceView.setCamera(camera);
+			const simulation = await showSimulation(rendered, draft);
+			const viewport = () =>
+				rendered.container.querySelector<HTMLElement>(
+					'[data-workflow-simulation] .svelte-flow__viewport',
+				)!;
+			await waitFor(() => expect(viewport().style.transform).toContain('translate(300px, 60px)'));
+
+			vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+			const paneElement = simulation.querySelector('.svelte-flow__pane')!;
+			const start = { view: window, clientX: 100, clientY: 100, buttons: 1 };
+			await fireEvent.mouseDown(paneElement, start);
+			await fireEvent.mouseUp(window, { ...start, buttons: 0 });
+			await fireEvent.mouseDown(paneElement, start);
+			await fireEvent.mouseMove(window, { ...start, clientX: 60, clientY: 125 });
+			vi.advanceTimersToNextTimer();
+			await fireEvent.mouseUp(window, { view: window, clientX: 60, clientY: 125 });
+			vi.runOnlyPendingTimers();
+			vi.useRealTimers();
+
+			expect(draft.traceView.camera).toEqual({ x: 260, y: 85, zoom: 0.9 });
+			const panned = viewport().style.transform;
+			expect(panned).toContain('translate(260px, 85px)');
+
+			await fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+
+			expect(rendered.container.querySelector('[data-workflow-simulation]')).toBeNull();
+			await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
+			expect(draft.editor?.currentContent()).toContain('marker = True');
+
+			await fireEvent.click(screen.getByRole('tab', { name: 'Simulate' }));
+
+			await waitFor(() => expect(viewport().style.transform).toBe(panned));
+
+			await fireEvent.click(screen.getByRole('tab', { name: 'Editor' }));
+			await waitFor(() => expect(draft.editor?.isAttached).toBe(true));
+			expect(draft.editor?.run('undo')).toBe(true);
+			expect(draft.editor?.currentContent()).not.toContain('marker = True');
+			workflows.destroy();
+		} finally {
+			if (vi.isFakeTimers()) vi.runOnlyPendingTimers();
+			vi.useRealTimers();
+			width.mockRestore();
+			height.mockRestore();
+		}
+	});
+
+	it('sizes the toolbar actions by content and hides their icons only when the row is narrow', async () => {
+		for (const [viewport, compact] of [
+			[390, false],
+			[320, true],
+		] as const) {
+			vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(viewport);
+			vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
+			const workflows = workspace();
+			const draft = workflows.createDraft();
+			const rendered = await openEditor(workflows, draft, { presentation: 'mobile' });
+			const tools = rendered.container.querySelector<HTMLElement>('[data-workflow-editor-tools]')!;
+			expect(tools.dataset.workflowToolsCompact).toBe(String(compact));
+			expect(tools.querySelector('.flex-1')).toBeNull();
+			expect(tools.querySelector('svg') !== null).toBe(!compact);
+			expect(tools.querySelector('[data-workflow-run]')?.classList.contains('shrink-0')).toBe(true);
+			expect(within(tools).getByRole('button', { name: 'Run defaults' })).toBeTruthy();
+			expect(within(tools).getByRole('button', { name: 'Save and run' })).toBeTruthy();
+			rendered.unmount();
+			workflows.destroy();
+			cleanup();
+		}
+	});
+
+	it('wraps authoring source lines on a narrow layout', async () => {
+		stubNarrowLayout(true);
+		const workflows = workspace();
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft, { presentation: 'mobile' });
+		expect(
+			rendered.container.querySelector('.cm-content')?.classList.contains('cm-lineWrapping'),
+		).toBe(true);
+		workflows.destroy();
+	});
+
+	it('puts a pending simulation response before the scenario controls and history', async () => {
+		const trace = reviewLoopTrace();
+		const awaiting = {
+			...resolving,
+			simulate: async (request: WorkflowSimulateRequest) =>
+				simulateResponse({
+					draftRevision: request.draftRevision,
+					status: 'awaiting-fixture',
+					trace: [trace[0], { ...trace[1], status: 'pending' as const }],
+					pending: [pendingDecision('op-review-1', 1)],
+				}),
+		};
+		for (const withHistory of [false, true]) {
+			const workflows = workspace(undefined, undefined, awaiting);
+			const draft = workflows.createDraft();
+			if (!withHistory) draft.scenario.clear();
+			const rendered = await openEditor(workflows, draft);
+			const simulation = await showSimulation(rendered, draft);
+			const scenario = simulation.querySelector<HTMLElement>('[data-workflow-scenario]')!;
+			const pending = scenario.querySelector('[data-workflow-pending]');
+			const preset = scenario.querySelector('[data-workflow-preset]');
+			const history = scenario.querySelector('[data-workflow-scenario-responses]');
+			const precedes = (later: Element | null, earlier: Element | null) =>
+				Boolean(
+					later &&
+					earlier &&
+					later.compareDocumentPosition(earlier) & Node.DOCUMENT_POSITION_PRECEDING,
+				);
+			expect(pending).not.toBeNull();
+			expect(history !== null).toBe(withHistory);
+			expect(precedes(preset, pending)).toBe(true);
+			if (history) expect(precedes(history, pending)).toBe(true);
+			expect(scenario.dataset.workflowScenarioAwaiting).toBe('true');
+			expect(
+				simulation
+					.querySelector('[data-workflow-simulation-graph]')
+					?.classList.contains('simulation-board-awaiting'),
+			).toBe(true);
+			rendered.unmount();
+			workflows.destroy();
+			cleanup();
+		}
+	});
+
+	it('uses a singular step count for a one-step trace', async () => {
+		const single = {
+			...resolving,
+			simulate: async (request: WorkflowSimulateRequest) =>
+				simulateResponse({ draftRevision: request.draftRevision, trace: [reviewLoopTrace()[0]] }),
+		};
+		for (const [overrides, expected] of [
+			[single, 'Complete · 1 step'],
+			[resolving, `Complete · ${reviewLoopTrace().length} steps`],
+		] as const) {
+			const workflows = workspace(undefined, undefined, overrides);
+			const draft = workflows.createDraft();
+			const rendered = await openEditor(workflows, draft);
+			const simulation = await showSimulation(rendered, draft);
+			await waitFor(() =>
+				expect(
+					simulation.querySelector('[data-workflow-simulation-status-text]')?.textContent?.trim(),
+				).toBe(expected),
+			);
+			rendered.unmount();
+			workflows.destroy();
+			cleanup();
+		}
 	});
 });

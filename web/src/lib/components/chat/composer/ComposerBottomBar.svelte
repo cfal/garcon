@@ -24,7 +24,6 @@
 	}
 	let {
 		permission,
-		scriptPermission,
 		effort,
 		executor,
 		agentSettings,
@@ -59,7 +58,6 @@
 		if (effort.options.length > 1) ids.push('effort');
 		for (const descriptor of agentSettings?.descriptors ?? []) ids.push(`agent:${descriptor.key}`);
 		if (permission.options.length > 1) ids.push('permission');
-		if (scriptPermission) ids.push('script-permission');
 		return ids;
 	});
 	const bypass = $derived(
@@ -73,7 +71,6 @@
 				send: Boolean(send),
 				refining: Boolean(prompt.isPromptRefinementPending),
 				bypass,
-				scriptBypass: scriptPermission?.bypass,
 				explainUnavailableImage,
 			},
 			rowWidth / rem,
@@ -139,7 +136,6 @@
 							}}
 							{agentSettings}
 							{permission}
-							{scriptPermission}
 							{effort}
 							{bypass}
 							align={first ? 'start' : 'end'}

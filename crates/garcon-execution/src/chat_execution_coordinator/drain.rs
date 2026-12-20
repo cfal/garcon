@@ -221,6 +221,31 @@ impl ChatExecutionCoordinator {
         }
     }
 
+    pub(crate) fn resume_handoff_on_settlement(
+        &self,
+        chat: &str,
+        watch: &crate::managed_operation::observer::Watch,
+    ) {
+        let owner = self.self_ref.clone();
+        let chat = chat.to_owned();
+        watch.resume_handoff_on_settlement(move || {
+            if let Some(owner) = owner.upgrade()
+                && !owner.shutting_down()
+            {
+                spawn_contained(
+                    "execution.handoff.resume",
+                    Rc::new(owner.logger.clone()),
+                    async move {
+                        owner.settle_detached(
+                            "queue: managed handoff drain failed",
+                            Ok(owner.request_drain(&chat, "managed turn settled")),
+                        );
+                    },
+                );
+            }
+        });
+    }
+
     pub fn resume_queued_handoff_after_recovery(&self, chat: &str) -> ExecutionOperationResult<()> {
         if self
             .queued_handoffs

@@ -1,5 +1,7 @@
+import { GarconTestClient } from '../../support/garcon-client.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { expect, test } from 'bun:test';
-import { allowWorkspaceReads, directScriptRunner, setChatScriptRules as setRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { directScriptRunner, setExecutorScriptRules, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 interface DocumentPage {
@@ -45,7 +47,6 @@ test('Python transcript filters, search order and paged projections', async () =
   await withIntegrationFixture('script-transcripts', async fixture => {
     const { client } = fixture;
     await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
-    await allowWorkspaceReads(fixture);
     const content = 'Synthetic transcriptmarker café';
     const source = await seedChat(fixture, content);
     const newer = await seedChat(fixture, 'Second transcriptmarker');
@@ -71,10 +72,10 @@ test('Python transcript filters, search order and paged projections', async () =
 
     expect(await run(`return add_row(chat_id="${source}", body="Synthetic diagnostic")`))
       .toMatchObject({ status: 'ok', value: { chat_id: source, duplicate: false } });
-    await setRules(fixture, emitter, { read_chat_details: 'deny' });
+    await setExecutorScriptRules(fixture, { read_chat_details: 'deny' });
     expect(await run(`return read_chat("${source}", include=["diagnostics"])`)).toMatchObject(denied);
     expect(await run(`return read_chat("${source}")["chat_id"]`)).toMatchObject({ status: 'ok', value: source });
-    await setRules(fixture, emitter, { read_chat_details: 'allow' });
+    await setExecutorScriptRules(fixture, { read_chat_details: 'allow' });
     const read = await run([
       `plain = read_chat("${source}")`,
       `included = read_chat(chat_id="${source}", include=["diagnostics", "tool-calls"])`,
@@ -107,7 +108,7 @@ test('Python transcript filters, search order and paged projections', async () =
       expect(last).toEqual({ chat_id: source, total_bytes: total, document: whole.document.slice(first.document.length) });
       expect(whole).toEqual({ chat_id: source, total_bytes: total, document: first.document + last.document });
     }
-    await setRules(fixture, emitter, { export_chat: 'deny' });
+    await setExecutorScriptRules(fixture, { export_chat: 'deny' });
     for (const name of ['export_chat', 'export_handoff']) {
       expect(await run(`return ${name}(chat_id="${source}")`)).toMatchObject(denied);
     }
@@ -116,7 +117,6 @@ test('Python transcript filters, search order and paged projections', async () =
 
 test('Python self-chat cursors preserve the original document across turns', async () => {
   await withIntegrationFixture('script-self-pages', async fixture => {
-    await allowWorkspaceReads(fixture);
     for (const operation of ['export_chat', 'export_handoff']) {
       const chatId = fixture.newChatId();
       const run = scriptRunner(fixture, chatId);
@@ -154,11 +154,10 @@ test('Python self-chat cursors preserve the original document across turns', asy
 test('Python start_chat copies prior history and keeps child work out of the parent', async () => {
   await withIntegrationFixture('script-copy-history', async fixture => {
     const { client } = fixture;
-    await allowWorkspaceReads(fixture);
     const parent = fixture.newChatId();
     const run = scriptRunner(fixture, parent);
     expect(await run('return chat_id()')).toMatchObject({ status: 'ok', value: parent });
-    await setRules(fixture, parent, { add_row: 'allow' });
+    await setExecutorScriptRules(fixture, { add_row: 'allow' });
     expect(await run('return add_row(body="Synthetic display only")')).toMatchObject({ status: 'ok' });
     const cursor = client.markEvents();
     const prompt = 'Synthetic child-only work';
@@ -186,7 +185,7 @@ test('Python start_chat copies prior history and keeps child work out of the par
   }, { prepareControllerWorkspace });
 }, 60_000);
 
-test('Python fork requires workspace access, both grants and a safe source', async () => {
+test('Python fork requires both grants and preserves history', async () => {
   await withIntegrationFixture('script-fork', async fixture => {
     const { client } = fixture;
     const history = 'Synthetic fork history';
@@ -194,19 +193,11 @@ test('Python fork requires workspace access, both grants and a safe source', asy
     const emitter = fixture.newChatId();
     const run = scriptRunner(fixture, emitter);
     const fork = `return fork_chat(chat_id="${source}", allow_handoff_fork=True)`;
+    await setExecutorScriptRules(fixture, { fork_chat: 'deny' });
     expect(await run(fork)).toMatchObject(denied);
-    await allowWorkspaceReads(fixture);
-    await setRules(fixture, emitter, { fork_chat: 'deny' });
+    await setExecutorScriptRules(fixture, { fork_chat: 'allow', copy_history: 'deny' });
     expect(await run(fork)).toMatchObject(denied);
-    await setRules(fixture, emitter, { copy_history: 'deny' });
-    expect(await run(fork)).toMatchObject(denied);
-    await setRules(fixture, emitter, { fork_chat: 'allow', copy_history: 'allow' });
-    await setRules(fixture, source, { manage_chats: 'allow' });
-    expect(await run(fork)).toMatchObject({
-      status: 'error', effects: [], error: { phase: 'host', code: 'FORK_REFUSED' },
-    });
-    expect((await client.listChats()).sessions.map(chat => chat.id).sort()).toEqual([source, emitter].sort());
-    await setRules(fixture, source, { manage_chats: 'deny' });
+    await setExecutorScriptRules(fixture, { fork_chat: 'allow', copy_history: 'allow' });
     const { openAi } = fixture.fakeProviders;
     const priorRequests = new Set(openAi.requests().map(request => request.id));
     const beforeFork = client.markEvents();
@@ -231,7 +222,7 @@ test('Python fork requires workspace access, both grants and a safe source', asy
         || event.type === 'agent-run-finished' || event.type === 'agent-run-failed')
       && event.chatId === forkId)).toEqual([]);
 
-    await setRules(fixture, emitter, { fork_chat: 'allow', copy_history: 'allow', manage_chats: 'allow' });
+    await setExecutorScriptRules(fixture, { fork_chat: 'allow', copy_history: 'allow', manage_chats: 'allow' });
     const pinned = await run([
       `child = fork_chat(chat_id="${source}", allow_handoff_fork=True)`,
       'pin_chat(chat_id=child["chat_id"])',
@@ -248,3 +239,44 @@ test('Python fork requires workspace access, both grants and a safe source', asy
     expect((await client.listChats()).sessions.find(chat => chat.id === pinnedId)).toMatchObject({ isPinned: true });
   }, { prepareControllerWorkspace });
 }, 120_000);
+
+for (const executionBackend of remoteBackendsForTrace()) {
+  test(`Script scope separates known targets from list and search results (${executionBackend})`, async () => {
+    await withIntegrationFixture('script-executor-scope', async fixture => {
+      const { client, garcon } = fixture;
+      const local = await GarconTestClient.connect(garcon.baseUrl, { authToken: garcon.authToken, executorId: 'local' });
+      try {
+        const provider = await local.createOpenAiProvider(fixture.fakeProviders.openAi.baseUrl);
+        const target = fixture.newChatId();
+        const turn = await local.startDirectChat({
+          chatId: target, projectPath: fixture.dirs.project, content: 'Synthetic local scopemarker',
+          agent: { ...fixture.directAgents.openAi, provider },
+        });
+        expect((await local.waitForTurnTerminal(target, turn.turnId)).type).toBe('agent-run-finished');
+        const origin = await seedChat(fixture, 'Synthetic remote scopemarker');
+        await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+        await client.waitForChatSearch({ query: 'scopemarker' }, result => result.results.length === 2);
+        const run = scriptRunner(fixture, fixture.newChatId());
+        const read = `return read_chat("${target}")["chat_id"]`;
+        for (const scope of ['this-executor', 'direct', 'all-executors'] as const) {
+          await setExecutorScriptRules(fixture, { list_chats: 'allow', search_transcripts: 'allow', read_chat: 'allow' }, scope);
+          expect(await run(read)).toMatchObject(scope === 'this-executor' ? denied : { status: 'ok', value: target });
+          const ids = scope === 'all-executors' ? [origin, target] : [origin];
+          const results = await run([
+            `listed = list_chats(filter="id:${target}")["items"]`,
+            'hits = search_transcripts("scope" + "marker")["results"]',
+            'return [[item["chat_id"] for item in listed], [hit["chat_id"] for hit in hits]]',
+          ].join('\n'));
+          expect(results.status).toBe('ok');
+          const [listed, hits] = results.value as [string[], string[]];
+          expect(listed).toEqual(scope === 'all-executors' ? [target] : []);
+          expect(hits.sort()).toEqual(ids.sort());
+        }
+        await setExecutorScriptRules(fixture, { read_chat: 'deny' });
+        expect(await run(read)).toMatchObject(denied);
+      } finally {
+        await local.close();
+      }
+    }, { executionBackend });
+  }, 120_000);
+}

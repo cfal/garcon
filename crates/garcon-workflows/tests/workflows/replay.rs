@@ -263,6 +263,7 @@ fn a_changed_program_halts_on_recorded_history_instead_of_issuing_a_different_ca
     let changed_source = REVIEW_LOOP.replace("Revise the draft", "Rewrite the draft");
     let changed: WorkflowSimulateRequest = WorkflowSimulateRequest {
         bundle: WorkflowBundle {
+            run_defaults: None,
             entry: "main.py".into(),
             semantics_version: original.bundle.semantics_version,
             files: [("main.py".to_owned(), changed_source)].into(),

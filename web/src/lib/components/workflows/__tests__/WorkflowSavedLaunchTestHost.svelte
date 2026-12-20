@@ -8,7 +8,7 @@
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import type { WorkflowStartReceipt } from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-	import WorkflowSavedLaunch, { type WorkflowRunOnce } from '../WorkflowSavedLaunch.svelte';
+	import WorkflowSavedLaunch from '../WorkflowSavedLaunch.svelte';
 
 	let {
 		receipt,
@@ -16,9 +16,9 @@
 		name = 'Synthetic choice',
 		inputSchema = {},
 		earlier = false,
-		once,
 		onstarted,
 		onReceiptRequest,
+		project = { executorId: 'local', projectPath: '/synthetic/project' },
 		targetContext,
 	}: {
 		receipt: WorkflowStartReceipt;
@@ -26,9 +26,9 @@
 		name?: string;
 		inputSchema?: WorkflowSchema;
 		earlier?: boolean;
-		once?: WorkflowRunOnce;
 		onstarted: (run: WorkflowRun) => void;
 		onReceiptRequest?: (definitionId: string, revision: number) => void;
+		project?: { executorId: string; projectPath: string };
 		targetContext?: { executors: ExecutorsStore; catalog: ModelCatalogStore };
 	} = $props();
 	untrack(() => {
@@ -54,8 +54,7 @@
 		} as unknown as Parameters<typeof setModelCatalog>[0]);
 		setWorkspaceContext({
 			current: {
-				executorId: 'local',
-				projectPath: '/synthetic/project',
+				...project,
 				chatId: 'chat',
 				target: null,
 			},
@@ -84,4 +83,4 @@
 	}));
 </script>
 
-<WorkflowSavedLaunch {prepared} {once} {earlier} {onstarted} onclose={() => undefined} />
+<WorkflowSavedLaunch {prepared} {earlier} {onstarted} onclose={() => undefined} />

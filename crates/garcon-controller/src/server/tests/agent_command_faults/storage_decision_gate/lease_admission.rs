@@ -27,7 +27,7 @@ use garcon_ledger::{
 use rusqlite::{Connection, OpenFlags};
 
 use super::{
-    super::{Fixture, START, http_queue},
+    super::{CHILD_START_RULES, Fixture, START, allow_local_rules, http_queue},
     held::{
         CellEvidence, CellTrial, EnteredHold, TrialSpec, TrialVariant, observe_sqlite, run_cell,
         wait_for_sqlite_hold,
@@ -323,6 +323,11 @@ async fn held_cold_open_preserves_local_source_child_permission_and_terminal() {
                 client: Client::register(controller.address).await,
                 logs,
             };
+            let path = "script-permissions/workspace";
+            let policy = gate.client.request("GET", path, Value::Null).await;
+            gate.client
+                .request("PUT", path, allow_local_rules(policy, CHILD_START_RULES))
+                .await;
             let (_, healthy) = seed_writer(&gate, HEALTHY_CHAT).await;
             let (_, cold) = seed_writer(&gate, COLD).await;
             run_cell(

@@ -1,4 +1,3 @@
-import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { describe, expect, it, vi } from 'vitest';
 import type {
 	WorkflowPreviewResponse,
@@ -27,6 +26,7 @@ function preview(overrides: Partial<WorkflowPreviewResponse> = {}): WorkflowPrev
 		inputsDigest: 'sha256:inputs',
 		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
 		actions: [],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
 		budget: { maxLaunches: 3 },
 		diagnostics: [],
@@ -71,9 +71,10 @@ function launch(
 	return new WorkflowLaunchState(
 		{ executorId: 'local', projectPath, agentId: 'shell' },
 		{
+			targetAvailable: () => true,
 			preview: async () => response(),
 			start: server.start,
-			source: () => ({ draft: { bundle: { semanticsVersion: WORKFLOW_SEMANTICS, entry: 'main.py', files: { 'main.py': 'return 1' } } } }),
+			source: () => ({ published: { definitionId: 'example', revision: 1 } }),
 			inputs: () => ({}),
 			receipt,
 		},
@@ -93,8 +94,7 @@ describe('workflow launch receipts', () => {
 		expect(server.start).not.toHaveBeenCalled();
 		response = preview({ ...response, previewDigest: 'sha256:approved-live', requiresBypassConfirmation: true });
 		await current.runPreview();
-		expect(await current.start()).toBeNull();
-		current.confirmBypass = true;
+		expect(current.preview?.request.budget).toEqual({});
 		expect(await current.start()).not.toBeNull();
 		expect(server.requests[0]).toMatchObject({ previewDigest: 'sha256:approved-live', confirmBypass: true });
 	});
@@ -134,14 +134,12 @@ describe('workflow launch receipts', () => {
 		let current = preview({ requiresBypassConfirmation: true });
 		const state = launch(server, startReceipt(), () => current);
 		await state.runPreview();
-		state.confirmBypass = true;
 		await state.start();
 		expect(state.outcomeUnknown).toBe(false);
 		await state.start();
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
 		current = preview({ previewDigest: 'sha256:preview-b', requiresBypassConfirmation: true });
 		await state.runPreview();
-		state.confirmBypass = true;
 		await state.start();
 		expect(server.requests[2].requestId).not.toBe(server.requests[1].requestId);
 	});
@@ -197,15 +195,12 @@ describe('workflow launch receipts', () => {
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
 	});
 
-	it('blocks a retry whose bypass consent differs from the original', async () => {
+	it('retries the same bypass preview without a separate checkbox', async () => {
 		const server = committingServer([new TypeError('Failed to fetch')]);
 		const state = launch(server, startReceipt(), () => preview({ requiresBypassConfirmation: true }));
 		await state.runPreview();
-		state.confirmBypass = true;
 		await state.start();
 		await state.runPreview();
-		expect(state.recovery).toBe('blocked');
-		state.confirmBypass = true;
 		expect(state.recovery).toBe('retry');
 		await state.start();
 		expect(server.requests[1]).toEqual(server.requests[0]);

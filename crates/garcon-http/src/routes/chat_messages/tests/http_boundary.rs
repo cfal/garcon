@@ -264,6 +264,7 @@ impl Fixture {
         &self,
         body: &Value,
         signal: CancellationToken,
+        context: HttpRouteContext,
     ) -> (StatusCode, Value) {
         let call = ForwardedCall {
             path: READ_CHAT_PATH.into(),
@@ -271,10 +272,9 @@ impl Fixture {
             body: garcon_js::json::Opaque::from_value(body.clone()),
             signal,
         };
-        let Some(reply) = self.routes[READ_CHAT_PATH][&Method::POST].handle_forwarded(
-            call,
-            HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into()),
-        ) else {
+        let Some(reply) =
+            self.routes[READ_CHAT_PATH][&Method::POST].handle_forwarded(call, context)
+        else {
             panic!("the read-window route must be a shared route");
         };
         let reply = invoke_shared_route(reply)
@@ -602,6 +602,33 @@ async fn forwarded_reads_answer_like_http_reads() {
 }
 
 #[tokio::test]
+async fn direct_read_of_a_known_foreign_chat_keeps_lists_scoped_to_origin() {
+    use garcon_contract::script_permissions::{
+        CliPermissionKey, CliPermissionValue, CliTargetScope, EffectiveCliPermissions,
+    };
+
+    let fixture = Fixture::new(false, async |_, _| Ok(page())).await;
+    let origin = "11111111-1111-4111-8111-111111111111";
+    for (scope, expected) in [
+        (CliTargetScope::ThisExecutor, StatusCode::NOT_FOUND),
+        (CliTargetScope::AllExecutors, StatusCode::OK),
+    ] {
+        let context = HttpRouteContext::delegated(origin.into(), || Ok(())).with_cli_permissions(
+            EffectiveCliPermissions {
+                scope,
+                rules: [(CliPermissionKey::Transcripts, CliPermissionValue::Allow)].into(),
+                allows_management: false,
+            },
+        );
+        assert_eq!(context.chat_list_access().executor_id, Some(origin));
+        let (status, _) = fixture
+            .read_window_forwarded(&json!({"chatId":CHAT}), CancellationToken::new(), context)
+            .await;
+        assert_eq!(status, expected);
+    }
+}
+
+#[tokio::test]
 async fn forwarded_and_http_read_windows_answer_alike() {
     let fixture = Fixture::new(false, async |_, _| Ok(page())).await;
     let cancelled = CancellationToken::new();
@@ -633,7 +660,13 @@ async fn forwarded_and_http_read_windows_answer_alike() {
         let http = fixture.read_window(&body, signal.clone()).await;
         assert_eq!(http.0, status, "{body}");
         assert_eq!(
-            fixture.read_window_forwarded(&body, signal).await,
+            fixture
+                .read_window_forwarded(
+                    &body,
+                    signal,
+                    HttpRouteContext::new(None, ([127, 0, 0, 1], 0).into())
+                )
+                .await,
             http,
             "{body}"
         );

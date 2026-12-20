@@ -7,7 +7,7 @@ const singletonMetadata = {
 	git: { project: true, transientMobile: false },
 	'git-history': { project: true, transientMobile: true },
 	'git-compare': { project: true, transientMobile: true },
-	'pull-requests': { project: false, transientMobile: false },
+	'pull-requests': { project: true, transientMobile: false },
 	files: { project: true, transientMobile: false },
 	commit: { project: true, transientMobile: false },
 	'chat-map': { project: false, transientMobile: false },

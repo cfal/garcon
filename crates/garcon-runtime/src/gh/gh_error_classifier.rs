@@ -70,7 +70,7 @@ pub fn classify_gh_error(error: ErrorInput<'_>) -> ClassifiedGhError {
                 "FORBIDDEN",
                 403,
                 "GitHub refused this operation for the signed-in account.",
-                Some("Check that the gh login can read and comment on this repository."),
+                Some("Check that the gh login can read this repository."),
             )
         } else if includes(&[
             "could not resolve host",

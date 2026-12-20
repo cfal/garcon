@@ -5,6 +5,7 @@ import type { WorkspaceWorkflows } from '../workspace-resource-ports.js';
 
 function deps(dirtyDraftIds: readonly string[], confirmed: boolean) {
 	const workflows: WorkspaceWorkflows = {
+		showLibrary: () => {},
 		needsCloseConfirmation: (surface) =>
 			surface.type === 'workflow-editor' && dirtyDraftIds.includes(surface.draftId),
 		captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),

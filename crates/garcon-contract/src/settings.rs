@@ -364,52 +364,14 @@ pub struct TranscriptSearchFeatureSettings {
     pub enabled: bool,
 }
 
-pub const AGENT_COMMAND_SETTING_KEYS: [&str; 7] = [
-    "enabled",
-    "chatIdDiscovery",
-    "sendMessage",
-    "startAgent",
-    "resumeAgent",
-    "schedule",
-    "tickets",
-];
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct AgentCommandsFeatureSettings {
-    pub enabled: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub scripts_enabled: bool,
-    #[serde(skip_serializing_if = "std::ops::Not::not")]
-    pub script_policy_configured: bool,
-    pub chat_id_discovery: bool,
-    pub send_message: bool,
-    pub start_agent: bool,
-    pub resume_agent: bool,
-    pub schedule: bool,
-    pub tickets: bool,
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RemoteFeatureSettings {
     pub transcript_search: TranscriptSearchFeatureSettings,
-    pub agent_commands: AgentCommandsFeatureSettings,
 }
 
 pub const DEFAULT_REMOTE_FEATURE_SETTINGS: RemoteFeatureSettings = RemoteFeatureSettings {
     transcript_search: TranscriptSearchFeatureSettings { enabled: false },
-    agent_commands: AgentCommandsFeatureSettings {
-        enabled: true,
-        scripts_enabled: false,
-        script_policy_configured: false,
-        chat_id_discovery: true,
-        send_message: true,
-        start_agent: true,
-        resume_agent: true,
-        schedule: true,
-        tickets: true,
-    },
 };
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -835,47 +797,13 @@ fn normalize_remote_path_settings(value: &Value) -> Option<RemotePathSettings> {
 }
 
 pub fn normalize_remote_feature_settings(value: &Value) -> RemoteFeatureSettings {
-    let raw = value.as_object();
-    let object = |key| {
-        raw.and_then(|value| value.get(key))
-            .and_then(Value::as_object)
-    };
-    let transcript_search = object("transcriptSearch");
-    let agent_commands = object("agentCommands");
-    let legacy_chat_id_discovery = object("chatIdDiscovery");
-    let chat_id_discovery = match agent_commands {
-        Some(commands) => commands.get("chatIdDiscovery"),
-        None => legacy_chat_id_discovery.and_then(|discovery| discovery.get("enabled")),
-    };
-    let enabled = |key| {
-        agent_commands
-            .and_then(|commands| commands.get(key))
-            .and_then(Value::as_bool)
-            .unwrap_or(true)
-    };
+    let transcript_search = value.get("transcriptSearch").and_then(Value::as_object);
     RemoteFeatureSettings {
         transcript_search: TranscriptSearchFeatureSettings {
             enabled: transcript_search
                 .and_then(|search| search.get("enabled"))
                 .and_then(Value::as_bool)
                 .unwrap_or(false),
-        },
-        agent_commands: AgentCommandsFeatureSettings {
-            enabled: enabled("enabled"),
-            scripts_enabled: agent_commands
-                .and_then(|commands| commands.get("scriptsEnabled"))
-                .and_then(Value::as_bool)
-                .unwrap_or_default(),
-            script_policy_configured: agent_commands
-                .and_then(|commands| commands.get("scriptPolicyConfigured"))
-                .and_then(Value::as_bool)
-                .unwrap_or_default(),
-            chat_id_discovery: chat_id_discovery.and_then(Value::as_bool).unwrap_or(true),
-            send_message: enabled("sendMessage"),
-            start_agent: enabled("startAgent"),
-            resume_agent: enabled("resumeAgent"),
-            schedule: enabled("schedule"),
-            tickets: enabled("tickets"),
         },
     }
 }
@@ -1106,100 +1034,6 @@ mod tests {
             assert!(
                 parse_server_ws_message(&invalid).unwrap().is_none(),
                 "{field}"
-            );
-        }
-    }
-
-    #[test]
-    fn normalizes_the_independent_ticket_command_gate() {
-        for value in [
-            json!(true),
-            json!(false),
-            json!("false"),
-            Value::Null,
-            json!(0),
-        ] {
-            let commands = normalize_remote_feature_settings(
-                &json!({"agentCommands":{"tickets":value,"schedule":false}}),
-            )
-            .agent_commands;
-            assert_eq!(commands.tickets, value.as_bool().unwrap_or(true));
-            assert!(!commands.schedule);
-        }
-    }
-
-    #[test]
-    fn normalizes_the_independent_resume_gate_without_changing_start_or_send_authority() {
-        for value in [
-            json!(true),
-            json!(false),
-            json!("false"),
-            Value::Null,
-            json!(0),
-        ] {
-            let commands = normalize_remote_feature_settings(&json!({"agentCommands":{
-                "resumeAgent":value,"startAgent":false,"sendMessage":false
-            }}))
-            .agent_commands;
-            assert_eq!(commands.resume_agent, value.as_bool().unwrap_or(true));
-            assert!(!commands.start_agent);
-            assert!(!commands.send_message);
-        }
-    }
-
-    #[test]
-    fn projects_script_policy_configuration_even_when_lua_is_disabled() {
-        for flag in [json!(true), json!(false), json!("true"), Value::Null] {
-            let projection = normalize_remote_feature_settings(&json!({
-                "agentCommands": { "scriptPolicyConfigured": flag },
-            }));
-            assert!(!projection.agent_commands.scripts_enabled);
-            assert_eq!(
-                projection.agent_commands.script_policy_configured,
-                flag.as_bool() == Some(true)
-            );
-            assert_eq!(
-                json!(projection)["agentCommands"].get("scriptPolicyConfigured"),
-                (flag.as_bool() == Some(true)).then_some(&Value::Bool(true))
-            );
-        }
-    }
-
-    #[test]
-    fn defaults_agent_commands_to_enabled_and_normalizes_partial_command_settings() {
-        assert_eq!(
-            normalize_remote_feature_settings(&Value::Null),
-            DEFAULT_REMOTE_FEATURE_SETTINGS
-        );
-        let normalized = normalize_remote_feature_settings(
-            &json!({"agentCommands":{"enabled":false,"sendMessage":false}}),
-        );
-        assert_eq!(
-            normalized.agent_commands,
-            AgentCommandsFeatureSettings {
-                enabled: false,
-                send_message: false,
-                ..DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands
-            }
-        );
-    }
-
-    #[test]
-    fn migrates_legacy_discovery_only_when_the_agent_command_object_is_absent_or_invalid() {
-        for (commands, expected) in [
-            (None, false),
-            (Some(json!({"enabled":true})), true),
-            (Some(json!("invalid")), false),
-        ] {
-            let mut features = json!({"chatIdDiscovery":{"enabled":false}});
-            if let Some(commands) = commands {
-                features["agentCommands"] = commands;
-            }
-            assert_eq!(
-                normalize_remote_feature_settings(&features)
-                    .agent_commands
-                    .chat_id_discovery,
-                expected
             );
         }
     }

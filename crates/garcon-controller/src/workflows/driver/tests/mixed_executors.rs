@@ -125,6 +125,7 @@ async fn start_with_admission(
         clock: deps.clock.clone(),
         workspace: deps.workspace.clone(),
         managed: deps.managed.clone(),
+        registry: deps.registry.clone(),
         allocate_chat_id: deps.allocate_chat_id.clone(),
         new_id: deps.new_id.clone(),
         admission: Rc::new(WorkspaceLaunchAdmission {

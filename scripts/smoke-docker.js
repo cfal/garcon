@@ -66,6 +66,33 @@ async function waitForCli(container) {
   throw new Error(`CLI did not become ready: ${result.stderr}`);
 }
 
+let browserToken;
+
+async function grantCatalogAccess(id) {
+  const curl = ['exec', '-i', controller, 'curl', '-fsS', '-H', 'Content-Type: application/json'];
+  const api = 'http://127.0.0.1:8080/api/v1';
+  if (!browserToken) {
+    const registration = await docker([...curl, '--data-binary', '@-', `${api}/auth/register`], {
+      input: JSON.stringify({ username: 'docker-smoke', password: crypto.randomUUID() }),
+    });
+    browserToken = JSON.parse(registration.stdout).token;
+    assert.ok(browserToken, 'Synthetic browser registration must return a token');
+  }
+  const route = `${api}/script-permissions/executors/${encodeURIComponent(id)}`;
+  const auth = { input: `Authorization: Bearer ${browserToken}\n` };
+  const policy = JSON.parse((await docker([...curl, '-H', '@-', route], auth)).stdout);
+  const grant = {
+    policyRevision: policy.policyRevision,
+    script: policy.script,
+    cliPermissions: {
+      mode: 'custom', scope: 'this-executor',
+      rules: { ...policy.effectiveCliPermissions.rules, chat_metadata: 'allow' },
+    },
+    allowExecutorManagement: false,
+  };
+  await docker([...curl, '-H', '@-', '-X', 'PUT', '--data-binary', JSON.stringify(grant), route], auth);
+}
+
 async function verifyExecutorAccessAndRestart(id, container) {
   const ready = await jsonCli(controller, ['executor', 'wait', id, '--ready', '--timeout', '60']);
   assert.equal(ready.projectBasePath, '/projects');
@@ -74,7 +101,7 @@ async function verifyExecutorAccessAndRestart(id, container) {
   assert.notEqual(denied.exitCode, 0, 'Worker CLI must require its controller-side grant');
   assert.match(denied.stderr, /CLI context unavailable \(HTTP 403\)/);
 
-  await jsonCli(controller, ['executor', 'update', id, '--allow-controller-cli', 'true']);
+  await grantCatalogAccess(id);
   await waitForCli(container);
   const catalog = await jsonCli(container, ['list', 'agents']);
   const selected = await jsonCli(controller, ['list', 'agents', '--executor', id]);

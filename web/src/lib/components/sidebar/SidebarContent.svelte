@@ -4,7 +4,6 @@
 	import { untrack } from 'svelte';
 	import { ScrollArea } from '$lib/components/ui/scroll-area';
 	import SidebarChatList from './SidebarChatList.svelte';
-	import SidebarWorkflowFilterChips from './SidebarWorkflowFilterChips.svelte';
 	import SidebarBackToTop from './SidebarBackToTop.svelte';
 	import { shouldShowSidebarBackToTop } from './sidebar-back-to-top';
 	import * as m from '$lib/paraglide/messages.js';
@@ -118,15 +117,6 @@
 		<SidebarBackToTop {isMobile} onActivate={scrollBackToTop} />
 	{/if}
 {/snippet}
-
-{#if workflowControls}
-	<div
-		data-slot="sidebar-workflow-filter-bar"
-		class="flex-shrink-0 border-b border-border/60 bg-card px-2 py-1.5"
-	>
-		<SidebarWorkflowFilterChips controls={workflowControls} />
-	</div>
-{/if}
 
 <ScrollArea
 	bind:viewportRef

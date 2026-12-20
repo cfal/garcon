@@ -26,6 +26,7 @@
 		workspaceIntent,
 		submitLabel,
 		disabled = false,
+		liveDecision = false,
 		onsubmit,
 		ondecisiondraft,
 		oncancel,
@@ -39,12 +40,13 @@
 		workspaceIntent?: JsonObject;
 		submitLabel: string;
 		disabled?: boolean;
+		liveDecision?: boolean;
 		onsubmit: (observation: WorkflowObservation) => void;
 		ondecisiondraft?: (draft: WorkflowDecisionDraft) => void;
 		oncancel?: () => void;
 	} = $props();
 
-	const seed = untrack(() => ({ initial, accepts, choices, signals, timerDeadline }));
+	const seed = untrack(() => ({ initial, accepts, choices, signals, timerDeadline, liveDecision }));
 	const initialKind = seed.initial ? observationKind(seed.initial) : undefined;
 	const start = seed.initial as
 		| Partial<Record<WorkflowObservationKind, Record<string, unknown>>>
@@ -54,7 +56,7 @@
 	let exitCode = $state(String(start?.shell?.exitCode ?? '0'));
 	let output = $state(String(start?.shell?.output ?? ''));
 	let complete = $state(start?.shell?.complete !== false);
-	let choice = $state(String(start?.decision?.choice ?? seed.choices[0]?.id ?? ''));
+	let choice = $state(String(start?.decision?.choice ?? (seed.liveDecision ? '' : seed.choices[0]?.id ?? '')));
 	let choiceFields = $state<Record<string, string>>(
 		Object.fromEntries(
 			Object.entries((start?.decision?.fields as JsonObject | undefined) ?? {}).map(([key, value]) => [
@@ -81,6 +83,7 @@
 	const pendingTurnId = $derived(workspaceIntent?.turnId);
 	const kinds = $derived(accepts.length > 0 ? accepts : (['agent'] as const));
 	const selectedChoice = $derived(choices.find((entry) => entry.id === choice) ?? null);
+	const submitDisabled = $derived(disabled || (liveDecision && !selectedChoice));
 
 	async function copyAddress(value: string): Promise<void> {
 		copyResult = await copyToClipboard(value) ? 'copied' : 'failed';
@@ -176,7 +179,7 @@
 
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
-		if (disabled) return;
+		if (submitDisabled) return;
 		const result = build();
 		if (typeof result === 'string') {
 			error = result;
@@ -230,7 +233,7 @@
 		<fieldset class="space-y-1">
 			<legend class="text-muted-foreground">{m.workflow_fixture_choice()}</legend>
 			{#each choices as entry (entry.id)}
-				<label class="mr-3 inline-flex items-center gap-1.5">
+				<label class={['mr-3 inline-flex max-w-full items-center gap-1.5 [overflow-wrap:anywhere]', liveDecision && 'min-h-11 min-w-11 cursor-pointer px-1 text-sm']}>
 					<input type="radio" name={`${formId}-choice`} value={entry.id} bind:group={choice} />
 					<span>{entry.id}</span>
 				</label>
@@ -286,7 +289,7 @@
 	{/if}
 	{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 	<div class="flex gap-2">
-		<button type="submit" class="workflow-button workflow-button-primary" {disabled}>{submitLabel}</button>
+		<button type="submit" class={['workflow-button workflow-button-primary', liveDecision && 'min-h-11 w-full justify-center']} disabled={submitDisabled}>{submitLabel}</button>
 		{#if oncancel}
 			<button type="button" class="workflow-button" onclick={oncancel}>{m.workflow_cancel()}</button>
 		{/if}

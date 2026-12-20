@@ -88,8 +88,8 @@ fn preflight_reports_exact_denial_causes() {
     use ScriptPermissionValue::{Allow, Ask, Deny};
     use garcon_contract::script_permissions::ScriptRuleConstraint as Constraint;
     let fixture = PolicyFixture::with_constraints(&[
-        (Key::ReadChat, Deny, Some(Constraint::WorkspaceDisabled)),
-        (Key::DeleteChat, Deny, Some(Constraint::ExecutorLimit)),
+        (Key::ReadChat, Deny, None),
+        (Key::DeleteChat, Deny, Some(Constraint::TurnProfile)),
         (Key::SendMessage, Ask, None),
         (Key::StartChat, Allow, None),
     ]);
@@ -100,11 +100,11 @@ fn preflight_reports_exact_denial_causes() {
     };
     assert_eq!(
         cause(&fixture.origin, &[Key::ReadChat]),
-        Some(DenialCause::WorkspaceDisabled)
+        Some(DenialCause::Rule)
     );
     assert_eq!(
         cause(&fixture.origin, &[Key::DeleteChat]),
-        Some(DenialCause::ExecutorLimit)
+        Some(DenialCause::TurnProfile)
     );
     let mut unattended = fixture.origin.clone();
     unattended.profile = ScriptTurnProfile::Unattended;
@@ -172,16 +172,7 @@ impl PolicyFixture {
         };
         let effective: garcon_contract::script_permissions::EffectiveScriptPolicy = rules
             .iter()
-            .map(|&(key, value, constraint)| {
-                (
-                    key,
-                    EffectiveScriptRule {
-                        value,
-                        global_value: value,
-                        constraint,
-                    },
-                )
-            })
+            .map(|&(key, value, constraint)| (key, EffectiveScriptRule { value, constraint }))
             .collect();
         let notices = Rc::new(Cell::new(0));
         let broker = ScriptApprovalBroker::with_activities(
@@ -271,6 +262,79 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
             .0
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn standard_schedule_creation_asks_once_without_granting_management() {
+    use ScriptPermissionKey::{ManageSchedules, Schedule};
+    use garcon_contract::{
+        script::ScriptFunction as Call, script_permissions::ExecutorScriptRules,
+    };
+    use workspace::workspace_rules;
+    let standard = ExecutorScriptRules::standard();
+    let rules = workspace_rules(Call::CreateSchedule);
+    assert_eq!(rules, [Schedule]);
+    assert_eq!(standard.rules[&Schedule], ScriptPermissionValue::Ask);
+    assert_eq!(
+        standard.rules[&ManageSchedules],
+        ScriptPermissionValue::Deny
+    );
+    for legacy in [false, true] {
+        let mut fixture = PolicyFixture::new(&[
+            (Schedule, standard.rules[&Schedule]),
+            (ManageSchedules, standard.rules[&ManageSchedules]),
+        ]);
+        fixture.origin.legacy = legacy;
+        let policy = fixture.broker.snapshot(&fixture.origin).unwrap();
+        let operation = ScriptOperation {
+            request_ordinal: 1,
+            call_index: 0,
+            rules: rules.clone(),
+            exact_digest: [1; 32],
+            session_scope_digest: Some([2; 32]),
+            presentation: ScriptApprovalPresentation {
+                summary: "Schedule a prompt in this chat".into(),
+                details: vec![],
+            },
+        };
+        let signal = CancellationToken::new();
+        let mut pending = Box::pin(fixture.broker.authorize(
+            &policy,
+            operation.clone(),
+            Instant::now() + std::time::Duration::from_secs(30),
+            &signal,
+        ));
+        assert!(futures::poll!(&mut pending).is_pending());
+        let card = fixture
+            .broker
+            .views(&fixture.origin, &fixture.stamp)
+            .0
+            .unwrap();
+        fixture
+            .broker
+            .decide(DecideScriptApprovalRequest {
+                chat_id: fixture.origin.chat_id.clone(),
+                approval_id: card.approval_id,
+                decision: ScriptApprovalDecision::AllowOnce,
+            })
+            .unwrap();
+        let permit = pending.await.unwrap();
+        fixture.broker.recheck(permit, &operation).unwrap();
+        let (pending, grants) = fixture.broker.views(&fixture.origin, &fixture.stamp);
+        assert!(pending.is_none() && grants.is_empty());
+        for function in [
+            Call::UpdateSchedule,
+            Call::EnableSchedule,
+            Call::DisableSchedule,
+            Call::DeleteSchedule,
+        ] {
+            assert!(matches!(
+                preflight_policy(&fixture.broker, &fixture.origin, &workspace_rules(function)),
+                Err(ScriptPolicyError::PermissionDenied(_))
+            ));
+        }
+        assert_eq!(fixture.notices.get(), 2);
+    }
 }
 
 #[tokio::test]
@@ -438,7 +502,6 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
                         ScriptPermissionKey::SendMessage,
                         EffectiveScriptRule {
                             value: ScriptPermissionValue::Ask,
-                            global_value: ScriptPermissionValue::Ask,
                             constraint: None,
                         },
                     )]
@@ -522,4 +585,26 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
             .await,
         Err(ScriptPolicyError::PermissionDenied(_))
     ));
+}
+
+#[test]
+fn parent_scope_denies_only_a_resolved_outside_target() {
+    let call = ScriptCall::ReplyParent(garcon_contract::script::ScriptReplyParent {
+        body: "Synthetic reply".into(),
+    });
+    let check = |scope, parent: Option<ChatId>, executor: Option<&str>| {
+        Operations::call_in_scope(
+            &call,
+            scope,
+            "origin",
+            || parent,
+            |_| executor.map(str::to_owned),
+        )
+    };
+    let parent = || Some(id("1796000000000002"));
+    assert!(check(ExecutorScope::ThisExecutor, None, Some("other")));
+    assert!(check(ExecutorScope::ThisExecutor, parent(), None));
+    assert!(check(ExecutorScope::ThisExecutor, parent(), Some("origin")));
+    assert!(!check(ExecutorScope::ThisExecutor, parent(), Some("other")));
+    assert!(check(ExecutorScope::Direct, parent(), Some("other")));
 }

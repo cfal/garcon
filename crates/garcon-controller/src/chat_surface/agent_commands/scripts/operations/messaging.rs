@@ -1,4 +1,4 @@
-use super::*;
+use super::{delegation::DelegationPolicy, *};
 use garcon_chats::{
     agent_delegation::is_direct_delegated_child,
     agent_resume_controller::{AgentResumeFailureKind, AgentResumeRequest},
@@ -225,15 +225,17 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         input: &ScriptReplyParent,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(request, &input.body, None).await
+        self.deliver_message(request, &input.body, None, &mut None)
+            .await
     }
 
     pub(super) async fn resume_chat(
         &self,
         request: &ScriptHostRequest<'_>,
         input: &ScriptResumeChat,
+        admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
-        self.deliver_message(request, &input.prompt, Some(input))
+        self.deliver_message(request, &input.prompt, Some(input), admission)
             .await
     }
 
@@ -242,6 +244,7 @@ impl Operations {
         request: &ScriptHostRequest<'_>,
         body: &str,
         resume: Option<&ScriptResumeChat>,
+        admission: &mut Option<AgentChildAdmissionOutcome>,
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let index = request.index;
         let function = function_name(&request.call);
@@ -291,7 +294,13 @@ impl Operations {
                 )
             }
         };
-        let binding = membership(&self.scope, sender, &chat, mode).ok_or_else(refuse)?;
+        let binding = membership(&self.scope, sender, &chat, mode).ok_or_else(|| {
+            *admission = Some(AgentChildAdmissionOutcome::Rejected {
+                reason: AgentChildRejectionReason::NotDelegated,
+                chat_id: None,
+            });
+            refuse()
+        })?;
         if mode == DeliveryMode::Resume {
             let entry = self.scope.chats.get_chat(&chat).ok_or_else(refuse)?;
             if effective_executor_id(entry.executor_id.as_deref()) != source.executor_id {
@@ -312,9 +321,30 @@ impl Operations {
             rules.push(ScriptPermissionKey::ChangeTarget);
             self.preflight(request, &rules)?;
         }
-        if !supports_conversation(&self.directory, &to) {
+        if !supports_delivery(&self.directory, &to, &request.invocation.origin) {
             return Err(refuse());
         }
+        let origin = &request.invocation.origin;
+        let delegation = if mode == DeliveryMode::Parent {
+            None
+        } else {
+            let child = self.scope.chats.script_policy(&chat).ok_or_else(refuse)?;
+            let policy = DelegationPolicy::capture(
+                &self.scope.executors,
+                &self.scope.policy().ok_or_else(refuse)?,
+                &source.executor_id,
+                &to.executor_id,
+                &child.script_permissions,
+            )
+            .ok_or_else(refuse)?;
+            if !policy.permits(&origin.permissions, origin.profile) {
+                return Err(fail(
+                    "PERMISSION_DENIED",
+                    "A child cannot have broader script permissions than its parent.",
+                ));
+            }
+            Some(policy)
+        };
         let notify = if resume.is_some_and(|input| input.notify) {
             Some(self.children.reserve().ok_or_else(refuse)?)
         } else {
@@ -325,8 +355,8 @@ impl Operations {
             ProviderBinding::capture(&providers, &to.executor_id, &to.route).ok_or_else(refuse)?;
         let mut presentation = delivery_presentation(summary, to.summary(), &command);
         provider.describe(&mut presentation);
-        let exact_digest =
-            digest(&(&request.call, &from, &to, &binding, &provider)).map_err(|_| refuse())?;
+        let exact_digest = digest(&(&request.call, &from, &to, &binding, &provider, &delegation))
+            .map_err(|_| refuse())?;
         let operation = ScriptOperation {
             request_ordinal: request.invocation.ordinal,
             call_index: index,
@@ -337,13 +367,13 @@ impl Operations {
         };
         let permit = self.ask(request, &source, &operation).await?;
         let deadline = request.budget.deadline();
-        let origin = &request.invocation.origin;
         let keys = [format!("chat:{sender}"), format!("chat:{chat}")];
         self.chat_lock
             .run_exclusive_many(&[&keys[0], &keys[1]], || async {
                 self.check_request(request)?;
-                if mode == DeliveryMode::Resume
-                    && (!self.scope.is_current(origin)
+                if let Some(policy) = &delegation
+                    && (!policy.is_current(&self.scope, origin, &to.executor_id)
+                        || !self.scope.is_current(origin)
                         || membership(&self.scope, sender, &chat, mode).as_ref() != Some(&binding)
                         || capture_target(&self.scope, &chat).as_ref() != Some(&to))
                 {
@@ -368,8 +398,11 @@ impl Operations {
                                 == Some(&binding)
                             && capture_target(&scope, &from.chat_id).as_ref() == Some(&from)
                             && capture_target(&scope, &to.chat_id).as_ref() == Some(&to)
+                            && delegation.as_ref().is_none_or(|policy| {
+                                policy.is_current(&scope, &origin, &to.executor_id)
+                            })
                             && provider.is_current(&providers)
-                            && supports_conversation(&directory, &to)
+                            && supports_delivery(&directory, &to, &origin)
                     }
                 });
                 let route = if mode == DeliveryMode::Resume {
@@ -490,15 +523,25 @@ impl Operations {
                         }
                     }
                     .map(|turn| (turn, "started"))
-                    .map_err(|cause| match cause.kind {
-                        AgentResumeFailureKind::Unknown => unknown(),
-                        AgentResumeFailureKind::DomainOrValidation(
-                            garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
-                        ) if mode != DeliveryMode::Resume => busy(),
-                        AgentResumeFailureKind::Preamble(_) => {
-                            (ScriptEffectStatus::PreambleRejected, refuse())
+                    .map_err(|cause| {
+                        if mode == DeliveryMode::Resume {
+                            *admission = Some(
+                                garcon_chats::agent_resume_controller::resume_failure_outcome(
+                                    &cause.kind,
+                                    Some(chat.to_string()),
+                                ),
+                            );
                         }
-                        _ => (ScriptEffectStatus::Rejected, refuse()),
+                        match cause.kind {
+                            AgentResumeFailureKind::Unknown => unknown(),
+                            AgentResumeFailureKind::DomainOrValidation(
+                                garcon_contract::error_codes::ErrorCode::SESSION_BUSY,
+                            ) if mode != DeliveryMode::Resume => busy(),
+                            AgentResumeFailureKind::Preamble(_) => {
+                                (ScriptEffectStatus::PreambleRejected, refuse())
+                            }
+                            _ => (ScriptEffectStatus::Rejected, refuse()),
+                        }
                     }),
                 };
                 let (answer, status, turn_id) = match result {

@@ -1,6 +1,8 @@
+import { sidebarEntries } from '$lib/sidebar/display/sidebar-workflow-rows';
 import { untrack } from 'svelte';
 import {
 	getChatSessions,
+	getWorkflowWorkspace,
 	getExecutors,
 	getLocalSettings,
 	getMinuteClock,
@@ -16,6 +18,7 @@ import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-deleg
 import { sidebarOrderErrorMessage } from '../sidebar/sidebar-order-notifications';
 
 export function createAppShellSidebarOrder(): SidebarOrderController {
+	const sidebar = getWorkflowWorkspace().sidebar;
 	const sessions = getChatSessions();
 	const executors = getExecutors();
 	const localSettings = getLocalSettings();
@@ -26,6 +29,7 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 	const sidebarSearch = getSidebarSearch();
 	const controller = new SidebarOrderController({
 		get input() {
+			const pinnedInsertPosition = remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top';
 			const groupingFields = localSettings.sidebarGroupingFields;
 			const groupByActivity = groupingFields.some(
 				({ field, enabled }) => field === 'activity' && enabled,
@@ -38,8 +42,13 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 			const keepsSelectedChatListed =
 				!matchingChatIds && hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats });
 			return {
-				allChats: sessions.orderedChats,
-				matchingChatIds,
+				...sidebarEntries(
+					sessions.orderedChats,
+					sidebar.snapshot,
+					sidebarSearch.activeQuery,
+					matchingChatIds,
+					pinnedInsertPosition,
+				),
 				executorOrder: executors.executors.map((executor) => executor.id),
 				groupingFields,
 				nestDelegatedChats,
@@ -52,7 +61,7 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 					: untrack(() => minuteClock.currentTime),
 				inactivityDuration: localSettings.sidebarInactivityDuration,
 				sortMode: localSettings.sidebarSortMode,
-				pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
+				pinnedInsertPosition,
 				isChatOptimisticallyArchived: (chatId: string) =>
 					sessions.isChatOptimisticallyArchived(chatId),
 				groupNestedProjectPaths: localSettings.sidebarGroupNestedProjectPaths,
@@ -62,7 +71,13 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 			};
 		},
 		write: reorderChat,
-		refresh: () => sessions.refreshOrderSnapshot(),
+		refresh: async () => {
+			const [chats, sharedOrder] = await Promise.all([
+				sessions.refreshOrderSnapshot(),
+				sidebar.refreshOrder(),
+			]);
+			return chats && sharedOrder;
+		},
 		sort: (sortKey) => sortChatOrder({ sortKey }),
 		onError: (_error, outcome) => notifications.error(sidebarOrderErrorMessage(outcome)),
 	});

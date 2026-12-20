@@ -402,7 +402,7 @@ fn rejected(reason: AgentChildRejectionReason) -> AgentChildAdmissionOutcome {
     }
 }
 
-fn admission_failure_outcome(
+pub fn admission_failure_outcome(
     kind: &AgentStartFailureKind,
     chat_id: &str,
     child_exists: bool,
@@ -425,7 +425,7 @@ fn admission_failure_outcome(
     }
 }
 
-fn selection_failure_reason(code: StartSelectionErrorCode) -> AgentChildRejectionReason {
+pub fn selection_failure_reason(code: StartSelectionErrorCode) -> AgentChildRejectionReason {
     use AgentChildRejectionReason as Reason;
     match code {
         StartSelectionErrorCode::UnknownAgent => Reason::UnsupportedAgent,

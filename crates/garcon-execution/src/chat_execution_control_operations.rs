@@ -734,7 +734,7 @@ impl ChatExecutionControlOperations {
         .await
     }
 
-    async fn pause_if(
+    pub(crate) async fn pause_if(
         &self,
         chat_id: &str,
         eligible: impl FnOnce(&Control) -> bool,

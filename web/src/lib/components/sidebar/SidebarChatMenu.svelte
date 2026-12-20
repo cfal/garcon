@@ -16,7 +16,7 @@
 	import CheckSquare from '@lucide/svelte/icons/check-square';
 	import PanelRight from '@lucide/svelte/icons/panel-right';
 	import PanelTop from '@lucide/svelte/icons/panel-top';
-	import ListTree from '@lucide/svelte/icons/list-tree';
+	import SidebarBranchMenuItem from './SidebarBranchMenuItem.svelte';
 	import {
 		DropdownMenuItem,
 		DropdownMenuSeparator,
@@ -119,13 +119,7 @@
 	}
 </script>
 
-{#if delegatedChatsCollapsed !== undefined}
-	<DropdownMenuItem disabled={!onToggleDelegatedChats} onSelect={onToggleDelegatedChats}>
-		<ListTree />
-		{delegatedChatsCollapsed ? m.sidebar_branch_expand() : m.sidebar_branch_collapse()}
-	</DropdownMenuItem>
-	<DropdownMenuSeparator />
-{/if}
+<SidebarBranchMenuItem {delegatedChatsCollapsed} {onToggleDelegatedChats} />
 
 {#if hasSidebarActions}
 	{#if onEnterMultiSelect}

@@ -2,7 +2,7 @@ use std::{future::Future, rc::Rc};
 
 use garcon_base::{KeyedLock, event_loop::spawn_started};
 use garcon_chats::{
-    chat_order_ranking::build_chat_order_comparator, metadata_store::MetadataIndex,
+    chat_order_ranking::build_entry_order_comparator, metadata_store::MetadataIndex,
     store::ChatRegistry,
 };
 use garcon_contract::{
@@ -125,8 +125,16 @@ impl ChatOrderRoutes {
                 .run_exclusive(
                     &format!("chat:{chat_id}"),
                     || async {
-                        if !self.registry.has_chat(&chat_id) {
+                        let known = match group {
+                            OrderGroup::Pinned => self.registry.has_entry(&chat_id),
+                            OrderGroup::Archived => self.registry.has_chat(&chat_id),
+                        };
+                        if !known {
                             return missing_chat("Session not found").into_response();
+                        }
+                        if !self.registry.has_chat(&chat_id) && self.settings.is_archived(&chat_id)
+                        {
+                            return validation("Archived runs cannot be pinned").into_response();
                         }
                         let result = match group {
                             OrderGroup::Pinned => ToggledOrder::Pinned {
@@ -161,11 +169,15 @@ impl ChatOrderRoutes {
                 let Ok(input) = strict_json::decode::<SetChatPinnedRequest>(body) else {
                     return validation("Invalid desired pinned state").into_response();
                 };
+                let settings = self.settings.clone();
                 self.settings
                     .set_pinned_with_authority(
                         input.chat_id,
                         input.is_pinned,
-                        move |id| registry.has_chat(id),
+                        move |id| {
+                            registry.has_chat(id)
+                                || (registry.has_entry(id) && !settings.is_archived(id))
+                        },
                         authority,
                     )
                     .await?
@@ -196,18 +208,18 @@ impl ChatOrderRoutes {
         let Ok(request) = strict_json::decode::<ReorderChatRequest>(body) else {
             return validation("Invalid chat reorder request").into_response();
         };
-        if !self.registry.has_chat(&request.chat_id) {
+        if !self.registry.has_entry(&request.chat_id) {
             return missing_chat("Chat not found").into_response();
         }
         if let ChatOrderPlacement::Relative(relative) = &request.placement
-            && !self.registry.has_chat(&relative.reference_chat_id)
+            && !self.registry.has_entry(&relative.reference_chat_id)
         {
             return missing_chat("Reference chat not found").into_response();
         }
         let registry = self.registry.clone();
         match self
             .settings
-            .reorder_chat(request, move |id| registry.has_chat(id))
+            .reorder_chat(request, move |id| registry.has_entry(id))
             .await?
         {
             Ok(response) => Ok(json_response(StatusCode::OK, &response)?),
@@ -224,7 +236,7 @@ impl ChatOrderRoutes {
             && self.settings.snapshot().ui["pinnedInsertPosition"].as_str() == Some("bottom");
         let pending = self.pending.clone();
         let sort = async move {
-            let compare = build_chat_order_comparator(request.sort_key, |id| metadata.get(id));
+            let compare = build_entry_order_comparator(request.sort_key, &metadata);
             let compare_pinned = |left: &str, right: &str| compare(right, left);
             let changed = self
                 .settings

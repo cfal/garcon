@@ -10,7 +10,7 @@ import { claudeModelInputText, claudeText } from '../../support/fake-claude-mode
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const entry = 'review.py';
 const source = `write = agent(name="write", prompt="Prepare the first draft.")
@@ -50,7 +50,7 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       }
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
         inputs: {}, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath, agentId: 'claude' },
       };
@@ -137,7 +137,7 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       await expectSidebar('completed');
       expect(expectedLinks.map(link => link.chatId)).toEqual([...chats].reverse());
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
@@ -167,9 +167,9 @@ async def run(wf, inputs):
 workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry, files: { [entry]: data }, semanticsVersion: WORKFLOW_SEMANTICS,
-        } } }, inputs: { source_chat: sourceChatId }, budget: { maxLaunches: 1 },
+        }), inputs: { source_chat: sourceChatId }, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -218,7 +218,8 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
         attemptCount: 1,
       }]);
       expect(sidebarEntry.links.some(link => link.chatId === sourceChatId)).toBe(false);
-      expect(Object.hasOwn(sidebarEntry, 'definitionId')).toBe(false);
+      expect(sidebarEntry.definitionId).toBe(intent.source.published.definitionId);
+      expect(sidebarEntry).toMatchObject({ childChatIds: [childChatId], ownedChatIds: [childChatId] });
       const requests = env.model.requestsSince(mark);
       expect(requests).toHaveLength(1);
       const content = claudeModelInputText(requests[0]);
@@ -226,7 +227,7 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       expect(content).not.toContain('SYNTHETIC_LATER_INPUT');
       expect(content).not.toContain('SYNTHETIC_LATER_RESPONSE');
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
@@ -238,7 +239,7 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
     await withIntegrationFixture(`workflow-point-fork-${change}`, async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
         inputs: {}, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
@@ -303,7 +304,7 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
         attemptCount: 1,
       }]);
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }

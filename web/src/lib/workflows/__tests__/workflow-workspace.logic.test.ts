@@ -1,6 +1,5 @@
 import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import { describe, expect, it, vi } from 'vitest';
-import { WORKFLOW_TEMPLATES } from '../simulation/workflow-templates.js';
 import type {
 	WorkflowBundle,
 	WorkflowDefinition,
@@ -27,6 +26,12 @@ async function flushMicrotasks(): Promise<void> {
 function sidebarRun(runId: string): WorkflowSidebarRun {
 	return {
 		runId,
+		executorId: 'local',
+		projectPath: '/synthetic',
+		isArchived: false,
+		isPinned: false,
+		childChatIds: [],
+		ownedChatIds: [],
 		name: `Synthetic ${runId}`,
 		status: 'running',
 		origin: { kind: 'manual' },
@@ -43,7 +48,13 @@ function sidebarSnapshot(
 	revision: number,
 	runIds: readonly string[] = [],
 ): WorkflowSidebarResponse {
-	return { revision, runs: runIds.map(sidebarRun), hasMoreTerminal: false };
+	return {
+		revision,
+		runs: runIds.map(sidebarRun),
+		runIds: [...runIds],
+		hasMoreTerminal: false,
+		orders: { normal: [...runIds], archived: [], pinned: [] },
+	};
 }
 
 describe('workflow workspace ownership', () => {
@@ -677,20 +688,17 @@ describe('workflow source import', () => {
 		workspace.destroy();
 	});
 
-	it('creates independent template drafts with a scenario but does not open a run', () => {
+	it('creates independent starter drafts without opening a run', () => {
 		const { workspace } = harness();
 		workspace.setOwner('owner-a');
-		const template = WORKFLOW_TEMPLATES.find(({ id }) => id === 'auto-review');
-		expect(template).toBeDefined();
-		const draft = workspace.createDraft(template);
-		expect(draft.scenario.fixtures[0].actionId).toBe('review');
-		expect(draft.scenario.inputs.repository).toBe('example/report-order');
-		draft.scenario.setInput('repository', 'example/edited-report-order');
+		const draft = workspace.createDraft();
+		const original = draft.bundle;
+		draft.scenario.setInput('topic', 'edited');
 		draft.source.replaceContent('return {}');
-		const copy = workspace.createDraft(template);
-		expect(copy.id).not.toBe(draft.id);
-		expect(copy.bundle).toEqual(template?.bundle);
-		expect(copy.scenario.inputs.repository).toBe('example/report-order');
+		const next = workspace.createDraft();
+		expect(next.id).not.toBe(draft.id);
+		expect(next.bundle).toEqual(original);
+		expect(next.scenario.inputs.topic).not.toBe('edited');
 		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
@@ -883,12 +891,13 @@ describe('workflow workspace sidebar lifecycle', () => {
 		expect(readSidebar).toHaveBeenCalledTimes(1);
 		const initial = sidebarSnapshot(5, ['run-a']);
 		reads[0].resolve(initial);
-		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(initial));
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toEqual(initial));
 		expect(workspace.sidebar.stale).toBe(false);
+		const published = workspace.sidebar.snapshot;
 
 		workspace.setOwner(null);
 		expect(workspace.ownerReady).toBe(false);
-		expect(workspace.sidebar.snapshot).toBe(initial);
+		expect(workspace.sidebar.snapshot).toBe(published);
 		expect(workspace.sidebar.stale).toBe(true);
 		expect(readSidebar).toHaveBeenCalledTimes(1);
 
@@ -897,7 +906,8 @@ describe('workflow workspace sidebar lifecycle', () => {
 		expect(readSidebar).toHaveBeenCalledTimes(2);
 		const refreshed = sidebarSnapshot(6, ['run-a']);
 		reads[1].resolve(refreshed);
-		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(refreshed));
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toEqual(refreshed));
+		expect(workspace.sidebar.snapshot).not.toBe(published);
 		expect(workspace.sidebar.stale).toBe(false);
 
 		const generation = workspace.sidebar.generation;
@@ -907,7 +917,7 @@ describe('workflow workspace sidebar lifecycle', () => {
 		expect(readSidebar).toHaveBeenCalledTimes(3);
 		const replacement = sidebarSnapshot(2, ['run-b']);
 		reads[2].resolve(replacement);
-		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toBe(replacement));
+		await vi.waitFor(() => expect(workspace.sidebar.snapshot).toEqual(replacement));
 
 		const nextGeneration = workspace.sidebar.generation;
 		workspace.setOwner(null, { verifiedLogout: true });

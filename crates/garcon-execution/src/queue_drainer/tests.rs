@@ -4,8 +4,8 @@ use garcon_contract::{
     chat_types::UserMessage,
     queue_state::QueueEntryKind,
     script_permissions::{
-        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey, ScriptPermissionValue,
-        ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
+        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
+        ScriptTurnProfile, resolve_script_policy,
     },
     transcript_notice_details::parse_transcript_notice_detail,
 };
@@ -40,10 +40,8 @@ const REPLACEMENT: &str = "replacement-view";
 
 fn schedule_permission(profile: ScriptTurnProfile) -> ScriptPermissionValue {
     resolve_script_policy(
-        true,
-        &ScriptDefaults::default(),
+        &ExecutorScriptRules::standard(),
         &ScriptPermissions::default(),
-        ExecutorScriptLimits::default(),
         profile,
     )[&ScriptPermissionKey::Schedule]
         .value

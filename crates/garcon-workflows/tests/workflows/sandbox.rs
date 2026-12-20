@@ -16,6 +16,7 @@ use crate::support::*;
 fn bundle_of(files: &[(&str, &str)]) -> WorkflowBundle {
     garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: files
@@ -547,6 +548,7 @@ fn bundle_paths_reject_escape_and_case_aliases() {
     files.insert("../x.py".to_owned(), String::new());
     let rejected = Bundle::capture(
         &WorkflowBundle {
+            run_defaults: None,
             entry: "main.py".into(),
             semantics_version: WorkflowSemanticsVersion::Monty,
             files,
@@ -883,4 +885,75 @@ return await wf.parallel({"a": member, "a": member})"#,
     ] {
         assert_rejected(body);
     }
+}
+
+#[test]
+fn explicit_step_settings_override_run_defaults_in_validation_and_simulation() {
+    let source = r#"
+first = agent(name="first", prompt="Read", executor_id="remote")
+second = agent(name="second", prompt="Review", model="override", permission_mode="plan", script_permissions={"mode":"executor"}, signals={"done":{}})
+third = agent(name="third", prompt="Check", script_permissions={"mode":"custom","rules":{"chat_id":"allow"}})
+async def run(wf, inputs):
+    return await wf.start_chat(first)
+workflow(name="sample", run=run)
+"#;
+    let mut bundle = bundle_of(&[("main.py", source)]);
+    let original = bundle.digest();
+    let defaults = json!({
+        "agentId":"writer", "model":"base", "apiProviderId":"provider",
+        "modelEndpointId":"endpoint", "thinkingMode":"high",
+        "permissionMode":"default", "scriptPermissions":{"mode":"off"}
+    });
+    bundle.run_defaults = Some(serde_json::from_value(defaults.clone()).unwrap());
+    assert_ne!(original, bundle.digest());
+    let captured = Bundle::capture(&bundle, &Limits::SERVER).unwrap();
+    let response = validate(
+        &WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle,
+        },
+        &Interrupt::new(),
+    );
+    assert!(
+        response.diagnostics.is_empty(),
+        "{:?}",
+        response.diagnostics
+    );
+    let program = response.program.unwrap();
+    let mut expected = defaults.clone();
+    expected["executorId"] = json!("remote");
+    assert_eq!(json!(program.actions[0].settings), expected);
+    let mut expected = defaults.clone();
+    expected["model"] = json!("override");
+    expected["permissionMode"] = json!("plan");
+    expected["scriptPermissions"] = json!({"mode":"executor"});
+    assert_eq!(json!(program.actions[1].settings), expected);
+    let mut expected = defaults;
+    expected["scriptPermissions"] = json!({"mode":"custom","rules":{"chat_id":"allow"}});
+    assert_eq!(json!(program.actions[2].settings), expected);
+    let simulation = evaluate(EvaluationRequest {
+        bundle: &captured,
+        inputs: &WorkflowData::new(),
+        domain: Domain::Simulation,
+        prefix: &ReplayPrefix::default(),
+        limits: &Limits::SERVER,
+        interrupt: &Interrupt::new(),
+    });
+    assert_eq!(
+        simulation.status,
+        EvaluationStatus::Waiting,
+        "{:?}",
+        simulation.diagnostics
+    );
+    assert_eq!(simulation.program, Some(program));
+}
+
+#[test]
+fn run_defaults_reject_target_overrides_and_blank_selections() {
+    let mut bundle = bundle_of(&[("main.py", "")]);
+    let mut payload = json!(bundle);
+    payload["runDefaults"] = json!({"executorId":"local"});
+    assert!(serde_json::from_value::<WorkflowBundle>(payload).is_err());
+    bundle.run_defaults = Some(serde_json::from_value(json!({"model":" "})).unwrap());
+    assert!(Bundle::capture(&bundle, &Limits::SERVER).is_err());
 }

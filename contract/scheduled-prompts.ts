@@ -480,11 +480,11 @@ export function normalizeScheduledPromptTarget(value: unknown): ScheduledPromptT
         typeof raw.remainingFirings !== 'number' || !Number.isSafeInteger(raw.remainingFirings) ||
         raw.remainingFirings < 0 || raw.remainingFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS ||
         !target || typeof target.executorId !== 'string' || typeof target.agentId !== 'string' || typeof target.projectPath !== 'string' ||
-        !budget || typeof budget.maxLaunches !== 'number' || !Number.isSafeInteger(budget.maxLaunches) || budget.maxLaunches < 0 || !inputs) return null;
+        !budget || (budget.maxLaunches !== undefined && (typeof budget.maxLaunches !== 'number' || !Number.isSafeInteger(budget.maxLaunches) || budget.maxLaunches < 1 || budget.maxLaunches > 0xffffffff)) || !inputs) return null;
     return {
       type: raw.type, definitionId, revision: raw.revision, remainingFirings: raw.remainingFirings,
       target: { executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId },
-      budget: { maxLaunches: budget.maxLaunches }, inputs: inputs as JsonObject,
+      budget: budget.maxLaunches === undefined ? {} : { maxLaunches: budget.maxLaunches }, inputs: inputs as JsonObject,
     };
   }
   if (raw.type !== 'existing-chat') return null;

@@ -525,6 +525,7 @@ async fn captures_exact_source_bytes_and_bound_unsaved_buffers_into_one_bundle()
         assert_eq!(
             response.bundle,
             WorkflowBundle {
+                run_defaults: None,
                 entry: "main.py".into(),
                 semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
                 files: BTreeMap::from([

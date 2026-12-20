@@ -1016,7 +1016,7 @@ fn workflow_chat_prompt(id: &str) -> (ScheduledPrompt, WorkflowPromptGrant) {
         ownership_epoch: "synthetic-epoch".into(),
         executor_id: "local".into(),
         permission_mode: PermissionMode::Default,
-        script_permissions: ScriptPermissions::OFF,
+        script_permissions: ScriptPermissions::default(),
         policy_revision: "synthetic-policy".into(),
         api_provider_id: None,
     };
@@ -1134,9 +1134,9 @@ async fn rejects_mismatched_persisted_workflow_prompt_consent_without_claiming_a
             json!("bypassPermissions"),
         ),
         (
-            "scripts not off",
-            "/workflowPrompts/workflow-prompt/scriptPermissions/mode",
-            json!("global"),
+            "missing policy revision",
+            "/workflowPrompts/workflow-prompt/policyRevision",
+            json!(""),
         ),
     ] {
         let mut mismatched = valid.clone();

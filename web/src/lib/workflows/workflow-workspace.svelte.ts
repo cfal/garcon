@@ -14,8 +14,9 @@ import {
 } from '$lib/theme/themes.js';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
 import { createRandomId } from '$lib/utils/random-id.js';
-import type {
-	WorkflowSurfaceDescriptor,
+import {
+	workflowEditorSurface,
+	type WorkflowSurfaceDescriptor,
 } from '$lib/workspace/surface-types.js';
 import {
 	WorkflowDraftSession,
@@ -23,7 +24,7 @@ import {
 	type WorkflowDraftSessionDeps,
 } from './drafts/workflow-draft-session.svelte.js';
 import type { PersistedWorkflowDraft, WorkflowDraftStorage } from './drafts/workflow-draft-storage.js';
-import { WORKFLOW_TEMPLATES, type WorkflowTemplate } from './simulation/workflow-templates.js';
+import { WORKFLOW_REVIEW_STARTER, WORKFLOW_UNTITLED_ENTRY, workflowPreset } from './simulation/workflow-presets.js';
 import { WorkflowIntentReceipt } from './launch/workflow-intent-receipt.svelte.js';
 import { parseStartIntent, type WorkflowStartReceipt } from './launch/workflow-launch.svelte.js';
 import {
@@ -52,6 +53,37 @@ export interface WorkflowWorkspaceDeps
 }
 
 export class WorkflowWorkspace {
+	libraryOpen = $state(false);
+	editorDraftId = $state<string | null>(null);
+
+	showLibrary(): void {
+		this.#leaveEditor();
+		this.libraryOpen = true;
+	}
+
+	showEditor(draftId: string): void {
+		if (!this.ownerReady || !this.draft(draftId)) return;
+		if (this.editorDraftId !== draftId) this.#leaveEditor();
+		this.editorDraftId = draftId;
+		this.libraryOpen = true;
+	}
+
+	closeLibrary(): void {
+		this.#leaveEditor();
+		this.libraryOpen = false;
+	}
+
+	#leaveEditor(): void {
+		const draftId = this.editorDraftId;
+		this.editorDraftId = null;
+		if (!draftId) return;
+		const session = this.draft(draftId);
+		session?.persistNow();
+		if (session && !session.persistFailed && !session.publishing) {
+			this.disposeSurface(workflowEditorSurface(draftId));
+		}
+	}
+
 	drafts = $state.raw<Readonly<Record<string, WorkflowDraftSession>>>({});
 	runs = $state.raw<Readonly<Record<string, WorkflowRunSession>>>({});
 	runList = $state.raw<readonly WorkflowRun[]>([]);
@@ -165,7 +197,7 @@ export class WorkflowWorkspace {
 		if (!record || record.ownerKey !== this.#owner) return false;
 		this.deps.draftStorage.remove(draftId);
 		if (this.deps.draftStorage.read(draftId)) return false;
-		this.#forgetDraftReceipts(record);
+		this.deps.receiptStorage.remove(draftReceiptScope(record.ownerKey, record.draftId, 'publish'));
 		this.refreshStoredDrafts();
 		return true;
 	}
@@ -178,9 +210,18 @@ export class WorkflowWorkspace {
 		return Object.keys(this.drafts).length;
 	}
 
-	createDraft(template: WorkflowTemplate = WORKFLOW_TEMPLATES[0]): WorkflowDraftSession {
+	createDraft(): WorkflowDraftSession {
 		this.#requireOwner();
-		return this.#createBundleDraft(template.bundle, '', null, template.scenario);
+		const preset = workflowPreset('approve-immediately');
+		return this.#createBundleDraft({
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: WORKFLOW_UNTITLED_ENTRY,
+			files: { [WORKFLOW_UNTITLED_ENTRY]: WORKFLOW_REVIEW_STARTER },
+		}, '', null, {
+			presetId: preset?.id ?? null,
+			inputs: preset?.inputs ?? {},
+			fixtures: preset?.fixtures ?? [],
+		});
 	}
 
 	createManifestDraft(manifest: {
@@ -275,6 +316,7 @@ export class WorkflowWorkspace {
 			title,
 			entry: bundle.entry,
 			semanticsVersion: bundle.semanticsVersion,
+			runDefaults: bundle.runDefaults,
 			helpers,
 			content,
 			baseline: baseline ?? content,
@@ -602,6 +644,8 @@ export class WorkflowWorkspace {
 	}
 
 	#purge(): void {
+		this.libraryOpen = false;
+		this.editorDraftId = null;
 		this.#cancelRunListInvalidation();
 		this.#runListInvalidated = false;
 		this.#runListInFlight = null;
@@ -627,12 +671,6 @@ export class WorkflowWorkspace {
 		this.#publishedStartReceipts.clear();
 		this.deps.receiptStorage.removeAll();
 		this.#receipts.removeAll();
-	}
-
-	#forgetDraftReceipts(record: Pick<PersistedWorkflowDraft, 'ownerKey' | 'draftId'>): void {
-		for (const kind of ['start', 'publish'] as const) {
-			this.deps.receiptStorage.remove(draftReceiptScope(record.ownerKey, record.draftId, kind));
-		}
 	}
 
 	suspendRequests(): void {

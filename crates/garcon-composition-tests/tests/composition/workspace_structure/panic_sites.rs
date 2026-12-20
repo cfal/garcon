@@ -37,7 +37,7 @@ const PANIC_SITE_KINDS: [&str; 6] = [
     "unreachable!",
 ];
 
-const PANIC_SITES: [(&str, [usize; 6]); 38] = [
+const PANIC_SITES: [(&str, [usize; 6]); 37] = [
     ("garcon-agent-amp", [0, 0, 0, 0, 0, 0]),
     ("garcon-agent-antigravity", [0, 0, 2, 0, 0, 0]),
     ("garcon-agent-claude", [0, 0, 5, 0, 0, 0]),
@@ -54,8 +54,8 @@ const PANIC_SITES: [(&str, [usize; 6]); 38] = [
     ("garcon-base", [0, 0, 5, 0, 0, 0]),
     ("garcon-chats", [0, 0, 6, 0, 0, 1]),
     ("garcon-cli", [0, 0, 2, 0, 0, 0]),
-    ("garcon-contract", [0, 0, 37, 0, 1, 1]),
-    ("garcon-controller", [0, 0, 2, 0, 0, 0]),
+    ("garcon-contract", [0, 0, 35, 0, 1, 1]),
+    ("garcon-controller", [0, 0, 1, 0, 0, 0]),
     ("garcon-execution", [0, 0, 18, 0, 0, 0]),
     ("garcon-executor", [0, 0, 0, 0, 0, 0]),
     ("garcon-http", [0, 0, 17, 0, 0, 1]),
@@ -65,9 +65,8 @@ const PANIC_SITES: [(&str, [usize; 6]); 38] = [
     ("garcon-ledger", [0, 0, 4, 0, 0, 1]),
     ("garcon-link", [0, 0, 21, 0, 0, 1]),
     ("garcon-outbound", [0, 0, 0, 0, 0, 0]),
-    ("garcon-pull-request-reviews", [0, 0, 1, 0, 0, 0]),
     ("garcon-remote-client", [0, 0, 1, 0, 0, 1]),
-    ("garcon-runtime", [0, 0, 13, 0, 0, 1]),
+    ("garcon-runtime", [0, 0, 11, 0, 0, 1]),
     ("garcon-search", [0, 0, 3, 0, 0, 0]),
     ("garcon-stores", [0, 0, 6, 0, 0, 2]),
     ("garcon-tls", [0, 0, 0, 0, 0, 0]),

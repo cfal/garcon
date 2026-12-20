@@ -100,7 +100,7 @@ entry_fields! {
     ModelProtocol => model_protocol: Option<ApiProtocol> = "modelProtocol",
     LastReadAt => last_read_at: OptionalNullable<String> = "lastReadAt",
     PermissionMode => permission_mode: PermissionMode = "permissionMode",
-    ScriptPermissions => script_permissions: ScriptPermissions = "scriptPermissions",
+    ScriptPermissions => script_permissions: ScriptPermissions = "launchScriptRestriction",
     ThinkingMode => thinking_mode: ThinkingMode = "thinkingMode",
     CarryOverSegments => carry_over_segments: Vec<CarryOverSegmentRef> = "carryOverSegments",
     NativeSeedReceipt => native_seed_receipt: Option<NativeSeedReceipt> = "nativeSeedReceipt",
@@ -239,7 +239,7 @@ impl Serialize for StoredEntry {
                 || (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.entry.last_read_at.is_absent())
                 || (field == EntryField::ScriptPermissions
-                    && self.entry.script_permissions.mode() == ScriptPermissionMode::Global)
+                    && self.entry.script_permissions.mode() == ScriptPermissionMode::Executor)
             {
                 continue;
             }
@@ -257,7 +257,7 @@ impl Serialize for ChatRegistryEntry {
                 || (field == EntryField::ExecutorId && self.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.last_read_at.is_absent())
                 || (field == EntryField::ScriptPermissions
-                    && self.script_permissions.mode() == ScriptPermissionMode::Global)
+                    && self.script_permissions.mode() == ScriptPermissionMode::Executor)
             {
                 continue;
             }
@@ -267,9 +267,34 @@ impl Serialize for ChatRegistryEntry {
     }
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRunEntry {
+    pub definition_id: String,
+    pub project_path: String,
+    pub executor_id: String,
+    pub title: String,
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ChatRegistrySnapshot {
     pub version: u64,
+    #[serde(rename = "workflowRuns", skip_serializing_if = "IndexMap::is_empty")]
+    pub workflow_runs: IndexMap<ChatId, WorkflowRunEntry>,
+    #[serde(rename = "workflowParents", skip_serializing_if = "IndexMap::is_empty")]
+    pub workflow_parents: IndexMap<ChatId, ChatId>,
+    #[serde(
+        rename = "workflowDescendants",
+        skip_serializing_if = "IndexMap::is_empty"
+    )]
+    pub(crate) workflow_descendants: IndexMap<ChatId, ChatId>,
+    #[serde(
+        rename = "allocationHighWater",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub(crate) retired_high: Option<ChatId>,
+    #[serde(skip)]
+    pub(crate) highest_id: Option<ChatId>,
     #[serde(serialize_with = "serialize_sessions")]
     pub(crate) sessions: IndexMap<ChatId, Rc<StoredEntry>>,
 }
@@ -282,6 +307,25 @@ fn serialize_sessions<S: Serializer>(
 }
 
 impl ChatRegistrySnapshot {
+    pub(crate) fn observe_id(&mut self, id: &ChatId) {
+        if self.highest_id.as_ref().is_none_or(|highest| id >= highest) {
+            self.highest_id = Some(id.clone());
+            self.retired_high = None;
+        }
+    }
+
+    pub(crate) fn retire_id(&mut self, id: &ChatId) {
+        if self.highest_id.as_ref() == Some(id) {
+            self.retired_high = Some(id.clone());
+        }
+    }
+
+    pub(crate) fn workflow_owner(&self, id: &ChatId) -> Option<&ChatId> {
+        self.workflow_parents
+            .get(id)
+            .or_else(|| self.workflow_descendants.get(id))
+    }
+
     pub fn iter(&self) -> impl Iterator<Item = (&ChatId, &ChatRegistryEntry)> {
         self.sessions.iter().map(|(id, stored)| (id, &stored.entry))
     }
@@ -296,6 +340,11 @@ impl ChatRegistrySnapshot {
         Self {
             version: CHAT_REGISTRY_VERSION,
             sessions: IndexMap::new(),
+            workflow_runs: IndexMap::new(),
+            workflow_parents: IndexMap::new(),
+            workflow_descendants: IndexMap::new(),
+            retired_high: None,
+            highest_id: None,
         }
     }
 }

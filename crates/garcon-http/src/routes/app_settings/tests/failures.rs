@@ -70,11 +70,7 @@ impl AppSettingsHost for FailingHost {
         Err(failure(self.0))
     }
 
-    async fn set_search_enabled(
-        &self,
-        _: bool,
-        _: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, _: bool) -> Result<(), SearchSettingsError> {
         match self.0 {
             Failure::Lifecycle => Err(SearchSettingsError::Lifecycle {
                 code: "TRANSCRIPT_SEARCH_ENABLE_FAILED",

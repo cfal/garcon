@@ -5,7 +5,6 @@ import ConversationWorkspaceEscapeHost from './ConversationWorkspaceEscapeHost.s
 import { getChatExecutionControl, getChatMessages, stopChat } from '$lib/api/chats.js';
 import { getGitRefs, type GitQuickSummaryReady } from '$lib/api/git.js';
 import { ToolResultMessage, type ScriptResultContent } from '$shared/chat-types';
-import { DEFAULT_REMOTE_FEATURE_SETTINGS, type AgentCommandsFeatureSettings } from '$shared/settings';
 import type { AppShellStore } from '$lib/stores/app-shell.svelte';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
@@ -520,17 +519,12 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		}
 	});
 
-	it('opens the per-chat script editor from a current denial link and clears it when the chat stops running', async () => {
+	it('opens executor rules for the current chat and retires the link on stop', async () => {
 		const openSettings = vi.fn();
 		const navigation = new ScriptPermissionDenialNavigationController({
 			appShell: { openSettings } satisfies Pick<AppShellStore, 'openSettings'>,
 			executors: new ExecutorsStore(),
 		});
-		const agentCommands: AgentCommandsFeatureSettings = {
-			...DEFAULT_REMOTE_FEATURE_SETTINGS.agentCommands,
-			scriptPolicyConfigured: true,
-			scriptsEnabled: true,
-		};
 		const content: ScriptResultContent = {
 			type: 'garcon-script-result',
 			requestViewId: 'view-1',
@@ -543,16 +537,15 @@ describe('ConversationWorkspace Escape abort handling', () => {
 
 		render(ConversationWorkspaceEscapeHost, {
 			permissionNavigation: navigation,
-			agentCommands,
 			transcriptViewId: 'view-1',
 			denialContent: content,
 		});
 
 		const button = await screen.findByRole('button', {
-			name: "Review this chat's Script permissions",
+			name: "Review executor Script rules",
 		});
 		await fireEvent.click(button);
-		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
+		expect(openSettings).toHaveBeenCalledWith('executors',{section:'executors',executorId:'local'});
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Set draft status' }));
 		await waitFor(() =>
@@ -560,7 +553,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		);
 		await waitFor(() =>
 			expect(
-				screen.queryByRole('button', { name: "Review this chat's Script permissions" }),
+				screen.queryByRole('button', { name: "Review executor Script rules" }),
 			).toBeNull(),
 		);
 	});

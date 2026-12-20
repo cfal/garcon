@@ -1,4 +1,5 @@
 import { parseChatId } from './chat-id.js';
+import { isRemoteExecutorId } from './executors.js';
 import { isRecord } from './json.js';
 import {
 	CLI_PERMISSION_KEYS,
@@ -8,12 +9,11 @@ import {
 	type CliPermissionKey,
 	type CliPermissions,
 	type CliPermissionValue,
-	type CliRuleOverride,
 	type CliTargetScope,
 	type EffectiveCliPermissions,
 	type EffectiveScriptPolicy,
 	type EffectiveScriptRule,
-	type ExecutorScriptLimits,
+	type ExecutorScriptRules,
 	type ExecutorScriptPolicySnapshot,
 	type PendingScriptApproval,
 	type ScriptActivity,
@@ -21,46 +21,15 @@ import {
 	type ScriptApprovalPresentation,
 	type ScriptDefaults,
 	type ScriptPermissionKey,
-	type ScriptPermissionProfile,
+	scriptPreset,
 	type ScriptPermissions,
 	type ScriptPermissionValue,
-	type ScriptProfileRules,
-	type ScriptRuleOverride,
+	type ScriptRules,
 	type ScriptSessionGrant,
 	type WorkspaceScriptPolicySnapshot,
 } from './script-permissions.js';
 
-export const SCRIPT_PERMISSION_BUILT_INS = {
-	chat_id: 'allow',
-	persist: 'allow',
-	list_children: 'allow',
-	start_chat: 'allow',
-	resume_chat: 'allow',
-	stop_chat: 'allow',
-	reply_parent: 'allow',
-	watch_turns: 'allow',
-	retire_child: 'ask',
-	copy_history: 'allow',
-	change_target: 'ask',
-	delete_chat: 'ask',
-	send_message: 'allow',
-	schedule: 'ask',
-	read_tickets: 'allow',
-	write_tickets: 'allow',
-	list_chats: 'deny',
-	search_transcripts: 'deny',
-	read_chat: 'deny',
-	read_chat_details: 'deny',
-	add_row: 'deny',
-	add_row_other: 'deny',
-	chat_status: 'deny',
-	discover_agents: 'deny',
-	manage_chats: 'deny',
-	read_schedules: 'deny',
-	manage_schedules: 'deny',
-	export_chat: 'deny',
-	fork_chat: 'deny',
-} as const satisfies Record<ScriptPermissionKey, ScriptPermissionValue>;
+export const SCRIPT_PERMISSION_BUILT_INS = scriptPreset('standard');
 
 export function scriptPermissionSupportsAsk(key: ScriptPermissionKey): boolean {
 	return key !== 'chat_id' && key !== 'persist' && key !== 'list_children';
@@ -79,20 +48,6 @@ const cliKeys = new Set<string>(CLI_PERMISSION_KEYS);
 const maxOperationBytes = 12 * 1024;
 const maxOperationDetails = 32;
 const maxSessionGrants = 16;
-const maxScriptProfiles = 32;
-const maxScriptProfileNameBytes = 64;
-const scriptProfileIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
-const scriptProfileNameControlPattern = /[\u0000-\u001f\u007f-\u009f]/;
-const scriptProfileNameEncoder = new TextEncoder();
-const builtInScriptProfiles = [
-	['read-only', 'Read-only'],
-	['user', 'User'],
-	['delegator', 'Delegator'],
-	['admin', 'Admin'],
-] as const;
-const builtInScriptProfileIds = new Set<string>(builtInScriptProfiles.map(([id]) => id));
-const builtInScriptProfileNames = new Set<string>(builtInScriptProfiles.map(([, name]) => name.toLowerCase()));
-
 function isRuleKey(key: string): key is ScriptPermissionKey {
 	return ruleKeys.has(key);
 }
@@ -120,7 +75,7 @@ export function parseScriptDefaults(value: unknown): ScriptDefaults | null {
 	return rules;
 }
 
-export function parseScriptProfileRules(value: unknown): ScriptProfileRules | null {
+export function parseScriptRules(value: unknown): ScriptRules | null {
 	if (!isRecord(value) || !hasOnly(value, SCRIPT_PERMISSION_KEYS) ||
 		!SCRIPT_PERMISSION_KEYS.every((key) => Object.hasOwn(value, key))) return null;
 	const rules: Partial<Record<ScriptPermissionKey, ScriptPermissionValue>> = {};
@@ -129,67 +84,15 @@ export function parseScriptProfileRules(value: unknown): ScriptProfileRules | nu
 		if (!isValue(choice) || (choice === 'ask' && !scriptPermissionSupportsAsk(key))) return null;
 		rules[key] = choice;
 	}
-	return rules as ScriptProfileRules;
+	return rules as ScriptRules;
 }
 
-function validScriptProfileName(value: unknown): value is string {
-	if (typeof value !== 'string' || value.length === 0 || value !== value.trim() ||
-		scriptProfileNameControlPattern.test(value)) return false;
-	const bytes = scriptProfileNameEncoder.encode(value).length;
-	return bytes >= 1 && bytes <= maxScriptProfileNameBytes;
-}
-
-function parseScriptProfileFields(value: unknown): ScriptPermissionProfile | null {
-	if (!isRecord(value) || !hasOnly(value, ['id', 'name', 'rules'])) return null;
-	const { id, name } = value;
-	if (typeof id !== 'string' || !validScriptProfileName(name)) return null;
-	const rules = parseScriptProfileRules(value.rules);
-	return rules ? { id, name, rules } : null;
-}
-
-export function parseScriptPermissionProfile(value: unknown): ScriptPermissionProfile | null {
-	const profile = parseScriptProfileFields(value);
-	if (!profile) return null;
-	const builtIn = builtInScriptProfiles.find(([id]) => id === profile.id);
-	if (builtIn) return profile.name === builtIn[1] ? profile : null;
-	if (!scriptProfileIdPattern.test(profile.id) || builtInScriptProfileIds.has(profile.id) ||
-		builtInScriptProfileNames.has(profile.name.toLowerCase())) return null;
-	return profile;
-}
-
-function parseBuiltInScriptProfiles(value: unknown): ScriptPermissionProfile[] | null {
-	if (!Array.isArray(value) || value.length !== builtInScriptProfiles.length) return null;
-	const profiles: ScriptPermissionProfile[] = [];
-	for (let index = 0; index < builtInScriptProfiles.length; index += 1) {
-		const [expectedId, expectedName] = builtInScriptProfiles[index]!;
-		const profile = parseScriptProfileFields(value[index]);
-		if (!profile || profile.id !== expectedId || profile.name !== expectedName) return null;
-		profiles.push(profile);
-	}
-	return profiles;
-}
-
-function parseCustomScriptProfiles(value: unknown): ScriptPermissionProfile[] | null {
-	if (!Array.isArray(value) || value.length > maxScriptProfiles) return null;
-	const ids = new Set<string>(builtInScriptProfileIds);
-	const names = new Set<string>(builtInScriptProfileNames);
-	const profiles: ScriptPermissionProfile[] = [];
-	for (const candidate of value) {
-		const profile = parseScriptProfileFields(candidate);
-		if (!profile || !scriptProfileIdPattern.test(profile.id) || ids.has(profile.id)) return null;
-		const normalizedName = profile.name.toLowerCase();
-		if (names.has(normalizedName)) return null;
-		ids.add(profile.id);
-		names.add(normalizedName);
-		profiles.push(profile);
-	}
-	return profiles;
-}
-
-export function parseExecutorScriptLimits(value: unknown): ExecutorScriptLimits | null {
-	if (!isRecord(value) || !hasOnly(value, ['allowWorkspaceReads']) ||
-		typeof value.allowWorkspaceReads !== 'boolean') return null;
-	return { allowWorkspaceReads: value.allowWorkspaceReads };
+export function parseExecutorScriptRules(value: unknown): ExecutorScriptRules | null {
+	if (!isRecord(value) || !hasOnly(value, ['scope', 'rules'])) return null;
+	const { scope } = value;
+	if (!isTargetScope(scope) && scope !== 'direct') return null;
+	const rules = parseScriptRules(value.rules);
+	return rules ? { scope, rules } : null;
 }
 
 function parseCliRules(value: unknown): CliDefaults['rules'] | null {
@@ -211,7 +114,7 @@ export function parseCliDefaults(value: unknown): CliDefaults | null {
 export function parseCliPermissions(value: unknown): CliPermissions | null {
 	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules', 'scope'])) return null;
 	const { mode, rules, scope } = value;
-	if (mode === 'off' || mode === 'global' || mode === 'full') {
+	if (mode === 'off' || mode === 'full') {
 		return Object.hasOwn(value, 'rules') || Object.hasOwn(value, 'scope') ? null : { mode };
 	}
 	if (mode !== 'custom' || (Object.hasOwn(value, 'scope') && !isTargetScope(scope))) return null;
@@ -219,9 +122,9 @@ export function parseCliPermissions(value: unknown): CliPermissions | null {
 	if (isTargetScope(scope)) policy.scope = scope;
 	if (Object.hasOwn(value, 'rules')) {
 		if (!isRecord(rules)) return null;
-		const normalized: Partial<Record<CliPermissionKey, CliRuleOverride>> = {};
+		const normalized: Partial<Record<CliPermissionKey, CliPermissionValue>> = {};
 		for (const [key, choice] of Object.entries(rules)) {
-			if (!isCliKey(key) || (choice !== 'global' && !isCliValue(choice))) return null;
+			if (!isCliKey(key) || !isCliValue(choice)) return null;
 			normalized[key] = choice;
 		}
 		policy.rules = normalized;
@@ -238,73 +141,52 @@ export function parseEffectiveCliPermissions(value: unknown): EffectiveCliPermis
 }
 
 export function parseWorkspaceScriptPolicySnapshot(value: unknown): WorkspaceScriptPolicySnapshot | null {
-	if (!isRecord(value) || !hasOnly(value, [
-		'masterEnabled', 'scriptPolicyConfigured', 'scriptsEnabled', 'scriptDefaults', 'localScriptLimits', 'cliDefaults',
-		'policyRevision', 'builtInProfiles', 'profiles', 'resolvedScriptDefaults',
-	])) return null;
-	const { masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision } = value;
-	if (typeof masterEnabled !== 'boolean' || typeof scriptPolicyConfigured !== 'boolean' ||
-		typeof scriptsEnabled !== 'boolean' || (scriptsEnabled && !scriptPolicyConfigured) ||
-		!nonemptyString(policyRevision)) return null;
-	const scriptDefaults = parseScriptDefaults(value.scriptDefaults);
-	const localScriptLimits = parseExecutorScriptLimits(value.localScriptLimits);
-	const cliDefaults = parseCliDefaults(value.cliDefaults);
-	const builtInProfiles = parseBuiltInScriptProfiles(value.builtInProfiles);
-	const profiles = parseCustomScriptProfiles(value.profiles);
-	const resolvedScriptDefaults = parseScriptProfileRules(value.resolvedScriptDefaults);
-	if (!scriptDefaults || !localScriptLimits || !cliDefaults || !builtInProfiles || !profiles || !resolvedScriptDefaults) {
-		return null;
-	}
-	if (SCRIPT_PERMISSION_KEYS.some((key) =>
-		Object.hasOwn(scriptDefaults, key) && resolvedScriptDefaults[key] !== scriptDefaults[key])) return null;
-	return {
-		masterEnabled, scriptPolicyConfigured, scriptsEnabled, policyRevision, scriptDefaults, localScriptLimits, cliDefaults,
-		builtInProfiles, profiles, resolvedScriptDefaults,
-	};
+	if (!isRecord(value) || !hasOnly(value, ['policyRevision', 'localScript', 'initialScript', 'initialCli'])) return null;
+	const { policyRevision } = value;
+	const localScript = parseExecutorScriptRules(value.localScript);
+	const initialScript = parseExecutorScriptRules(value.initialScript);
+	const initialCli = parseCliDefaults(value.initialCli);
+	return nonemptyString(policyRevision) && localScript && initialScript && initialCli
+		? { policyRevision, localScript, initialScript, initialCli } : null;
 }
 
 export function parseExecutorScriptPolicySnapshot(value: unknown): ExecutorScriptPolicySnapshot | null {
 	if (!isRecord(value) || !hasOnly(value, [
-		'executorId', 'scriptLimits', 'cliPermissions', 'effectiveCliPermissions', 'allowExecutorManagement', 'policyRevision',
+		'executorId', 'script', 'cliPermissions', 'effectiveCliPermissions', 'allowExecutorManagement', 'policyRevision',
 	])) return null;
 	const { executorId, allowExecutorManagement, policyRevision } = value;
-	if (!nonemptyString(executorId) || typeof allowExecutorManagement !== 'boolean' ||
+	if (!isRemoteExecutorId(executorId) || typeof allowExecutorManagement !== 'boolean' ||
 		!nonemptyString(policyRevision)) return null;
-	const scriptLimits = parseExecutorScriptLimits(value.scriptLimits);
+	const script = parseExecutorScriptRules(value.script);
 	const cliPermissions = parseCliPermissions(value.cliPermissions);
+	if (cliPermissions?.mode === 'custom' && (!cliPermissions.scope ||
+		!CLI_PERMISSION_KEYS.every(key => cliPermissions.rules?.[key] !== undefined))) return null;
 	const effectiveCliPermissions = parseEffectiveCliPermissions(value.effectiveCliPermissions);
-	return scriptLimits && cliPermissions && effectiveCliPermissions
-		? { executorId, allowExecutorManagement, policyRevision, scriptLimits, cliPermissions, effectiveCliPermissions }
+	return script && cliPermissions && effectiveCliPermissions
+		? { executorId, allowExecutorManagement, policyRevision, script, cliPermissions, effectiveCliPermissions }
 		: null;
 }
 
 export function parseScriptPermissions(value: unknown): ScriptPermissions | null {
 	if (!isRecord(value) || !hasOnly(value, ['mode', 'rules'])) return null;
 	const { mode, rules } = value;
-	if (mode === 'global' || mode === 'bypass' || mode === 'off') {
+	if (mode === 'executor' || mode === 'off') {
 		return Object.hasOwn(value, 'rules') ? null : { mode };
 	}
 	if (mode !== 'custom') return null;
 	if (!Object.hasOwn(value, 'rules')) return { mode };
 	if (!isRecord(rules)) return null;
-	const normalized: Partial<Record<ScriptPermissionKey, ScriptRuleOverride>> = {};
-	for (const [key, choice] of Object.entries(rules)) {
-		if (!isRuleKey(key) || (choice !== 'global' && !isValue(choice))) return null;
-		if (choice === 'ask' && !scriptPermissionSupportsAsk(key)) return null;
-		normalized[key] = choice;
-	}
-	return { mode, rules: normalized };
+	const normalized = parseScriptDefaults(rules);
+	return normalized ? { mode, rules: normalized } : null;
 }
 
 function parseEffectiveRule(value: unknown, key: ScriptPermissionKey): EffectiveScriptRule | null {
-	if (!isRecord(value) || !hasOnly(value, ['value', 'globalValue', 'constraint'])) return null;
-	const { value: effective, globalValue, constraint } = value;
-	if (!isValue(effective) || !isValue(globalValue)) return null;
-	if ((effective === 'ask' || globalValue === 'ask') && !scriptPermissionSupportsAsk(key)) return null;
-	if (constraint === undefined) return { value: effective, globalValue };
-	if (effective !== 'deny' || (constraint !== 'workspace-disabled' &&
-		constraint !== 'executor-limit' && constraint !== 'turn-profile')) return null;
-	return { value: effective, globalValue, constraint };
+	if (!isRecord(value) || !hasOnly(value, ['value', 'constraint'])) return null;
+	const { value: effective, constraint } = value;
+	if (!isValue(effective) || (effective === 'ask' && !scriptPermissionSupportsAsk(key))) return null;
+	if (constraint === undefined) return { value: effective };
+	if (effective !== 'deny' || constraint !== 'turn-profile') return null;
+	return { value: effective, constraint };
 }
 
 function parseEffectivePolicy(value: unknown): EffectiveScriptPolicy | null {
@@ -397,7 +279,7 @@ function parseGrants(value: unknown): ScriptSessionGrant[] | null {
 
 export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicySnapshot | null {
 	if (!isRecord(value) || !hasOnly(value, [
-		'chatId', 'transcriptViewId', 'agentOwnershipEpoch', 'policyRevision', 'scriptPermissions',
+		'chatId', 'transcriptViewId', 'agentOwnershipEpoch', 'policyRevision',
 		'effective', 'approval', 'sessionGrants', 'activities',
 	])) return null;
 	let chatId: string;
@@ -409,12 +291,11 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	const { transcriptViewId, agentOwnershipEpoch, policyRevision } = value;
 	if ((transcriptViewId !== null && !nonemptyString(transcriptViewId)) || !nonemptyString(agentOwnershipEpoch) ||
 		!nonemptyString(policyRevision)) return null;
-	const scriptPermissions = parseScriptPermissions(value.scriptPermissions);
 	const effective = parseEffectivePolicy(value.effective);
 	const approval = value.approval === null ? null : parseApproval(value.approval);
 	const sessionGrants = parseGrants(value.sessionGrants);
 	const activities = parseActivities(value.activities);
-	if (!scriptPermissions || !effective || (value.approval !== null && !approval) || !sessionGrants || !activities) {
+	if (!effective || (value.approval !== null && !approval) || !sessionGrants || !activities) {
 		return null;
 	}
 	if (transcriptViewId === null && (approval || sessionGrants.length > 0 || activities.length > 0)) return null;
@@ -423,7 +304,7 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	if (waiting.length > 1) return null;
 	if (approval?.toolId !== undefined && waiting.length !== 1) return null;
 	return {
-		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions,
+		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision,
 		effective, approval, sessionGrants, activities,
 	};
 }

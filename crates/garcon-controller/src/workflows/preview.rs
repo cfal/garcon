@@ -8,8 +8,9 @@ use garcon_contract::{
         ResolvedStartSelection, preview_start_selection, require_catalog_agent,
     },
     workflows::{
-        WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowDiagnostic,
-        WorkflowPreviewAction, WorkflowProgram, WorkflowSettings, WorkflowSeverity, WorkflowTarget,
+        WorkflowAction, WorkflowActionKind, WorkflowBudget, WorkflowControllerActions,
+        WorkflowDiagnostic, WorkflowPreviewAction, WorkflowProgram, WorkflowSettings,
+        WorkflowSeverity, WorkflowTarget,
     },
 };
 use garcon_js::OptionalNullable;
@@ -57,10 +58,20 @@ pub(crate) struct ResolvedAction {
 }
 
 pub(crate) type ForkCapabilities = BTreeMap<(String, String), bool>;
+pub(crate) const WORKFLOW_SNAPSHOT_VERSION: u32 = 2;
+
+pub(crate) fn approved_controller_actions(version: u32) -> Option<WorkflowControllerActions> {
+    match version {
+        WORKFLOW_SNAPSHOT_VERSION => Some(WorkflowControllerActions::workspace()),
+        _ => None,
+    }
+}
+
 pub(crate) type ProjectKeys = BTreeMap<(String, String), Result<String, String>>;
 
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct LaunchPreview {
+    pub(crate) controller_actions: WorkflowControllerActions,
     pub(crate) actions: Vec<WorkflowPreviewAction>,
     pub(crate) resolved: Vec<ResolvedAction>,
     pub(crate) fork_capabilities: ForkCapabilities,
@@ -78,6 +89,7 @@ impl LaunchPreview {
 
 pub(crate) fn resolve_launch_preview(context: &PreviewContext<'_>) -> LaunchPreview {
     let mut preview = LaunchPreview {
+        controller_actions: WorkflowControllerActions::workspace(),
         actions: Vec::new(),
         resolved: Vec::new(),
         fork_capabilities: fork_capabilities(context.catalogs),
@@ -181,6 +193,7 @@ fn resolve_action(
     };
     let selection = match action.kind {
         WorkflowActionKind::Agent => {
+            shown.script_permissions.get_or_insert_default();
             let agent_id = match &declared.agent_id {
                 Some(agent_id) => agent_id.clone(),
                 None => {

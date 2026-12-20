@@ -55,10 +55,6 @@ const SITES: &[(&str, &str)] = &[
     ),
     ("garcon-chats/src/metadata_store.rs", "repair"),
     (
-        "garcon-pull-request-reviews/src/scanner_worker.rs",
-        "release_claim",
-    ),
-    (
         "garcon-search/src/schema/database.rs",
         "register_chunk_body_function",
     ),

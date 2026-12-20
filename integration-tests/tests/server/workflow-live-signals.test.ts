@@ -4,16 +4,17 @@ import type {
   WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
   WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
-import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest, WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
 import { withTimeout } from '../../support/deferred.js';
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
-import { claudeText } from '../../support/fake-claude-model.js';
-import { workspacePolicyRequest } from '../../support/garcon-script.js';
+import { resultFromModelInput } from '../../support/garcon-script.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
+import { disableExecutorScripts, saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail, workspaceControllerActions } from '../../support/workflow-runs.js';
 
 const source = `research = agent(name="research",prompt="Return findings.",signals={"finding": {"claim": "text"}})
 review = user_decision(name="check",prompt="Check finding.",choices=[{"id": "ok"}])
@@ -38,13 +39,11 @@ test('a managed producer delivers each distinct live signal to both subscribers'
   env.model.scriptTurn([claudeText(['Completed.', '<garcon-script>', seven, seven, nine, '</garcon-script>'].join('\n'))]);
   try {
     await withIntegrationFixture('workflow-live-fan-out', async fixture => {
-      const path = '/api/v1/script-permissions/workspace';
-      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
-      await fixture.client.put(path, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
+      await disableExecutorScripts(fixture);
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const entry = 'main.py';
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } }, inputs: {}, budget: { maxLaunches: 1 },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -72,15 +71,15 @@ test('a managed producer delivers each distinct live signal to both subscribers'
       expect(done.budget.launchesUsed).toBe(1);
       expect(env.model.requests()).toHaveLength(1);
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
 }, 75_000);
 
-test('a trusted workflow reads and sends once with ordinary agent commands disabled', async () => {
+test('a trusted workflow reads and sends once with executor Script rules set to Off', async () => {
   await withIntegrationFixture('workflow-trusted-send', async fixture => {
-    await fixture.client.updateSettings({ features: { agentCommands: { enabled: false } } });
+    await disableExecutorScripts(fixture);
     const chatId = fixture.newChatId();
     const initial = 'Prepare the synthetic target.';
     const seeded = fixture.fakeProviders.openAi.holdNext({ lastUserText: initial });
@@ -100,14 +99,15 @@ async def run(wf, inputs):
 workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: {
+      source: await saveWorkflowSource(fixture.client, {
         entry: 'main.py', files: { 'main.py': data }, semanticsVersion: WORKFLOW_SEMANTICS,
-      } } }, inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
+      }), inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
     const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+    expect(preview.controllerActions).toEqual(workspaceControllerActions);
     const delivery = fixture.fakeProviders.openAi.holdNext({
-      matchesLastUserText: text => /Workflow run run-[0-9a-f]{32}:\s+Synthetic workflow delivery\./u.test(text),
+      matchesLastUserText: text => /Workflow run [0-9]{16}:\s+Synthetic workflow delivery\./u.test(text),
     });
     try {
       const { run } = await post<WorkflowRunResponse>('/runs', {
@@ -124,6 +124,10 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
       expect(done.result).toEqual({ chat_id: chatId, status: 'queued' });
       expect(done.budget.launchesUsed).toBe(0);
+      await post('/runs/delete', {
+        runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
+      });
+      expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
       const history = await fixture.client.getMessages(chatId);
       expect(messagesOfType(history.messages, 'transcript-notice')).toContainEqual(expect.objectContaining({
         title: `Message from workflow ${run.runId}`, content: 'Synthetic workflow delivery.',
@@ -132,12 +136,12 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');
     }
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 75_000);
 
 test('a trusted workflow retains one attributed ticket write and replays its read after restart', async () => {
   await withIntegrationFixture('workflow-trusted-ticket', async fixture => {
-    await fixture.client.updateSettings({ features: { agentCommands: { enabled: false } } });
+    await disableExecutorScripts(fixture);
     const data = `proceed = user_decision(name="proceed", prompt="Continue?", choices=[{"id": "yes"}])
 async def run(wf, inputs):
     saved = await wf.tickets.create({"title": "Synthetic workflow ticket", "project": "sample"})
@@ -147,7 +151,7 @@ async def run(wf, inputs):
 workflow(name="Record sample ticket", run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: singleFileWorkflowBundle(data) } },
+      source: await saveWorkflowSource(fixture.client, singleFileWorkflowBundle(data)),
       inputs: {}, budget: { maxLaunches: 1 },
       target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
@@ -172,7 +176,7 @@ workflow(name="Record sample ticket", run=run)`;
     expect(done.budget.launchesUsed).toBe(0);
     expect((await fixture.client.get<TicketPage>('/api/v1/tickets?project=sample')).items.map(item => item.title))
       .toEqual(['Changed later']);
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 75_000);
 
 test('a trusted workflow charges for one saved prompt and replays its original receipt after restart', async () => {
@@ -185,11 +189,7 @@ test('a trusted workflow charges for one saved prompt and replays its original r
     await withTimeout(seeded.received, 20_000, () => 'The schedule destination never reached the synthetic model.');
     seeded.releaseText('Synthetic schedule target ready.');
     expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
-    const chatPolicy = '/api/v1/chats/script-permissions';
-    const { transcriptViewId, agentOwnershipEpoch, policyRevision } = await client.get<ChatScriptPolicySnapshot>(`${chatPolicy}?chatId=${chatId}`);
-    await client.put(chatPolicy, {
-      chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
-    } satisfies SetChatScriptPermissionsRequest);
+    await disableExecutorScripts(fixture);
 
     const data = `proceed = user_decision(name="proceed", prompt="Continue?", choices=[{"id": "yes"}])
 async def run(wf, inputs):
@@ -199,7 +199,7 @@ async def run(wf, inputs):
 workflow(name="Schedule sample", inputs={"recipient": "text"}, run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
-      source: { draft: { bundle: singleFileWorkflowBundle(data) } },
+      source: await saveWorkflowSource(fixture.client, singleFileWorkflowBundle(data)),
       inputs: { recipient: chatId }, budget: { maxLaunches: 1 },
       target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
     };
@@ -229,28 +229,32 @@ workflow(name="Schedule sample", inputs={"recipient": "text"}, run=run)`;
     expect((await fixture.client.getScheduledPrompts()).prompts).toEqual([saved]);
     expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.includes('Read the synthetic update.')))
       .toHaveLength(0);
-  }, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 75_000);
 
-test('a declared admission-only child is recorded before model completion and starts with scripts off', async () => {
+test.each(['executor', 'off'] as const)('an admission-only child resolves %s permissions before model completion with run defaults off', async mode => {
   const env = await startScriptedClaudeTestEnvironment();
-  const held = env.model.scriptHeldTurn([claudeText('Synthetic child completed.')]);
+  const held = env.model.scriptHeldTurn([claudeText('<garcon-script>return chat_id()</garcon-script>')]);
+  if (mode === 'executor') env.model.scriptTurn([claudeText('Synthetic child completed.')]);
   try {
-    await withIntegrationFixture('workflow-native-admission', async fixture => {
-      const data = `child = agent(name="child", model="haiku", prompt="Complete the synthetic child.")
+    await withIntegrationFixture(`workflow-native-admission-${mode}`, async fixture => {
+      const override = mode === 'executor' ? 'script_permissions={"mode": "executor"}, ' : '';
+      const data = `child = agent(name="child", model="haiku", permission_mode="default", ${override}prompt="Complete the synthetic child.")
 async def run(wf, inputs):
     admitted = await wf.start_chat(child, {})
     return {"chat_id": admitted["chat_id"], "turn_id": admitted["turn_id"]}
 workflow(name="Admission only", run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
+          runDefaults: { permissionMode: 'bypassPermissions', scriptPermissions: { mode: 'off' } },
           entry: 'main.py', files: { 'main.py': data }, semanticsVersion: WORKFLOW_SEMANTICS,
-        } } }, inputs: {}, budget: { maxLaunches: 1 },
+        }), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.actions[0]?.scriptPermissions).toEqual({mode: 'off'});
+      expect(preview.requiresBypassConfirmation).toBe(false);
+      expect(preview.actions).toMatchObject([{ actionId: 'child', permissionMode: 'default', scriptPermissions: { mode } }]);
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
         requestId: crypto.randomUUID(),
@@ -265,14 +269,44 @@ workflow(name="Admission only", run=run)`;
       expect(receipt.chat_id).toBe(linkedChatId);
       expect(receipt.turn_id).toEqual(expect.any(String));
       expect(done.budget.launchesUsed).toBe(1);
-      await withTimeout(held.requested, 20_000, () => 'The admitted child never reached the synthetic model.');
+      const request = await withTimeout(held.requested, 20_000, () => 'The admitted child never reached the synthetic model.');
+      const input = JSON.stringify(request.body);
+      expect(input).toContain('Complete the synthetic child.');
       const child = (await fixture.client.listChats()).sessions.find(chat => chat.id === receipt.chat_id);
-      expect(child?.scriptPermissions).toEqual({mode: 'off'});
+      expect(child).toBeDefined();
+      expect(child).not.toHaveProperty('scriptPermissions');
+      const cursor = fixture.client.markEvents();
       held.release();
       expect((await fixture.client.waitForTurnTerminal(receipt.chat_id, receipt.turn_id)).type).toBe('agent-run-finished');
-      expect(env.model.requests()).toHaveLength(1);
+      await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === receipt.chat_id
+          && event.messages.some(({ message }) => mode === 'executor'
+            ? message.type === 'assistant-message' && message.content === 'Synthetic child completed.'
+            : message.type === 'tool-result' && parseGarconScriptResultContent(message.content) !== null),
+        'admitted child Script outcome', { afterIndex: cursor },
+      );
+      const { messages } = await fixture.client.getMessages(receipt.chat_id);
+      const uses = messagesOfType(messages, 'garcon-script-tool-use');
+      expect(uses).toMatchObject([{ source: { code: 'return chat_id()' } }]);
+      const results = messagesOfType(messages, 'tool-result').filter(message => message.toolId === uses[0].toolId);
+      expect(results).toHaveLength(1);
+      const result = parseGarconScriptResultContent(results[0].content);
+      const requests = env.model.requests();
+      if (mode === 'executor') {
+        expect(result).toMatchObject({ status: 'ok', returnKind: 'value', effectCount: 0 });
+        expect(requests).toHaveLength(2);
+        expect(resultFromModelInput(claudeModelInputText(requests[1]))).toMatchObject({
+          requestViewId: result?.requestViewId, requestOrdinal: result?.requestOrdinal,
+          status: 'ok', value: receipt.chat_id, effects: [],
+        });
+      } else {
+        expect(result).toMatchObject({
+          status: 'error', code: 'PERMISSION_DENIED', denialCause: 'rule', returnKind: 'silent', effectCount: 0,
+        });
+        expect(requests).toHaveLength(1);
+      }
       env.model.assertSettled();
-    }, { serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { serverEnvironment: env.serverEnvironment });
   } finally {
     held.release();
     env.dispose();
@@ -305,28 +339,13 @@ test.each([
     await withIntegrationFixture('workflow-final-block', async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry: 'main.py', files: { 'main.py': singleSubscriberSource }, semanticsVersion: WORKFLOW_SEMANTICS,
-        } } },
+        }),
         inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
-      const policyPath = '/api/v1/script-permissions/workspace';
-      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-      expect(policy.masterEnabled).toBe(true);
-      expect(policy.scriptPolicyConfigured).toBe(false);
-      expect(policy.scriptsEnabled).toBe(false);
-      if (valid) {
-        const disabled = await post<WorkflowPreviewResponse>('/preview', intent);
-        expect(disabled.previewDigest).toBe('');
-        expect(disabled.diagnostics).toContainEqual(expect.objectContaining({ code: 'workflow-live-emit-disabled' }));
-        expect(await rejectionOf(post('/runs', {
-          ...intent, previewDigest: 'sha256:unavailable', confirmBypass: false, requestId: crypto.randomUUID(),
-        }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
-        expect(env.model.requests()).toHaveLength(0);
-      }
-      const enabled = await fixture.client.put<WorkspaceScriptPolicySnapshot>(policyPath, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
-      expect(enabled.scriptsEnabled).toBe(true);
+      await disableExecutorScripts(fixture);
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
       const { run } = await post<WorkflowRunResponse>('/runs', {
@@ -357,7 +376,7 @@ test.each([
       env.model.assertSettled();
     }, {
       projectRoots: 'separate',
-      serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' },
+      serverEnvironment: env.serverEnvironment,
     });
   } finally {
     env.dispose();
@@ -374,20 +393,16 @@ test.each([17, 64, 65])('a producer applies the live block bound to %i emissions
   try {
     await withIntegrationFixture(`workflow-signal-bound-${count}`, async fixture => {
       const { client } = fixture;
-      const policyPath = '/api/v1/script-permissions/workspace';
-      const policy = await client.get<WorkspaceScriptPolicySnapshot>(policyPath);
-      expect(policy.masterEnabled).toBe(true);
-      expect(policy.scriptPolicyConfigured).toBe(false);
-      await client.put(policyPath, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
+      await disableExecutorScripts(fixture);
       const data = `research = agent(name="research", prompt="Return findings.", signals={"finding": {"claim": "text"}})
 async def run(wf, inputs):
     return {"findings": await wf.collect_signals(research, "finding", {})}
 workflow(name="Bounded findings", run=run)`;
       const post = <T>(path: string, body: unknown) => client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry: 'main.py', files: { 'main.py': data }, semanticsVersion: WORKFLOW_SEMANTICS,
-        } } }, inputs: {}, budget: { maxLaunches: 1 },
+        }), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -412,7 +427,7 @@ workflow(name="Bounded findings", run=run)`;
       }
       expect(env.model.requests()).toHaveLength(1);
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
@@ -428,13 +443,11 @@ test('a manual item joins an open intake once, before the held producer settles'
   const held = env.model.scriptHeldTurn([claudeText(['Completed.', emitted].join('\n'))]);
   try {
     await withIntegrationFixture('workflow-manual-intake', async fixture => {
-      const path = '/api/v1/script-permissions/workspace';
-      const policy = await fixture.client.get<WorkspaceScriptPolicySnapshot>(path);
-      await fixture.client.put(path, { ...workspacePolicyRequest(policy), scriptsEnabled: true });
+      await disableExecutorScripts(fixture);
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const entry = 'main.py';
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } }, inputs: {}, budget: { maxLaunches: 1 },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }), inputs: {}, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
@@ -479,7 +492,7 @@ test('a manual item joins an open intake once, before the held producer settles'
       expect(done.budget.launchesUsed).toBe(1);
       expect(env.model.requests()).toHaveLength(1);
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     held.release();
     env.dispose();

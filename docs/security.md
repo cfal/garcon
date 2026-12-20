@@ -127,11 +127,15 @@ any credential released to a worker is disclosed to that worker's OS account.
 Revoking an assignment or disconnecting the worker cannot erase an already
 disclosed credential. Rotate that credential at the provider after compromise.
 
-**Allow workspace CLI access** is a separate, default-off grant. Enabling it
-trusts the worker account to use allowlisted workspace-wide chat and ticket
-operations, execute agents on Local and other executors, and approve permission
-requests, including bypass execution. It is not limited to that worker's chats.
-Revoking the grant invalidates outstanding authorization leases and cancels
+**CLI rules** are a separate grant per remote executor and default to Off.
+Each executor's Script rules and CLI rules are edited from its **Permissions**
+link under **Settings > Server > Executors**, and they choose their scopes
+independently. Allowing a CLI action trusts the worker account to use the
+allowlisted chat, ticket and schedule operations it covers. A wider scope can
+execute agents on Local and other executors and approve permission requests,
+including bypass execution, and is not limited to that worker's chats.
+**Allow executor administration** is a separate switch and defaults off.
+Revoking a rule invalidates outstanding authorization leases and cancels
 bridge waits best effort without restarting the worker or stopping its other
 services. Already admitted work is not rolled back. See
 [CLI delegated authority](./executor/cli.md#delegated-authority).

@@ -153,7 +153,6 @@ event_keys! {
     WsPong,
     ClientRequestError,
     TicketsInvalidated,
-    PullRequestReviewsInvalidated,
     WorkflowsInvalidated,
     TranscriptSearchStatus,
 }

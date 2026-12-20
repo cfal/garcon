@@ -75,6 +75,7 @@ fn review_choices() -> Vec<WorkflowChoice> {
 
 fn draft_bundle() -> WorkflowBundle {
     WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), "value = 1".into())]),
@@ -337,6 +338,7 @@ fn sidebar_link(run_id: &str, sequence: u32, chat_id: &str) -> SidebarLink {
 
 fn sidebar_run(run_id: &str, links: Vec<SidebarLink>) -> SidebarRun {
     SidebarRun {
+        is_archived: false,
         run_id: run_id.into(),
         name: "Synthetic run".into(),
         status: RunStatus::Active,
@@ -357,6 +359,116 @@ fn sidebar_snapshot(run: SidebarRun) -> SidebarSnapshot {
         runs: vec![run],
         has_more_terminal: false,
     }
+}
+
+#[tokio::test]
+async fn sidebar_pages_join_current_membership_and_preserve_moved_descendants() {
+    use garcon_chats::{
+        registry_contracts::WorkflowRunEntry,
+        store::{ChatRegistry, ChatRemovalReason, NewChatRegistryEntry},
+    };
+    use garcon_contract::{chat_id::ChatId, preambles::ChatPreambleSelection};
+    use garcon_stores::settings::SettingsStore;
+    use std::rc::Rc;
+
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let settings = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
+                .await
+                .unwrap();
+            let run = ChatId::parse_str("1787000000000100").unwrap();
+            let other = ChatId::parse_str("1787000000000101").unwrap();
+            for id in [&run, &other] {
+                registry
+                    .register_workflow_run(
+                        id.clone(),
+                        WorkflowRunEntry {
+                            definition_id: "definition".into(),
+                            project_path: "/project".into(),
+                            executor_id: "local".into(),
+                            title: "Workflow".into(),
+                        },
+                    )
+                    .await
+                    .unwrap();
+            }
+            let direct = ChatId::parse_str(SIDEBAR_CHAT_A).unwrap();
+            let moved = ChatId::parse_str(SIDEBAR_CHAT_B).unwrap();
+            let entry = |id| {
+                NewChatRegistryEntry::new(
+                    id,
+                    "synthetic".into(),
+                    "model".into(),
+                    "/project".into(),
+                    ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                )
+            };
+            let reservation = registry
+                .reserve_workflow_child(direct.clone(), &run)
+                .unwrap();
+            registry
+                .register_chat(entry(direct.clone()), Some(&reservation))
+                .unwrap();
+            let mut child = entry(moved.clone());
+            child.entry.parent_chat_id = Some(direct.clone());
+            registry.add_delegated_chat(child).unwrap();
+            let ordinary = ChatId::parse_str("1787000000000003").unwrap();
+            registry.add_chat(entry(ordinary.clone())).unwrap();
+            registry
+                .set_delegation_parent_phased(&moved, Some(ordinary))
+                .await
+                .unwrap()
+                .unwrap();
+            let page = |offset| {
+                let mut response =
+                    sidebar_view(sidebar_snapshot(sidebar_run(&run, vec![]))).unwrap();
+                super::decorate_sidebar_page(
+                    &mut response,
+                    offset,
+                    &registry,
+                    &settings.snapshot(),
+                );
+                response
+            };
+            let first = page(0);
+            assert_eq!(first.run_ids, Some(vec![run.clone(), other.clone()]));
+            assert_eq!(
+                first.runs[0].child_chat_ids.as_slice(),
+                std::slice::from_ref(&direct)
+            );
+            assert_eq!(
+                first.runs[0].owned_chat_ids,
+                [direct.clone(), moved.clone()]
+            );
+            assert!(!first.runs[0].is_pinned);
+            let pins = registry.pinned_chat_ids(&settings.snapshot());
+            registry
+                .remove_chat(&direct, ChatRemovalReason::UserDeletion)
+                .unwrap();
+            let later = page(256);
+            assert!(Rc::ptr_eq(
+                &pins,
+                &registry.pinned_chat_ids(&settings.snapshot())
+            ));
+            assert!(
+                serde_json::to_value(&later)
+                    .unwrap()
+                    .get("runIds")
+                    .is_none()
+            );
+            assert!(later.runs[0].child_chat_ids.is_empty());
+            assert_eq!(later.runs[0].owned_chat_ids, [moved]);
+            settings.toggle_pin(&run).await.unwrap();
+            assert!(page(256).runs[0].is_pinned);
+            registry.remove_workflow_run(&other).await.unwrap();
+            assert_eq!(page(0).run_ids.as_deref(), Some(std::slice::from_ref(&run)));
+        })
+        .await;
 }
 
 #[test]
@@ -488,6 +600,7 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
                             "attemptCount": 1
                         }
                     ],
+                    "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                     "linksTruncated": true
                 },
                 {
@@ -506,9 +619,11 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
                     },
                     "hasUnresolvedAttempts": false,
                     "links": [],
+                    "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                     "linksTruncated": false
                 }
             ],
+            "orders":{"pinned":[],"normal":[],"archived":[]},
             "hasMoreTerminal": true
         })
     );

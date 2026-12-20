@@ -41,6 +41,7 @@ fn receipt(operation: &str) -> Receipt {
 
 fn pinned_bundle() -> PinnedBundle {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), "x = 1".into())]),
@@ -609,7 +610,7 @@ fn ambiguous_writes_and_discontinuous_neutral_commits_reset_warm_entries() {
             journal
                 .write(Class::Normal, move |db, changes, _| {
                     db.execute(
-                        "UPDATE workflow_runs SET name = 'Changed' WHERE id = ?",
+                        "UPDATE workflow_runs SET summary_json=summary_json WHERE id=?",
                         [RUN_A],
                     )?;
                     for id in ids {
@@ -770,4 +771,312 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
         assert_eq!(closed.items, 2);
         assert_signal_refresh(&harness, &settled).await;
     });
+}
+
+#[test]
+fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
+    let workspace = tempfile::tempdir().unwrap();
+    let id = "1796947943196000";
+    let dir = workspace.path().join("workflow-runs").join(id);
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        assert_eq!(harness.highest_run_id, 0);
+        start(&harness, id, u32::MAX).await;
+        assert!(dir.join("artifacts").is_dir());
+        assert_eq!(
+            harness
+                .journal
+                .begin_deletion(receipt("delete"), id.into(), None)
+                .await
+                .unwrap_err()
+                .kind,
+            WorkflowStoreErrorKind::Conflict
+        );
+        harness
+            .journal
+            .stop(StopRequest {
+                receipt: receipt("stop"),
+                run_id: id.into(),
+            })
+            .await
+            .unwrap();
+        harness
+            .journal
+            .archive(ArchiveRequest {
+                receipt: receipt("archive"),
+                run_id: id.into(),
+            })
+            .await
+            .unwrap();
+        harness.journal.close().await;
+    });
+    let central = rusqlite::Connection::open(workspace.path().join("workflows.sqlite")).unwrap();
+    assert!(!central.prepare("SELECT 1 FROM sqlite_schema WHERE name IN ('workflow_events','workflow_attempts','execution_state')").unwrap().exists([]).unwrap());
+    let journal = rusqlite::Connection::open(dir.join("journal.sqlite")).unwrap();
+    assert!(
+        journal
+            .prepare("SELECT 1 FROM workflow_events WHERE run_id=?")
+            .unwrap()
+            .exists([id])
+            .unwrap()
+    );
+    assert!(
+        journal
+            .prepare("SELECT 1 FROM frozen_source")
+            .unwrap()
+            .exists([])
+            .unwrap()
+    );
+    drop(journal);
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        let journal = &harness.journal;
+        assert_eq!(harness.highest_run_id, 1_796_947_943_196_000);
+        let retry = StartRunRequest {
+            receipt: receipt(&format!("start-{id}")),
+            run_id: "1796947943196001".into(),
+            source: RunSource::Draft {
+                bundle: pinned_bundle(),
+            },
+            snapshot: snapshot(1),
+        };
+        assert_eq!(
+            journal
+                .start_run(retry.clone())
+                .await
+                .unwrap()
+                .result
+                .run_id,
+            id
+        );
+        assert!(sidebar(&harness).await.runs.is_empty());
+        let archived = journal
+            .sidebar_history_page(&CancellationToken::new(), 0)
+            .await
+            .unwrap();
+        assert!(find(&archived, id).is_archived);
+        journal
+            .begin_deletion(receipt("delete"), id.into(), None)
+            .await
+            .unwrap();
+        journal.finish_deletion(receipt("delete")).await.unwrap();
+        journal.finish_deletion(receipt("delete")).await.unwrap();
+        assert!(!dir.exists());
+        assert!(journal.run(id.into()).await.unwrap().is_none());
+        assert_eq!(
+            journal.start_run(retry).await.unwrap_err().kind,
+            WorkflowStoreErrorKind::NotFound
+        );
+        assert!(
+            !workspace
+                .path()
+                .join("workflow-runs/1796947943196001")
+                .exists()
+        );
+        start(&harness, "1796947943195999", 1).await;
+        journal.close().await;
+    });
+    let reopened = Harness::open(workspace.path());
+    assert_eq!(reopened.highest_run_id, 1_796_947_943_196_000);
+}
+
+#[test]
+fn warm_access_and_cold_sidebar_do_not_open_journals_or_scan_attempts() {
+    use std::sync::{Arc, atomic::AtomicUsize};
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        start(&harness, RUN_A, 1).await;
+        start(&harness, RUN_B, 1).await;
+        harness.journal.close().await;
+    });
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        let count = Arc::new(AtomicUsize::new(0));
+        let observed = count.clone();
+        harness
+            .journal
+            .trace_statements(move |sql| {
+                if sql.contains("ATTACH DATABASE") || sql.contains("FROM workflow_attempts") {
+                    observed.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .await;
+        for _ in 0..2 {
+            assert_eq!(sidebar(&harness).await.runs.len(), 2);
+        }
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        let op = operation(RUN_A, 0, "research", WorkflowOperationKind::Agent);
+        commit(&harness, RUN_A, vec![op.clone()]).await;
+        count.store(0, Ordering::Relaxed);
+        for _ in 0..10 {
+            assert_eq!(
+                harness
+                    .journal
+                    .operations(RUN_A.into(), None)
+                    .await
+                    .unwrap()
+                    .items
+                    .len(),
+                1
+            );
+        }
+        assert_eq!(count.load(Ordering::Relaxed), 0);
+        claim(&harness, RUN_A, &op.id, "chat").await;
+        harness
+            .journal
+            .stop(StopRequest {
+                receipt: receipt("stop"),
+                run_id: RUN_A.into(),
+            })
+            .await
+            .unwrap();
+        assert_eq!(
+            harness
+                .journal
+                .begin_deletion(receipt("delete"), RUN_A.into(), None)
+                .await
+                .unwrap_err()
+                .kind,
+            WorkflowStoreErrorKind::Conflict
+        );
+    });
+}
+
+#[test]
+fn branch_conflict_preserves_archive_and_references_before_any_deletion() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        start(&harness, RUN_A, 1).await;
+        start(&harness, RUN_B, 1).await;
+        let op = operation(RUN_B, 0, "research", WorkflowOperationKind::Agent);
+        commit(&harness, RUN_B, vec![op.clone()]).await;
+        claim(&harness, RUN_B, &op.id, "child").await;
+        let journal = &harness.journal;
+        journal
+            .stop(StopRequest {
+                receipt: receipt("stop"),
+                run_id: RUN_A.into(),
+            })
+            .await
+            .unwrap();
+        let revision = journal.revision();
+        let result = journal
+            .begin_deletion(receipt("delete"), RUN_A.into(), Some(vec!["child".into()]))
+            .await;
+        assert_eq!(result.unwrap_err().kind, WorkflowStoreErrorKind::Conflict);
+        assert_eq!(journal.revision(), revision);
+        assert!(
+            journal
+                .run_summary(RUN_A.into())
+                .await
+                .unwrap()
+                .archived_at
+                .is_none()
+        );
+        assert!(journal.references_chat("child"));
+        assert!(journal.deletion(receipt("delete")).await.unwrap().is_none());
+        assert!(journal.pending_deletions().await.unwrap().is_empty());
+    });
+}
+
+#[test]
+fn deletion_replays_the_original_owned_set_and_completed_outcome_after_restart() {
+    for children in [None, Some(vec!["parent".to_owned(), "child".to_owned()])] {
+        let workspace = tempfile::tempdir().unwrap();
+        let harness = Harness::open(workspace.path());
+        let intent = harness.block(async {
+            start(&harness, RUN_A, 1).await;
+            start(&harness, RUN_B, 1).await;
+            let journal = &harness.journal;
+            journal
+                .stop(StopRequest {
+                    receipt: receipt("stop"),
+                    run_id: RUN_A.into(),
+                })
+                .await
+                .unwrap();
+            let intent = journal
+                .begin_deletion(receipt("delete"), RUN_A.into(), children.clone())
+                .await
+                .unwrap();
+            assert!(!intent.completed);
+            assert_eq!(intent.children, children);
+            assert!(
+                journal
+                    .run_summary(RUN_A.into())
+                    .await
+                    .unwrap()
+                    .archived_at
+                    .is_some()
+            );
+            journal.close().await;
+            intent
+        });
+        let reopened = Harness::open(workspace.path());
+        reopened.block(async {
+            let journal = &reopened.journal;
+            assert_eq!(
+                journal.pending_deletions().await.unwrap().as_slice(),
+                std::slice::from_ref(&intent)
+            );
+            if children.is_some() {
+                let op = operation(RUN_B, 0, "research", WorkflowOperationKind::Agent);
+                commit(&reopened, RUN_B, vec![op.clone()]).await;
+                let late = journal
+                    .claim(ClaimRequest {
+                        run_id: RUN_B.into(),
+                        operation_id: op.id,
+                        reservation: reservation("child"),
+                    })
+                    .await;
+                assert_eq!(late.unwrap_err().kind, WorkflowStoreErrorKind::Conflict);
+                assert!(!journal.references_chat("child"));
+            }
+            let remaining = children.as_ref().map(|_| vec!["parent".to_owned()]);
+            assert_eq!(
+                journal
+                    .begin_deletion(receipt("delete"), RUN_A.into(), remaining)
+                    .await
+                    .unwrap(),
+                intent
+            );
+            let fresh = journal
+                .begin_deletion(receipt("other"), RUN_A.into(), None)
+                .await
+                .unwrap();
+            assert!(fresh.children.is_none());
+            assert_eq!(
+                journal.deletion(receipt("delete")).await.unwrap_err().kind,
+                WorkflowStoreErrorKind::IdempotencyConflict
+            );
+            journal.finish_deletion(receipt("other")).await.unwrap();
+            journal.close().await;
+        });
+        let final_open = Harness::open(workspace.path());
+        final_open.block(async {
+            let journal = &final_open.journal;
+            assert!(journal.pending_deletions().await.unwrap().is_empty());
+            let revision = journal.revision();
+            let completed = journal.deletion(receipt("other")).await.unwrap().unwrap();
+            assert!(completed.completed);
+            assert!(completed.children.is_none());
+            journal.finish_deletion(receipt("other")).await.unwrap();
+            let changed = Receipt {
+                intent_digest: receipt("different").intent_digest,
+                ..receipt("delete")
+            };
+            assert_eq!(
+                journal
+                    .begin_deletion(changed, RUN_B.into(), children.clone())
+                    .await
+                    .unwrap_err()
+                    .kind,
+                WorkflowStoreErrorKind::IdempotencyConflict
+            );
+            assert!(journal.run(RUN_B.into()).await.unwrap().is_some());
+            assert_eq!(journal.revision(), revision);
+        });
+    }
 }

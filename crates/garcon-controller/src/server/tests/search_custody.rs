@@ -12,7 +12,6 @@ use garcon_base::{
     },
 };
 use garcon_search::{fault_points, schema::open_or_create_search_database};
-use garcon_stores::settings::SettingsFeaturePatch;
 use rusqlite::Connection;
 use tokio::{
     io::{AsyncBufReadExt, AsyncWriteExt, BufReader, Lines},
@@ -95,7 +94,7 @@ async fn enable_search(controller: &Controller) {
     controller
         .chats()
         .search_settings()
-        .set_enabled(true, SettingsFeaturePatch::default())
+        .set_enabled(true)
         .await
         .unwrap();
 }
@@ -183,11 +182,8 @@ async fn a_controller_dropped_during_an_index_removal_keeps_the_lease_until_the_
             let mut held =
                 test_fault::hold(fault_points::INDEX_REMOVAL, &search_directory(&workspace));
             let settings = controller.chats().search_settings();
-            let disabling = tokio::task::spawn_local(async move {
-                settings
-                    .set_enabled(false, SettingsFeaturePatch::default())
-                    .await
-            });
+            let disabling =
+                tokio::task::spawn_local(async move { settings.set_enabled(false).await });
             timeout(WAIT, held.entered()).await.unwrap();
             disabling.abort();
             assert!(disabling.await.unwrap_err().is_cancelled());

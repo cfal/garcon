@@ -6,6 +6,7 @@ import { decodeStoredLedgerRow, ledgerRowsToTranscriptMessages } from './ledger-
 import { userContents } from './chat-assertions.js';
 import { withTimeout } from './deferred.js';
 import { chatCompletionsText } from './fake-chat-completions-model.js';
+import { setExecutorScriptRules } from './garcon-script.js';
 import { withIntegrationFixture } from './integration-fixture.js';
 import { readPublicationLedger } from './ledger-publication-witness.js';
 import { startPiScheduleSettlementHold } from './pi-schedule-settlement-hold.js';
@@ -27,6 +28,7 @@ export async function witnessPiScheduleResult() {
   try {
     if (reverse || order === 'qualify-terminal-first') settlement = await startPiScheduleSettlementHold(environment);
     await withIntegrationFixture('pi-scripted-agent-commands', async fixture => {
+      await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
       const { client } = fixture;
       const source = fixture.newChatId();
       const target = join(fixture.dirs.workspace, 'scheduled-prompts.json');

@@ -1,6 +1,6 @@
 ---
 title: "Connecting a machine"
-description: "Connect a Garcon worker in either direction with TLS, private credentials, readiness checks and optional CLI permissions."
+description: "Connect a Garcon worker in either direction with TLS, private credentials, readiness checks and optional CLI rules."
 ---
 
 Configure both ends with the same Garcon build. Connection URLs contain a secret: keep them out of commits, screenshots, agent transcripts, command arguments and routine logs.
@@ -75,20 +75,28 @@ To check a running app, [preview a remote change from your phone](/browser/#prev
 
 ## CLI grants
 
-In **Settings > Server > Permissions**, expand the remote worker under **Executor permissions** (or follow its **Permissions** link from **Settings > Server > Executors**). Leave **CLI access** set to **Off** unless processes running under the worker account need to issue Garcon CLI commands.
+In **Settings > Server > Executors**, follow the remote worker's **Permissions** link and open **CLI rules**. Leave them set to **Off** unless processes running under the worker account need to issue Garcon CLI commands. The worker's Script rules are edited on the same page and apply independently.
 
-| Mode | Operations and targets |
+| Preset | Actions |
 | --- | --- |
-| Off | Denies worker CLI access. New workers start here and can still run remote agents. |
-| Global | Uses **Remote CLI defaults** for rules and scope. Initially all operations are denied and scope is **This executor only**. |
-| Custom | Allow or deny each rule, or keep **Global** to inherit **Remote CLI defaults**. Scope starts at **This executor only**. |
-| Full | Allows every ordinary CLI operation on **All executors**, including Local. |
+| Off | Denies worker CLI access. The built-in default for a new executor, which can still run remote agents. |
+| Read-only | Allows chat metadata, transcripts, ticket reads and schedule reads. |
+| Admin | Allows every action. |
+| Custom | Sets each action to **Allow** or **Deny**. Editing a preset selects Custom. |
 
-In **Custom**, **Start and resume** lets a worker start a turn on an in-scope chat through `resume-async` with the chat's saved `manualBypass` or `bypassPermissions` mode, even if **Answer provider permissions** and **Control running chats** are denied. Both resume commands also need **Chat metadata** and **Transcripts, search and exports**. **Control running chats** is required for steering and reading receipts. See [resuming through a gateway](/cli/#resuming-through-an-executor-gateway).
+Each preset combines with a scope under **Where can the CLI work?**
 
-Select **All executors** only when the worker needs other targets. Even **Full** requires a separate [executor management grant](/security/#cli-grants) to reveal connection credentials or assign providers.
+| Scope | Direct actions on a known target | Chat lists and searches | Shared schedules |
+| --- | --- | --- | --- |
+| This executor only | Origin executor | Origin executor | Out of scope |
+| Direct access to other executors | Any executor | Origin executor | Out of scope |
+| All executors with shared search | Any executor | All executors | Subject to the schedule and related grants |
 
-See [permission boundaries](/permissions/#keep-boundaries-explicit) and [CLI targeting](/cli/#runtime-and-execution-target).
+The executor running the CLI is the origin, and these rules belong to that worker alone. **This executor only** limits chat operations that target an executor to the worker's own chats. **Direct access to other executors** also allows a known chat or executor on any machine, including Local, while lists and searches stay on the worker. **All executors with shared search** also lists and searches across executors. Each operation still needs its own rule set to **Allow**. Separately granted operations that have no executor target, such as reading and updating tickets, reach workspace-wide data in every scope. The built-in defaults for a new executor are every action denied and the scope **This executor only**. **Defaults** in the Executors settings sets what new executors receive. The Local CLI is separate. It uses a private connection to the controller and has no CLI rules.
+
+With **Start and resume chats** allowed, a worker can start a turn on an in-scope chat through `resume-async` with the chat's saved `manualBypass` or `bypassPermissions` mode, even when **Answer permission requests** and **Stop and control chats** are denied. Both resume commands also need **Chat metadata** and **Transcripts, search and exports**. **Stop and control chats** is required for steering and reading receipts. See [resuming through a gateway](/cli/#resuming-through-an-executor-gateway).
+
+**Allow executor administration** is a separate switch and defaults off. Without it a worker cannot reveal connection credentials or assign providers. See [permission boundaries](/permissions/#keep-boundaries-explicit) and [CLI targeting](/cli/#runtime-and-execution-target).
 
 ## Docker workers
 

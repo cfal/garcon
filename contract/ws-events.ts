@@ -919,7 +919,6 @@ export function parseServerWsMessage(
         : null;
     }
     case 'tickets-invalidated':
-    case 'pull-request-reviews-invalidated':
     case 'workflows-invalidated':
       return parseRevisionInvalidation(data);
     case 'settings-changed': {

@@ -26,7 +26,7 @@ use garcon_contract::{
         WorkflowScheduleOutcome, WorkflowStopOutcome, WorkflowTicketReadResult,
         WorkflowWorkspaceCall, WorkflowWorkspaceResult,
     },
-    workflows::WorkflowData,
+    workflows::{WorkflowControllerCapability, WorkflowControllerScope, WorkflowData},
     workspace_reads::{ListChatsPage, ListChatsRequest},
 };
 use garcon_execution::{
@@ -137,6 +137,29 @@ const WORKSPACE_READ_ACCESS: ChatListAccess<'static> = ChatListAccess {
     transcript_previews: false,
 };
 
+fn controller_call_authorized(snapshot: &RunSnapshot, call: &WorkflowWorkspaceCall) -> bool {
+    use WorkflowControllerCapability as Capability;
+    let Some(approved) =
+        crate::workflows::preview::approved_controller_actions(snapshot.snapshot_version)
+    else {
+        return false;
+    };
+    let required = match call {
+        WorkflowWorkspaceCall::ListChats { .. } => Capability::ListChats,
+        WorkflowWorkspaceCall::CaptureCheckpoint { .. } => Capability::CaptureCheckpoint,
+        WorkflowWorkspaceCall::SearchTranscripts { .. } => Capability::SearchTranscripts,
+        WorkflowWorkspaceCall::ReadChat { .. } => Capability::ReadChat,
+        WorkflowWorkspaceCall::SendMessage { .. } => Capability::SendMessage,
+        WorkflowWorkspaceCall::ResumeAgent { .. } => Capability::ResumeAgent,
+        WorkflowWorkspaceCall::StopAgent { .. } => Capability::StopAgent,
+        WorkflowWorkspaceCall::TicketRead { .. } => Capability::TicketRead,
+        WorkflowWorkspaceCall::TicketWrite { .. } => Capability::TicketWrite,
+        WorkflowWorkspaceCall::SchedulePrompt { .. } => Capability::SchedulePrompt,
+    };
+    approved.scope == WorkflowControllerScope::Workspace
+        && approved.capabilities.contains(&required)
+}
+
 impl WorkflowDriver {
     pub(super) async fn drive_workspace(
         &self,
@@ -172,6 +195,12 @@ impl WorkflowDriver {
                     .await;
             }
         };
+        if !controller_call_authorized(snapshot, &call) {
+            return self.block(run_id, version, diagnostic(
+                "workflow-controller-authorization",
+                "The approved workflow preview does not authorize this controller operation.",
+            )).await;
+        }
         let end = self
             .execute_workspace(run_id, operation_id, &call, snapshot, &cancel)
             .await;

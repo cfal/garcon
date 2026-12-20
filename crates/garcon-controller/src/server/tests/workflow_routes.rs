@@ -114,20 +114,25 @@ async fn simulation_through_the_composed_server_has_no_live_effect() {
 }
 
 async fn start_sidebar_run(service: &WorkflowRunService) -> String {
+    start_sidebar_run_with_id(service, "1783725900000123").await
+}
+
+async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> String {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), "value = 1".into())]),
     };
     let digest = bundle.digest();
-    let run_id = "run-0123456789abcdef0123456789abcdef".to_owned();
+    let run_id = id.to_owned();
     service
         .journal
         .start_run(StartRunRequest {
             receipt: Receipt {
                 actor: "browser:local".into(),
-                operation_id: "sidebar-http".into(),
-                intent_digest: "sha256:sidebar-http".into(),
+                operation_id: format!("sidebar-http-{id}"),
+                intent_digest: format!("sha256:sidebar-http-{id}"),
             },
             run_id: run_id.clone(),
             source: RunSource::Draft {
@@ -186,7 +191,7 @@ async fn sidebar_snapshot_is_served_without_mutating_workflow_state() {
             assert_eq!(status, 200, "{empty}");
             assert_eq!(
                 empty,
-                json!({"revision": 0, "runs": [], "hasMoreTerminal": false})
+                json!({"revision": 0, "runs": [], "runIds": [], "orders":{"normal":[],"pinned":[],"archived":[]}, "hasMoreTerminal": false})
             );
             let (status, rejected) =
                 exchange(address, "GET", "/runs/sidebar?origin=manual", None).await;
@@ -250,7 +255,7 @@ async fn sidebar_snapshot_is_unavailable_when_the_workflow_journal_cannot_open()
                 .await
                 .unwrap();
             std::fs::write(
-                workspace.join("workflow-journal.sqlite"),
+                workspace.join("workflows.sqlite"),
                 b"not a workflow journal",
             )
             .unwrap();
@@ -261,6 +266,325 @@ async fn sidebar_snapshot_is_unavailable_when_the_workflow_journal_cannot_open()
             let (status, body) = exchange(address, "GET", "/runs/sidebar", None).await;
             assert_eq!(status, 503, "{body}");
             assert_eq!(body["errorCode"], "WORKFLOW_STORAGE_UNAVAILABLE");
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+async fn owned_branch(
+    controller: &super::Controller,
+    children: &[&str],
+) -> (std::rc::Rc<WorkflowRunService>, String) {
+    use garcon_chats::registry_contracts::WorkflowRunEntry;
+    use garcon_contract::chat_id::ChatId;
+
+    let service = controller
+        .resources
+        .workflows
+        .as_ref()
+        .unwrap()
+        .run_service()
+        .unwrap();
+    let run = start_sidebar_run(&service).await;
+    service
+        .registry
+        .register_workflow_run(
+            ChatId::parse_str(&run).unwrap(),
+            WorkflowRunEntry {
+                definition_id: "example".into(),
+                project_path: "/projects/synthetic".into(),
+                executor_id: "local".into(),
+                title: "Synthetic sidebar".into(),
+            },
+        )
+        .await
+        .unwrap();
+    for &child in children {
+        let reservation = service
+            .registry
+            .reserve_workflow_child(ChatId::parse_str(child).unwrap(), &run)
+            .unwrap();
+        controller
+            .chats()
+            .execution
+            .start_commands
+            .transcript_store
+            .register_chat_key(child)
+            .unwrap();
+        service
+            .registry
+            .register_chat(
+                garcon_chats::store::NewChatRegistryEntry::new(
+                    ChatId::parse_str(child).unwrap(),
+                    "codex".into(),
+                    "fixture-model".into(),
+                    "/fixture".into(),
+                    garcon_contract::preambles::ChatPreambleSelection {
+                        revision: 0,
+                        ordered_preamble_ids: vec![],
+                    },
+                ),
+                Some(&reservation),
+            )
+            .unwrap();
+        drop(reservation);
+    }
+    service.registry.flush().await.unwrap();
+    (service, run)
+}
+
+#[tokio::test]
+async fn cross_run_reference_rejects_branch_deletion_before_archiving() {
+    use garcon_contract::workflows::{WorkflowCause, WorkflowOperationKind};
+    use garcon_stores::workflows::{
+        identity::operation_id,
+        records::{AttemptReservation, ClaimOutcome, ClaimRequest, JournalCommit, NewOperation},
+    };
+    LocalSet::new()
+        .run_until(async {
+            let child = "1783725900000789";
+            let (_root, _, controller) = start_with_http_chats(&[]).await;
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (service, run) = owned_branch(&controller, &[child]).await;
+            let other = start_sidebar_run_with_id(&service, "1783725900000124").await;
+            let operation = operation_id(&other, &[], 0);
+            service
+                .journal
+                .commit(
+                    other.clone(),
+                    JournalCommit {
+                        expected_version: 0,
+                        operations: vec![NewOperation {
+                            id: operation.clone(),
+                            branch_path: vec![],
+                            sequence: 0,
+                            action_id: "probe".into(),
+                            occurrence: 1,
+                            kind: WorkflowOperationKind::Agent,
+                            intent_digest: "sha256:probe".into(),
+                            data: BTreeMap::new(),
+                            fork_source: None,
+                            causes: vec![WorkflowCause::Entry],
+                            source: None,
+                        }],
+                        subscriptions: vec![],
+                        deliveries: vec![],
+                        terminal: None,
+                    },
+                )
+                .await
+                .unwrap();
+            let claim = service
+                .journal
+                .claim(ClaimRequest {
+                    run_id: other,
+                    operation_id: operation,
+                    reservation: AttemptReservation {
+                        executor_id: "local".into(),
+                        chat_id: Some(child.into()),
+                        request_id: "probe-request".into(),
+                        turn_id: "probe-turn".into(),
+                        client_message_id: "probe-message".into(),
+                    },
+                })
+                .await
+                .unwrap();
+            assert!(matches!(claim, ClaimOutcome::Claimed { .. }));
+            let (status, body) = exchange(
+                address,
+                "POST",
+                "/runs/stop",
+                Some(&json!({"requestId":"stop-owner","runId":run})),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            assert!(service.journal.references_chat(child));
+            let revision = service.journal.revision();
+            let (status, body) = exchange(
+                address,
+                "POST",
+                "/runs/delete",
+                Some(&json!({"requestId":"delete-owner","runId":run,"deleteChildChats":true,"expectedChildChatIds":[child]})),
+            )
+            .await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["errorCode"], "WORKFLOW_CONFLICT");
+            assert_eq!(service.journal.revision(), revision);
+            assert!(
+                service
+                    .journal
+                    .pending_deletions()
+                    .await
+                    .unwrap()
+                    .is_empty()
+            );
+            assert!(
+                service
+                    .journal
+                    .run_summary(run.clone())
+                    .await
+                    .unwrap()
+                    .archived_at
+                    .is_none()
+            );
+            assert!(!service.settings.is_archived(&run));
+            assert!(!service.settings.is_archived(child));
+            assert!(service.registry.has_chat(child));
+            assert!(service.journal.references_chat(child));
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn explicit_branch_delete_removes_only_owned_chats() {
+    LocalSet::new()
+        .run_until(async {
+            let existing = "1783725900000456";
+            let child = "1783725900000789";
+            let (_root, _, controller) = start_with_http_chats(&[existing]).await;
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (service, run) = owned_branch(&controller, &[child]).await;
+            let ledgers = &controller.chats().execution.start_commands.transcript_store;
+            let original = ledgers.capture_chat_key(existing).unwrap();
+            let reparented = service
+                .registry
+                .set_delegation_parent_phased(
+                    existing,
+                    Some(garcon_contract::chat_id::ChatId::parse_str(child).unwrap()),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(reparented.changed);
+            assert_eq!(
+                service
+                    .registry
+                    .get_chat(existing)
+                    .unwrap()
+                    .parent_chat_id
+                    .as_deref(),
+                Some(child)
+            );
+            let deletion = json!({"requestId":"delete-branch","runId":run,"deleteChildChats":true,"expectedChildChatIds":[child]});
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
+            assert_eq!(status, 409, "{body}");
+            assert!(service.registry.has_chat(child));
+            let (status, body) = exchange(
+                address,
+                "POST",
+                "/runs/stop",
+                Some(&json!({"requestId":"stop-branch","runId":run})),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
+            assert_eq!(status, 200, "{body}");
+            assert!(!service.registry.has_entry(&run));
+            assert!(!service.registry.has_chat(child));
+            assert!(service.registry.has_chat(existing));
+            assert_eq!(ledgers.capture_chat_key(existing).unwrap(), original);
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
+            assert_eq!(status, 200, "{body}");
+            let changed = json!({"requestId":"delete-branch","runId":run,"deleteChildChats":false});
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&changed)).await;
+            assert_eq!(status, 409, "{body}");
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn startup_preserves_survivors_until_fresh_confirmation_and_replays_completion() {
+    use garcon_contract::{
+        chat_id::ChatId,
+        workflows::{WorkflowBrowserActor, workflow_json_digest},
+    };
+    LocalSet::new()
+        .run_until(async {
+            let first = "1783725900000789";
+            let replaced = "1783725900000790";
+            let (root, _, controller) = start_with_http_chats(&[]).await;
+            let (service, run) = owned_branch(&controller, &[first, replaced]).await;
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (status, body) = exchange(
+                address,
+                "POST",
+                "/runs/stop",
+                Some(&json!({"requestId":"stop-partial","runId":run})),
+            )
+            .await;
+            assert_eq!(status, 200, "{body}");
+            let deletion =
+                json!({"requestId":"delete-partial","runId":run,"deleteChildChats":true,"expectedChildChatIds":[first,replaced]});
+            service
+                .journal
+                .begin_deletion(
+                    Receipt {
+                        actor: WorkflowBrowserActor::Local.to_string(),
+                        operation_id: "delete-partial".into(),
+                        intent_digest: workflow_json_digest(deletion.clone()),
+                    },
+                    run.clone(),
+                    Some(vec![first.into(), replaced.into()]),
+                )
+                .await
+                .unwrap();
+            let chats = controller.chats();
+            chats
+                .execution
+                .session_commands
+                .delete_chat_locked(
+                    ChatId::parse_str(replaced).unwrap(),
+                    &chats.ownership,
+                    &service.settings,
+                )
+                .await
+                .unwrap();
+            super::add_controller_chat(&controller, replaced);
+            service.registry.flush().await.unwrap();
+            drop(service);
+            controller.shutdown().await.unwrap();
+
+            let mut config = super::config(root.path());
+            config.auth_disabled = true;
+            let controller = super::Controller::start_for_test(config).await.unwrap();
+            let service = controller.resources.workflows.as_ref().unwrap().run_service().unwrap();
+            assert!(service.settings.is_archived(&run));
+            assert!(service.settings.is_archived(first));
+            assert!(!service.settings.is_archived(replaced));
+            assert!(service.journal.pending_archives().await.unwrap().is_empty());
+            service.settings.set_archived(first.to_owned(), false, |_| true).await.unwrap();
+            assert!(!service.settings.is_archived(first));
+            drop(service);
+            controller.shutdown().await.unwrap();
+
+            let mut config = super::config(root.path());
+            config.auth_disabled = true;
+            let controller = super::Controller::start_for_test(config).await.unwrap();
+            let service = controller.resources.workflows.as_ref().unwrap().run_service().unwrap();
+            assert!(!service.settings.is_archived(first));
+            assert!(!service.settings.is_archived(replaced));
+            assert!(service.settings.is_archived(&run));
+            drop(service);
+            let registry = controller.chats().registry();
+            assert!(registry.has_entry(&run));
+            assert!(registry.has_chat(first));
+            assert!(registry.has_chat(replaced));
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
+            assert_eq!(status,409,"{body}");
+            let mismatch=json!({"requestId":"wrong-set","runId":run,"deleteChildChats":true,"expectedChildChatIds":[replaced]});
+            assert_eq!(exchange(address,"POST","/runs/delete",Some(&mismatch)).await.0,409);
+            assert!(registry.has_chat(first));
+            let fresh=json!({"requestId":"fresh","runId":run,"deleteChildChats":true,"expectedChildChatIds":[first]});
+            for _ in 0..2 {
+                let (status,body)=exchange(address,"POST","/runs/delete",Some(&fresh)).await;
+                assert_eq!(status,200,"{body}");
+            }
+            assert!(!registry.has_entry(&run));
+            assert!(!registry.has_chat(first));
+            assert!(registry.has_chat(replaced));
             controller.shutdown().await.unwrap();
         })
         .await;

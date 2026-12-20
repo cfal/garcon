@@ -6,12 +6,10 @@ use std::{
 use garcon_base::log::Logger;
 use garcon_contract::workflows::{WorkflowAgentAdmission, WorkflowData, WorkflowOperationKind};
 use garcon_execution::managed_operation::{
-    ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedSignalIntake,
-    ManagedTurnKey, observer::ManagedPermissionWatch,
+    ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedSignalIntake, ManagedTurnKey,
 };
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
-    pr_reviews::PrReviewFailure,
     records::{
         AttemptOutcome, AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture,
         ClaimOutcome, ClaimRequest, SettleRequest, Settlement,
@@ -26,7 +24,6 @@ use super::{
     observe::{Recorded, SignalIntake, Watched, failed, unknown},
     pass::{MAX_PREPARED_PER_PASS, RunContext},
     ports::{ApprovedLaunch, LaunchCheck, TurnEvents},
-    pr_permissions::{PERMISSION_TIMEOUT, wait_for_expiry},
 };
 
 const RECHECK_ROUNDS: usize = 4;
@@ -172,6 +169,27 @@ impl WorkflowDriver {
                 return;
             }
         };
+        let child = match self
+            .deps
+            .registry
+            .as_ref()
+            .map(|registry| registry.reserve_workflow_child(chat_id.clone(), &run.run_id))
+            .transpose()
+        {
+            Ok(child) => child,
+            Err(error) => {
+                self.logger.warn(&format!(
+                    "Workflow run {} could not bind its child: {error}",
+                    run.run_id
+                ));
+                return;
+            }
+        };
+        if let Some(child) = child
+            && live.fence.bind_child(child).is_err()
+        {
+            return;
+        }
         let reservation = Reservation {
             chat_id,
             request_id: (self.deps.new_id)(),
@@ -209,21 +227,7 @@ impl WorkflowDriver {
             }),
             live: live.clone(),
             script_executor: None,
-            permissions: (run.pr_review
-                && matches!(
-                    prepared.kind,
-                    WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
-                ))
-            .then(|| ManagedPermissionWatch::new(PERMISSION_TIMEOUT)),
         };
-        if run.pr_review && watched.kind == WorkflowOperationKind::StartAgent {
-            let _fence = self.fence_pr_failure(&attempt.run_id);
-            let failure = PrReviewFailure::DetachedTurn;
-            if self.persist_pr_turn_failure(&attempt, failure).await {
-                self.settle(&watched, failed(failure.message())).await;
-            }
-            return;
-        }
         let Some((events, request)) = self
             .ready_to_dispatch(&run, &prepared, &mut watched, &reservation)
             .await
@@ -232,12 +236,6 @@ impl WorkflowDriver {
         };
         let dispatched = tokio::select! {
             biased;
-            () = wait_for_expiry(watched.permissions.as_ref()) => {
-                if let Some(events) = events {
-                    self.stop_permission_timeout(&watched, &attempt, events, Recorded::Claimed).await;
-                }
-                return;
-            }
             result = async {
                 watched.live.dispatched_turn.replace(Some(watched.turn.clone()));
                 self.dispatch(request).await
@@ -245,7 +243,7 @@ impl WorkflowDriver {
             () = drain_deadline(&self.cancel) => return,
         };
         match dispatched {
-            Ok(dispatch) => self.dispatched(&watched, &attempt, dispatch, events).await,
+            Ok(dispatch) => self.dispatched(&watched, dispatch, events).await,
             Err(ManagedDispatchError::Refused(error)) => {
                 self.settle(
                     &watched,
@@ -261,7 +259,7 @@ impl WorkflowDriver {
                     )
                     .await;
                 if let Some(events) = events {
-                    self.observe(&watched, &attempt, events, recorded).await;
+                    self.observe(&watched, events, recorded).await;
                 }
             }
             Err(ManagedDispatchError::ForkCopyUncertain(error)) => {
@@ -337,6 +335,13 @@ impl WorkflowDriver {
                 reservation,
                 source: prepared.source.as_ref(),
                 fence: &watched.live.fence,
+                script_profile: if prepared.signal.is_some()
+                    || prepared.kind == WorkflowOperationKind::Shell
+                {
+                    garcon_contract::script_permissions::ScriptTurnProfile::EmitOnly
+                } else {
+                    run.script_profile
+                },
                 fork_permissions: run.fork_permissions,
             }) {
                 Ok(request) => request,
@@ -362,11 +367,7 @@ impl WorkflowDriver {
                 }
                 ManagedSignalIntake::EmitOnly
             };
-            return match self.deps.managed.watch(
-                watched.turn.clone(),
-                intake,
-                watched.permissions.clone(),
-            ) {
+            return match self.deps.managed.watch(watched.turn.clone(), intake) {
                 Ok(events) => Some((Some(events), request)),
                 Err(error) => self.refuse_dispatch(watched, &error.to_string()).await,
             };
@@ -416,7 +417,6 @@ impl WorkflowDriver {
     async fn dispatched(
         &self,
         watched: &Watched,
-        attempt: &AttemptRef,
         dispatch: ManagedDispatch,
         events: Option<Box<dyn TurnEvents>>,
     ) {
@@ -428,7 +428,7 @@ impl WorkflowDriver {
                 )
                 .await;
             if let Some(events) = events {
-                self.observe(watched, attempt, events, recorded).await;
+                self.observe(watched, events, recorded).await;
             }
             return;
         }
@@ -437,8 +437,7 @@ impl WorkflowDriver {
             if watched.cancelled() {
                 self.stop_turn(&watched.turn).await;
             }
-            self.observe(watched, attempt, events, Recorded::Claimed)
-                .await;
+            self.observe(watched, events, Recorded::Claimed).await;
         } else {
             self.record_agent_admission(watched, confirmed).await;
         }

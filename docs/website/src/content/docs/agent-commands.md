@@ -1,13 +1,13 @@
 ---
 title: "Agent-authored commands"
-description: "Understand Garcon's in-band agent commands for identity, messages, delegated work, schedules and durable tickets."
+description: "Understand Garcon's in-band agent requests for identity, messages, delegated work, schedules and durable tickets."
 ---
 
 Use [Garcon Script](/garcon-script/) for new assistant requests. Existing integrations may still emit legacy XML commands. Composer slash commands and the external CLI have separate entry points.
 
 ## Placement and controls
 
-Ask the assistant to emit one complete `<garcon-script>` block at a message edge, outside Markdown fences. Keep legacy requests in separate messages. Completing script setup in **Settings > Server > Permissions** replaces legacy category switches permanently, including when Python blocks are disabled. Check [permissions](/permissions/#script-permissions) before troubleshooting an older preamble.
+Ask the assistant to emit one complete `<garcon-script>` block at a message edge, outside Markdown fences. Keep legacy requests in separate messages. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). **Get chat ID** covers `chat_id()` and `garcon-get-chat-id`, so either form gets the same decision. Check those rules before troubleshooting an older preamble.
 
 ## Identity and messages
 
@@ -29,7 +29,7 @@ For two independent reviews and one combined report, [watch both child turns](/g
 
 ## Schedules and tickets
 
-To create, update or enable [scheduled prompts](/schedules/) through Python, the interactive turn needs both `schedule` and `manage_schedules`. For [tickets](/tickets/), read the record before making a revision-dependent change such as a claim.
+To create a [scheduled prompt](/schedules/) through Python, the interactive turn needs `schedule`. Updating or enabling an existing one also needs `manage_schedules`. For [tickets](/tickets/), read the record before making a revision-dependent change such as a claim.
 
 ## Results and unknown outcomes
 

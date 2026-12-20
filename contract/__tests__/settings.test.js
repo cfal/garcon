@@ -24,80 +24,11 @@ describe('generation settings contracts', () => {
     }
   });
 
-  it('normalizes the independent ticket command gate', () => {
-    for (const tickets of [true, false, 'false', null, 0]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { tickets, schedule: false } }).agentCommands;
-      expect(commands.tickets).toBe(typeof tickets === 'boolean' ? tickets : true);
-      expect(commands.schedule).toBe(false);
-    }
-  });
-  it('reads the script rollout gate only when the controller explicitly enabled it', () => {
-    for (const scriptsEnabled of [false, true, null, 'true', 1]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled } }).agentCommands;
-      expect(commands.scriptsEnabled).toBe(scriptsEnabled === true ? true : undefined);
-    }
-  });
-  it('keeps configured legacy policy visible with Python disabled', () => {
-    for (const scriptPolicyConfigured of [false, true, null, 'true', 1]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { scriptsEnabled: false, scriptPolicyConfigured } }).agentCommands;
-      expect(commands.scriptPolicyConfigured).toBe(scriptPolicyConfigured === true ? true : undefined);
-      expect(commands.scriptsEnabled).toBeUndefined();
-    }
-  });
-  it('normalizes the independent resume gate without changing start or send authority', () => {
-    for (const resumeAgent of [false, true, null, 'false', 0]) {
-      const commands = normalizeRemoteFeatureSettings({ agentCommands: { resumeAgent, startAgent: false, sendMessage: false } }).agentCommands;
-      expect(commands.resumeAgent).toBe(typeof resumeAgent === 'boolean' ? resumeAgent : true);
-      expect(commands.startAgent).toBe(false);
-      expect(commands.sendMessage).toBe(false);
-    }
-  });
-  it('defaults agent commands to enabled and normalizes partial command settings', () => {
-    expect(normalizeRemoteFeatureSettings(undefined)).toEqual({
-      transcriptSearch: { enabled: false },
-      agentCommands: {
-        enabled: true,
-        chatIdDiscovery: true,
-        sendMessage: true,
-        startAgent: true,
-        resumeAgent: true,
-        schedule: true,
-        tickets: true,
-      },
-    });
+  it('keeps supported feature settings when persisted data includes obsolete switches', () => {
     expect(normalizeRemoteFeatureSettings({
-      agentCommands: { enabled: false, sendMessage: false },
-    }).agentCommands).toEqual({
-      enabled: false,
-      chatIdDiscovery: true,
-      sendMessage: false,
-      startAgent: true,
-      resumeAgent: true,
-      schedule: true,
-      tickets: true,
-    });
-  });
-
-  it('migrates legacy discovery only when the agent command object is absent or invalid', () => {
-    expect(normalizeRemoteFeatureSettings({
-      chatIdDiscovery: { enabled: false },
-    }).agentCommands).toEqual({
-      enabled: true,
-      chatIdDiscovery: false,
-      sendMessage: true,
-      startAgent: true,
-      resumeAgent: true,
-      schedule: true,
-      tickets: true,
-    });
-    expect(normalizeRemoteFeatureSettings({
-      agentCommands: { enabled: true },
-      chatIdDiscovery: { enabled: false },
-    }).agentCommands.chatIdDiscovery).toBe(true);
-    expect(normalizeRemoteFeatureSettings({
-      agentCommands: 'invalid',
-      chatIdDiscovery: { enabled: false },
-    }).agentCommands.chatIdDiscovery).toBe(false);
+      agentCommands: { enabled: false },
+      transcriptSearch: { enabled: true },
+    })).toEqual({ transcriptSearch: { enabled: true } });
   });
 
   it('accepts only supported compaction context-window presets', () => {

@@ -42,7 +42,7 @@ use super::{
         SettleRequest, Settlement, SignalBatchRequest, SignalOutcome, SignalRequest, SignalSource,
         WorkspaceAttemptRef, WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
-    runs::{OUTSTANDING_UNKNOWN, RunState, TOTAL_SCOPE, fence_pending, run_state},
+    runs::{RunState, TOTAL_SCOPE, fence_pending, run_state},
     store::{
         Changes, Int, RESERVATION_COLUMNS, append_event, json_column, optional_json_column,
         optional_reservation, optional_uint, reservation, rows, uint,
@@ -277,7 +277,7 @@ pub(crate) fn commit(
         }
     }
     let mut bytes: u64 = db.query_row(
-        "SELECT journal_bytes FROM workflow_runs WHERE id = ?",
+        "SELECT journal_bytes FROM execution_state WHERE id = ?",
         [run_id],
         |row| uint(row, 0),
     )?;
@@ -405,11 +405,7 @@ pub(crate) fn commit(
         validation::journal_bytes(bytes)?;
     }
     let mut status = RunStatus::Active;
-    if let Some(terminal) = &commit.terminal
-        && !(matches!(terminal, RunTerminal::Completed { .. })
-            && super::pr_reviews::is_pr_run(db, run_id)?
-            && super::pr_reviews::outstanding(db, run_id)?)
-    {
+    if let Some(terminal) = &commit.terminal {
         if !matches!(terminal, RunTerminal::Blocked { .. }) && run_only_unsettled(db, run_id)? {
             return Err(conflict(
                 "The run cannot finish while run-only operations are unsettled.",
@@ -422,7 +418,7 @@ pub(crate) fn commit(
             RunTerminal::Failed { .. } => RunStatus::Failed,
             RunTerminal::Blocked { .. } => RunStatus::Blocked,
         };
-        db.prepare_cached("UPDATE workflow_runs SET terminal_json = ? WHERE id = ?")?
+        db.prepare_cached("UPDATE execution_state SET terminal_json = ? WHERE id = ?")?
             .execute(params![text, run_id])?;
         fence_pending(db, run_id)?;
         changed = true;
@@ -434,7 +430,7 @@ pub(crate) fn commit(
         });
     }
     db.prepare_cached(
-        "UPDATE workflow_runs SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
+        "UPDATE execution_state SET status = ?, journal_version = ?, journal_bytes = ?, updated_at = ?
          WHERE id = ?",
     )?
     .execute(params![run_status(status), Int(version), Int(bytes), now, run_id])?;
@@ -585,7 +581,7 @@ pub(crate) fn add_operation(
             OperationOrigin::RunOnly,
         )?;
         db.prepare_cached(
-            "UPDATE workflow_runs SET journal_bytes = journal_bytes + ? WHERE id = ?",
+            "UPDATE execution_state SET journal_bytes = journal_bytes + ? WHERE id = ?",
         )?
         .execute(params![Int(charged), request.run_id])?;
         let (sequence, version) = append_event(
@@ -624,7 +620,7 @@ fn block_on_mismatch(
     };
     fence_pending(db, run_id)?;
     db.prepare_cached(
-        "UPDATE workflow_runs SET status = 'blocked', terminal_json = ?,
+        "UPDATE execution_state SET status = 'blocked', terminal_json = ?,
            journal_version = journal_version + 1, updated_at = ? WHERE id = ?",
     )?
     .execute(params![serde_json::to_string(&terminal)?, now, run_id])?;
@@ -889,7 +885,7 @@ pub(crate) fn settle_workspace(
     let call = workspace::call(&operation.action_id, &encoded)?;
     if let Some(actual) = request.result.ticket_store_id() {
         let expected: Option<String> = db.prepare_cached(
-            "SELECT json_extract(snapshot_json, '$.ticketStoreId') FROM workflow_runs WHERE id=?",
+            "SELECT json_extract(snapshot_json, '$.ticketStoreId') FROM execution_state WHERE id=?",
         )?.query_row([key.0], |row| row.get(0))?;
         if expected.as_deref() != Some(actual) {
             return Err(invalid(
@@ -1045,7 +1041,6 @@ fn settlement_target<'a>(
     );
     let fenced = state.archived
         || state.status == RunStatus::Abandoned
-        || (state.status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, key.0)?)
         || (requires_active && state.status != RunStatus::Active);
     Ok(SettlementTarget { key, kind, fenced })
 }
@@ -1401,7 +1396,7 @@ fn pinned_action(
 ) -> FaultResult<Option<WorkflowAction>> {
     let encoded: Option<String> = db
         .prepare_cached(
-            "SELECT action.value FROM workflow_runs AS run,
+            "SELECT action.value FROM execution_state AS run,
                json_each(run.snapshot_json, '$.program.actions') AS action
              WHERE run.id = ? AND json_extract(action.value, '$.id') = ?",
         )?
@@ -2287,8 +2282,7 @@ pub(crate) fn outstanding_unknown_attempts(
         db,
         &format!(
             "SELECT sequence, run_id, operation_id, number, {RESERVATION_COLUMNS}
-             FROM workflow_attempts INDEXED BY workflow_attempts_native_unknown
-             WHERE {OUTSTANDING_UNKNOWN} AND executor_id IS NOT NULL AND sequence > ? ORDER BY sequence LIMIT ?"
+             FROM unresolved_attempts WHERE sequence > ? ORDER BY sequence LIMIT ?"
         ),
         params![lower(after), PAGE_SIZE as i64 + 1],
         |row| {

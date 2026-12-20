@@ -2,7 +2,7 @@ use crate::Bundle;
 use garcon_contract::chat_modes::{PERMISSION_MODE_VALUES, THINKING_MODE_VALUES};
 use garcon_contract::garcon_workflow_signal::is_signal_name;
 use garcon_contract::script::script_encoded_len;
-use garcon_contract::script_permissions::{ScriptPermissionMode, ScriptPermissions};
+use garcon_contract::script_permissions::ScriptPermissions;
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowProgram, WorkflowSchema,
     WorkflowSettings, WorkflowSourceRef,
@@ -190,18 +190,25 @@ impl Declarations {
                         signals.insert(signal.clone(), schema(Some(fields))?);
                     }
                 }
-                let profile = match obj.get("script_permissions") {
-                    Some(v) => ScriptPermissions::workflow_child(
-                        serde_json::from_value(v.clone()).map_err(|e| e.to_string())?,
-                    ),
-                    None => ScriptPermissions::OFF,
-                };
-                if !signals.is_empty() && profile.mode() != ScriptPermissionMode::Off {
-                    return Err(
-                        "A signal producer cannot enable ordinary script permissions".into(),
-                    );
-                }
-                settings.script_permissions = Some(profile);
+                let defaults = &bundle.run_defaults;
+                settings.agent_id = settings.agent_id.or_else(|| defaults.agent_id.clone());
+                settings.model = settings.model.or_else(|| defaults.model.clone());
+                settings.api_provider_id = settings
+                    .api_provider_id
+                    .or_else(|| defaults.api_provider_id.clone());
+                settings.model_endpoint_id = settings
+                    .model_endpoint_id
+                    .or_else(|| defaults.model_endpoint_id.clone());
+                settings.permission_mode = settings.permission_mode.or(defaults.permission_mode);
+                settings.thinking_mode = settings.thinking_mode.or(defaults.thinking_mode);
+                settings.script_permissions = obj
+                    .get("script_permissions")
+                    .map(|value| {
+                        serde_json::from_value::<ScriptPermissions>(value.clone())
+                            .map_err(|error| error.to_string())
+                    })
+                    .transpose()?
+                    .or_else(|| defaults.script_permissions.clone());
                 WorkflowActionKind::Agent
             }
             "shell" => WorkflowActionKind::Shell,

@@ -1,12 +1,11 @@
-use super::limits::{WORKFLOW_SCHEMA_VERSION, WORKFLOW_SCHEMA_VERSION_V3};
-
 pub(super) const WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX: &str = "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')";
 
 pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     "CREATE TABLE workflow_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
   store_id TEXT NOT NULL UNIQUE,
-  revision INTEGER NOT NULL CHECK (revision >= 0)
+  revision INTEGER NOT NULL CHECK (revision >= 0),
+  highest_run_id INTEGER NOT NULL DEFAULT 0 CHECK (highest_run_id >= 0)
 ) STRICT",
     "CREATE TABLE workflow_bundles (
   digest TEXT PRIMARY KEY,
@@ -38,18 +37,71 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
   result_json TEXT NOT NULL,
   PRIMARY KEY (actor, operation_id)
 ) WITHOUT ROWID, STRICT",
-    WORKFLOW_RUNS,
+    "CREATE INDEX workflow_archive_pending ON workflow_receipts(actor,operation_id)
+       WHERE json_extract(result_json,'$.pendingArchive') IS NOT NULL",
+    "CREATE UNIQUE INDEX workflow_deletion_run ON workflow_receipts(json_extract(result_json,'$.deletionRunId'))
+       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL",
+    "CREATE INDEX workflow_deletion_pending ON workflow_receipts(actor,operation_id)
+       WHERE json_extract(result_json,'$.deletionRunId') IS NOT NULL AND json_extract(result_json,'$.completed')=0",
+    "CREATE TABLE workflow_runs (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      id TEXT NOT NULL UNIQUE,
+      evaluator_version TEXT NOT NULL,
+      status TEXT NOT NULL,
+      origin_kind TEXT NOT NULL CHECK (origin_kind IN ('manual','schedule')),
+      archived INTEGER NOT NULL,
+      updated_at TEXT NOT NULL,
+      unresolved INTEGER NOT NULL CHECK (unresolved IN (0,1)),
+      claimed INTEGER NOT NULL CHECK (claimed IN (0,1)),
+      summary_json TEXT NOT NULL,
+      links_json TEXT NOT NULL,
+      references_json TEXT
+    ) STRICT",
+    "CREATE TABLE pending_cleanup (id TEXT PRIMARY KEY) STRICT",
+    "CREATE TABLE unresolved_attempts (
+      sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+      run_id TEXT NOT NULL REFERENCES workflow_runs(id) ON DELETE CASCADE,
+      operation_id TEXT NOT NULL,
+      number INTEGER NOT NULL,
+      executor_id TEXT NOT NULL,
+      chat_id TEXT,
+      request_id TEXT NOT NULL,
+      turn_id TEXT NOT NULL,
+      client_message_id TEXT NOT NULL,
+      UNIQUE(run_id,operation_id,number)
+    ) STRICT",
     "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
     "CREATE INDEX workflow_runs_live ON workflow_runs(status) WHERE status IN ('active','blocked')",
     WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX,
+    "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
+    "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
+    "CREATE TABLE workflow_triggered_starts (
+  start_key TEXT PRIMARY KEY,
+  run_id TEXT NOT NULL UNIQUE,
+  intent_digest TEXT NOT NULL,
+  result_json TEXT NOT NULL
+) WITHOUT ROWID, STRICT",
+    "CREATE TABLE workflow_pending_timers (
+  run_id TEXT NOT NULL,
+  operation_id TEXT NOT NULL,
+  due_at_ms INTEGER NOT NULL,
+  PRIMARY KEY (run_id, operation_id),
+  FOREIGN KEY (run_id) REFERENCES workflow_runs(id) ON DELETE CASCADE
+) WITHOUT ROWID, STRICT",
+    "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
+];
+
+pub(super) const JOURNAL_SCHEMA: &[&str] = &[
+    EXECUTION_STATE,
+    "CREATE TABLE frozen_source (digest TEXT PRIMARY KEY, bundle_json TEXT NOT NULL) STRICT",
     "CREATE TABLE workflow_run_targets (
-  run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+  run_id TEXT NOT NULL REFERENCES execution_state(id),
   kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),
   target_id TEXT NOT NULL,
   PRIMARY KEY (run_id, kind, target_id)
 ) WITHOUT ROWID, STRICT",
     "CREATE TABLE workflow_budgets (
-  run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+  run_id TEXT NOT NULL REFERENCES execution_state(id),
   scope TEXT NOT NULL,
   launch_limit INTEGER NOT NULL CHECK (launch_limit >= 0),
   used INTEGER NOT NULL CHECK (used >= 0 AND used <= launch_limit),
@@ -58,6 +110,9 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     WORKFLOW_OPERATIONS,
     WORKFLOW_OPERATIONS_STATUS,
     WORKFLOW_ATTEMPTS,
+    "CREATE TABLE changed_attempts (run_id TEXT PRIMARY KEY) STRICT",
+    "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+    "CREATE TRIGGER updated_attempt AFTER UPDATE ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
     WORKFLOW_ATTEMPTS_RUN,
     WORKFLOW_ATTEMPTS_CLAIMED,
     WORKFLOW_ATTEMPTS_UNKNOWN,
@@ -77,7 +132,7 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
   FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)
 ) WITHOUT ROWID, STRICT",
     "CREATE TABLE workflow_events (
-  run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+  run_id TEXT NOT NULL REFERENCES execution_state(id),
   sequence INTEGER NOT NULL CHECK (sequence >= 1),
   version INTEGER NOT NULL,
   kind TEXT NOT NULL,
@@ -128,21 +183,6 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
 ) WITHOUT ROWID, STRICT",
     "CREATE INDEX workflow_attempts_native_unknown ON workflow_attempts(sequence)
        WHERE status = 'unknown' AND late_outcome_json IS NULL AND executor_id IS NOT NULL",
-    "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
-    "CREATE TABLE workflow_triggered_starts (
-  start_key TEXT PRIMARY KEY,
-  run_id TEXT NOT NULL UNIQUE REFERENCES workflow_runs(id),
-  intent_digest TEXT NOT NULL,
-  result_json TEXT NOT NULL
-) WITHOUT ROWID, STRICT",
-    "CREATE TABLE workflow_pending_timers (
-  run_id TEXT NOT NULL,
-  operation_id TEXT NOT NULL,
-  due_at_ms INTEGER NOT NULL,
-  PRIMARY KEY (run_id, operation_id),
-  FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id)
-) WITHOUT ROWID, STRICT",
-    "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
     "CREATE TABLE workflow_attempt_signal_usage (
   run_id TEXT NOT NULL,
   operation_id TEXT NOT NULL,
@@ -154,14 +194,14 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
 ) WITHOUT ROWID, STRICT",
 ];
 
-const WORKFLOW_RUNS: &str = "CREATE TABLE workflow_runs (
+const EXECUTION_STATE: &str = "CREATE TABLE execution_state (
   sequence INTEGER PRIMARY KEY AUTOINCREMENT,
   id TEXT NOT NULL UNIQUE,
   name TEXT NOT NULL,
   status TEXT NOT NULL CHECK (status IN ('active','completed','failed','blocked','stopped','abandoned')),
   definition_id TEXT,
   revision INTEGER,
-  bundle_digest TEXT NOT NULL REFERENCES workflow_bundles(digest),
+  bundle_digest TEXT NOT NULL REFERENCES frozen_source(digest),
   snapshot_version INTEGER NOT NULL,
   evaluator_version TEXT NOT NULL,
   snapshot_json TEXT NOT NULL,
@@ -175,15 +215,14 @@ const WORKFLOW_RUNS: &str = "CREATE TABLE workflow_runs (
   archived INTEGER NOT NULL CHECK (archived IN (0, 1)),
   created_at TEXT NOT NULL,
   updated_at TEXT NOT NULL,
-  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule','pullRequest')),
+  origin_kind TEXT NOT NULL DEFAULT 'manual' CHECK (origin_kind IN ('manual','schedule')),
   origin_json TEXT CHECK ((origin_kind = 'manual') = (origin_json IS NULL)),
-  FOREIGN KEY (definition_id, revision) REFERENCES workflow_revisions(definition_id, revision),
   CHECK ((definition_id IS NULL) = (revision IS NULL)),
   CHECK ((archived = 1) = (archived_json IS NOT NULL))
 ) STRICT";
 
 const WORKFLOW_OPERATIONS: &str = "CREATE TABLE workflow_operations (
-  run_id TEXT NOT NULL REFERENCES workflow_runs(id),
+  run_id TEXT NOT NULL REFERENCES execution_state(id),
   id TEXT NOT NULL,
   ordinal INTEGER NOT NULL,
   branch_key TEXT NOT NULL,
@@ -240,17 +279,3 @@ const WORKFLOW_ATTEMPTS_RUN: &str =
 const WORKFLOW_ATTEMPTS_CLAIMED: &str =
     "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'";
 const WORKFLOW_ATTEMPTS_UNKNOWN: &str = "CREATE INDEX workflow_attempts_unknown ON workflow_attempts(sequence) WHERE status = 'unknown' AND late_outcome_json IS NULL";
-
-pub(super) fn schema_for_version(version: i64) -> Option<Vec<&'static str>> {
-    match version {
-        WORKFLOW_SCHEMA_VERSION_V3 => Some(
-            WORKFLOW_SCHEMA
-                .iter()
-                .copied()
-                .filter(|sql| *sql != WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX)
-                .collect(),
-        ),
-        WORKFLOW_SCHEMA_VERSION => Some(WORKFLOW_SCHEMA.to_vec()),
-        _ => None,
-    }
-}

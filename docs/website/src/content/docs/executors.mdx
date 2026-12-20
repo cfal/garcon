@@ -28,6 +28,8 @@ Open **Settings > Server > Executors**. Give the machine a unique label and choo
 
 Follow [connection setup](/executors/connect/). Registering configuration does not establish readiness. Wait for the executor to become ready before starting work, then confirm its agent catalog and project directories.
 
+Each new executor receives a copy of the initial permissions. **Defaults** in the Executors settings holds them. The built-in defaults are **Standard** Script rules and a private CLI for Local, and **Read-only** Script rules with CLI rules **Off** for a new remote executor. Choose **Permissions** beside any machine, including one that is offline, to change its [Script and CLI rules](/permissions/#script-rules). Changing the defaults later leaves existing executors unchanged.
+
 ## Select a target
 
 In New Chat, choose the executor beside the directory field. Browsing, completion, recent directories, worktrees and models are scoped to that machine. Switching machines preserves your prompt and attachments, but may require a different model selection.

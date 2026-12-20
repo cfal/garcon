@@ -27,8 +27,7 @@ use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedAttemptFenced, ManagedChatStart, ManagedCheckpoint,
     ManagedCommandOutcome, ManagedDispatch, ManagedDispatchError, ManagedForkPermissionPolicy,
     ManagedPointFork, ManagedSignalScript, ManagedStartKind, ManagedStopOutcome, ManagedTurnEvent,
-    ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
-    observer::{ManagedPermissionWatch, ManagedWatchError},
+    ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason, observer::ManagedWatchError,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::ManualClock;
@@ -65,7 +64,6 @@ use super::{
 
 mod bounds;
 mod mixed_executors;
-mod pr_permissions;
 mod program_drift;
 mod races;
 mod recovery;
@@ -318,6 +316,7 @@ pub(super) struct Dispatched {
     executor_id: Option<String>,
     project_path: String,
     checkpoint: Option<ManagedCheckpoint>,
+    script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     fork_policy: Option<ManagedForkPermissionPolicy>,
     fence: ManagedAttemptFence,
     watched: bool,
@@ -339,8 +338,6 @@ pub(super) struct FakeManaged {
     accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
     fenced_stops: RefCell<Vec<bool>>,
-    stop_outcomes: RefCell<VecDeque<ManagedStopOutcome>>,
-    permissions: RefCell<HashMap<ManagedTurnKey, ManagedPermissionWatch>>,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
     watch_limit: Cell<Option<usize>>,
     signal_scripts: Rc<TestSignalScripts>,
@@ -596,7 +593,6 @@ impl ManagedExecution for FakeManaged {
         &self,
         turn: ManagedTurnKey,
         _: garcon_execution::managed_operation::ManagedSignalIntake,
-        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         let mut watches = self.watches.borrow_mut();
         if watches.contains_key(turn.chat_id.as_str()) {
@@ -612,11 +608,6 @@ impl ManagedExecution for FakeManaged {
             return Err(ManagedWatchError::TooManyWatches);
         }
         let (sender, receiver) = mpsc::unbounded_channel();
-        if let Some(permissions) = permissions {
-            self.permissions
-                .borrow_mut()
-                .insert(turn.clone(), permissions);
-        }
         watches.insert(turn.chat_id.to_string(), sender);
         Ok(Box::new(FakeEvents {
             events: receiver,
@@ -645,6 +636,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: request.input.executor_id,
             project_path: request.input.project_path,
             checkpoint: None,
+            script_profile: request.script_profile,
             fork_policy: None,
             fence: request.fence,
             watched: false,
@@ -669,6 +661,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: Some(request.executor_id),
             project_path: request.project_path,
             checkpoint: Some(request.checkpoint),
+            script_profile: request.script_profile,
             fork_policy: Some(request.permission_policy),
             fence: request.fence,
             watched: false,
@@ -689,18 +682,7 @@ impl ManagedExecution for FakeManaged {
         if let Some(held) = held {
             let _ = held.await;
         }
-        Ok(self
-            .stop_outcomes
-            .borrow_mut()
-            .pop_front()
-            .unwrap_or(ManagedStopOutcome::InterruptRequested))
-    }
-
-    async fn interrupt_review(
-        &self,
-        turn: &ManagedTurnKey,
-    ) -> ExecutionOperationResult<ManagedStopOutcome> {
-        self.stop(turn).await
+        Ok(ManagedStopOutcome::InterruptRequested)
     }
 }
 
@@ -881,8 +863,6 @@ fn compose(
         accepted: Cell::new(0),
         stops: RefCell::default(),
         fenced_stops: RefCell::default(),
-        stop_outcomes: RefCell::default(),
-        permissions: RefCell::default(),
         watches: Rc::default(),
         watch_limit: Cell::new(None),
         signal_scripts: Rc::new(TestSignalScripts {
@@ -901,6 +881,7 @@ fn compose(
         workspace: workspace.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
+        registry: None,
         allocate_chat_id: Rc::new({
             let allocation_fails = allocation_fails.clone();
             move || -> Result<ChatId, AllocationError> {
@@ -989,6 +970,7 @@ impl Harness {
     fn start_request(&self, source: &str, launches: u32) -> StartRunRequest {
         let semantics_version = WorkflowSemanticsVersion::Monty;
         let bundle = WorkflowBundle {
+            run_defaults: None,
             entry: "main.py".into(),
             semantics_version,
             files: BTreeMap::from([("main.py".into(), source.into())]),
@@ -1005,7 +987,7 @@ impl Harness {
                 },
             },
             snapshot: RunSnapshot {
-                snapshot_version: 1,
+                snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,
                 ticket_store_id: None,
                 evaluator_version: semantics_version.as_str().into(),
                 bundle_digest: digest,

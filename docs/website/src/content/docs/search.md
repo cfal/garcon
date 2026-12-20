@@ -26,6 +26,8 @@ Use `created-before:`, `created-after:`, `updated-before:` and `updated-after:` 
 tag:review created-after:2026-10-01 updated-before:2026-10-20T12:00:00Z
 ```
 
+[Workflow runs](/workflows/#runs-in-the-sidebar) share the list. Use `workflow:` for every run, `workflow:"Release notes"` for the runs of one saved workflow, or `workflow:id:<id>` for its stable identity across renames and revisions. Add `is:archived` to include archived runs.
+
 See the [CLI search reference](/cli-reference/#search-and-chat-history) for phrase, word, literal and prefix query modes, sort order, pagination and bounded result reading.
 
 ## Enable transcript search

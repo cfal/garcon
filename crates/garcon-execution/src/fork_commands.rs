@@ -99,6 +99,7 @@ struct ManagedForkRun {
     checkpoint: ManagedCheckpoint,
     expected_source_agent_id: String,
     expected_source_model: garcon_contract::start_selection::ResolvedModelSelection,
+    script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     permission_policy: ManagedForkPermissionPolicy,
     executor_id: ExecutorId,
@@ -202,6 +203,7 @@ impl ForkCommands {
         self: &Rc<Self>,
         source_key: LedgerKey,
         chat_id: ChatId,
+        restriction: garcon_contract::script_permissions::ScriptPermissions,
         allow_handoff_fork: bool,
         cancel: CancellationToken,
         authority: AssertAuthority,
@@ -236,6 +238,8 @@ impl ForkCommands {
                 let mut selection = this
                     .validate_fork(&input, false, None, Some(signal))
                     .await?;
+                selection.source.script_permissions =
+                    selection.source.script_permissions.intersect(&restriction);
                 if !allow_handoff_fork {
                     selection.fidelity = ForkFidelity::RequiredNativeWhole;
                 }
@@ -397,6 +401,7 @@ impl ForkCommands {
             checkpoint,
             expected_source_agent_id,
             expected_source_model,
+            script_profile,
             script_permissions,
             permission_policy,
             executor_id,
@@ -439,6 +444,7 @@ impl ForkCommands {
                         checkpoint,
                         expected_source_agent_id,
                         expected_source_model,
+                        script_profile,
                         script_permissions,
                         permission_policy,
                         executor_id,
@@ -498,6 +504,10 @@ impl ForkCommands {
             model_endpoint_id: input.routing.model_endpoint_id,
             model_protocol: input.routing.model_protocol,
             command_type: Some(TurnCommandType::ForkRun),
+            script_profile: managed
+                .as_ref()
+                .map(|attempt| attempt.script_profile)
+                .unwrap_or_default(),
             managed_script_origin: managed.is_some(),
             cli_authority: authority.clone(),
             ..Default::default()
@@ -611,6 +621,7 @@ impl ForkCommands {
                 authority: preparation_authority,
                 dispatch_fence: options.fork_dispatch_fence.clone(),
                 project: managed.as_ref().map(|managed| ManagedForkProject {
+                    fence: managed.fence.clone(),
                     permission_policy: managed.permission_policy,
                     inspector: self.project_inspector.clone(),
                     executor_id: managed.executor_id.clone(),
@@ -620,11 +631,7 @@ impl ForkCommands {
                     expected_agent_id: managed.expected_source_agent_id.clone(),
                     expected_model: managed.expected_source_model.clone(),
                     permission_mode: input.permission_mode,
-                    script_permissions: managed
-                        .script_permissions
-                        .clone()
-                        .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
-                        .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF),
+                    script_permissions: managed.script_permissions.clone().unwrap_or_default(),
                 }),
                 materialization_unknown: Cell::new(false),
                 result: RefCell::default(),

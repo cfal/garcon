@@ -186,6 +186,31 @@ afterEach(() => {
 });
 
 describe('workflow run session', () => {
+	it('opens the first pending decision once and respects subsequent selection and deselection', async () => {
+		let version = 3;
+		const { session } = harness({ getRun: async () => detail({ run: run({ journalVersion: version++ }) }) });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.traceView.selectedId).toBe('op-review-1');
+		session.traceView.select('op-write');
+		await session.refresh();
+		expect(session.traceView.selectedId).toBe('op-write');
+		session.traceView.select(null);
+		await session.refresh();
+		expect(session.traceView.selectedId).toBeNull();
+	});
+
+	it('does not select a decision that arrives after the initial load', async () => {
+		const getRun = vi.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(detail({ pending: [], run: run({ status: 'running' }) }))
+			.mockResolvedValueOnce(detail({ run: run({ journalVersion: 4 }) }));
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		await session.refresh();
+		expect(session.traceView.selectedId).toBeNull();
+	});
+
 	it('loads detail, pinned source and live capabilities', async () => {
 		const { session } = harness();
 		sessions.push(session);

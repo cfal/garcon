@@ -1,14 +1,39 @@
+import { scriptPreset } from '../../contract/script-permissions.js';
 import { WORKFLOW_SEMANTICS } from '../../contract/workflow-types.js';
 import type {
-  WorkflowBundle, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRun, WorkflowRunDetail,
-  WorkflowRunResponse, WorkflowStartRequest,
+  WorkflowBundle, WorkflowControllerActions, WorkflowDefinition, WorkflowLaunchSource, WorkflowPublishRequest, WorkflowPreviewRequest,
+  WorkflowPreviewResponse, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowStartRequest,
 } from '../../contract/workflow-types.js';
+import { setExecutorScriptRules } from './garcon-script.js';
 import type { IntegrationFixture } from './integration-fixture.js';
+
+export const workspaceControllerActions: WorkflowControllerActions = {
+  scope: 'workspace',
+  capabilities: [
+    'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
+    'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+  ],
+};
 
 export function singleFileWorkflowBundle(source: string): WorkflowBundle {
   return {
     entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': source },
   };
+}
+
+export async function saveWorkflowSource(
+  client: IntegrationFixture['client'],
+  bundle: WorkflowBundle,
+  name = 'Synthetic workflow',
+): Promise<WorkflowLaunchSource> {
+  const { definitionId, revision } = await client.post<WorkflowDefinition>('/api/v1/workflows/definitions/publish', {
+    definitionId: crypto.randomUUID(), requestId: crypto.randomUUID(), name, bundle,
+  } satisfies WorkflowPublishRequest);
+  return { published: { definitionId, revision } };
+}
+
+export async function disableExecutorScripts(fixture: IntegrationFixture): Promise<void> {
+  await setExecutorScriptRules(fixture, scriptPreset('off'));
 }
 
 export async function startWorkflowWithoutBypass(

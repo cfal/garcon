@@ -11,7 +11,8 @@ use garcon_stores::scheduled_prompts::store::{
     ScheduledPromptDomainError, ScheduledPromptWriteError, next_run_at,
 };
 
-struct Target {
+#[derive(serde::Serialize)]
+pub(super) struct Target {
     chat: String,
     selection: ScheduledPromptExecutionSelection,
 }
@@ -356,6 +357,37 @@ impl Operations {
         )
         .await
     }
+    pub(super) fn schedule_target(
+        &self,
+        request: &ScriptHostRequest<'_>,
+        rules: &[ScriptPermissionKey],
+    ) -> Result<Target, ScriptResultError> {
+        if self.preflight(request, rules)?.profile != ScriptTurnProfile::Interactive {
+            return Err(refused(request.index));
+        }
+        let chat = request.invocation.origin.ledger_key.chat_id();
+        Target::capture(&self.scope.chats, chat)
+            .filter(|target| self.schedule_target_current(target, rules))
+            .ok_or_else(|| refused(request.index))
+    }
+
+    pub(super) fn schedule_target_current(
+        &self,
+        target: &Target,
+        rules: &[ScriptPermissionKey],
+    ) -> bool {
+        target.current(&self.scope.chats)
+            && (!rules.contains(&ScriptPermissionKey::Schedule)
+                || matches!(
+                    garcon_execution::registered_execution_commands::chat_execution_policy(
+                        &self.scope.chats,
+                        &self.directory,
+                        &target.chat
+                    ),
+                    Ok(garcon_contract::agents::AgentExecutionPolicy::Conversation)
+                ))
+    }
+
     pub(in crate::chat_surface::agent_commands::scripts::operations) async fn change_schedule(
         &self,
         request: &ScriptHostRequest<'_>,
@@ -363,29 +395,11 @@ impl Operations {
     ) -> Result<ScriptHostOutcome, ScriptResultError> {
         let function = request.call.function();
         let rules = workspace_rules(function);
-        let schedules_turn = rules.contains(&ScriptPermissionKey::Schedule);
-        if self.preflight(request, &rules)?.profile != ScriptTurnProfile::Interactive {
-            return Err(refused(request.index));
-        }
+        let target = self.schedule_target(request, &rules)?;
         let index = request.index;
         let error = || refused(index);
         let chat = request.invocation.origin.ledger_key.chat_id();
         let chats = self.scope.chats.clone();
-        let target = Target::capture(&chats, chat).ok_or_else(error)?;
-        let allowed_target = || {
-            !schedules_turn
-                || matches!(
-                    garcon_execution::registered_execution_commands::chat_execution_policy(
-                        &chats,
-                        &self.directory,
-                        chat
-                    ),
-                    Ok(garcon_contract::agents::AgentExecutionPolicy::Conversation)
-                )
-        };
-        if !allowed_target() {
-            return Err(error());
-        }
         let (id, revision) = match change {
             Change::Create(input) => (None, input.expected_revision),
             Change::Update(input) => (Some(&input.schedule_id), Some(input.expected_revision)),
@@ -422,7 +436,9 @@ impl Operations {
         authority.admit().map_err(|_| error())?;
         let check = || -> ExecutorResult<()> {
             recheck(&authority)?;
-            if !allowed_target() || !target.current(&chats) || !revision_current() {
+            if !self.schedule_target_current(&target, &authority.operation.rules)
+                || !revision_current()
+            {
                 return Err(LockAborted.into());
             }
             if let Some(id) = id

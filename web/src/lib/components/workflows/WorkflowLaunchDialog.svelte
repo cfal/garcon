@@ -7,12 +7,9 @@
 		type WorkflowSchema,
 		type WorkflowTarget,
 	} from '$shared/workflow-types';
-	import {
-		convertFields,
-		type WorkflowFieldsResult,
-	} from '$lib/workflows/fields/workflow-field-values.js';
+	import { convertFields } from '$lib/workflows/fields/workflow-field-values.js';
 	import { previewWorkflow, startWorkflow } from '$lib/api/workflows.js';
-	import { getModelCatalog, getWorkspaceContext } from '$lib/context';
+	import { getExecutors, getModelCatalog, getWorkspaceContext } from '$lib/context';
 	import {
 		WorkflowLaunchState,
 		type WorkflowStartReceipt,
@@ -24,10 +21,8 @@
 	let {
 		title,
 		source,
-		inputs,
 		inputSchema,
-		initialTarget,
-		initialBudget,
+		initialAgentId,
 		lastSimulationDigest = null,
 		earlier = false,
 		receipt,
@@ -36,74 +31,89 @@
 	}: {
 		title: string;
 		source: () => WorkflowLaunchSource;
-		inputs?: () => WorkflowFieldsResult;
-		inputSchema?: WorkflowSchema;
-		initialTarget?: WorkflowTarget;
-		initialBudget?: number;
+		inputSchema: WorkflowSchema;
+		initialAgentId?: string;
 		lastSimulationDigest?: string | null;
 		earlier?: boolean;
 		receipt: WorkflowStartReceipt;
 		onstarted: (run: WorkflowRun) => void;
 		onclose: () => void;
 	} = $props();
+	const executors = getExecutors();
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();
 	const initial = workspaceContext.current;
+	const executorId = initial?.executorId ?? 'local';
 	let inputValues = $state<Record<string, string>>({});
-	const schemaInputs = $derived(inputSchema ? convertFields(inputSchema, inputValues) : null);
-	const currentInputs = (): WorkflowFieldsResult =>
-		schemaInputs ?? inputs?.() ?? convertFields({}, {});
+	const inputsResult = $derived(convertFields(inputSchema, inputValues));
+	function agentAvailable({ executorId, agentId }: WorkflowTarget): boolean {
+		return modelCatalog.forExecutor(executorId).getSelectableAgents().includes(agentId);
+	}
+
 	const launch = new WorkflowLaunchState(
-		untrack(() => initialTarget) ?? {
-			executorId: initial?.executorId ?? 'local',
+		{
+			executorId,
 			projectPath: initial?.projectPath ?? '',
-			agentId: modelCatalog.forExecutor(initial?.executorId).getSelectableAgents()[0] ?? '',
+			agentId: untrack(() => initialAgentId) ?? modelCatalog.forExecutor(executorId).getSelectableAgents()[0] ?? '',
 		},
 		{
 			preview: previewWorkflow,
 			start: startWorkflow,
 			source: () => source(),
-			inputs: () => {
-				const result = currentInputs();
-				return result.ok ? result.value : null;
-			},
+			targetAvailable: (target) => executors.isReady(target.executorId) && agentAvailable(target),
+			inputs: () => inputsResult.ok ? inputsResult.value : null,
 			receipt: untrack(() => receipt),
 		},
-		untrack(() => initialBudget),
 	);
-	const preview = $derived(launch.preview?.response ?? null);
+	const preview = $derived(launch.previewCurrent ? launch.preview?.response ?? null : null);
 	const noLivePreview = $derived(preview !== null && !preview.previewDigest.trim());
-	const inputsResult = $derived(currentInputs());
-	const draftSource = $derived('draft' in source());
-	const launchContext = $derived(draftSource ? 'draft' : earlier ? 'earlier' : 'saved');
-	const description = $derived(
-		draftSource
-			? m.workflow_saved_launch_draft_description()
-			: earlier
-				? m.workflow_saved_launch_earlier_description()
-				: m.workflow_launch_description(),
-	);
+	const launchContext = $derived(earlier ? 'earlier' : 'saved');
+	const showExecutor = $derived(executors.executors.length !== 1 || executors.executors[0]?.id !== launch.executorId);
+	const executorLabel = $derived(executors.executors.find((entry) => entry.id === launch.executorId)?.label ?? launch.executorId);
+	let advanced = $state(!agentAvailable(launch.target) || launch.maxLaunches !== undefined);
+
+	const previewRequest = $derived(launch.previewRequest);
+	$effect(() => {
+		const request = previewRequest;
+		if (!request) return;
+		const timer = setTimeout(() => {
+			if (!launch.starting && !launch.previewing && !launch.previewCurrent) void launch.runPreview();
+		}, 400);
+		return () => {
+			clearTimeout(timer);
+			launch.cancel();
+		};
+	});
 
 	async function start(): Promise<void> {
 		const run = await launch.start();
 		if (run) onstarted(run);
 	}
 
-	function targetForExecutor(executorId: string): WorkflowTarget {
-		const available = modelCatalog.forExecutor(executorId).getSelectableAgents();
-		return {
-			executorId,
-			projectPath: launch.projectPath,
-			agentId: available.find((agent) => agent === launch.agentId) ?? available[0] ?? '',
-		};
-	}
-
 	function setTarget(target: WorkflowTarget): void {
-		launch.executorId = target.executorId;
+		if (launch.starting) return;
+		if (target.executorId !== launch.executorId) {
+			const agents = modelCatalog.forExecutor(target.executorId).getSelectableAgents();
+			launch.switchExecutor(target.executorId, agents);
+			if (!launch.agentId || !agents.includes(launch.agentId)) advanced = true;
+			return;
+		}
 		launch.projectPath = target.projectPath;
 		launch.agentId = target.agentId;
 	}
 </script>
+
+{#snippet targetFields(layout: 'location' | 'options')}
+	<WorkflowTargetFields
+		target={launch.target}
+		maxLaunches={launch.maxLaunches}
+		{layout}
+		{showExecutor}
+		disabled={launch.starting}
+		ontarget={setTarget}
+		onbudget={(value) => (launch.maxLaunches = value)}
+	/>
+{/snippet}
 
 <Dialog.Root
 	open
@@ -114,63 +124,79 @@
 		}
 	}}
 >
-	<Dialog.Content class="max-h-[90vh] overflow-auto sm:max-w-3xl">
+	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-[42.5rem]">
 		<Dialog.Header>
 			<Dialog.Title>{title}</Dialog.Title>
-			<Dialog.Description data-workflow-launch-context={launchContext}>{description}</Dialog.Description>
+			<Dialog.Description class="[overflow-wrap:anywhere]" data-workflow-launch-context={launchContext}>{m.workflow_launch_revision({ revision: source().published.revision })}{showExecutor ? '' : ` · ${executorLabel}`}
+				{#if earlier}<span class="block">{m.workflow_saved_launch_earlier_description()}</span>{/if}
+			</Dialog.Description>
 		</Dialog.Header>
-		<div class="space-y-3 text-xs" data-workflow-launch>
-			<WorkflowTargetFields
-				target={launch.target}
-				maxLaunches={launch.maxLaunches}
-				layout="launch"
-				{targetForExecutor}
-				ontarget={setTarget}
-				onbudget={(value) => (launch.maxLaunches = value)}
-			/>
-			{#if inputSchema && Object.keys(inputSchema).length > 0}
-				<fieldset class="space-y-1" data-workflow-launch-inputs>
-					<legend class="font-medium">{m.workflow_scenario_inputs()}</legend>
+		<div class="min-w-0 space-y-3 text-sm" data-workflow-launch>
+			{@render targetFields('location')}
+			{#if !executors.isReady(launch.executorId)}
+				<p role="status">{m.executors_named_unavailable({ label: executorLabel })}</p>
+			{:else if launch.agentId && !agentAvailable(launch.target)}
+				<p role="status">{m.workflow_launch_advanced()} · {m.workflow_trigger_agent_choose()}</p>
+			{/if}
+			{#if Object.keys(inputSchema).length > 0}
+				<fieldset disabled={launch.starting} class="min-w-0 space-y-2" data-workflow-launch-inputs>
+					<legend class="sr-only">{m.workflow_scenario_inputs()}</legend>
 					{#each Object.entries(inputSchema) as [name, type] (name)}
-						<label class="flex items-center gap-2">
-							<span class="w-32 shrink-0 truncate text-muted-foreground">{m.workflow_fixture_field({ name, type })}</span>
-							<input
-								class="workflow-input text-base min-w-0 flex-1"
-								value={inputValues[name] ?? ''}
-								oninput={(event) => (inputValues = { ...inputValues, [name]: event.currentTarget.value })}
-							/>
+						<label class="grid min-w-0 items-center gap-1 sm:grid-cols-[9rem_minmax(0,1fr)]">
+							<span class="break-words text-muted-foreground">{m.workflow_fixture_field({ name, type })}</span>
+							{#if type === 'boolean'}
+								<select class="workflow-input text-base" value={inputValues[name] ?? ''}
+									onchange={(event) => (inputValues = { ...inputValues, [name]: event.currentTarget.value })}>
+									<option value="" disabled>—</option>
+									{#each [true, false] as choice (choice)}
+										<option value={String(choice)}>{String(choice)}</option>
+									{/each}
+								</select>
+							{:else if type === 'json'}
+								<textarea class="workflow-input min-h-24 w-full font-mono text-base"
+									value={inputValues[name] ?? ''}
+									oninput={(event) => (inputValues = { ...inputValues, [name]: event.currentTarget.value })}></textarea>
+							{:else}
+								<input class="workflow-input min-w-0 text-base"
+									inputmode={type === 'number' ? 'decimal' : 'text'}
+									value={inputValues[name] ?? ''}
+									oninput={(event) => (inputValues = { ...inputValues, [name]: event.currentTarget.value })} />
+							{/if}
 						</label>
 					{/each}
 				</fieldset>
 			{/if}
-			{#if !inputsResult.ok}
+			{#if !inputsResult.ok && inputValues[inputsResult.field] !== undefined}
 				<p role="alert" class="text-destructive" data-workflow-launch-input-invalid={inputsResult.field}>
 					{m.workflow_launch_inputs_invalid({ field: inputsResult.field })}
 				</p>
 			{/if}
-			<button
-				type="button"
-				class="workflow-button"
-				disabled={launch.previewing || !launch.targetComplete || !launch.budgetValid || !inputsResult.ok}
-				onclick={() => void launch.runPreview()}
-				data-workflow-preview
-			>
-				{launch.previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}
-			</button>
 			{#if preview}
 				<WorkflowPreviewApproval
 					{preview}
 					{lastSimulationDigest}
 					{noLivePreview}
 					previewCurrent={launch.previewCurrent}
-					bind:confirmBypass={launch.confirmBypass}
 				/>
 			{/if}
+			<details bind:open={advanced} class="space-y-2 border-t border-border pt-2 text-xs">
+				<summary class="cursor-pointer font-medium">{m.workflow_launch_advanced()}</summary>
+				{@render targetFields('options')}
+				<button
+					type="button"
+					class="workflow-button"
+					disabled={launch.starting || launch.previewing || !launch.targetComplete || !launch.budgetValid || !inputsResult.ok}
+					onclick={() => void launch.runPreview()}
+					data-workflow-preview
+				>
+					{launch.previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}
+				</button>
+			</details>
 			{#if launch.outcomeUnknown}
 				{@const detail = launch.error ?? m.workflow_launch_previous_attempt()}
 				<p
 					role="alert"
-					class="text-status-warning-foreground"
+					class="text-muted-foreground"
 					data-workflow-start-uncertain
 					data-workflow-start-recovery={launch.recovery}
 				>
@@ -187,7 +213,7 @@
 				<p role="status" data-workflow-start-changed>{m.workflow_launch_changed()}</p>
 			{/if}
 		</div>
-		<Dialog.Footer>
+		<Dialog.Footer class="[&>button]:justify-center">
 			<button type="button" class="workflow-button" disabled={launch.starting} onclick={() => { launch.cancel(); onclose(); }}
 				>{m.workflow_cancel()}</button
 			>
@@ -208,10 +234,10 @@
 			>
 				{#if launch.starting}
 					{m.workflow_launch_starting()}
+				{:else if preview?.requiresBypassConfirmation}
+					{launch.recovery === 'retry' ? m.workflow_retry_bypass() : m.workflow_run_bypass()}
 				{:else if launch.recovery === 'retry'}
 					{m.workflow_launch_retry()}
-				{:else if draftSource}
-					{m.workflow_saved_launch_draft_start()}
 				{:else if earlier}
 					{m.workflow_saved_launch_earlier_start()}
 				{:else}

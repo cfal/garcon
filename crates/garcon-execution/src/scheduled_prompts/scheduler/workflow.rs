@@ -57,6 +57,12 @@ pub trait ScheduledWorkflowDispatch {
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse>;
 
+    async fn retain_pinned_revision(
+        &self,
+        config: &WorkflowScheduleConfig,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease>;
+
     async fn retain_update_head(
         &self,
         config: &WorkflowScheduleConfig,
@@ -152,7 +158,7 @@ impl Workflows {
         &self,
         grant: &WorkflowScheduleGrant,
         signal: &CancellationToken,
-    ) -> ExecutorResult<()> {
+    ) -> ExecutorResult<ReferenceLease> {
         self.assert_approver(grant)?;
         let preview = self.dispatch()?.preview(&grant.config, signal).await?;
         if preview.preview_digest != grant.plan_digest {
@@ -161,7 +167,9 @@ impl Workflows {
             )
             .into());
         }
-        Ok(())
+        self.dispatch()?
+            .retain_pinned_revision(&grant.config, signal)
+            .await
     }
 
     pub(super) fn begin<'a>(
@@ -313,6 +321,11 @@ impl ScheduledPromptScheduler {
             let now = self.deps.clock.now_ms();
             self.reconcile_missed(now, false).await?;
             let config = validate_config(config, now)?;
+            let _revision = self
+                .workflows
+                .dispatch()?
+                .retain_pinned_revision(&config, signal)
+                .await?;
             if self.stopped.get() {
                 return Err(validation_error("The scheduler is stopping.").into());
             }

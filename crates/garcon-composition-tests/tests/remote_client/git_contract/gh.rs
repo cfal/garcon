@@ -3,10 +3,7 @@ use std::{cell::RefCell, ffi::OsString, path::Path, rc::Rc};
 use futures::poll;
 use garcon_contract::{
     gh::{
-        CreatePullRequestCommentRequest, GetPullRequestRequest, GetPullRequestReviewTargetRequest,
-        GhActorIdentity, GhAvailabilityReason, GhRepositoryIdentity, ListPullRequestsRequest,
-        MinimizePullRequestCommentRequest, PullRequestCommentExpectation, PullRequestReviewState,
-        PullRequestState,
+        GetPullRequestRequest, GhAvailabilityReason, GhRepositoryIdentity, ListPullRequestsRequest,
     },
     git_error::GitServiceErrorCode as Code,
     git_execution::{GH_DETAIL_TIMEOUT_MS, GIT_OPERATION_TIMEOUT_MS, GitExecutorScope},
@@ -24,7 +21,6 @@ use crate::{
 
 use super::{git, git_error, initialize_repository};
 
-const MARKER: &str = "garcon-review synthetic/repository#1 ";
 const URL: &str = "https://git.example.invalid/synthetic/repository.git";
 
 fn child_environment(project: &str, environment: &mut Vec<(OsString, OsString)>) {
@@ -119,16 +115,6 @@ fn repository() -> GhRepositoryIdentity {
 fn list(project: &str) -> ListPullRequestsRequest {
     ListPullRequestsRequest {
         project_path: project.into(),
-        repository: Some(repository()),
-    }
-}
-
-fn target(project: &str) -> GetPullRequestReviewTargetRequest {
-    GetPullRequestReviewTargetRequest {
-        project_path: project.into(),
-        repository: repository(),
-        number: 1,
-        marker: MARKER.into(),
     }
 }
 
@@ -148,28 +134,6 @@ async fn github_queries_enforce_the_inline_result_limit() {
         assert_eq!(status.scope.executor_id, fixture.client.id());
         assert_eq!(status.result.login.as_deref(), Some("synthetic"));
         assert_eq!(gh.list_pull_requests(list(project), None).await.unwrap().result.pulls.len(), 1);
-
-        let actor = GhActorIdentity { id: "actor:synthetic".into(), login: "synthetic".into() };
-        let head = "a".repeat(40);
-        let post = CreatePullRequestCommentRequest {
-            project_path: project.clone(), repository: repository(), actor: actor.clone(),
-            number: 1, body: format!("Synthetic review\n<!-- {MARKER}{head} -->"),
-            expected: PullRequestCommentExpectation { state: PullRequestReviewState::Open, head_ref_oid: head.clone() },
-        };
-        let comment = gh.create_pull_request_comment(post.clone(), None).await.unwrap();
-        assert_eq!(comment.scope, status.scope);
-        let state = gh.get_pull_request_review_target(target(project), None).await.unwrap().result;
-        assert_eq!(state.state, PullRequestState::Open);
-        assert_eq!(state.head_ref_oid, head);
-        assert_eq!(state.marked_comments[0].comment.id, comment.result.id);
-        let minimized = MinimizePullRequestCommentRequest {
-            project_path: project.clone(), repository: repository(), actor, comment_id: comment.result.id,
-        };
-        assert!(gh.minimize_pull_request_comment(minimized, None).await.unwrap().result.minimized);
-        let err = gh.create_pull_request_comment(CreatePullRequestCommentRequest { body: "x".repeat(65_537), ..post.clone() }, None).await.unwrap_err();
-        git_error(err.as_ref(), Code::GIT_INVALID_INPUT);
-        let err = gh.create_pull_request_comment(CreatePullRequestCommentRequest { number: 9, ..post }, None).await.unwrap_err();
-        git_error(err.as_ref(), Code::GH_MUTATION_REJECTED);
 
         let pull = GetPullRequestRequest { project_path: project.clone(), repository: repository(), number: 1 };
         let detail = gh.get_pull_request(pull.clone(), None).await.unwrap();
@@ -209,7 +173,7 @@ async fn github_queries_enforce_the_inline_result_limit() {
 }
 
 remote_fault_test! {
-async fn paginated_github_policy_reads_retain_their_detail_budget_on_local_and_remote() {
+async fn paginated_github_lists_retain_their_detail_budget_on_local_and_remote() {
     let limits = FixtureLimits {
         configure_child_environment: Some(child_environment),
         ..Default::default()
@@ -237,93 +201,25 @@ async fn paginated_github_policy_reads_retain_their_detail_budget_on_local_and_r
         let pulls: Vec<_> = (1..=101).map(|number| json!({
             "number":number, "labels":if number == 101 { labels.as_slice() } else { &[] },
         })).collect();
-        let body = format!("<!-- {MARKER}{} -->", "a".repeat(40));
-        let comments: Vec<_> = (0..101).map(|i| json!({
-            "id":format!("comment-{i}"), "number":1, "body":body,
-        })).collect();
-        set_config(project, json!({"label":"synthetic","pulls":pulls,"comments":comments})).await;
+        set_config(project, json!({"label":"synthetic","pulls":pulls})).await;
         let gh = fixture.client.get_gh_service(None).await.unwrap();
         let mut list_requests = fixture.from_controller.observe("request", "gh.listPullRequests");
-        let mut target_requests = fixture.from_controller.observe("request", "gh.getPullRequestReviewTarget");
         for service in [&local as &dyn ExecutionGhService, gh.as_ref()] {
             let all = service.list_pull_requests(list(project), None).await.unwrap().result.pulls;
             assert_eq!(all.len(), 101);
             assert_eq!(all[100].labels, labels);
-            let state = service.get_pull_request_review_target(target(project), None).await.unwrap().result;
-            assert_eq!(state.marked_comments.len(), 101);
         }
         let assert_budget = |ms| {
             assert!(ms > GIT_OPERATION_TIMEOUT_MS as f64 && ms <= GH_DETAIL_TIMEOUT_MS as f64, "{ms}");
         };
         let local = local_budgets.borrow();
-        assert!(local.len() >= 2);
+        assert!(!local.is_empty());
         for &ms in local.iter() {
             assert_budget(ms);
         }
-        for frames in [&mut list_requests, &mut target_requests] {
-            let frame = frames.try_recv().unwrap();
-            assert_budget(frame.body["request"]["budgetMs"].as_f64().unwrap());
-            assert!(frames.try_recv().is_err());
-        }
-    }).await;
-}
-}
-
-remote_fault_test! {
-async fn github_posting_rechecks_preflight_state_and_preserves_delivered_failures() {
-    let limits = FixtureLimits {
-        configure_child_environment: Some(child_environment),
-        ..Default::default()
-    };
-    in_both_directions_with_limits(limits, |_, _| (), async |fixture, ()| {
-        configure(fixture).await;
-        let project = &fixture.project;
-        let root = Path::new(project);
-        let actor = GhActorIdentity { id: "actor:synthetic".into(), login: "synthetic".into() };
-        let head = "a".repeat(40);
-        let post = CreatePullRequestCommentRequest {
-            project_path: project.clone(), repository: repository(), actor: actor.clone(),
-            number: 1, body: format!("Synthetic review\n<!-- {MARKER}{head} -->"),
-            expected: PullRequestCommentExpectation { state: PullRequestReviewState::Open, head_ref_oid: head.clone() },
-        };
-        let gh = fixture.client.get_gh_service(None).await.unwrap();
-        for changed in [json!({"number":1,"state":"CLOSED"}), json!({"number":1,"headRefOid":"b".repeat(40)})] {
-            for file in ["gh-actor-started", "gh-actor-release"] {
-                match fs::remove_file(root.join(file)).await {
-                    Ok(()) => {},
-                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {},
-                    Err(error) => panic!("{file}: {error}"),
-                }
-            }
-            set_config(project, json!({"label":"synthetic","holdPostingActor":true})).await;
-            let mut pending = Box::pin(gh.create_pull_request_comment(post.clone(), None));
-            assert!(poll!(&mut pending).is_pending());
-            wait_for_entry(project, "gh-actor-started").await;
-            set_config(project, json!({"label":"synthetic","pulls":[changed]})).await;
-            fs::write(root.join("gh-actor-release"), "released").await.unwrap();
-            git_error(pending.await.unwrap_err().as_ref(), Code::GH_STALE_PULL_REQUEST);
-            assert!(!root.join("gh-comments.json").exists());
-        }
-        set_config(project, json!({
-            "label":"synthetic", "commentRejection":"gh: Resource not accessible by integration (HTTP 403)",
-        })).await;
-        let error = gh.create_pull_request_comment(post.clone(), None).await.unwrap_err();
-        git_error(error.as_ref(), Code::GH_MUTATION_REJECTED);
-        assert!(!root.join("gh-comments.json").exists());
-
-        set_config(project, json!({
-            "label":"synthetic", "commentFailureAfterWrite":"Post: connection reset by peer",
-        })).await;
-        let error = gh.create_pull_request_comment(post.clone(), None).await.unwrap_err();
-        git_error(error.as_ref(), Code::GIT_MUTATION_OUTCOME_UNKNOWN);
-        set_config(project, json!({
-            "label":"synthetic","pulls":[{"number":1,"state":"CLOSED","headRefOid":"b".repeat(40)}],
-        })).await;
-        let state = gh.get_pull_request_review_target(target(project), None).await.unwrap().result;
-        let [comment] = state.marked_comments.as_slice() else { panic!("expected one posted comment"); };
-        assert_eq!(comment.author.as_ref(), Some(&actor));
-        assert!(comment.marker.contains(&head));
-        fs::remove_file(root.join("gh-comments.json")).await.unwrap();
+        let frame = list_requests.try_recv().unwrap();
+        assert_budget(frame.body["request"]["budgetMs"].as_f64().unwrap());
+        assert!(list_requests.try_recv().is_err());
     }).await;
 }
 }

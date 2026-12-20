@@ -504,6 +504,412 @@ async fn uses_prompt_async_as_literal_same_turn_steering_and_waits_for_its_exact
 }
 
 #[tokio::test(start_paused = true)]
+async fn refuses_steering_after_a_final_assistant_event_before_prompt_settlement() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let mut fixture = Steering::start(runtime, instance, &published).await;
+            fixture.bind_prompt(0, "hello").await;
+            let target = fixture.target();
+            fixture
+                .push_assistant("assistant", "user-1", "done", 3, Some("stop"))
+                .await;
+            assert!(fixture.runtime.steering.capture_target(SESSION).is_none());
+            let result = fixture.steer(target, resolves()).await.unwrap().unwrap();
+            assert!(matches!(
+                result,
+                AgentSteerResult::Rejected {
+                    reason: AgentSteerRejectionReason::TurnChanged,
+                    ..
+                }
+            ));
+            assert_eq!(
+                called(
+                    &[&*fixture.instance.client],
+                    OpenCodeRequest::SessionPromptAsync
+                ),
+                0
+            );
+            fixture.settle_prompts().await;
+            wait_for(|| published.terminal_count() == 1).await;
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn refuses_steering_when_the_prompt_finishes_during_preparation() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let mut fixture = Steering::start(runtime, instance, &published).await;
+            fixture.bind_prompt(0, "hello").await;
+            let (release, held) = oneshot::channel();
+            let held = Cell::new(Some(held));
+            let steering = fixture.steer(
+                fixture.target(),
+                Rc::new(move || {
+                    let held = held.take().unwrap();
+                    async move { held.await.unwrap() }.boxed_local()
+                }),
+            );
+            wait_for(|| {
+                fixture
+                    .runtime
+                    .session(SESSION)
+                    .unwrap()
+                    .borrow()
+                    .active_steering_deliveries
+                    == 1
+            })
+            .await;
+            fixture
+                .push_assistant("assistant", "user-1", "done", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            assert_eq!(published.terminal_count(), 0);
+            release.send(Ok(())).unwrap();
+            let result = steering.await.unwrap().unwrap();
+            assert!(matches!(
+                result,
+                AgentSteerResult::Rejected {
+                    reason: AgentSteerRejectionReason::TurnChanged,
+                    ..
+                }
+            ));
+            assert_eq!(
+                called(
+                    &[&*fixture.instance.client],
+                    OpenCodeRequest::SessionPromptAsync
+                ),
+                0
+            );
+            wait_for(|| published.terminal_count() == 1).await;
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn routes_an_in_flight_steering_ack_after_the_prompt_response() {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let mut fixture = Steering::start(runtime, instance, &published).await;
+            fixture.bind_prompt(0, "hello").await;
+            let submission = HeldReply::install(&fixture.instance.client.prompt_async_reply);
+            let steering = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push_assistant("assistant", "user-1", "done", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let turn = session.borrow().turn.clone();
+            wait_for(|| turn.borrow().provider_prompt_request_completed).await;
+            assert_eq!(published.terminal_count(), 0);
+            fixture
+                .push(part_event("evt_0006", &part, "user-steer", STEER_INPUT))
+                .await;
+            assert!(
+                turn.borrow()
+                    .pending_steering_message_ids
+                    .contains("user-steer")
+            );
+            fixture
+                .push_assistant(
+                    "assistant-continuation",
+                    "user-steer",
+                    "unfinished",
+                    7,
+                    None,
+                )
+                .await;
+            fixture
+                .push(part_event(
+                    "evt_0009",
+                    &part,
+                    "different-message",
+                    STEER_INPUT,
+                ))
+                .await;
+            assert_eq!(turn.borrow().pending_steering_message_ids.len(), 1);
+            submission.success(json!({})).await;
+            assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            published.assert_terminal("run-default", Some(STOPPED_BEFORE_STEERING));
+            assert_eq!(published.terminal_count(), 1);
+            assert!(session.borrow().provider_work_requires_quiescence);
+            assert!(!fixture.runtime.routes.bind_part(&turn, "late-part"));
+            verify_recovery_after_late_ack(
+                &mut fixture,
+                1,
+                &[
+                    OpenCodeRequest::SessionAbort,
+                    OpenCodeRequest::SessionRevert,
+                ],
+            )
+            .await;
+            assert_eq!(published.terminal_count(), 1);
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn immediate_resume_reverts_a_stopped_steer_acknowledged_during_model_discovery() {
+    immediate_resume(Acknowledgement::DuringDiscovery).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn immediate_resume_waits_for_a_stopped_steer_acknowledged_after_model_discovery() {
+    immediate_resume(Acknowledgement::AfterDiscovery).await;
+}
+
+#[derive(PartialEq)]
+enum Acknowledgement {
+    DuringDiscovery,
+    AfterDiscovery,
+}
+
+fn hold_request(client: &Client, operation: OpenCodeRequest) -> HeldReply {
+    let slot = Cell::new(None);
+    let reply = HeldReply::install(&slot);
+    client.answer(operation, Answer::Held(slot.take().unwrap()));
+    reply
+}
+
+async fn immediate_resume(timing: Acknowledgement) {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let mut fixture = Steering::start(runtime, instance, &published).await;
+            fixture.bind_prompt(0, "hello").await;
+            let client = fixture.instance.client.clone();
+            let submission = HeldReply::install(&client.prompt_async_reply);
+            let steering = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push_assistant("assistant", "user-1", "done", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let turn = session.borrow().turn.clone();
+            wait_for(|| turn.borrow().provider_prompt_request_completed).await;
+            let stop = fixture.runtime.abort(SESSION);
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+            assert!(stop.await);
+
+            let discovery = hold_request(&client, OpenCodeRequest::ProviderList);
+            let revert = hold_request(&client, OpenCodeRequest::SessionRevert);
+            let prompt = HeldReply::install(&client.prompt_reply);
+            let recovered = Published::default();
+            let mut start = start_request(&recovered, "run-recovery", "recover");
+            start.execution.thinking_mode = Some(garcon_contract::chat_modes::ThinkingMode::Max);
+            let runtime = fixture.runtime.clone();
+            let recovery = spawn_local(async move {
+                runtime
+                    .run_turn(OpenCodeResumeRequest {
+                        agent_session_id: SESSION.to_owned(),
+                        start,
+                    })
+                    .await
+            });
+            next_request(&mut fixture.instance, OpenCodeRequest::ProviderList).await;
+            let acknowledgement = part_event("evt_0006", &part, "user-steer", STEER_INPUT);
+            if timing == Acknowledgement::DuringDiscovery {
+                fixture.push(acknowledgement.clone()).await;
+            }
+            discovery.success(json!({"all": [], "connected": []})).await;
+            flush_events(&fixture.runtime, &fixture.provider.events).await;
+            if timing == Acknowledgement::AfterDiscovery {
+                fixture.push(acknowledgement).await;
+            }
+            assert_eq!(session.borrow().turn, turn);
+            assert_eq!(session.borrow().active_steering_deliveries, 1);
+            assert_eq!(called(&[&client], OpenCodeRequest::SessionAbort), 1);
+            submission.success(json!({})).await;
+            assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionRevert).await;
+            assert_eq!(session.borrow().turn, turn);
+            let competing = start_request(&Published::default(), "run-competing", "compact");
+            let failure = fixture
+                .runtime
+                .compact(SESSION, competing.execution)
+                .await
+                .unwrap_err();
+            assert_eq!(
+                failure.to_string(),
+                format!("Turn already in progress for session {SESSION}")
+            );
+            revert.success(json!({})).await;
+            fixture.register(prompt).await;
+            assert_eq!(called(&[&client], OpenCodeRequest::SessionRevert), 1);
+            assert!(assert_reverted(&[&client]) < submissions(&[&client])[2].0);
+            assert!(
+                session
+                    .borrow()
+                    .pending_steering_revert_message_id
+                    .is_none()
+            );
+            assert!(!session.borrow().provider_work_requires_quiescence);
+            fixture
+                .bind_prompt_as(2, "user-recovery", 7, "recover")
+                .await;
+            fixture
+                .push_assistant(
+                    "assistant-recovery",
+                    "user-recovery",
+                    "recovered",
+                    9,
+                    Some("stop"),
+                )
+                .await;
+            fixture.settle_prompts().await;
+            recovery.await.unwrap().unwrap();
+            assert_eq!(published.terminal_count(), 1);
+            assert_eq!(recovered.terminal_count(), 1);
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn reverts_steering_acknowledged_during_stop_after_prompt_settlement() {
+    verify_stop_during_steering(StopOrder::AfterDelivery).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn quiesces_steering_submitted_before_stop_but_settled_after_stop() {
+    verify_stop_during_steering(StopOrder::BeforeResponse).await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn reverts_an_in_flight_steering_part_acknowledged_after_stop() {
+    verify_stop_during_steering(StopOrder::BeforeAcknowledgement).await;
+}
+
+#[derive(Clone, Copy, PartialEq)]
+enum StopOrder {
+    AfterDelivery,
+    BeforeResponse,
+    BeforeAcknowledgement,
+}
+
+async fn verify_stop_during_steering(order: StopOrder) {
+    LocalSet::new()
+        .run_until(async {
+            let instance = InstanceFixture::new(true);
+            let runtime = runtime(&[&instance]);
+            let published = Published::default();
+            let mut fixture = Steering::start(runtime, instance, &published).await;
+            fixture.bind_prompt(0, "hello").await;
+            let submission = HeldReply::install(&fixture.instance.client.prompt_async_reply);
+            let steering = fixture.steer(fixture.target(), resolves());
+            let part = fixture.submission().await;
+            fixture
+                .push_assistant("assistant", "user-1", "done", 3, Some("stop"))
+                .await;
+            fixture.settle_prompts().await;
+            let session = fixture.runtime.session(SESSION).unwrap();
+            let turn = session.borrow().turn.clone();
+            wait_for(|| turn.borrow().provider_prompt_request_completed).await;
+            let abort = HeldReply::install(&fixture.instance.client.abort_reply);
+            let stop = fixture.runtime.abort(SESSION);
+            next_request(&mut fixture.instance, OpenCodeRequest::SessionAbort).await;
+            let acknowledgement = part_event("evt_0006", &part, "user-steer", STEER_INPUT);
+            if order != StopOrder::BeforeAcknowledgement {
+                fixture.push(acknowledgement.clone()).await;
+            }
+            let delivery = async move {
+                submission.success(json!({})).await;
+                assert_eq!(steering.await.unwrap().unwrap(), AgentSteerResult::Accepted);
+            };
+            let finish_stop = async {
+                assert_eq!(published.terminal_count(), 0);
+                abort.success(json!(true)).await;
+                assert!(stop.await);
+                published.assert_terminal("run-default", None);
+            };
+            if order == StopOrder::AfterDelivery {
+                delivery.await;
+                finish_stop.await;
+            } else {
+                finish_stop.await;
+                if order == StopOrder::BeforeAcknowledgement {
+                    fixture.push(acknowledgement).await;
+                }
+                delivery.await;
+            }
+            assert!(!fixture.runtime.routes.bind_part(&turn, "late-part"));
+            assert_eq!(
+                session
+                    .borrow()
+                    .pending_steering_revert_message_id
+                    .as_deref(),
+                Some("user-steer")
+            );
+            assert_eq!(
+                session.borrow().provider_work_requires_quiescence,
+                order != StopOrder::AfterDelivery
+            );
+            if order == StopOrder::AfterDelivery {
+                verify_recovery_after_late_ack(&mut fixture, 1, &[OpenCodeRequest::SessionRevert])
+                    .await;
+            } else {
+                verify_recovery_after_late_ack(
+                    &mut fixture,
+                    2,
+                    &[
+                        OpenCodeRequest::SessionAbort,
+                        OpenCodeRequest::SessionRevert,
+                    ],
+                )
+                .await;
+            }
+            assert_eq!(published.terminal_count(), 1);
+            fixture.runtime.shutdown().await;
+        })
+        .await;
+}
+
+async fn verify_recovery_after_late_ack(
+    fixture: &mut Steering,
+    aborts: usize,
+    expected: &[OpenCodeRequest],
+) {
+    let published = Published::default();
+    let recovery = fixture.recover(&published, expected).await;
+    let client: &Client = &fixture.instance.client;
+    let revert = assert_reverted(&[client]);
+    assert_eq!(called(&[client], OpenCodeRequest::SessionAbort), aborts);
+    assert!(nth_call(&[client], OpenCodeRequest::SessionAbort, aborts - 1) < revert);
+    assert!(revert < submissions(&[client])[2].0);
+    fixture
+        .bind_prompt_as(2, "user-recovery", 10, "recover")
+        .await;
+    fixture
+        .push_assistant(
+            "assistant-recovery",
+            "user-recovery",
+            "recovered",
+            12,
+            Some("stop"),
+        )
+        .await;
+    fixture.settle_prompts().await;
+    recovery.await.unwrap().unwrap();
+}
+
+#[tokio::test(start_paused = true)]
 async fn defers_idle_settlement_while_delivery_preparation_is_in_flight() {
     LocalSet::new()
         .run_until(async {

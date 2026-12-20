@@ -1,7 +1,7 @@
 import { fileURLToPath } from 'node:url';
 import type { RuntimeKind } from '../../contract/cli-runtime-paths.js';
 import {
-  CLI_PERMISSION_KEYS, type CliPermissions, type ExecutorScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot,
+  cliPreset, type CliPermissions, type ExecutorScriptPolicySnapshot,
 } from '../../contract/script-permissions.js';
 import { cliEnvironment } from './cli-environment.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from './integration-fixture.js';
@@ -101,16 +101,12 @@ export async function setExecutorCliPolicy(
 ): Promise<ExecutorScriptPolicySnapshot> {
   const route = `/api/v1/script-permissions/executors/${encodeURIComponent(executorId)}`;
   const previous = await client.get<ExecutorScriptPolicySnapshot>(route);
-  const inherits = (policy: CliPermissions) => policy.mode === 'global' || (policy.mode === 'custom'
-    && CLI_PERMISSION_KEYS.some(key => (policy.rules?.[key] ?? 'global') === 'global'));
-  const reviewedCliDefaults = cliPermissions.mode !== 'off' && (inherits(previous.cliPermissions) || inherits(cliPermissions))
-    ? (await client.get<WorkspaceScriptPolicySnapshot>('/api/v1/script-permissions/workspace')).cliDefaults
-    : undefined;
   return client.put<ExecutorScriptPolicySnapshot>(route, {
-    reviewedCliDefaults,
     policyRevision: previous.policyRevision,
-    scriptLimits: previous.scriptLimits,
-    cliPermissions,
+    script: previous.script,
+    cliPermissions: cliPermissions.mode === 'custom'
+      ? { scope: 'this-executor', ...cliPermissions, rules: { ...cliPreset('off'), ...cliPermissions.rules } }
+      : cliPermissions,
     allowExecutorManagement: allowExecutorManagement ?? previous.allowExecutorManagement,
   });
 }

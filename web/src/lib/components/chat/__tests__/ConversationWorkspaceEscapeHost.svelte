@@ -67,7 +67,6 @@
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
 	import type { ScriptResultContent } from '$shared/chat-types';
-	import type { AgentCommandsFeatureSettings } from '$shared/settings';
 	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
@@ -85,7 +84,6 @@
 		onOpenCommit?: WorkspaceCoordinator['openSingletonAsTab'];
 		notifications?: ReturnType<typeof createNotificationsStore>;
 		permissionNavigation?: ScriptPermissionDenialNavigationController;
-		agentCommands?: AgentCommandsFeatureSettings;
 		transcriptViewId?: string;
 		denialContent?: ScriptResultContent;
 		denialPanelChatId?: string;
@@ -103,7 +101,6 @@
 		onOpenCommit,
 		notifications,
 		permissionNavigation,
-		agentCommands,
 		transcriptViewId,
 		denialContent,
 		denialPanelChatId = 'chat-1',
@@ -241,11 +238,7 @@
 	setReadReceiptOutbox({
 		enqueue: () => {},
 	} as never);
-	setRemoteSettings(
-		untrack(() =>
-			agentCommands ? { snapshot: { features: { agentCommands } } } : {},
-		) as never,
-	);
+	setRemoteSettings({} as never);
 	setModelCatalog({
 		getAgent: (id: string): AgentMetadata | null => executionPolicy === null ? null : ({
 			selectionLabel: 'Model',

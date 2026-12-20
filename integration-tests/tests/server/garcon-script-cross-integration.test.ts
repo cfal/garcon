@@ -2,7 +2,7 @@ import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import { withTimeout } from '../../support/deferred.js';
-import { resultFromModelInput, setChatScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { resultFromModelInput, setExecutorScriptRules, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 const prepareControllerWorkspace = prepareScriptWorkspace({ change_target: 'ask' });
@@ -90,11 +90,13 @@ test('cross-integration bypass requires fresh approval even for an identical tar
 
     await launch('bypassPermissions', 'ask', 'allow-once');
     await launch('bypassPermissions', 'ask', 'deny');
-    await setChatScriptRules(fixture, parent, { change_target: 'allow' });
+    await setExecutorScriptRules(fixture, { change_target: 'allow' });
     await launch('bypassPermissions', 'allow', 'deny');
     await launch('bypassPermissions', 'allow', 'allow-once');
-    await setChatScriptRules(fixture, parent, { change_target: 'deny' });
+    await setExecutorScriptRules(fixture, { change_target: 'deny' });
     await launch('bypassPermissions', 'deny');
+    await launch('default', 'deny');
+    await setExecutorScriptRules(fixture, { change_target: 'ask' });
     await launch('default', 'ask', 'allow-once');
   }, { prepareControllerWorkspace });
 }, 90_000);

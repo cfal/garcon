@@ -36,8 +36,8 @@ use tokio::time::Instant;
 use super::driver::ports::{AdmissionGeneration, ApprovedLaunch, LaunchAdmission, LaunchCheck};
 use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
-    ForkCapabilities, LaunchPreview, LiteralAgent, PreviewContext, ProjectKeys, ResolvedAction,
-    ResolvedTarget, resolve_launch_preview,
+    LaunchPreview, LiteralAgent, PreviewContext, ProjectKeys, ResolvedAction, ResolvedTarget,
+    resolve_launch_preview,
 };
 
 pub(crate) enum ProjectLookupError {
@@ -274,14 +274,8 @@ impl LaunchPlan {
         target: &WorkflowTarget,
         budget: &WorkflowBudget,
     ) -> Result<String, serde_json::Error> {
-        let identity = launch_identity_digest(
-            self.semantics,
-            bundle_digest,
-            None,
-            target,
-            &self.preview.resolved,
-            &self.preview.fork_capabilities,
-        )?;
+        let identity =
+            launch_identity_digest(self.semantics, bundle_digest, None, target, &self.preview)?;
         Ok(workflow_json_digest(serde_json::json!({
             "definitionId": definition_id,
             "revision": revision,
@@ -306,16 +300,6 @@ impl LaunchPlan {
             && selection
                 .first()
                 .is_none_or(|first| selection.iter().all(|mode| mode == first))
-            && self.preview.resolved.iter().all(|action| {
-                action
-                    .target
-                    .script_permissions
-                    .as_ref()
-                    .is_none_or(|permissions| {
-                        permissions.mode()
-                            == garcon_contract::script_permissions::ScriptPermissionMode::Off
-                    })
-            })
     }
 
     pub(crate) fn extension_digest(
@@ -348,6 +332,7 @@ impl LaunchPlan {
             bundle_digest: bundle_digest.to_owned(),
             inputs_digest: self.inputs_digest.clone(),
             semantics_version: self.semantics.as_str().to_owned(),
+            controller_actions: self.preview.controller_actions.clone(),
             actions: self.preview.actions.clone(),
             requires_bypass_confirmation: self.preview.requires_bypass_confirmation,
             budget: budget.clone(),
@@ -451,8 +436,7 @@ async fn resolve_plan(
         request.bundle_digest,
         Some(&inputs_digest),
         request.target,
-        &preview.resolved,
-        &preview.fork_capabilities,
+        &preview,
     )
     .map_err(|error| {
         DomainError::new(
@@ -800,6 +784,7 @@ struct LaunchIdentity<'a> {
     inputs_digest: Option<&'a str>,
     target_executor_id: &'a str,
     target_agent_id: &'a str,
+    controller_actions: &'a garcon_contract::workflows::WorkflowControllerActions,
     actions: Vec<ActionIdentity<'a>>,
     fork_capabilities: Vec<(&'a str, &'a str, bool)>,
 }
@@ -823,8 +808,7 @@ fn launch_identity_digest(
     bundle_digest: &str,
     inputs_digest: Option<&str>,
     target: &WorkflowTarget,
-    resolved: &[ResolvedAction],
-    fork_capabilities: &ForkCapabilities,
+    preview: &LaunchPreview,
 ) -> Result<String, serde_json::Error> {
     let identity = LaunchIdentity {
         semantics_version: semantics.as_str(),
@@ -832,7 +816,9 @@ fn launch_identity_digest(
         inputs_digest,
         target_executor_id: &target.executor_id,
         target_agent_id: &target.agent_id,
-        actions: resolved
+        controller_actions: &preview.controller_actions,
+        actions: preview
+            .resolved
             .iter()
             .map(|action| {
                 let agent = action.target.agent.as_ref();
@@ -849,7 +835,8 @@ fn launch_identity_digest(
                 }
             })
             .collect(),
-        fork_capabilities: fork_capabilities
+        fork_capabilities: preview
+            .fork_capabilities
             .iter()
             .map(|((executor_id, agent_id), capable)| {
                 (executor_id.as_str(), agent_id.as_str(), *capable)

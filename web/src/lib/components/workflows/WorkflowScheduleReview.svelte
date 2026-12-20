@@ -23,7 +23,7 @@
 
 	const workflows = getWorkflowWorkspace();
 	const schedules = getScheduledPrompts();
-	const scheduleDialog = lazyRenderer(() => import('./WorkflowScheduleDialog.svelte'));
+	const scheduleDialog = lazyRenderer(() => import('./WorkflowScheduleUpdateDialog.svelte'));
 	const schedule = $derived(schedules.prompts.find((prompt) => prompt.id === scheduleId) ?? null);
 	const workflowTarget = $derived(
 		schedule?.target.type === 'published-workflow' ? schedule.target : null,

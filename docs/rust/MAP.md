@@ -14,8 +14,8 @@ they own, not by the binary that happens to link them.
 | `garcon-http` | Browser HTTP routes and WebSockets, authenticated request handling, static assets, per-chat event delivery and controller-side CLI route dispatch. |
 | `garcon-execution` | Turn admission and settlement, queues, executor selection, ticket commands, fork and handoff orchestration. |
 | `garcon-remote-client` | Controller-side executor directory, link lifecycle and continuity, reverse CLI dispatch, reference guards and remote runtime adapters. Has no direct chat or ledger dependency. |
-| `garcon-chats` | Chat registry, metadata, carryover, ownership journal, chat projections and transcript presentation. |
-| `garcon-stores` | Workspace stores for auth, settings, API providers, executors, snippets, preambles, boards, canvases, schedules, shares, reviews, tickets and the workflow journal. |
+| `garcon-chats` | Chat registry with typed workflow run entries and the shared chat and run ID allocator, metadata, carryover, ownership journal, chat projections and transcript presentation. |
+| `garcon-stores` | Workspace stores for auth, settings, API providers, executors, snippets, preambles, boards, canvases, schedules, shares and tickets, and workflows: `workflows.sqlite` for definitions, revisions, launch receipts and compact run summaries, plus one journal and artifacts directory per run. |
 | `garcon-ledger` | View identity, authoritative per-chat SQLite transcript, writer fencing, staging and read folds. Never chooses a provider. |
 | `garcon-search` | Derived transcript index and query implementation; the ledger remains authoritative. |
 | `garcon-workflows` | The workflow host: immutable bundle validation, deterministic journal replay into operations and traces, and fixture-only simulation. No storage, providers, files or network; callers run it off the event loop. |
@@ -23,7 +23,6 @@ they own, not by the binary that happens to link them.
 | `garcon-eval-client` | Launches the current executable for evaluator probes and passes, supervises the child and enforces confinement. |
 | `garcon-monty-worker` | Library linked into the controller and executor. Runs the Python parser, prelude and Monty runtime in a confined child. |
 | `garcon-script` | Stateless Python script stepper. A step describes a typed host call, returns a value and proposed dictionary, or stages a batch of signals. No host effects, storage, files or network; callers run it off the event loop. |
-| `garcon-pull-request-reviews` | Automatic pull request reviews: repository scanning, review selection and queueing, review runs, permission delivery and comment posting, over the reviews store in `garcon-stores`. Does not import the controller. |
 | `garcon-runtime` | Executor-side Git/GH, files, projects, terminals, browser tabs, host services and integration hosting. Does not import the controller. |
 | `garcon-agent-*` | One provider per crate: its launch protocol, native history, model conversion and lifecycle. `garcon-agent-direct` holds the three direct API integrations and their shared runtime. The worker registers these in its [integration roster](../../crates/garcon-executor/src/default_agent_integrations.rs). |
 | `garcon-agents-common` | Shared provider-side facilities, including provider HTTP, subprocess support and common history utilities. |

@@ -4,7 +4,7 @@ use garcon_contract::{
         ScheduledPrompt, ScheduledPromptBusyBehavior, ScheduledPromptSchedule,
         ScheduledPromptTarget,
     },
-    script_permissions::{ScriptPermissionMode, ScriptPermissions},
+    script_permissions::ScriptPermissions,
 };
 use serde::{Deserialize, Serialize};
 
@@ -38,6 +38,6 @@ impl WorkflowPromptGrant {
                 self.permission_mode,
                 PermissionMode::ManualBypass | PermissionMode::BypassPermissions
             )
-            && self.script_permissions.mode() == ScriptPermissionMode::Off
+            && !self.policy_revision.is_empty()
     }
 }

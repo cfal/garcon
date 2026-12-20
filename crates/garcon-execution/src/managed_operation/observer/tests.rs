@@ -13,10 +13,7 @@ use garcon_interface::producer::{
     AgentRunFailureDetail, AgentRunOutcome,
 };
 use garcon_ledger::{
-    contracts::{
-        LedgerNoticeDetail, LedgerPermissionLifecycle, LedgerPermissionTool, LedgerRowData,
-        transcript_view_id,
-    },
+    contracts::{LedgerNoticeDetail, LedgerRowData, transcript_view_id},
     producer_lease::ProducerLease,
     service::{TranscriptLedgerService, TranscriptNoticeInput},
     store::{InitializeViewInput, TranscriptLedgerStore},
@@ -38,15 +35,7 @@ const SIGNAL: &str =
 
 impl ManagedTurnObserver {
     fn watch(self: &Rc<Self>, key: ManagedTurnKey) -> Result<ManagedTurnWatch, ManagedWatchError> {
-        self.watch_with_intake(key, ManagedSignalIntake::EmitOnly)
-    }
-
-    fn watch_with_intake(
-        self: &Rc<Self>,
-        key: ManagedTurnKey,
-        intake: ManagedSignalIntake,
-    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
-        self.watch_turn(key, intake, None)
+        self.watch_turn(key, ManagedSignalIntake::EmitOnly)
     }
 }
 
@@ -54,6 +43,8 @@ impl ManagedTurnObserver {
 struct FakeDispatch(RefCell<Option<Rc<DirectDispatchFailureListener>>>);
 
 impl DirectDispatchFailures for FakeDispatch {
+    fn bind_managed_observer(&self, _: Weak<ManagedTurnObserver>) {}
+
     fn subscribe_direct_dispatch_failures(
         &self,
         listener: Rc<DirectDispatchFailureListener>,
@@ -148,76 +139,6 @@ fn key() -> ManagedTurnKey {
         chat_id: chat(),
         turn_id: RUN.into(),
     }
-}
-
-#[tokio::test]
-async fn only_commits_for_the_watched_turn_arm_independent_permission_deadlines() {
-    LocalSet::new()
-        .run_until(async {
-            use garcon_contract::chat_types::ToolUseChatMessage;
-            use std::time::Duration;
-
-            let fixture = fixture(tempfile::tempdir().unwrap()).await;
-            let permissions = ManagedPermissionWatch::new(Duration::from_secs(30));
-            let _watch = fixture
-                .observer
-                .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
-                .unwrap();
-            let commit = |run_id: Option<&str>, view: &str, data| {
-                let view_id = transcript_view_id(view).unwrap();
-                fixture
-                    .observer
-                    .transcript_committed(&TranscriptCommitEvent::Permission {
-                        chat_id: CHAT.into(),
-                        run_id: run_id.map(str::to_owned),
-                        view_id: view_id.clone(),
-                        row: Box::new(LedgerRow {
-                            view_id,
-                            ordinal: 1,
-                            at: AT.into(),
-                            provider_meta: None,
-                            data,
-                        }),
-                    });
-            };
-            let request = |id: &str| LedgerRowData::PermissionRequested {
-                lifecycle: LedgerPermissionLifecycle::Requested {
-                    permission_occurrence_id: id.into(),
-                    requested_tool: LedgerPermissionTool::ToolUse(Box::new(
-                        ToolUseChatMessage::Bash {
-                            timestamp: AT.into(),
-                            tool_id: id.into(),
-                            command: "true".into(),
-                            description: None,
-                        },
-                    )),
-                    options: Vec::new(),
-                    reason: None,
-                },
-            };
-            let expire = |id: &str| LedgerRowData::PermissionExpired {
-                lifecycle: LedgerPermissionLifecycle::Expired {
-                    permission_occurrence_id: id.into(),
-                },
-            };
-            tokio::time::pause();
-            commit(Some(OTHER_RUN), VIEW, request("other"));
-            tokio::time::advance(Duration::from_secs(31)).await;
-            assert!(!permissions.expired());
-            commit(Some(RUN), VIEW, request("first"));
-            tokio::time::advance(Duration::from_secs(10)).await;
-            commit(Some(RUN), VIEW, request("second"));
-            commit(None, VIEW, expire("first"));
-            commit(Some(OTHER_RUN), VIEW, expire("second"));
-            commit(None, "another-view", expire("second"));
-            tokio::time::advance(Duration::from_secs(29)).await;
-            assert!(!permissions.expired());
-            tokio::time::advance(Duration::from_secs(1)).await;
-            commit(None, VIEW, expire("second"));
-            assert!(permissions.expired());
-            tokio::time::resume();
-        })
-        .await;
 }
 
 fn assistant(content: &str) -> ChatMessage {
@@ -379,7 +300,7 @@ async fn emit_only_scripts_share_the_committed_signal_fifo_and_precede_settlemen
     run(async |fixture| {
         let mut watch = fixture
             .observer
-            .watch_with_intake(key(), ManagedSignalIntake::EmitOnly)
+            .watch_turn(key(), ManagedSignalIntake::EmitOnly)
             .unwrap();
         let block =
             "<garcon-script>emit_signal('finding', 'S-1', {'claim':'Synthetic'})</garcon-script>";
@@ -426,7 +347,7 @@ async fn mixed_command_rows_fail_intake_even_with_a_later_final_answer() {
     let intake = ManagedSignalIntake::EmitOnly;
     {
         run(async move |fixture| {
-            let mut watch = fixture.observer.watch_with_intake(key(), intake).unwrap();
+            let mut watch = fixture.observer.watch_turn(key(), intake).unwrap();
             fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
             let mixed = format!(
                 "{SIGNAL}\n<garcon-script>emit_signal('finding', 'S-1', {{'claim':'Synthetic'}})</garcon-script>"
@@ -881,10 +802,9 @@ async fn signals_beyond_the_per_turn_count_limit_record_terminal_outcomes_and_se
 #[tokio::test]
 async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
     run(async |fixture| {
-        let permissions = ManagedPermissionWatch::new(std::time::Duration::from_secs(30));
         let mut watch = fixture
             .observer
-            .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
+            .watch_turn(key(), ManagedSignalIntake::None)
             .unwrap();
         fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
         fixture.rows(vec![assistant("Large")]);
@@ -902,7 +822,6 @@ async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
                 reason: ManagedUnknownReason::ResultTooLarge,
             }
         );
-        assert!(permissions.provider_terminal_committed());
     })
     .await;
 }
@@ -911,10 +830,9 @@ async fn an_agent_result_beyond_the_retention_limit_is_not_success() {
 async fn core_terminals_without_provider_proof_stay_unknown() {
     for interrupt in [false, true] {
         run(async |fixture| {
-            let permissions = ManagedPermissionWatch::new(std::time::Duration::from_secs(30));
             let mut watch = fixture
                 .observer
-                .watch_turn(key(), ManagedSignalIntake::None, Some(permissions.clone()))
+                .watch_turn(key(), ManagedSignalIntake::None)
                 .unwrap();
             fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
             fixture.rows(vec![assistant("Partial before the core terminal")]);
@@ -947,7 +865,6 @@ async fn core_terminals_without_provider_proof_stay_unknown() {
                     reason: ManagedUnknownReason::CoreTerminal,
                 }
             );
-            assert!(!permissions.provider_terminal_committed());
         })
         .await;
     }
@@ -1058,4 +975,305 @@ async fn a_malformed_signal_does_not_make_a_core_terminal_definite() {
         );
     })
     .await;
+}
+
+fn finished(text: Option<&str>) -> AgentRunOutcome {
+    AgentRunOutcome::Finished {
+        final_response: text.map(|text| AgentFinalResponse::Text { text: text.into() }),
+    }
+}
+
+#[tokio::test]
+async fn managed_script_waits_for_the_owned_reply_even_with_initial_text() {
+    for initial in [None, Some("Checking context")] {
+        run(async |fixture| {
+            let mut watch = fixture
+                .observer
+                .watch_turn(key(), ManagedSignalIntake::None)
+                .unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            fixture.rows(vec![assistant("Checking context")]);
+            let script = fixture
+                .observer
+                .begin_script(CHAT, RUN, 1, &Default::default())
+                .unwrap();
+            fixture.end(RUN, finished(initial));
+            fixture.ledger.drain_commit_notifications().await;
+            assert!(watch.events.is_empty());
+            fixture.ledger.begin_run(CHAT, Some(OTHER_RUN)).unwrap();
+            fixture.rows(vec![assistant("Other")]);
+            fixture.end(OTHER_RUN, finished(Some("Other")));
+            fixture.ledger.drain_commit_notifications().await;
+            assert!(watch.events.is_empty());
+            script.launch("reply").unwrap();
+            fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
+            fixture.rows(vec![assistant("Final")]);
+            fixture.end("reply", finished(Some("Final")));
+            let (_, evidence, _) = settle(&mut watch).await;
+            let ManagedTurnEvidence::AgentSucceeded { text, checkpoint } = evidence else {
+                panic!("{evidence:?}")
+            };
+            assert_eq!(text, "Final");
+            assert_eq!(checkpoint.source, key());
+            assert!(checkpoint.anchor_ordinal > 3);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn silent_scripts_release_only_after_all_finish_and_lost_replies_are_unknown() {
+    for lost in [false, true] {
+        run(async |fixture| {
+            let mut watch = fixture.observer.watch(key()).unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            fixture.rows(vec![assistant("Done")]);
+            let first = fixture
+                .observer
+                .begin_script(CHAT, RUN, 1, &Default::default())
+                .unwrap();
+            let second = fixture
+                .observer
+                .begin_script(CHAT, RUN, 2, &Default::default())
+                .unwrap();
+            fixture.end(RUN, finished(Some("Done")));
+            fixture.ledger.drain_commit_notifications().await;
+            first.complete();
+            assert!(watch.events.is_empty());
+            if !lost {
+                second.complete();
+            }
+            drop(second);
+            let (_, evidence, _) = settle(&mut watch).await;
+            if lost {
+                assert_eq!(
+                    evidence,
+                    ManagedTurnEvidence::Unknown {
+                        reason: ManagedUnknownReason::PublicationGap
+                    }
+                );
+            } else {
+                assert!(matches!(
+                    evidence,
+                    ManagedTurnEvidence::AgentSucceeded { .. }
+                ));
+            }
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn stop_fences_pending_scripts_and_targets_only_the_owned_continuation() {
+    for (launched, notified) in [(false, false), (false, true), (true, true)] {
+        run(async |fixture| {
+            let mut watch = fixture.observer.watch(key()).unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            let script = fixture
+                .observer
+                .begin_script(CHAT, RUN, 1, &Default::default())
+                .unwrap();
+            fixture.end(RUN, finished(None));
+            if notified {
+                fixture.ledger.drain_commit_notifications().await;
+            }
+            if launched {
+                script.launch("reply").unwrap();
+                fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
+            }
+            let target = fixture.observer.stop_target(&key());
+            if launched {
+                assert_eq!(target.turn_id, "reply");
+                fixture.end("reply", AgentRunOutcome::Interrupted);
+            } else {
+                assert!(script.lifetime().is_cancelled());
+                assert!(script.launch("reply").is_err());
+            }
+            assert_eq!(settle(&mut watch).await.1, ManagedTurnEvidence::Interrupted);
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn a_failed_reply_dispatch_cannot_reuse_initial_text() {
+    run(async |fixture| {
+        let mut watch = fixture.observer.watch(key()).unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        fixture.rows(vec![assistant("Draft")]);
+        let script = fixture
+            .observer
+            .begin_script(CHAT, RUN, 1, &Default::default())
+            .unwrap();
+        fixture.end(RUN, finished(Some("Draft")));
+        fixture.ledger.drain_commit_notifications().await;
+        script.launch("reply").unwrap();
+        script.dispatch_failed(OTHER_RUN);
+        assert!(watch.events.is_empty());
+        script.dispatch_failed("reply");
+        assert_eq!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::Unknown {
+                reason: ManagedUnknownReason::DispatchUncertain
+            }
+        );
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn direct_handoff_requires_idle_until_the_managed_script_reply_finishes() {
+    use crate::{
+        agent_handoff_command::assert_direct_handoff_idle,
+        control_state::empty_stored_chat_execution_control,
+    };
+    use garcon_contract::error_codes::ErrorCode;
+    run(async |fixture| {
+        let control = empty_stored_chat_execution_control("server");
+        let check =
+            |chat| assert_direct_handoff_idle(&control, false, Some(&fixture.observer), chat);
+        let mut watch = fixture
+            .observer
+            .watch_turn(key(), ManagedSignalIntake::None)
+            .unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let script = fixture
+            .observer
+            .begin_script(CHAT, RUN, 1, &Default::default())
+            .unwrap();
+        fixture.end(RUN, finished(None));
+        fixture.ledger.drain_commit_notifications().await;
+        assert!(!fixture.ledger.is_run_active(CHAT, None));
+        assert_eq!(
+            check(CHAT).unwrap_err().validation.code,
+            ErrorCode::AGENT_HANDOFF_REQUIRES_IDLE
+        );
+        check("1795810498302001").unwrap();
+        script.launch("reply").unwrap();
+        assert!(check(CHAT).is_err());
+        fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
+        fixture.rows(vec![assistant("Final")]);
+        fixture.end("reply", finished(Some("Final")));
+        assert!(matches!(
+            settle(&mut watch).await.1,
+            ManagedTurnEvidence::AgentSucceeded { .. }
+        ));
+        check(CHAT).unwrap();
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn queued_handoff_wakes_once_after_the_managed_watch_settles_or_is_dropped() {
+    use crate::queued_handoffs::queued_handoff_barrier;
+    use garcon_contract::chat_command_contracts::AgentHandoffRequest;
+    for abandon in [false, true] {
+        run(async |fixture| {
+            let source = fixture.observer.chats.get_chat(CHAT).unwrap();
+            let request: AgentHandoffRequest = serde_json::from_value(json!({
+                "target":{"agentId":"other","model":"model"},
+                "expectedAgentOwnershipEpoch":"managed-epoch"
+            }))
+            .unwrap();
+            let barrier =
+                |target| queued_handoff_barrier(Some(&fixture.observer), CHAT, target, &source);
+            let mut watch = fixture
+                .observer
+                .watch_turn(key(), ManagedSignalIntake::None)
+                .unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            let script = fixture
+                .observer
+                .begin_script(CHAT, RUN, 1, &Default::default())
+                .unwrap();
+            fixture.end(RUN, finished(None));
+            fixture.ledger.drain_commit_notifications().await;
+            let mut same = request.target.clone();
+            same.agent_id.clone_from(&source.agent_id);
+            assert!(barrier(&same).is_none());
+            let wakes = Rc::new(Cell::new(0));
+            for _ in 0..2 {
+                let count = wakes.clone();
+                barrier(&request.target)
+                    .unwrap()
+                    .resume_handoff_on_settlement(move || count.set(count.get() + 1));
+            }
+            assert_eq!(wakes.get(), 0);
+            if abandon {
+                drop(watch);
+                assert!(script.lifetime().is_cancelled());
+            } else {
+                script.launch("reply").unwrap();
+                fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
+                assert_eq!(wakes.get(), 0);
+                fixture.end("reply", AgentRunOutcome::Interrupted);
+                assert_eq!(settle(&mut watch).await.1, ManagedTurnEvidence::Interrupted);
+            }
+            assert_eq!(wakes.get(), 1);
+            assert!(barrier(&request.target).is_none());
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn deferred_script_completion_and_stop_record_pending_signal_receipts_once() {
+    for stop in [false, true] {
+        run(async |fixture| {
+            let mut watch = fixture.observer.watch(key()).unwrap();
+            fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+            let script = fixture
+                .observer
+                .begin_script(CHAT, RUN, 1, &Default::default())
+                .unwrap();
+            fixture.rows(vec![assistant(SIGNAL)]);
+            let pending = fixture.observer.pending(CHAT).unwrap();
+            let delayed = std::mem::take(&mut pending.state.borrow_mut().pending_signals);
+            assert_eq!(delayed.len(), 1);
+            let writer = Rc::downgrade(&delayed.values().next().unwrap()._writer);
+            fixture.end(RUN, finished(None));
+            fixture.ledger.drain_commit_notifications().await;
+            assert!(watch.events.is_empty());
+            assert!(pending.state.borrow().terminal.is_some());
+            assert!(writer.upgrade().is_some());
+            pending.state.borrow_mut().pending_signals = delayed;
+            if stop {
+                fixture.observer.stop_target(&key());
+            } else {
+                script.complete();
+            }
+            drop(script);
+            assert!(writer.upgrade().is_none());
+            let (signals, evidence, _) = settle(&mut watch).await;
+            assert!(signals.is_empty());
+            assert_eq!(
+                evidence,
+                if stop {
+                    ManagedTurnEvidence::Interrupted
+                } else {
+                    ManagedTurnEvidence::MissingResponse
+                }
+            );
+            fixture.ledger.drain_commit_notifications().await;
+            let rows = fixture
+                .store
+                .with_pin_for_test(CHAT, |pinned| pinned.current_rows(CHAT))
+                .await
+                .unwrap();
+            let statuses: Vec<_> = rows
+                .iter()
+                .filter_map(|row| match &row.data {
+                    LedgerRowData::Notice {
+                        detail: LedgerNoticeDetail::Other(detail),
+                        ..
+                    } if detail.as_value()["type"] == "script-outcome" => {
+                        Some(detail.as_value()["status"].clone())
+                    }
+                    _ => None,
+                })
+                .collect();
+            assert_eq!(statuses, [json!("unknown")]);
+        })
+        .await;
+    }
 }

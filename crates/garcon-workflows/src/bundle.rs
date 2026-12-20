@@ -1,7 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowDiagnostic, WorkflowSemanticsVersion, validate_workflow_relative_path,
+    WorkflowBundle, WorkflowDiagnostic, WorkflowRunDefaults, WorkflowSemanticsVersion,
+    validate_workflow_relative_path,
 };
 
 use crate::diagnostics::{DiagnosticCode, error};
@@ -9,6 +10,7 @@ use crate::limits::Limits;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
+    pub(crate) run_defaults: WorkflowRunDefaults,
     entry: String,
     files: BTreeMap<String, String>,
     digest: String,
@@ -26,6 +28,23 @@ impl Bundle {
         let limits = limits.clamped();
         let digest = source.digest();
         let mut diagnostics = Vec::new();
+        if let Some(defaults) = &source.run_defaults
+            && [
+                &defaults.agent_id,
+                &defaults.model,
+                &defaults.api_provider_id,
+                &defaults.model_endpoint_id,
+            ]
+            .into_iter()
+            .flatten()
+            .any(|value| value.trim().is_empty())
+        {
+            diagnostics.push(error(
+                DiagnosticCode::InvalidDeclaration,
+                "Run defaults must omit unset agent, model, provider and endpoint selections.",
+                None,
+            ));
+        }
         if source.files.len() > limits.max_source_files {
             diagnostics.push(error(
                 DiagnosticCode::BundleTooLarge,
@@ -85,6 +104,7 @@ impl Bundle {
             });
         }
         Ok(Bundle {
+            run_defaults: source.run_defaults.clone().unwrap_or_default(),
             entry: source.entry.clone(),
             files: source.files.clone(),
             digest,

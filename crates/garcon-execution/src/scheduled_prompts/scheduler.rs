@@ -307,6 +307,16 @@ impl ScheduledPromptScheduler {
             .await?
     }
 
+    pub async fn has_enabled_workflow_schedule(&self, definition_id: &str) -> ExecutorResult<bool> {
+        self.with_schedule_lock(|| async {
+            Ok(self
+                .deps
+                .store
+                .has_enabled_workflow_schedule(definition_id)?)
+        })
+        .await
+    }
+
     pub async fn snapshot_after_reconciliation(
         self: &Rc<Self>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
@@ -615,7 +625,7 @@ impl ScheduledPromptScheduler {
         signal: &CancellationToken,
         check: impl Fn() -> ExecutorResult<()>,
     ) -> ExecutorResult<ScheduledPromptsSnapshot> {
-        let preview = if request.enabled {
+        let (preview, _revision) = if request.enabled {
             match self.deps.store.workflow_grant(&request.id) {
                 Some(grant) => {
                     if grant.pending_slot.is_some() {
@@ -627,13 +637,13 @@ impl ScheduledPromptScheduler {
                     )) {
                         return Err(validation_error("This workflow schedule has no remaining firings. Preview a new schedule.").into());
                     }
-                    self.workflows.revalidate(&grant, signal).await?;
-                    Some(grant.config_digest)
+                    let revision = self.workflows.revalidate(&grant, signal).await?;
+                    (Some(grant.config_digest), Some(revision))
                 }
-                None => None,
+                None => (None, None),
             }
         } else {
-            None
+            (None, None)
         };
         self.set_enabled_with_preview(request, preview, || {
             check()?;

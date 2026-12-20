@@ -2,10 +2,11 @@ import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
-  WorkflowDefinition, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRetryRequest,
+  WorkflowDefinition, WorkflowDeleteDefinitionRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRetryRequest,
   WorkflowRun, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSidebarResponse,
   WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import type { WorkflowsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
@@ -17,7 +18,7 @@ const base = '/api/v1/workflows';
 const sidebarPath = `${base}/runs/sidebar`;
 const fixtureOptions = {
   projectRoots: 'separate',
-  serverEnvironment: { GARCON_WORKFLOW_LIVE: '1', GARCON_TERMINAL_SHELL: '/bin/sh' },
+  serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' },
 } as const;
 
 const decisionSource = `check = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}])
@@ -91,12 +92,12 @@ function expectInvalidated(
   );
 }
 
-test('sidebar starts empty, tracks a waiting decision, and removes only archived runs', async () => {
+test('sidebar starts empty, tracks a waiting decision, and retains archived history', async () => {
   await withIntegrationFixture('workflow-sidebar-decision', async fixture => {
     const observer = await fixture.connectObserver('sidebar-decision-observer');
     const cursor = observer.markEvents();
     const empty = await sidebar(fixture);
-    expect(empty).toEqual({ revision: 0, runs: [], hasMoreTerminal: false });
+    expect(empty).toMatchObject({ revision: 0, runs: [], runIds: [], hasMoreTerminal: false });
     expect(await sidebar(fixture)).toEqual(empty);
 
     const unauthorizedHeaders: Array<Record<string, string>> = [
@@ -109,7 +110,7 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
       expect(refused.headers.get('cache-control')).toBe('no-store');
       expect(await refused.json()).toMatchObject({ errorCode: 'AUTH_SESSION_INVALID' });
     }
-    for (const query of ['?origin=manual', '?archived=true', '?cursor=1', '?executorId=local', '?owner=someone']) {
+    for (const query of ['?origin=manual', '?archived=true', '?cursor=1', '?offset=-1', '?offset=1&offset=2', '?executorId=local', '?owner=someone']) {
       expect(await rejectionOf(fixture.client.get(sidebarPath + query))).toMatchObject({
         status: 400,
         body: { errorCode: 'WORKFLOW_VALIDATION_FAILED', retryable: false },
@@ -123,7 +124,7 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
     const definition = await publish(fixture, 'Sidebar decision', decisionSource);
     await expectInvalidated(observer, 1, cursor);
     expect(invalidationsSince(observer, cursor).map(event => event.revision)).toEqual([1]);
-    expect(await sidebar(fixture)).toEqual({ revision: 1, runs: [], hasMoreTerminal: false });
+    expect(await sidebar(fixture)).toMatchObject({ revision: 1, runs: [], runIds: [], hasMoreTerminal: false });
 
     const run = await launch(fixture, definition, 1);
     const pending = await waitForRunDetail(fixture, run.runId, detail =>
@@ -131,6 +132,7 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
     const awaiting = await sidebar(fixture);
     expect(awaiting.revision).toBeGreaterThan(1);
     expect(awaiting.hasMoreTerminal).toBe(false);
+    expect(awaiting.runIds).toEqual([run.runId]);
     expect(awaiting.runs).toHaveLength(1);
     const [entry] = awaiting.runs;
     expect(entry).toMatchObject({
@@ -149,7 +151,19 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
     expect(new Date(entry!.updatedAt).toISOString()).toBe(entry!.updatedAt);
     await expectInvalidated(observer, awaiting.revision, cursor);
 
+    expect(run.runId).toMatch(/^[0-9]{16}$/u);
+    expect(entry).toMatchObject({
+      isArchived: false, executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project,
+      childChatIds: [], ownedChatIds: [],
+    });
     const refusalCursor = observer.markEvents();
+    const deleteRun = (body: object) => fixture.client.post(`${base}/runs/delete`, body);
+    expect(await rejectionOf(deleteRun({
+      requestId: crypto.randomUUID(), runId: run.runId, deleteChildChats: true,
+    }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+    expect(await rejectionOf(deleteRun({
+      requestId: crypto.randomUUID(), runId: run.runId, deleteChildChats: true, expectedChildChatIds: [],
+    }))).toMatchObject({ status: 409 });
     expect(await rejectionOf(fixture.client.post(`${base}/runs/archive`, {
       requestId: crypto.randomUUID(),
       runId: run.runId,
@@ -187,7 +201,13 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
     expect(archived.run).toMatchObject({ runId: run.runId, archived: true, status: 'stopped' });
     const afterArchive = await sidebar(fixture);
     expect(afterArchive.revision).toBeGreaterThan(stopped.revision);
-    expect(afterArchive).toEqual({ revision: afterArchive.revision, runs: [], hasMoreTerminal: false });
+    expect(afterArchive.runs).toMatchObject([{ runId: run.runId, isArchived: true, definitionId: definition.definitionId }]);
+    expect(afterArchive.runIds).toEqual([run.runId]);
+    const laterPage = await fixture.client.get<WorkflowSidebarResponse>(sidebarPath + '?offset=1');
+    expect(laterPage).toMatchObject({
+      revision: afterArchive.revision, runs: [], hasMoreTerminal: false,
+    });
+    expect(laterPage).not.toHaveProperty('runIds');
     await expectInvalidated(observer, afterArchive.revision, archiveCursor);
     expect(invalidationsSince(observer, archiveCursor).map(event => event.revision)).toEqual([afterArchive.revision]);
     expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toEqual([]);
@@ -198,7 +218,7 @@ test('sidebar starts empty, tracks a waiting decision, and removes only archived
   }, fixtureOptions);
 }, 90_000);
 
-test('confirmed shell attempts expose failed and retried links while archive releases their chats intact', async () => {
+test('confirmed shell attempts expose failed and retried links and deleting archived history preserves their chats', async () => {
   await withIntegrationFixture('workflow-sidebar-shell-links', async fixture => {
     const definition = await publish(fixture, 'Sidebar shell retry', shellSource);
     const run = await launch(fixture, definition, 2);
@@ -236,7 +256,7 @@ test('confirmed shell attempts expose failed and retried links while archive rel
       runId: run.runId,
     }))).toMatchObject({
       status: 409,
-      body: { errorCode: 'WORKFLOW_CONFLICT', error: 'Stop the run before archiving it.' },
+      body: { errorCode: 'WORKFLOW_CONFLICT', error: 'Finish the run and resolve all outstanding effects first.' },
     });
     const afterRefusal = await sidebar(fixture);
     expect(afterRefusal.revision).toBe(runningRevision);
@@ -294,6 +314,11 @@ test('confirmed shell attempts expose failed and retried links while archive rel
     ]);
 
     const chatIds = [failedAttempt.chatId, retryAttempt.chatId];
+    expect(new Set([run.runId, ...chatIds]).size).toBe(3);
+    for (const id of [run.runId, ...chatIds]) expect(id).toMatch(/^[0-9]{16}$/u);
+    expect(completedEntry).toMatchObject({
+      childChatIds: expect.arrayContaining(chatIds), ownedChatIds: expect.arrayContaining(chatIds),
+    });
     const chatMessages = await Promise.all(chatIds.map(chatId => fixture.client.getMessages(chatId)));
     expect((await fixture.client.listChats()).sessions.map(session => session.id))
       .toEqual(expect.arrayContaining(chatIds));
@@ -305,10 +330,33 @@ test('confirmed shell attempts expose failed and retried links while archive rel
     expect(archived.run).toMatchObject({ runId: run.runId, archived: true, status: 'completed' });
     const afterArchive = await sidebar(fixture);
     expect(afterArchive.revision).toBeGreaterThan(completedSidebar.revision);
-    expect(afterArchive.runs.some(item => item.runId === run.runId)).toBe(false);
+    expect(afterArchive).toMatchObject({ orders: { archived: expect.arrayContaining([run.runId, ...chatIds]) } });
+    expect(afterArchive.runs).toMatchObject([{ runId: run.runId, isArchived: true, childChatIds: expect.arrayContaining(chatIds) }]);
     await expectInvalidated(fixture.client, afterArchive.revision, archiveCursor);
     expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs?archived=true`)).runs.map(item => item.runId))
       .toEqual([run.runId]);
+    const settings = await fixture.client.get<RemoteSettingsSnapshot>('/api/v1/app/settings');
+    expect(settings.features).not.toHaveProperty('archivedWorkflowRetentionDays');
+    const retired = await fixture.client.fetch(`${base}/runs/retention-preview?days=1`);
+    expect(retired.status).toBe(404);
+    await fixture.client.post(`${base}/definitions/delete`, {
+      definitionId: definition.definitionId, expectedHead: definition.revision, requestId: crypto.randomUUID(),
+    } satisfies WorkflowDeleteDefinitionRequest);
+    await fixture.restartGarcon();
+    expect((await sidebar(fixture)).runs).toMatchObject([{
+      runId: run.runId, definitionId: definition.definitionId, isArchived: true,
+      childChatIds: expect.arrayContaining(chatIds), ownedChatIds: expect.arrayContaining(chatIds),
+    }]);
+    expect(await rejectionOf(fixture.client.post(`${base}/runs/delete`, {
+      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
+    }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
+    expect((await fixture.client.listChats()).sessions.map(session => session.id))
+      .toEqual(expect.arrayContaining(chatIds));
+    await fixture.client.post(`${base}/runs/delete`, {
+      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: false,
+    });
+    expect((await sidebar(fixture)).runs).toEqual([]);
+    expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs?archived=true`)).runs).toEqual([]);
     const remaining = (await fixture.client.listChats()).sessions.map(session => session.id);
     for (const chatId of chatIds) expect(remaining).toContain(chatId);
     for (const [index, chatId] of chatIds.entries()) {
@@ -339,7 +387,7 @@ test('committed revisions invalidate coalesced clients and reconnect catches up 
     expect(await fixture.client.post<WorkflowDefinition>(`${base}/definitions/publish`, publishRequest)).toEqual(first);
     expect(await rejectionOf(fixture.client.post(`${base}/runs/archive`, {
       requestId: crypto.randomUUID(),
-      runId: 'run-00000000000000000000000000000000',
+      runId: '1000000000000000',
     }))).toMatchObject({ status: 404, body: { errorCode: 'WORKFLOW_NOT_FOUND' } });
 
     const burst = await Promise.all(['Burst one', 'Burst two', 'Burst three', 'Burst four'].map(name =>
@@ -350,7 +398,7 @@ test('committed revisions invalidate coalesced clients and reconnect catches up 
       )));
     expect(burst).toHaveLength(4);
     const settled = await sidebar(fixture);
-    expect(settled).toEqual({ revision: 5, runs: [], hasMoreTerminal: false });
+    expect(settled).toMatchObject({ revision: 5, runs: [], hasMoreTerminal: false });
     await expectInvalidated(observer, 5, quietCursor);
     const burstRevisions = invalidationsSince(observer, quietCursor).map(event => event.revision);
     expect(burstRevisions.length).toBeGreaterThan(0);
@@ -371,7 +419,7 @@ test('committed revisions invalidate coalesced clients and reconnect catches up 
 
     await observer.reconnect();
     await observer.ping();
-    expect(await sidebar(fixture)).toEqual({ revision: 6, runs: [], hasMoreTerminal: false });
+    expect(await sidebar(fixture)).toMatchObject({ revision: 6, runs: [], hasMoreTerminal: false });
     expect(invalidationsSince(observer, quietCursor).map(event => event.revision)).toEqual(burstRevisions);
 
     const late = await fixture.connectObserver('sidebar-late-observer');
@@ -408,12 +456,12 @@ test('an unreadable workflow journal reports the checked sidebar error without c
     expect(unauthorized.status).toBe(401);
     expect(unauthorized.headers.get('cache-control')).toBe('no-store');
     expect(await unauthorized.json()).toMatchObject({ errorCode: 'AUTH_SESSION_INVALID' });
-    expect(await readFile(join(fixture.dirs.workspace, 'workflow-journal.sqlite'), 'utf8')).toBe(damaged);
+    expect(await readFile(join(fixture.dirs.workspace, 'workflows.sqlite'), 'utf8')).toBe(damaged);
   }, {
     projectRoots: 'separate',
     prepareControllerWorkspace: async dirs => {
       await seedCurrentWorkspace(dirs.workspace);
-      await writeFile(join(dirs.workspace, 'workflow-journal.sqlite'), damaged, { mode: 0o600 });
+      await writeFile(join(dirs.workspace, 'workflows.sqlite'), damaged, { mode: 0o600 });
     },
   });
 }, 60_000);

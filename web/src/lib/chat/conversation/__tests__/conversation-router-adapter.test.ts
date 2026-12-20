@@ -153,7 +153,7 @@ describe('buildRouterStores', () => {
 		const transcriptViewId = 'view';
 		const timestamp = '2026-01-01T00:00:00.000Z';
 		panels.transcriptCache.replace(chatId, transcriptViewId, [entry(1, 'start')], 1, null);
-		deps.conversationUi = new ConversationUiState(undefined, undefined,
+		deps.conversationUi = new ConversationUiState(undefined,
 			(id, kind, text) => panels.appendLocalNotice(id, kind, text, 'steer'));
 		deps.conversationUi.setExecutionControlFromRefresh(chatId, emptyChatExecutionControlState('server'));
 		const control = emptyChatExecutionControlState('server');

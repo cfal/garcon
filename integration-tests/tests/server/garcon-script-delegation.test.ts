@@ -236,7 +236,7 @@ test('Python refuses unsupported steering without queueing and retirement revoke
   await withIntegrationFixture('script-child-retirement', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
     const { parent, run } = delegation(fixture);
-    const child = acceptedTurn(await run('return start_chat(prompt="Synthetic assignment")'));
+    const child = acceptedTurn(await run('return start_chat(prompt="Synthetic assignment", script_permissions={"mode":"executor"})'));
     const chatId = child.chat_id;
     expect((await client.waitForTurnTerminal(chatId, child.turn_id)).type).toBe('agent-run-finished');
     const held = openAi.holdNext({ lastUserText: '界'.repeat(4500) });
@@ -285,3 +285,22 @@ test('Python refuses unsupported steering without queueing and retirement revoke
       && request.lastUserText.includes(chatId))).toBe(false);
   }, { prepareControllerWorkspace });
 }, 90_000);
+
+test('a delegated launch can narrow executor rules but cannot restore a denied action', async () => {
+  await withIntegrationFixture('script-launch-restrictions', async fixture => {
+    const { run } = delegation(fixture);
+    const prompt = 'Synthetic restricted child';
+    const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
+    const child = acceptedTurn(await run(
+      `return start_chat(prompt="${prompt}", script_permissions={"mode":"custom","rules":{"chat_id":"deny","send_message":"allow"}})`,
+    ));
+    await withTimeout(held.received, 15_000, () => 'Missing restricted child turn');
+    const result = await completeScript(fixture, child.chat_id, child.turn_id, held, 'return chat_id()');
+    expect(result).toMatchObject({ status: 'error', effects: [], error: { code: 'PERMISSION_DENIED' } });
+    const path = `/api/v1/chats/script-permissions?chatId=${child.chat_id}`;
+    expect(await fixture.client.get(path)).toMatchObject({
+      effective: { chat_id: { value: 'deny' }, send_message: { value: 'deny' } },
+    });
+    expect(await run('return chat_id()')).toMatchObject({ status: 'ok' });
+  }, { prepareControllerWorkspace });
+}, 60_000);

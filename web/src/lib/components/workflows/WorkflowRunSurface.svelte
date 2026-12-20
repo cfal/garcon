@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { UNLIMITED_LAUNCHES } from '$lib/workflows/launch/workflow-launch-limit.js';
 	import Archive from '@lucide/svelte/icons/archive';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
@@ -15,12 +16,14 @@
 	} from '$lib/workflows/runs/workflow-run-session.svelte.js';
 	import type { WorkflowTraceNode } from '$lib/workflows/trace/workflow-trace-model.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { decisionPrompts } from '$lib/workflows/runs/workflow-decision-prompts.svelte.js';
+	import WorkflowRunAgain from './WorkflowRunAgain.svelte';
+	import WorkflowRunRequests from './WorkflowRunRequests.svelte';
 	import WorkflowBudgetDialog from './WorkflowBudgetDialog.svelte';
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowFixtureForm from './WorkflowFixtureForm.svelte';
 	import WorkflowRunAdditionForms from './WorkflowRunAdditionForms.svelte';
 	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
-	import WorkflowPullRequestPostStatus from './WorkflowPullRequestPostStatus.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowTrace from './WorkflowTrace.svelte';
 	import { runActionErrorText, runOriginLabel, runStatusLabel, statusTone } from './workflow-labels.js';
@@ -44,6 +47,7 @@
 	const session = $derived(workflows.run(runId));
 	const detail = $derived(session?.detail ?? null);
 	const run = $derived(detail?.run ?? null);
+	const prompts = decisionPrompts(() => visible ? session : null);
 	const traceId = $derived(`workflow-run-${presentation}-${runId}`);
 	type RunDialog =
 		| { kind: 'stop' }
@@ -98,9 +102,10 @@
 				<p class="text-status-warning-foreground">{m.workflow_outcome_unknown_help()}</p>
 			{/if}
 			{#if capabilities.canDecide}
-				<h4 class="font-medium">{m.workflow_decide_title()}</h4>
+				<h4 class="whitespace-pre-wrap break-words text-sm font-semibold">{prompts.get(node.actionId) ?? m.workflow_decision_help()}</h4>
 				{#key node.id}
 					<WorkflowFixtureForm
+						liveDecision
 						formId={`${traceId}-decide-${node.id}`}
 						accepts={['decision']}
 						choices={pendingChoices(node.id)}
@@ -164,23 +169,27 @@
 		</div>
 	{:else}
 		<header class="flex shrink-0 flex-wrap items-center gap-2 border-b border-border px-3 py-1.5 text-xs">
-			<span class="workflow-badge workflow-badge-live">{m.workflow_origin_live()}</span>
 			<h2 class="min-w-0 truncate text-sm font-semibold">{run?.name ?? m.workflow_run_surface()}</h2>
 			{#if run}
 				<span class="flex items-center gap-1" role="status" data-workflow-run-status={run.status}>
 					<span class="workflow-status-shape" data-tone={statusTone(run.status)} aria-hidden="true"></span>
 					{runStatusLabel(run.status)}
 				</span>
-				{#if run.isDraftTest}<span class="workflow-badge">{m.workflow_run_draft_test()}</span>{/if}
+				{#if run.published}<span class="text-muted-foreground">{m.workflow_launch_revision({ revision: run.published.revision })}</span>{/if}
 				<span class="workflow-badge" data-workflow-run-origin={run.origin.kind}>{runOriginLabel(run.origin.kind)}</span>
 				{#if run.archived}<span class="workflow-badge">{m.workflow_run_archived()}</span>{/if}
 			{/if}
-			{#if detail}
+			{#if detail && detail.budget.maxLaunches !== UNLIMITED_LAUNCHES}
 				<span class="text-muted-foreground">
 					{m.workflow_budget_usage({ used: detail.budget.launchesUsed, max: detail.budget.maxLaunches })}
 				</span>
 			{/if}
-			<div class="ml-auto flex items-center gap-1.5">
+			<div class="ml-auto flex flex-wrap items-center gap-1.5">
+				{#if !session.active && visible && run?.published && session.bundle}
+					{#key runId}
+						<WorkflowRunAgain {run} published={run.published} bundle={session.bundle} {presentation} />
+					{/key}
+				{/if}
 				<button
 					type="button"
 					class="workflow-button"
@@ -190,9 +199,11 @@
 					onclick={() => void session.refresh()}><RefreshCw class="h-3.5 w-3.5" aria-hidden="true" /></button
 				>
 				{#if session.active}
-					<button type="button" class="workflow-button" disabled={session.actionsLocked} onclick={() => (dialog = { kind: 'budget' })}
-						>{m.workflow_budget_extend()}</button
-					>
+					{#if detail && detail.budget.maxLaunches !== UNLIMITED_LAUNCHES}
+						<button type="button" class="workflow-button" disabled={session.actionsLocked} onclick={() => (dialog = { kind: 'budget' })}>
+							{m.workflow_budget_extend()}
+						</button>
+					{/if}
 					<button
 						type="button"
 						class="workflow-button"
@@ -269,15 +280,14 @@
 				{m.workflow_run_schedule_evidence({ id: run.origin.scheduleId, slot: run.origin.slotUtc })}
 				<a href={appPath(workflowOriginHref(origin))} class="workflow-button">{m.workflow_open_schedule()}</a>
 			</div>
-		{:else if run?.origin.kind === 'pullRequest'}
-			{@const origin = run.origin}
-			<div class="flex flex-wrap items-center gap-2 break-all border-b border-border px-3 py-1 text-xs text-muted-foreground">
-				{m.workflow_run_pr_evidence({ number: run.origin.prNumber, head: run.origin.observedHead })}
-				<a href={appPath(workflowOriginHref(origin))} class="workflow-button">{m.workflow_open_pull_request()}</a>
-			</div>
-			{#if visible}
-				{#key runId}<WorkflowPullRequestPostStatus {runId} {origin} journalVersion={run.journalVersion} />{/key}
-			{/if}
+		{/if}
+		{#if detail?.result !== undefined}
+			<details open class="max-h-[30%] shrink-0 overflow-auto border-b border-border p-3 text-sm" data-workflow-result>
+				<summary class="cursor-pointer font-medium">{m.workflow_run_result()}</summary>
+				<pre class="mt-2 whitespace-pre-wrap break-words text-xs">{typeof detail.result === 'string' ? detail.result : JSON.stringify(detail.result, null, 2)}</pre>
+			</details>
+		{:else if session.active}
+			<WorkflowRunRequests {session} {openChat} />
 		{/if}
 		<WorkflowPaneTabs panes={[{ id: 'trace', label: m.workflow_pane_trace() }, { id: 'source', label: m.workflow_pane_pinned_source() }] as const}
 			value={session.pane} onchange={(pane) => session.setPane(pane)}>
