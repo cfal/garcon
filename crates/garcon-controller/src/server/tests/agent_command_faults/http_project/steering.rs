@@ -770,3 +770,74 @@ async fn reviewed_project_retry_requires_original_evidence_for_the_canonical_des
     })
     .await;
 }
+
+#[tokio::test]
+async fn covering_flush_during_project_inspection_preserves_the_original_retry() {
+    use garcon_base::json_file_store::testing::fail_directory_sync;
+    use garcon_chats::store::{ChatMutationDurability, RegistryEvent};
+
+    for (prepared, redirected) in [(false, false), (true, false), (false, true)] {
+        with_project(true, async |fixture, previous, next, input| {
+            let mut f = ProjectSteering::new(fixture, input);
+            let registry = fixture.controller.chats().registry();
+            let publications = prepared.then(|| observe_project_confirmation(fixture));
+            let _observer = registry.subscribe(Rc::new(|event| {
+                if matches!(event, RegistryEvent::ChatProjectPathUpdated(_)) {
+                    return Err("Synthetic path notification failure".into());
+                }
+                Ok(())
+            }));
+            registry.flush().await.unwrap();
+            let fault = fail_directory_sync(registry.path().parent().unwrap());
+            f.update().await.unwrap_err();
+            assert_eq!(
+                registry.chat_mutation_durability(CHAT),
+                ChatMutationDurability::Unknown
+            );
+            f.input["projectPath"] = json!("alias");
+            fixture
+                .provider
+                .project_resolutions
+                .borrow_mut()
+                .push_back(if redirected { previous } else { next }.into());
+            fixture
+                .provider
+                .project_delay
+                .set(std::time::Duration::from_millis(250));
+            let mut retry = Box::pin(f.update());
+            assert!(futures::poll!(&mut retry).is_pending());
+            assert!(fixture.provider.project_delay.get().is_zero());
+            drop(fault);
+            if !prepared {
+                fixture.provider.worker_instance.set(Some("replacement"));
+            }
+            registry.flush().await.unwrap();
+            assert_eq!(
+                registry.chat_mutation_durability(CHAT),
+                ChatMutationDurability::Confirmed
+            );
+            let result = retry.await;
+            if redirected {
+                assert_eq!(
+                    result
+                        .unwrap_err()
+                        .downcast_ref::<CommandValidationError>()
+                        .unwrap()
+                        .code,
+                    ErrorCode::STALE_CHAT_OWNERSHIP
+                );
+            } else if let Some((events, _subscription)) = publications {
+                assert_eq!(
+                    result.unwrap_err().to_string(),
+                    "Project path saved but cleanup unconfirmed"
+                );
+                assert_eq!(&*events.borrow(), &["path", "confirmed"]);
+            } else {
+                assert_eq!(result.unwrap().project_path, next);
+            }
+            assert_eq!(fixture.provider.prepared_project_paths.borrow().len(), 1);
+            fixture.provider.worker_instance.set(None);
+        })
+        .await;
+    }
+}

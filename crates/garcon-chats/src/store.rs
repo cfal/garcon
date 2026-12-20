@@ -45,8 +45,9 @@ pub(crate) use mutations::handoff::{HandoffAction, PendingHandoff, stale_handoff
 
 pub use mutations::{
     ChatMutationDurability, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry,
-    PhasedChatUpdate, ProjectMoveRetry, ProjectPathConfirmation, ReconciledDurability,
-    RegistryDurability, ResolvedChat, WriteOutcome,
+    PhasedChatUpdate, ProjectMoveReceipt, ProjectMoveRetry, ProjectPathConfirmation,
+    ProjectSettingsNotification, ReconciledDurability, RegistryDurability, ResolvedChat,
+    WriteOutcome,
 };
 
 type RegistryCallback = dyn Fn(&RegistryEvent) -> Result<(), Box<dyn Error>>;
@@ -269,7 +270,7 @@ struct State {
     ownership_revision: u64,
     dirty: bool,
     unknown: HashSet<ChatId>,
-    pending_paths: HashMap<ChatId, mutations::PendingPath>,
+    pending_paths: HashMap<ChatId, ProjectMoveReceipt>,
     durable_providers: HashSet<String>,
     uncertain_providers: HashSet<String>,
     removed_executors: HashMap<String, (u64, ReferenceLease)>,

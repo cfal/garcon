@@ -177,19 +177,55 @@ pub struct ProjectPathConfirmation {
     pub publish: PathPublication,
 }
 
+pub type ProjectSettingsNotification = Rc<dyn Fn(&str) -> Result<(), Box<dyn std::error::Error>>>;
+
 type PathPublication = Rc<dyn Fn(&ChatRegistryEntry) -> Result<(), Box<dyn std::error::Error>>>;
 
 impl ProjectPathConfirmation {
+    fn committed(
+        &self,
+        id: &str,
+        entry: &ChatRegistryEntry,
+    ) -> Result<bool, Box<dyn std::error::Error>> {
+        let Some((store, key)) = &self.ledger else {
+            return Ok(false);
+        };
+        let store = store.upgrade().ok_or("Project ledger unavailable")?;
+        if store.capture_chat_key(id)? != *key {
+            return Err("Project ledger replaced".into());
+        }
+        let Some(row) = store.current_session(id)? else {
+            return Ok(entry.agent_session_id.is_none()
+                && entry.native_session.is_none()
+                && entry.native_seed_receipt.is_none());
+        };
+        Ok(
+            matches!(row.data, garcon_ledger::contracts::LedgerRowData::Session { detail }
+            if Some(&detail.agent_session_id) == entry.agent_session_id.as_ref()
+                && detail.native_session == entry.native_session
+                && detail.native_seed_receipt == entry.native_seed_receipt),
+        )
+    }
+
     fn publish_for_binding(
         &self,
+        id: &str,
         entry: &ChatRegistryEntry,
     ) -> Result<(), Box<dyn std::error::Error>> {
-        if !self.prepared && self.ledger.is_none() {
-            return (self.publish)(entry);
+        let pinned = self.prepared || self.ledger.is_some();
+        if pinned {
+            (self.check_worker)(entry)?;
         }
-        (self.check_worker)(entry)?;
-        (self.publish)(entry)?;
-        (self.check_worker)(entry)
+        if !self.committed(id, entry)? {
+            (self.publish)(entry)?;
+            if self.ledger.is_some() && !self.committed(id, entry)? {
+                return Err("Project session publication unconfirmed".into());
+            }
+        }
+        if pinned {
+            (self.check_worker)(entry)?;
+        }
+        Ok(())
     }
 }
 
@@ -202,20 +238,25 @@ pub enum ProjectMoveRetry {
 }
 
 #[derive(Clone)]
-pub(super) struct PendingPath {
+pub struct ProjectMoveReceipt {
+    notify_path: bool,
+    notify_settings: Option<ProjectSettingsNotification>,
     published: Rc<std::cell::Cell<bool>>,
     owner: Rc<StoredEntry>,
     event: ChatProjectPathUpdatedPayload,
     confirmation: Option<ProjectPathConfirmation>,
 }
 
-impl PendingPath {
+impl ProjectMoveReceipt {
     fn matches(&self, current: &StoredEntry) -> bool {
-        let expected = &self.owner.entry;
-        let entry = &current.entry;
         Rc::ptr_eq(&self.owner.incarnation, &current.incarnation)
             && Rc::ptr_eq(&self.owner.ownership, &current.ownership)
-            && expected.agent_ownership_epoch == entry.agent_ownership_epoch
+            && self.matches_entry(&current.entry)
+    }
+
+    fn matches_entry(&self, entry: &ChatRegistryEntry) -> bool {
+        let expected = &self.owner.entry;
+        expected.agent_ownership_epoch == entry.agent_ownership_epoch
             && expected.agent_id == entry.agent_id
             && expected.executor_id == entry.executor_id
             && expected.agent_session_id == entry.agent_session_id
@@ -228,6 +269,7 @@ impl PendingPath {
 #[derive(Clone, Default)]
 struct Update {
     path_confirmation: Option<ProjectPathConfirmation>,
+    notify_settings: Option<ProjectSettingsNotification>,
     patch: ChatRegistryPatch,
     project_path: Option<String>,
     path_event: Option<ChatProjectPathUpdatedPayload>,
@@ -934,10 +976,12 @@ impl ChatRegistry {
         }
         if let Some(path) = &pending {
             if let Some(confirmation) = &path.confirmation
-                && let Err(error) = confirmation.publish_for_binding(&saved.entry)
+                && let Err(error) = confirmation.publish_for_binding(id, &saved.entry)
             {
                 self.report_observer_error(RegistryError::Listener(error));
-                return;
+                if !confirmation.committed(id, &saved.entry).unwrap_or(false) {
+                    return;
+                }
             }
             if !current() {
                 return;
@@ -959,12 +1003,18 @@ impl ChatRegistry {
                         .get(id)
                         .is_some_and(|live| path.matches(live))
             };
-            let observer = self.notify_while(
-                [RegistryEvent::ChatProjectPathUpdated(path.event.clone())],
-                still_owned,
-            );
-            path.published.set(observer.is_none() && still_owned());
-            if let Some(error) = observer {
+            path.published.set(true);
+            if let Some(notify) = &path.notify_settings
+                && let Err(error) = notify(id)
+            {
+                self.report_observer_error(RegistryError::Listener(error));
+            }
+            if path.notify_path
+                && let Some(error) = self.notify_while(
+                    [RegistryEvent::ChatProjectPathUpdated(path.event.clone())],
+                    still_owned,
+                )
+            {
                 self.report_observer_error(error);
             }
         }
@@ -1320,6 +1370,59 @@ impl ChatRegistry {
             .result()
     }
 
+    pub fn publish_project_session(
+        &self,
+        owner: &super::ChatOwnership,
+        updated: &ResolvedChat,
+        event: ChatProjectPathUpdatedPayload,
+        confirmation: ProjectPathConfirmation,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let id = &updated.id;
+        let mut receipt = {
+            let state = self.state.borrow();
+            let current = state
+                .snapshot
+                .sessions
+                .get(id)
+                .ok_or("Project chat missing")?;
+            if !Rc::ptr_eq(&owner.0, &current.ownership) || state.unknown.contains(id) {
+                return Err("Project path owner replaced".into());
+            }
+            ProjectMoveReceipt {
+                notify_path: false,
+                notify_settings: None,
+                published: Rc::default(),
+                owner: current.clone(),
+                event,
+                confirmation: Some(confirmation.clone()),
+            }
+        };
+        if !receipt.matches_entry(&updated.entry) {
+            return Err("Project session replaced".into());
+        }
+        let result = confirmation.publish_for_binding(id, &updated.entry);
+        if result.is_err() && !confirmation.committed(id, &updated.entry).unwrap_or(false) {
+            let mut state = self.state.borrow_mut();
+            if let Some(current) = state.snapshot.sessions.get(id)
+                && receipt.matches(current)
+            {
+                receipt.owner = current.clone();
+                Rc::make_mut(&mut receipt.owner).ownership = Rc::new(());
+                Rc::make_mut(&mut state.snapshot)
+                    .sessions
+                    .insert(id.clone(), receipt.owner.clone());
+                state.ownership_revision += 1;
+                state.unknown.insert(id.clone());
+                state.pending_paths.insert(id.clone(), receipt);
+            }
+        }
+        result
+    }
+
+    pub fn pending_project_move(&self, id: &str) -> Option<ProjectMoveReceipt> {
+        self.state.borrow().pending_paths.get(id).cloned()
+    }
+
     pub async fn reconcile_project_move(
         self: &Rc<Self>,
         id: &str,
@@ -1327,35 +1430,65 @@ impl ChatRegistry {
         next: &str,
         review: Option<&PermissionConfirmation>,
     ) -> Option<ProjectMoveRetry> {
-        let pending = {
-            let state = self.state.borrow();
-            let pending = state.pending_paths.get(id)?;
-            if pending.event.previous_project_path != previous
-                || pending.event.project_path != next
-                || pending
-                    .confirmation
-                    .as_ref()
-                    .and_then(|c| c.review.as_ref())
-                    != review
-                || !pending.matches(state.snapshot.sessions.get(id)?)
-            {
-                return Some(ProjectMoveRetry::Stale);
-            }
-            pending.clone()
-        };
+        let pending = self.pending_project_move(id)?;
         Some(
-            if !matches!(
-                self.reconcile_unknown_durability(id).await,
-                ReconciledDurability::Confirmed
-            ) || !pending.published.get()
-            {
-                ProjectMoveRetry::Unconfirmed
-            } else if pending.confirmation.is_some_and(|c| c.prepared) {
-                ProjectMoveRetry::CleanupUnknown
-            } else {
-                ProjectMoveRetry::Published
-            },
+            self.reconcile_project_receipt(id, pending, previous, next, review)
+                .await,
         )
+    }
+
+    pub async fn reconcile_project_receipt(
+        self: &Rc<Self>,
+        id: &str,
+        pending: ProjectMoveReceipt,
+        previous: &str,
+        next: &str,
+        review: Option<&PermissionConfirmation>,
+    ) -> ProjectMoveRetry {
+        let current = || {
+            let state = self.state.borrow();
+            state.snapshot.sessions.get(id).is_some_and(|entry| {
+                let target = &pending.owner.entry;
+                pending.matches(entry)
+                    && entry.entry.permission_mode == target.permission_mode
+                    && entry.entry.model == target.model
+                    && entry.entry.api_provider_id == target.api_provider_id
+                    && entry.entry.model_endpoint_id == target.model_endpoint_id
+                    && entry.entry.model_protocol == target.model_protocol
+            }) && if let Some(active) = state.pending_paths.get(id) {
+                Rc::ptr_eq(&active.published, &pending.published)
+            } else {
+                pending.published.get() && !state.unknown.contains(id)
+            }
+        };
+        if pending.event.previous_project_path != previous
+            || pending.event.project_path != next
+            || pending
+                .confirmation
+                .as_ref()
+                .and_then(|c| c.review.as_ref())
+                != review
+            || !current()
+        {
+            return ProjectMoveRetry::Stale;
+        }
+        if !matches!(
+            self.reconcile_unknown_durability(id).await,
+            ReconciledDurability::Confirmed
+        ) || !pending.published.get()
+            || !current()
+        {
+            ProjectMoveRetry::Unconfirmed
+        } else if pending.confirmation.as_ref().is_some_and(|c| c.prepared) {
+            ProjectMoveRetry::CleanupUnknown
+        } else if pending.confirmation.as_ref().is_some_and(|confirmation| {
+            confirmation.ledger.is_some()
+                && (confirmation.check_worker)(&pending.owner.entry).is_err()
+        }) {
+            ProjectMoveRetry::Unconfirmed
+        } else {
+            ProjectMoveRetry::Published
+        }
     }
 
     pub async fn update_project_path_outcome(
@@ -1374,6 +1507,24 @@ impl ChatRegistry {
         update: ChatRegistryProjectPathUpdate,
         permission_mode: Option<PermissionMode>,
         path_confirmation: Option<ProjectPathConfirmation>,
+    ) -> WriteOutcome {
+        self.update_project_path_with_notifications(
+            id,
+            update,
+            permission_mode,
+            path_confirmation,
+            None,
+        )
+        .await
+    }
+
+    pub async fn update_project_path_with_notifications(
+        self: &Rc<Self>,
+        id: &str,
+        update: ChatRegistryProjectPathUpdate,
+        permission_mode: Option<PermissionMode>,
+        path_confirmation: Option<ProjectPathConfirmation>,
+        notify_settings: Option<ProjectSettingsNotification>,
     ) -> WriteOutcome {
         if !self.has_chat(id) {
             return WriteOutcome::Missing;
@@ -1396,6 +1547,7 @@ impl ChatRegistry {
                 project_path: Some(update.path.project_path.clone()),
                 path_event: Some(update.path),
                 path_confirmation,
+                notify_settings,
                 ..Default::default()
             },
         )
@@ -1697,7 +1849,9 @@ impl ChatRegistry {
             } else if matches!(mode, WriteMode::Ordinary) {
                 self.state.borrow_mut().pending_paths.insert(
                     target.id.clone(),
-                    PendingPath {
+                    ProjectMoveReceipt {
+                        notify_path: true,
+                        notify_settings: update.notify_settings.take(),
                         published: Rc::default(),
                         owner: target.original.clone(),
                         event: path,

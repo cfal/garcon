@@ -6,7 +6,7 @@ use garcon_chats::{
     registry_contracts::ChatRegistryEntry,
     store::{
         ChatOwnership, ChatRegistryProjectPathUpdate, ProjectMoveRetry, ProjectPathConfirmation,
-        RegistryError, WriteOutcome,
+        ProjectSettingsNotification, RegistryError, WriteOutcome,
     },
 };
 use garcon_contract::{
@@ -136,27 +136,36 @@ impl SessionCommands {
         let integration = self.project_integration(&chat)?;
         let scope = integration.producers.scope()?;
         let original_owner = chats.chat_ownership(&chat_id, &input.expected_executor_id);
+        let pending = chats.pending_project_move(&chat_id);
         let next_path = resolve_updated_project_path(&input.project_path, |path| {
             services.executors.inspect_project(path, executor, None)
         })
         .await?;
         self.assert_no_pending_handoff(&chat_id)?;
         if chats.chat_incarnation(&chat_id) != incarnation
-            || chats.chat_ownership(&chat_id, &input.expected_executor_id) != original_owner
+            || (pending.is_none()
+                && chats.chat_ownership(&chat_id, &input.expected_executor_id) != original_owner)
             || !chats
                 .get_chat(&chat_id)
                 .is_some_and(|current| same_binding(&current, &chat))
         {
             return Err(unknown("Project path changed during inspection").into());
         }
-        let retry = chats
-            .reconcile_project_move(
-                &chat_id,
-                &input.expected_project_path,
-                &next_path,
-                input.permission_confirmation.as_deref(),
+        let retry = if let Some(receipt) = pending {
+            Some(
+                chats
+                    .reconcile_project_receipt(
+                        &chat_id,
+                        receipt,
+                        &input.expected_project_path,
+                        &next_path,
+                        input.permission_confirmation.as_deref(),
+                    )
+                    .await,
             )
-            .await;
+        } else {
+            None
+        };
         match retry {
             Some(ProjectMoveRetry::CleanupUnknown) => {
                 return Err(unknown("Project path saved but cleanup unconfirmed").into());
@@ -206,16 +215,17 @@ impl SessionCommands {
             scope,
             integration,
         };
-        if !self
-            .directory
-            .get(&chat.agent_id, executor)
-            .is_some_and(|live| {
-                Rc::ptr_eq(&source.integration, &live)
-                    && live
-                        .producers
-                        .scope()
-                        .is_ok_and(|scope| scope == source.scope)
-            })
+        if retry.is_none()
+            && !self
+                .directory
+                .get(&chat.agent_id, executor)
+                .is_some_and(|live| {
+                    Rc::ptr_eq(&source.integration, &live)
+                        && live
+                            .producers
+                            .scope()
+                            .is_ok_and(|scope| scope == source.scope)
+                })
             || (retry.is_some() && next_path != chat.project_path)
         {
             return Err(unknown("Project path changed during inspection").into());
@@ -422,6 +432,25 @@ impl SessionCommands {
         };
         let incarnation = chats.chat_incarnation(&chat_id).ok_or_else(missing_chat)?;
         let prepared = std::cell::Cell::new(false);
+        let confirmation = |ledger| {
+            let mut confirmation = self.project_confirmation(&chat_id, &source, services, ledger);
+            confirmation.review = supplied.cloned();
+            confirmation.prepared = prepared.get();
+            confirmation
+        };
+        let notify_settings = services
+            .settings
+            .as_ref()
+            .filter(|_| permission_mode.is_some())
+            .map(|settings| {
+                let settings = Rc::downgrade(settings);
+                Rc::new(move |id: &str| {
+                    settings
+                        .upgrade()
+                        .ok_or("Project path settings unavailable")?
+                        .notify_committed(id)
+                }) as ProjectSettingsNotification
+            });
         let mut installed = false;
         let mut notification = Ok(());
         let result = run_project_path_update_transaction(
@@ -462,12 +491,10 @@ impl SessionCommands {
                         )));
                     }
                 }
-                let mut confirmation = self.project_confirmation(&chat_id, &source, services,
-                    (!native.is_absent()).then(|| key.clone()), permission_mode.is_some());
-                confirmation.review = supplied.cloned();
-                confirmation.prepared = prepared.get();
+                let confirmation = confirmation(
+                    (!native.is_absent()).then(|| key.clone()));
                 let outcome = chats
-                    .update_project_path_with_confirmation(
+                    .update_project_path_with_notifications(
                         &chat_id,
                         ChatRegistryProjectPathUpdate {
                             path: event.clone(),
@@ -475,6 +502,7 @@ impl SessionCommands {
                         },
                         permission_mode,
                         Some(confirmation),
+                        notify_settings.clone(),
                     )
                     .await;
                 installed = matches!(&outcome, WriteOutcome::Installed { .. } | WriteOutcome::Replaced { installed: true, .. });
@@ -487,22 +515,19 @@ impl SessionCommands {
             },
             |updated, publish_session| {
                 let entry = &updated.entry;
-                if permission_mode.is_some()
-                    && let Some(settings) = &services.settings
-                {
-                    notification = settings.notify_committed(&chat_id);
+                if let Some(notify) = &notify_settings {
+                    notification = notify(&chat_id);
                     if let Err(error) = &notification {
                         logger.warn(&format!("Project path saved but settings notification failed ({chat_id}): {error}"));
                     }
                 }
-                if !owns_binding(entry) || !same_integration() {
-                    return Err("Project path owner changed before session publication".into());
-                }
                 if publish_session {
-                    publish_native_session(agents, &chat_id, entry)?;
-                    if !owns_binding(entry) || !same_integration() {
-                        return Err("Project path owner changed during session publication".into());
-                    }
+                    chats.publish_project_session(
+                        &source.owner, updated, event.clone(), confirmation(Some(key.clone())),
+                    )?;
+                }
+                if !owns_binding(entry) || ((prepared.get() || publish_session) && !same_integration()) {
+                    return Err("Project path owner changed during session publication".into());
                 }
                 Ok(())
             },
@@ -557,20 +582,14 @@ impl SessionCommands {
         source: &ProjectSource<'_>,
         services: &ProjectPathServices,
         key: Option<garcon_ledger::store::LedgerKey>,
-        notify_settings: bool,
     ) -> ProjectPathConfirmation {
         let directory = Rc::downgrade(&self.directory);
         let original = Rc::downgrade(&source.integration);
         let scope = source.scope.clone();
         let registry = Rc::downgrade(&services.agents);
-        let settings = services
-            .settings
-            .as_ref()
-            .filter(|_| notify_settings)
-            .map(Rc::downgrade);
         let id = chat_id.clone();
-        let transcripts = key.as_ref().map(|_| Rc::downgrade(&self.transcripts));
-        let publication = transcripts.clone().zip(key);
+        let publish_session = key.is_some();
+        let publication = key.map(|key| (Rc::downgrade(&self.transcripts), key));
         ProjectPathConfirmation {
             review: None,
             prepared: false,
@@ -589,26 +608,11 @@ impl SessionCommands {
                 Ok(())
             }),
             publish: Rc::new(move |entry| {
-                if let Some(transcripts) = &transcripts {
+                if publish_session {
                     let agents = registry
                         .upgrade()
                         .ok_or("Project path registry unavailable")?;
-                    let store = transcripts.upgrade().ok_or("Project ledger unavailable")?;
-                    let committed = store.current_session(&id)?.is_some_and(|row| {
-                        matches!(row.data, garcon_ledger::contracts::LedgerRowData::Session { detail }
-                            if Some(&detail.agent_session_id) == entry.agent_session_id.as_ref()
-                                && detail.native_session == entry.native_session
-                                && detail.native_seed_receipt == entry.native_seed_receipt)
-                    });
-                    if !committed {
-                        publish_native_session(&agents, &id, entry)?;
-                    }
-                }
-                if let Some(settings) = &settings {
-                    settings
-                        .upgrade()
-                        .ok_or("Project path settings unavailable")?
-                        .notify_committed(&id)?;
+                    publish_native_session(&agents, &id, entry)?;
                 }
                 Ok(())
             }),
@@ -673,6 +677,7 @@ fn same_binding(current: &ChatRegistryEntry, expected: &ChatRegistryEntry) -> bo
     current.agent_ownership_epoch == expected.agent_ownership_epoch
         && current.agent_session_id == expected.agent_session_id
         && current.native_session == expected.native_session
+        && current.native_seed_receipt == expected.native_seed_receipt
         && from_chat(current, None) == from_chat(expected, None)
 }
 
