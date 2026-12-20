@@ -508,7 +508,7 @@ fn assert_source(registry: &ChatRegistry) {
 }
 
 fn assert_protected(journal: &AgentOwnershipJournal, intent: &AgentHandoffIntent) {
-    assert_eq!(journal.pending_handoffs(), [intent.clone()]);
+    assert_eq!(journal.pending_handoffs(), std::slice::from_ref(intent));
     assert!(journal.has_pending(A));
     assert!(journal.references_api_provider("fixture-provider"));
     for id in [

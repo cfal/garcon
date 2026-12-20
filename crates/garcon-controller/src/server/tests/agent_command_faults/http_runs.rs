@@ -1761,7 +1761,9 @@ fn assert_pending_conflict(status: u16, reply: &Value) {
     assert_eq!(reply["retryable"], true, "{reply}");
 }
 
-fn unapplied_patches(f: &Fixture, route: &str) -> Vec<(&'static str, Value, fn(u16, &Value))> {
+type CheckPatchReply = fn(u16, &Value);
+
+fn unapplied_patches(f: &Fixture, route: &str) -> Vec<(&'static str, Value, CheckPatchReply)> {
     let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();
     match route {
         "execution-settings" => vec![
