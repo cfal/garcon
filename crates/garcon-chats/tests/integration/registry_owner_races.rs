@@ -24,6 +24,7 @@ use garcon_contract::{
     executors::LOCAL_EXECUTOR_ID,
     preambles::ChatPreambleSelection,
     script_permissions::{ScriptPermissionMode, ScriptPermissions},
+    ws_events::ChatProjectPathUpdatedPayload,
 };
 use tokio::task::LocalSet;
 
@@ -70,6 +71,7 @@ async fn settled_registry(root: &Path) -> Rc<ChatRegistry> {
 
 #[derive(Default)]
 struct RecordingWriter {
+    writes: Cell<usize>,
     renamed_failure: Cell<bool>,
 }
 
@@ -80,6 +82,7 @@ impl RegistryWriter for RecordingWriter {
         path: &Path,
         snapshot: &ChatRegistrySnapshot,
     ) -> Result<(), RegistryWriteFailure> {
+        self.writes.set(self.writes.get() + 1);
         let result = JsonFileStore::default().write(path, snapshot).await;
         self.renamed_failure
             .set(result.as_ref().is_err_and(|error| error.renamed));
@@ -282,4 +285,110 @@ async fn an_unconfirmed_write_in_flight_cannot_mark_a_same_id_successor_unknown(
             }
         }))
         .await;
+}
+
+#[tokio::test]
+async fn phased_tags_preserve_session_metadata_changed_during_io() {
+    LocalSet::new()
+        .run_until(bounded(async {
+            let root = directory();
+            let registry = settled_registry(root.path()).await;
+            let gate = hold_rename(registry.path(), 0);
+            let mut pending = std::pin::pin!(registry.update_chat_phased(LOCAL, stale_patch()));
+            assert!(futures::poll!(&mut pending).is_pending());
+            gate.entered.await.unwrap();
+            registry
+                .update_chat(
+                    LOCAL,
+                    ChatRegistryPatch {
+                        agent_session_id: Some(Some("current-session".into())),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            gate.release.send(Ok(())).unwrap();
+            let installed = pending.await.unwrap().unwrap();
+            assert_eq!(
+                installed.entry.entry.agent_session_id.as_deref(),
+                Some("current-session")
+            );
+            registry.flush().await.unwrap();
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            let chat = reopened.get_chat(LOCAL).unwrap();
+            assert_eq!(chat.tags, ["stale"]);
+            assert_eq!(chat.agent_session_id.as_deref(), Some("current-session"));
+            reopened.drain().await;
+        }))
+        .await;
+}
+
+#[tokio::test]
+async fn concurrent_policy_writes_report_the_revision_conflict() {
+    LocalSet::new().run_until(bounded(async {
+        let root = directory();
+        let registry = settled_registry(root.path()).await;
+        let gate = hold_rename(registry.path(), 0);
+        let write = || registry.set_script_permissions(LOCAL, 0, ScriptPermissions::OFF);
+        let mut first = std::pin::pin!(write());
+        assert!(futures::poll!(&mut first).is_pending());
+        gate.entered.await.unwrap();
+        let mut second = std::pin::pin!(write());
+        assert!(futures::poll!(&mut second).is_pending());
+        gate.release.send(Ok(())).unwrap();
+        first.await.unwrap().unwrap();
+        assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::SCRIPT_POLICY_CHANGED));
+        assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 1);
+    })).await;
+}
+
+#[tokio::test]
+async fn observed_path_cannot_overwrite_a_competing_path_change() {
+    LocalSet::new().run_until(bounded(async {
+        let root = directory();
+        let registry = settled_registry(root.path()).await;
+        let gate = hold_rename(registry.path(), 0);
+        let write = |path: &str| registry.update_observed_project_path(LOCAL, ChatProjectPathUpdatedPayload {
+            chat_id: LOCAL.into(),
+            project_path: path.into(),
+            effective_project_key: path.into(),
+            previous_project_path: "/workspace/project".into(),
+        });
+        let mut first = std::pin::pin!(write("/workspace/first"));
+        assert!(futures::poll!(&mut first).is_pending());
+        gate.entered.await.unwrap();
+        let mut second = std::pin::pin!(write("/workspace/second"));
+        assert!(futures::poll!(&mut second).is_pending());
+        gate.release.send(Ok(())).unwrap();
+        first.await.unwrap().unwrap();
+        assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP));
+        assert_eq!(registry.get_chat(LOCAL).unwrap().project_path, "/workspace/first");
+    })).await;
+}
+
+#[tokio::test]
+async fn a_scheduled_save_waiting_for_a_covering_write_skips_the_duplicate() {
+    LocalSet::new()
+        .run_until(tokio::time::timeout(Duration::from_secs(3616), async {
+            let root = directory();
+            let writer = Rc::new(RecordingWriter::default());
+            let registry = registry_with_writer(root.path(), writer.clone()).await;
+            let before = writer.writes.get();
+            registry.update_chat(LOCAL, stale_patch()).unwrap().unwrap();
+            let gate = hold_rename(registry.path(), 0);
+            let mut pending =
+                std::pin::pin!(registry.update_chat_phased(LOCAL, ChatRegistryPatch::default()));
+            assert!(futures::poll!(&mut pending).is_pending());
+            gate.entered.await.unwrap();
+            tokio::time::pause();
+            tokio::time::advance(Duration::from_secs(3601)).await;
+            tokio::task::yield_now().await;
+            tokio::time::resume();
+            gate.release.send(Ok(())).unwrap();
+            pending.await.unwrap().unwrap();
+            registry.drain().await;
+            assert_eq!(writer.writes.get(), before + 1);
+        }))
+        .await
+        .unwrap();
 }

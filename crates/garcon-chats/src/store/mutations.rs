@@ -234,6 +234,7 @@ enum WriteMode {
 }
 
 struct WriteTarget {
+    mode: WriteMode,
     id: ChatId,
     original: Rc<StoredEntry>,
     delegation: Option<DelegationWrite>,
@@ -274,26 +275,41 @@ impl WriteTarget {
         if !Rc::ptr_eq(&self.original.incarnation, &current.incarnation)
             || !Rc::ptr_eq(&self.original.ownership, &current.ownership)
             || old.agent_ownership_epoch != live.agent_ownership_epoch
-            || old.agent_id != live.agent_id
-            || old.native_session != live.native_session
-            || old.agent_session_id != live.agent_session_id
-            || old.project_path != live.project_path
-            || old.executor_id != live.executor_id
-            || old.permission_mode != live.permission_mode
-            || old.thinking_mode != live.thinking_mode
-            || old.agent_settings_by_id != live.agent_settings_by_id
-            || old.model != live.model
-            || old.api_provider_id != live.api_provider_id
-            || old.model_endpoint_id != live.model_endpoint_id
-            || old.model_protocol != live.model_protocol
-            || (update.script_policy.is_some()
-                && self.original.script_policy_generation != current.script_policy_generation)
+            || (update.project_path.is_some() && old.project_path != live.project_path)
+            || (matches!(self.mode, WriteMode::Ordinary)
+                && (old.agent_id != live.agent_id
+                    || old.native_session != live.native_session
+                    || old.agent_session_id != live.agent_session_id
+                    || old.project_path != live.project_path
+                    || old.executor_id != live.executor_id
+                    || old.permission_mode != live.permission_mode
+                    || old.thinking_mode != live.thinking_mode
+                    || old.agent_settings_by_id != live.agent_settings_by_id
+                    || old.model != live.model
+                    || old.api_provider_id != live.api_provider_id
+                    || old.model_endpoint_id != live.model_endpoint_id
+                    || old.model_protocol != live.model_protocol))
             || update.patch.conflicts(old, live)
         {
             return Err(stale_write());
         }
+        if update.script_policy.is_some()
+            && self.original.script_policy_generation != current.script_policy_generation
+        {
+            return Err(script_policy_changed());
+        }
         Ok(())
     }
+}
+
+fn script_policy_changed() -> RegistryError {
+    DomainError::new(
+        ErrorCode::SCRIPT_POLICY_CHANGED,
+        "Chat script policy changed",
+        409,
+        false,
+    )
+    .into()
 }
 
 struct DelegationWrite {
@@ -807,7 +823,7 @@ impl ChatRegistry {
             &self.writes,
             self.options.save_delay,
             |registry| async move {
-                if let Err(error) = registry.flush_ordered().await {
+                if let Err(error) = registry.flush_scheduled().await {
                     use garcon_base::log::Logger;
                     garcon_base::log::create_logger("chats:registry")
                         .warn(&format!("sessions: failed to persist registry: {error}"));
@@ -950,6 +966,14 @@ impl ChatRegistry {
             progress.set_phase(ShutdownFlushPhase::WritingFinalSnapshot);
             registry.flush_current(Some(&progress)).await
         }
+    }
+
+    async fn flush_scheduled(&self) -> Result<(), RegistryError> {
+        let _lock = self.persistence.lock(&self.write_lock).await?;
+        if !self.state.borrow().dirty {
+            return Ok(());
+        }
+        self.flush_current(None).await
     }
 
     async fn flush_ordered(&self) -> Result<(), RegistryError> {
@@ -1360,6 +1384,7 @@ impl ChatRegistry {
             None
         };
         Ok(Some(WriteTarget {
+            mode,
             id: id.clone(),
             original: entry.clone(),
             delegation,
@@ -1383,7 +1408,7 @@ impl ChatRegistry {
             .writes
             .run_started(async move {
                 let outcome = match owner
-                    .write_ordered(&mut target, &mut update, authority, mode)
+                    .write_ordered(&mut target, &mut update, authority)
                     .await
                 {
                     Ok(outcome) => outcome,
@@ -1411,8 +1436,8 @@ impl ChatRegistry {
         target: &mut WriteTarget,
         update: &mut Update,
         authority: Option<AssertAuthority>,
-        mode: WriteMode,
     ) -> Result<WriteOutcome, RegistryError> {
+        let mode = target.mode;
         let lock = self.persistence.lock(&self.write_lock).await?;
         target.check(&self.state.borrow().snapshot, update)?;
         if let Some(check) = authority {
@@ -1429,13 +1454,7 @@ impl ChatRegistry {
             if let Some(policy) = &update.script_policy
                 && existing.script_policy_generation != policy.expected_revision
             {
-                return Err(DomainError::new(
-                    ErrorCode::SCRIPT_POLICY_CHANGED,
-                    "Chat script policy changed",
-                    409,
-                    false,
-                )
-                .into());
+                return Err(script_policy_changed());
             }
             if let Some(parent) = &update.parent {
                 validate_parent(&state, id, &existing.entry, parent.as_ref())?;
@@ -1479,6 +1498,7 @@ impl ChatRegistry {
         let (result, mut events) = match installed {
             Ok(result) => result,
             Err(error) => {
+                self.state.borrow_mut().dirty = true;
                 self.schedule_save();
                 return Ok(WriteOutcome::Replaced {
                     written: Some(durability),
@@ -1566,6 +1586,7 @@ impl ChatRegistry {
             state.dirty();
         }
         if covered && durability == RegistryDurability::Durable {
+            self.save_timer.cancel();
             state.dirty = false;
             state
                 .removed_executors
