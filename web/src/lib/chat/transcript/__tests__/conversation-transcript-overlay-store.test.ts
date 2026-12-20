@@ -291,21 +291,14 @@ describe('ConversationTranscriptOverlayStore', () => {
 		expect(overlays.forChat('chat-1').excludedResendOrdinals).toEqual([]);
 	});
 
-	it('coalesces adjacent steering updates per chat while keeping each delivery failure', () => {
+	it('keeps repeated steering failures visible', () => {
 		const overlays = new ConversationTranscriptOverlayStore();
-		const submitted = (chat: string) => overlays.appendLocalNotice(chat, 'info', 'submitted', 'steer');
-		submitted('chat-1');
-		const revision = overlays.noticeRevisionFor('chat-1');
-		expect(submitted('chat-1').feedStructureChanged).toBe(false);
-		expect(overlays.noticeRevisionFor('chat-1')).toBe(revision);
-		expect(submitted('chat-2').feedStructureChanged).toBe(true);
 		for (const kind of ['warning', 'error'] as const) {
 			overlays.appendLocalNotice('chat-1', kind, 'failure', 'steer');
 			overlays.appendLocalNotice('chat-1', kind, 'failure', 'steer');
 		}
-		submitted('chat-1');
 		expect(overlays.forChat('chat-1').notices.map(notice => notice.noticeType)).toEqual([
-			'info', 'warning', 'warning', 'error', 'error', 'info',
+			'warning', 'warning', 'error', 'error',
 		]);
 	});
 
@@ -313,7 +306,7 @@ describe('ConversationTranscriptOverlayStore', () => {
 		const overlays = new ConversationTranscriptOverlayStore();
 		const overlay = overlays.forChat('chat-1');
 		for (let index = 0; index < 10; index += 1) {
-			overlays.appendLocalNotice('chat-1', 'info', `steer-${index}`, 'steer');
+			overlays.appendLocalNotice('chat-1', 'error', `steer-${index}`, 'steer');
 			overlays.appendServerNotice('chat-1', 'warning', `server-${index}`);
 		}
 		expect(overlay.notices).toHaveLength(16);

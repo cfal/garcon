@@ -457,13 +457,7 @@ describe('ConversationQueueController', () => {
 
 		await controller.steerEntryForChat('chat-1', entry, 7);
 
-		if (steerAcknowledgement === 'submitted') {
-			expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-				'chat-1', 'info', expect.stringContaining('submitted'), 'steer',
-			);
-		} else {
-			expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
-		}
+		expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		expect(acceptedInputs.steerQueuedEntry).toHaveBeenCalledWith({
 			chatId: 'chat-1',
 			transcriptViewId: 'view-1',

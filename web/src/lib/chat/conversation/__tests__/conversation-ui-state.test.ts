@@ -194,7 +194,7 @@ describe('ConversationUiState', () => {
 		expect(ui.getExecutionControl('chat')).toBeNull();
 	});
 
-	it('reports new pending steer outcomes once across refreshes and server changes', () => {
+	it('only reports failed or uncertain pending steers once across refreshes and server changes', () => {
 		const notice = vi.fn();
 		const ui = new ConversationUiState(undefined, undefined, notice);
 		const dispatch = { revision: 1, dispatchedAt: 'now' };
@@ -215,7 +215,6 @@ describe('ConversationUiState', () => {
 		ui.confirmExecutionControlSocketInstance('replacement');
 		ui.setExecutionControlFromRefresh('chat', makeControl(queue, { serverInstanceId: 'replacement' }));
 		expect(notice.mock.calls).toEqual([
-			['chat', 'info', expect.stringContaining('submitted')],
 			['chat', 'error', expect.stringContaining('didn’t reach')],
 			['chat', 'warning', expect.stringContaining('delivery is uncertain')],
 		]);

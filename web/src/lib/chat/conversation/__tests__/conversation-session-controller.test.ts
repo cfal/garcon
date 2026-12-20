@@ -5009,13 +5009,7 @@ describe('ConversationSessionController', () => {
 		);
 
 		expect(outcome).toBe('accepted');
-		if (steerAcknowledgement === 'submitted') {
-			expect(deps.chatState.appendLocalNoticeForChat).toHaveBeenCalledWith(
-				'chat-1', 'info', expect.stringContaining('submitted'), 'steer',
-			);
-		} else {
-			expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
-		}
+		expect(deps.chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		expect(mockSteerChat).toHaveBeenCalledWith(
 			expect.objectContaining({
 				chatId: 'chat-1',

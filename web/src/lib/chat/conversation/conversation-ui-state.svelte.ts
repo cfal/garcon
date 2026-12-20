@@ -108,7 +108,7 @@ export class ConversationUiState implements ConversationUiPort {
 	constructor(
 		private readonly onExecutionControlChanged?: (chatId: string, control: ChatExecutionControlState | null) => void,
 		private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void,
-		private readonly onSteerNotice?: (chatId: string, kind: 'info' | 'warning' | 'error', text: string) => void,
+		private readonly onSteerNotice?: (chatId: string, kind: 'warning' | 'error', text: string) => void,
 	) {}
 
 	get pendingPermissionRequests(): PendingPermissionRequest[] {
@@ -300,20 +300,14 @@ export class ConversationUiState implements ConversationUiPort {
 		this.onExecutionControlChanged?.(chatId, control);
 		if (!this.onSteerNotice || previous?.serverInstanceId !== control.serverInstanceId) return;
 		for (const dispatch of control.queue.recentlyDispatched) {
-			if (!dispatch.steerOutcome || dispatch.steerOutcome === 'confirmed') continue;
+			if (dispatch.steerOutcome !== 'not-sent' && dispatch.steerOutcome !== 'unknown') continue;
 			if (previous.queue.recentlyDispatched.some(item =>
 				item.entryId === dispatch.entryId && item.revision === dispatch.revision
 			)) continue;
-			switch (dispatch.steerOutcome) {
-				case 'submitted':
-					this.onSteerNotice(chatId, 'info', m.chat_notice_steer_submitted());
-					break;
-				case 'not-sent':
-					this.onSteerNotice(chatId, 'error', m.chat_notice_pending_steer_not_sent());
-					break;
-				case 'unknown':
-					this.onSteerNotice(chatId, 'warning', m.chat_notice_pending_steer_unknown());
-					break;
+			if (dispatch.steerOutcome === 'not-sent') {
+				this.onSteerNotice(chatId, 'error', m.chat_notice_pending_steer_not_sent());
+			} else {
+				this.onSteerNotice(chatId, 'warning', m.chat_notice_pending_steer_unknown());
 			}
 		}
 	}
