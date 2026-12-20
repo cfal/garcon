@@ -408,8 +408,11 @@ impl ChatRegistry {
             state.ownership_revision += 1;
         }
         let clean = state.revision == base;
-        state.changed(id.clone());
+        state.dirty();
         if confirmed {
+            if state.unknown.remove(id) {
+                state.ownership_revision += 1;
+            }
             state.dirty = !clean;
         } else {
             state.unknown.insert(id.clone());

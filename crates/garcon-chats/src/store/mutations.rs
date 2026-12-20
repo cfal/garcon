@@ -102,6 +102,10 @@ macro_rules! patch_fields {
         pub struct ChatRegistryPatch { $(pub $field: Option<$ty>,)+ }
 
         impl ChatRegistryPatch {
+            fn conflicts(&self, old: &ChatRegistryEntry, current: &ChatRegistryEntry) -> bool {
+                false $(|| self.$field.is_some() && old.$field != current.$field)+
+            }
+
             fn apply(&self, entry: &mut StoredEntry) {
                 $(if let Some(value) = &self.$field { entry.entry.$field = value.clone(); })+
                 if self.last_read_at.is_some() { entry.touch(EntryField::LastReadAt); }
@@ -162,6 +166,7 @@ pub struct PhasedChatUpdate {
 struct Update {
     patch: ChatRegistryPatch,
     project_path: Option<String>,
+    path_event: Option<ChatProjectPathUpdatedPayload>,
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
     revoke_script_launch: bool,
@@ -174,9 +179,114 @@ struct ScriptPolicyUpdate {
     permissions: ScriptPermissions,
 }
 
-enum PhasedTarget {
-    Lookup(String),
-    Delegation(ChatId, DelegationWrite),
+#[derive(Debug)]
+pub enum WriteOutcome {
+    Missing,
+    Rejected(RegistryError),
+    Installed {
+        update: Box<PhasedChatUpdate>,
+        sync_error: Option<RegistryError>,
+        observer_error: Option<RegistryError>,
+    },
+    Replaced {
+        written: Option<RegistryDurability>,
+        error: Option<RegistryError>,
+    },
+}
+
+impl WriteOutcome {
+    fn result(self) -> Result<Option<ResolvedChat>, RegistryError> {
+        match self {
+            Self::Installed {
+                update,
+                sync_error,
+                observer_error,
+            } => match sync_error.or(observer_error) {
+                Some(error) => Err(error),
+                None => Ok(Some(update.entry)),
+            },
+            Self::Missing => Ok(None),
+            Self::Rejected(error) => Err(error),
+            Self::Replaced { error, .. } => Err(error.unwrap_or_else(stale_write)),
+        }
+    }
+}
+
+fn stale_write() -> RegistryError {
+    DomainError::new(
+        ErrorCode::STALE_CHAT_OWNERSHIP,
+        "Chat changed during the registry write",
+        409,
+        false,
+    )
+    .into()
+}
+
+#[derive(Clone, Copy)]
+enum WriteMode {
+    Ordinary,
+    Phased,
+}
+
+struct WriteTarget {
+    id: ChatId,
+    original: StoredEntry,
+    delegation: Option<DelegationWrite>,
+}
+
+impl WriteTarget {
+    fn resolve(
+        &self,
+        snapshot: &ChatRegistrySnapshot,
+        update: &Update,
+        outcome: WriteOutcome,
+    ) -> WriteOutcome {
+        if let Err(error) = self.check(snapshot, update) {
+            return match outcome {
+                WriteOutcome::Installed { update, .. } => WriteOutcome::Replaced {
+                    written: Some(update.durability),
+                    error: Some(error),
+                },
+                WriteOutcome::Rejected(reason) => WriteOutcome::Replaced {
+                    written: None,
+                    error: Some(reason),
+                },
+                other => other,
+            };
+        }
+        outcome
+    }
+
+    fn check(&self, snapshot: &ChatRegistrySnapshot, update: &Update) -> Result<(), RegistryError> {
+        if let Some(binding) = &self.delegation {
+            binding.check(snapshot, &self.id)?;
+        }
+        let current = snapshot.sessions.get(&self.id).ok_or_else(stale_write)?;
+        let old = &self.original.entry;
+        let live = &current.entry;
+        if !Rc::ptr_eq(&self.original.incarnation, &current.incarnation)
+            || !Rc::ptr_eq(&self.original.ownership, &current.ownership)
+            || old.agent_ownership_epoch != live.agent_ownership_epoch
+            || old.agent_id != live.agent_id
+            || old.native_session != live.native_session
+            || old.agent_session_id != live.agent_session_id
+            || old.project_path != live.project_path
+            || old.executor_id != live.executor_id
+            || old.permission_mode != live.permission_mode
+            || old.thinking_mode != live.thinking_mode
+            || old.agent_settings_by_id != live.agent_settings_by_id
+            || old.model != live.model
+            || old.api_provider_id != live.api_provider_id
+            || old.model_endpoint_id != live.model_endpoint_id
+            || old.model_protocol != live.model_protocol
+            || (update.script_policy.is_some()
+                && self.original.script_policy_generation != current.script_policy_generation)
+            || update.patch.conflicts(old, live)
+        {
+            return Err(stale_write());
+        }
+        Ok(())
+    }
 }
 
 struct DelegationWrite {
@@ -231,8 +341,6 @@ impl DelegationWrite {
 
 struct LiveUpdate {
     entry: ResolvedChat,
-    previous: StoredEntry,
-    revision: u64,
     events: Vec<RegistryEvent>,
 }
 
@@ -348,12 +456,6 @@ impl State {
         self.revision += 1;
         self.dirty = true;
         self.revision
-    }
-
-    fn changed(&mut self, id: ChatId) -> u64 {
-        let revision = self.dirty();
-        self.chat_revisions.insert(id, revision);
-        revision
     }
 }
 
@@ -552,11 +654,11 @@ impl ChatRegistry {
             Rc::make_mut(&mut state.snapshot)
                 .sessions
                 .insert(id.clone(), StoredEntry::added(entry));
-            state.changed(id.clone());
+            state.dirty();
             state.ownership_revision += 1;
         }
-        self.emit(RegistryEvent::ChatAdded(id))?;
         self.schedule_save();
+        self.notify_live([RegistryEvent::ChatAdded(id)]);
         Ok(true)
     }
 
@@ -625,12 +727,9 @@ impl ChatRegistry {
                 detached.push(child_id.clone());
             }
         }
-        state.chat_revisions.remove(&id);
+        state.unknown.remove(&id);
         state.ownership_revision += 1;
         let revision = state.dirty();
-        for child in &detached {
-            state.chat_revisions.insert(child.clone(), revision);
-        }
         if let Some(executor) = stored
             .entry
             .executor_id
@@ -654,10 +753,10 @@ impl ChatRegistry {
             (prepared.0)();
         }
         self.schedule_save();
-        self.emit(RegistryEvent::ChatRemoved(id, reason))?;
-        for child in detached {
-            self.emit(RegistryEvent::ChatParentUpdated(child))?;
-        }
+        self.notify_live(
+            std::iter::once(RegistryEvent::ChatRemoved(id, reason))
+                .chain(detached.into_iter().map(RegistryEvent::ChatParentUpdated)),
+        );
         Ok(true)
     }
 
@@ -726,10 +825,23 @@ impl ChatRegistry {
                 let mut state = self.state.borrow_mut();
                 state.durable_providers = providers;
                 state.uncertain_providers.clear();
-                if !state.unknown.is_empty() {
-                    state.unknown.clear();
-                    state.ownership_revision += 1;
-                }
+                let count = state.unknown.len();
+                let State {
+                    unknown,
+                    snapshot: live,
+                    ..
+                } = &mut *state;
+                unknown.retain(|id| {
+                    let Some(current) = live.sessions.get(id) else {
+                        return false;
+                    };
+                    snapshot.sessions.get(id).is_none_or(|saved| {
+                        !Rc::ptr_eq(&current.incarnation, &saved.incarnation)
+                            || !Rc::ptr_eq(&current.ownership, &saved.ownership)
+                            || current.entry != saved.entry
+                    })
+                });
+                state.ownership_revision += u64::from(count != state.unknown.len());
                 Ok(())
             }
             Err(error) => {
@@ -737,7 +849,7 @@ impl ChatRegistry {
                     self.state
                         .borrow_mut()
                         .uncertain_providers
-                        .extend(providers);
+                        .extend(providers.into_iter().chain(inherited));
                 }
                 Err(error.into())
             }
@@ -827,12 +939,15 @@ impl ChatRegistry {
             ChatMutationDurability::Confirmed => ReconciledDurability::Confirmed,
             ChatMutationDurability::Unavailable => ReconciledDurability::Unavailable,
             ChatMutationDurability::Unknown => {
-                if self.flush().await.is_ok()
-                    && self.chat_mutation_durability(id) != ChatMutationDurability::Unknown
-                {
-                    ReconciledDurability::Confirmed
-                } else {
-                    ReconciledDurability::StillUnknown
+                let incarnation = self.chat_incarnation(id);
+                let _ = self.flush().await;
+                if self.chat_incarnation(id) != incarnation {
+                    return ReconciledDurability::Unavailable;
+                }
+                match self.chat_mutation_durability(id) {
+                    ChatMutationDurability::Confirmed => ReconciledDurability::Confirmed,
+                    ChatMutationDurability::Unknown => ReconciledDurability::StillUnknown,
+                    ChatMutationDurability::Unavailable => ReconciledDurability::Unavailable,
                 }
             }
         }
@@ -880,12 +995,10 @@ impl ChatRegistry {
         state.ownership_revision += u64::from(!Rc::ptr_eq(&old.ownership, &candidate.ownership));
         Rc::make_mut(&mut state.snapshot)
             .sessions
-            .insert(id.clone(), candidate);
-        let revision = state.changed(id);
+            .insert(id, candidate);
+        state.dirty();
         Ok(Some(LiveUpdate {
             entry: resolved,
-            previous: old,
-            revision,
             events,
         }))
     }
@@ -895,7 +1008,7 @@ impl ChatRegistry {
         id: &str,
         patch: ChatRegistryPatch,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        let Some(LiveUpdate { entry, events, .. }) = self.update_live(
+        let Some(LiveUpdate { entry, events }) = self.update_live(
             id,
             Update {
                 patch,
@@ -905,10 +1018,8 @@ impl ChatRegistry {
         else {
             return Ok(None);
         };
-        for event in events {
-            self.emit(event)?;
-        }
         self.schedule_save();
+        self.notify_live(events);
         Ok(Some(entry))
     }
 
@@ -917,7 +1028,15 @@ impl ChatRegistry {
         id: &str,
         patch: ChatRegistryPatch,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.update_flushed(
+        self.update_chat_outcome(id, patch).await.result()
+    }
+
+    pub async fn update_chat_outcome(
+        self: &Rc<Self>,
+        id: &str,
+        patch: ChatRegistryPatch,
+    ) -> WriteOutcome {
+        self.update_flushed_outcome(
             id,
             Update {
                 patch,
@@ -927,66 +1046,9 @@ impl ChatRegistry {
         .await
     }
 
-    async fn update_flushed(
-        self: &Rc<Self>,
-        id: &str,
-        update: Update,
-    ) -> Result<Option<ResolvedChat>, RegistryError> {
-        let Some(LiveUpdate {
-            entry,
-            previous,
-            revision,
-            events,
-        }) = self.update_live(id, update)?
-        else {
-            return Ok(None);
-        };
-        let owner = self.clone();
-        self.writes
-            .run_started(async move {
-                owner
-                    .finish_live_write(entry, previous, revision, events)
-                    .await
-            })
+    async fn update_flushed_outcome(self: &Rc<Self>, id: &str, update: Update) -> WriteOutcome {
+        self.track_write(id, update, None, WriteMode::Ordinary)
             .await
-    }
-
-    async fn finish_live_write(
-        self: &Rc<Self>,
-        entry: ResolvedChat,
-        mut previous: StoredEntry,
-        revision: u64,
-        events: Vec<RegistryEvent>,
-    ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.save_timer.cancel();
-        let (lock, flushed) = match self.persistence.lock(&self.write_lock).await {
-            Ok(lock) => (Some(lock), self.flush_current(None).await),
-            Err(error) => (None, Err(error.into())),
-        };
-        if let Err(error) = flushed {
-            let mut state = self.state.borrow_mut();
-            if state.chat_revisions.get(&entry.id) == Some(&revision)
-                && let Some(current) = state.snapshot.sessions.get(&entry.id)
-                && current.check_handoff_edit(Some(&previous.entry)).is_ok()
-            {
-                if !Rc::ptr_eq(&current.ownership, &previous.ownership) {
-                    previous.ownership = Rc::new(());
-                    state.ownership_revision += 1;
-                }
-                Rc::make_mut(&mut state.snapshot)
-                    .sessions
-                    .insert(entry.id.clone(), previous);
-                state.changed(entry.id.clone());
-                drop(state);
-                self.schedule_save();
-            }
-            return Err(error);
-        }
-        drop(lock);
-        for event in events {
-            self.emit(event)?;
-        }
-        Ok(Some(entry))
     }
 
     pub async fn install_agent_ownership(
@@ -996,8 +1058,9 @@ impl ChatRegistry {
         project_path: String,
         patch: ChatRegistryPatch,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.update_flushed(id, Update::ownership(executor, project_path, patch)?)
+        self.update_flushed_outcome(id, Update::ownership(executor, project_path, patch)?)
             .await
+            .result()
     }
 
     pub async fn update_project_path(
@@ -1015,11 +1078,22 @@ impl ChatRegistry {
         update: ChatRegistryProjectPathUpdate,
         permission_mode: Option<PermissionMode>,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
+        self.update_project_path_outcome(id, update, permission_mode)
+            .await
+            .result()
+    }
+
+    pub async fn update_project_path_outcome(
+        self: &Rc<Self>,
+        id: &str,
+        update: ChatRegistryProjectPathUpdate,
+        permission_mode: Option<PermissionMode>,
+    ) -> WriteOutcome {
         if !self.has_chat(id) {
-            return Ok(None);
+            return WriteOutcome::Missing;
         }
         if update.path.chat_id != id {
-            return Err(invalid(format!(
+            return WriteOutcome::Rejected(invalid(format!(
                 "Project path update identity mismatch: {id}"
             )));
         }
@@ -1029,18 +1103,16 @@ impl ChatRegistry {
                 .then(|| update.native_session.as_option().cloned()),
             ..Default::default()
         };
-        let result = self
-            .update_flushed(
-                id,
-                Update {
-                    patch,
-                    project_path: Some(update.path.project_path.clone()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        self.publish_project_path(update.path);
-        Ok(result)
+        self.update_flushed_outcome(
+            id,
+            Update {
+                patch,
+                project_path: Some(update.path.project_path.clone()),
+                path_event: Some(update.path),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn update_chat_phased(
@@ -1098,22 +1170,15 @@ impl ChatRegistry {
                 "Project path update identity mismatch: {id}"
             )));
         }
-        let result = self
-            .update_phased(
-                id,
-                Update {
-                    project_path: Some(update.project_path.clone()),
-                    ..Default::default()
-                },
-            )
-            .await?;
-        if result
-            .as_ref()
-            .is_some_and(|result| result.durability == RegistryDurability::Durable)
-        {
-            self.publish_project_path(update);
-        }
-        Ok(result)
+        self.update_phased(
+            id,
+            Update {
+                project_path: Some(update.project_path.clone()),
+                path_event: Some(update),
+                ..Default::default()
+            },
+        )
+        .await
     }
 
     pub async fn set_delegation_parent_phased(
@@ -1169,69 +1234,109 @@ impl ChatRegistry {
         update: Update,
         authority: Option<AssertAuthority>,
     ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        if let Some(entry) = self.state.borrow().snapshot.sessions.get(id)
-            && entry.incarnation.borrow().strong_count() != 0
-        {
-            let mut candidate = entry.clone();
-            update.apply(&mut candidate);
-            entry.check_handoff_edit(Some(&candidate.entry))?;
-        }
-        let target = if update.parent.is_some() || update.revoke_script_launch {
-            let state = self.state.borrow();
-            let Some((child, entry)) = state.snapshot.sessions.get_key_value(id) else {
-                return Ok(None);
-            };
-            PhasedTarget::Delegation(
-                child.clone(),
-                DelegationWrite::capture(&state.snapshot, entry, &update)?,
-            )
-        } else {
-            PhasedTarget::Lookup(id.to_owned())
-        };
-        let owner = self.clone();
-        self.writes
-            .run_started(async move { owner.write_phased(target, update, authority).await })
+        match self
+            .track_write(id, update, authority, WriteMode::Phased)
             .await
+        {
+            WriteOutcome::Missing => Ok(None),
+            WriteOutcome::Rejected(error) => Err(error),
+            WriteOutcome::Replaced { error, .. } => Err(error.unwrap_or_else(stale_write)),
+            WriteOutcome::Installed {
+                update,
+                observer_error,
+                ..
+            } => {
+                if let Some(error) = observer_error {
+                    return Err(error);
+                }
+                Ok(Some(*update))
+            }
+        }
     }
 
-    async fn write_phased(
+    fn capture_target(
         &self,
-        target: PhasedTarget,
-        update: Update,
+        id: &str,
+        update: &Update,
+        mode: WriteMode,
+    ) -> Result<Option<WriteTarget>, RegistryError> {
+        let state = self.state.borrow();
+        let Some((id, entry)) = state.snapshot.sessions.get_key_value(id) else {
+            return Ok(None);
+        };
+        if entry.incarnation.borrow().strong_count() != 0 {
+            let mut candidate = entry.clone();
+            update.apply(&mut candidate);
+            mode.check(entry, &candidate.entry)?;
+        }
+        let delegation = if update.parent.is_some() || update.revoke_script_launch {
+            Some(DelegationWrite::capture(&state.snapshot, entry, update)?)
+        } else {
+            None
+        };
+        Ok(Some(WriteTarget {
+            id: id.clone(),
+            original: entry.clone(),
+            delegation,
+        }))
+    }
+
+    async fn track_write(
+        self: &Rc<Self>,
+        id: &str,
+        mut update: Update,
         authority: Option<AssertAuthority>,
-    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        let _lock = self.persistence.lock(&self.write_lock).await?;
+        mode: WriteMode,
+    ) -> WriteOutcome {
+        let mut target = match self.capture_target(id, &update, mode) {
+            Ok(Some(target)) => target,
+            Ok(None) => return WriteOutcome::Missing,
+            Err(error) => return WriteOutcome::Rejected(error),
+        };
+        let owner = self.clone();
+        let result = self
+            .writes
+            .run_started(async move {
+                let outcome = match owner
+                    .write_ordered(&mut target, &mut update, authority, mode)
+                    .await
+                {
+                    Ok(outcome) => outcome,
+                    Err(error) => WriteOutcome::Rejected(error),
+                };
+                let outcome = target.resolve(&owner.state.borrow().snapshot, &update, outcome);
+                Ok::<_, RegistryError>((outcome, target, update))
+            })
+            .await;
+        let (outcome, target, update) = match result {
+            Ok(result) => result,
+            Err(error) => {
+                return WriteOutcome::Replaced {
+                    written: None,
+                    error: Some(error),
+                };
+            }
+        };
+        target.resolve(&self.state.borrow().snapshot, &update, outcome)
+    }
+
+    async fn write_ordered(
+        self: &Rc<Self>,
+        target: &mut WriteTarget,
+        update: &mut Update,
+        authority: Option<AssertAuthority>,
+        mode: WriteMode,
+    ) -> Result<WriteOutcome, RegistryError> {
+        let lock = self.persistence.lock(&self.write_lock).await?;
+        target.check(&self.state.borrow().snapshot, update)?;
         if let Some(check) = authority {
             check()?;
         }
-        let written = self.write_phased_locked(target, update).await;
-        let Some((result, events)) = written? else {
-            return Ok(None);
-        };
-        drop(_lock);
-        for event in events {
-            self.emit(event)?;
-        }
-        Ok(Some(result))
-    }
-
-    async fn write_phased_locked(
-        &self,
-        target: PhasedTarget,
-        mut update: Update,
-    ) -> Result<Option<(PhasedChatUpdate, Vec<RegistryEvent>)>, RegistryError> {
-        let (id, candidate, candidate_snapshot, base, changed) = {
+        let id = &target.id;
+        let (candidate_snapshot, base, changed) = {
             let state = self.state.borrow();
-            let id = match &target {
-                PhasedTarget::Lookup(id) => id.as_str(),
-                PhasedTarget::Delegation(child, binding) => {
-                    binding.check(&state.snapshot, child)?;
-                    child.as_str()
-                }
-            };
-            let Some((id, existing)) = state.snapshot.sessions.get_key_value(id) else {
-                return Ok(None);
-            };
+            target.check(&state.snapshot, update)?;
+            let existing = &state.snapshot.sessions[id];
             if state.unknown.contains(id) {
                 return Err(RegistryError::DurabilityUnknown(id.clone()));
             }
@@ -1249,93 +1354,140 @@ impl ChatRegistry {
             if let Some(parent) = &update.parent {
                 validate_parent(&state, id, &existing.entry, parent.as_ref())?;
             }
-            normalize_update(id, &existing.entry, &mut update)?;
+            normalize_update(id, &existing.entry, update)?;
             let mut candidate = existing.clone();
             update.apply(&mut candidate);
-            existing.check_handoff_edit(Some(&candidate.entry))?;
+            mode.check(existing, &candidate.entry)?;
             check_binding(&candidate.entry)?;
             let changed = candidate.entry != existing.entry;
-            let entry = ResolvedChat {
+            let snapshot = if changed || state.dirty || matches!(mode, WriteMode::Ordinary) {
+                let mut snapshot = (*state.snapshot).clone();
+                snapshot.sessions.insert(id.clone(), candidate);
+                Some(snapshot)
+            } else {
+                None
+            };
+            (snapshot, state.revision, changed)
+        };
+        let sync_error = if let Some(snapshot) = candidate_snapshot.as_ref() {
+            match self.write_snapshot(snapshot, None, None).await {
+                Ok(()) => None,
+                Err(error) if matches!(&error, RegistryError::Write(failure) if failure.renamed) => {
+                    Some(error)
+                }
+                Err(error) => return Err(error),
+            }
+        } else {
+            None
+        };
+        let durability = if sync_error.is_some() {
+            RegistryDurability::Unknown
+        } else {
+            RegistryDurability::Durable
+        };
+        let installed = self.install_write(target, update, mode, durability, base, changed);
+        drop(lock);
+        let (result, mut events) = match installed {
+            Ok(result) => result,
+            Err(error) => {
+                self.schedule_save();
+                return Ok(WriteOutcome::Replaced {
+                    written: Some(durability),
+                    error: Some(error),
+                });
+            }
+        };
+        if durability == RegistryDurability::Durable
+            && let Some(path) = update.path_event.take()
+        {
+            events.push(RegistryEvent::ChatProjectPathUpdated(path));
+        }
+        let observer_error = self.notify_while(events, || {
+            target.check(&self.state.borrow().snapshot, update).is_ok()
+        });
+        Ok(WriteOutcome::Installed {
+            update: Box::new(result),
+            sync_error,
+            observer_error,
+        })
+    }
+
+    fn install_write(
+        &self,
+        target: &mut WriteTarget,
+        update: &Update,
+        mode: WriteMode,
+        durability: RegistryDurability,
+        base: u64,
+        changed: bool,
+    ) -> Result<(PhasedChatUpdate, Vec<RegistryEvent>), RegistryError> {
+        let mut state = self.state.borrow_mut();
+        target.check(&state.snapshot, update)?;
+        let id = &target.id;
+        let current = &state.snapshot.sessions[id];
+        if let Some(parent) = &update.parent {
+            validate_parent(&state, id, &current.entry, parent.as_ref())?;
+        }
+        let mut candidate = current.clone();
+        update.apply(&mut candidate);
+        mode.check(current, &candidate.entry)?;
+        check_binding(&candidate.entry)?;
+        let result = PhasedChatUpdate {
+            entry: ResolvedChat {
                 id: id.clone(),
                 entry: candidate.entry.clone(),
-            };
-            if !changed && !state.dirty {
-                return Ok(Some((
-                    PhasedChatUpdate {
-                        entry,
-                        durability: RegistryDurability::Durable,
-                        changed,
-                    },
-                    Vec::new(),
-                )));
-            }
-            let mut snapshot = (*state.snapshot).clone();
-            snapshot.sessions.insert(id.clone(), candidate);
-            (id.clone(), entry, snapshot, state.revision, changed)
-        };
-        let durability = match self.write_snapshot(&candidate_snapshot, None, None).await {
-            Ok(()) => RegistryDurability::Durable,
-            Err(RegistryError::Write(error)) if error.renamed => {
-                let mut state = self.state.borrow_mut();
-                if state.unknown.insert(id.clone()) {
-                    if let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) {
-                        current.ownership = Rc::new(());
-                    }
-                    state.ownership_revision += 1;
-                }
-                RegistryDurability::Unknown
-            }
-            Err(error) => return Err(error),
-        };
-        let events = {
-            let mut state = self.state.borrow_mut();
-            if let PhasedTarget::Delegation(child, binding) = &target {
-                binding.check(&state.snapshot, child)?;
-            }
-            let Some(current) = Rc::make_mut(&mut state.snapshot).sessions.get_mut(&id) else {
-                return Ok(None);
-            };
-            if (update.project_path.is_some() || update.script_policy.is_some())
-                && durability == RegistryDurability::Unknown
-            {
-                return Ok(Some((
-                    PhasedChatUpdate {
-                        entry: candidate,
-                        durability,
-                        changed,
-                    },
-                    Vec::new(),
-                )));
-            }
-            let previous_ownership = current.ownership.clone();
-            let events = if changed {
-                let previous = current.entry.clone();
-                update.apply(current);
-                check_binding(&current.entry)?;
-                update.events(&id, &previous, &current.entry)
-            } else {
-                Vec::new()
-            };
-            state.ownership_revision +=
-                u64::from(!Rc::ptr_eq(&previous_ownership, &current.ownership));
-            let revision = if changed {
-                state.changed(id)
-            } else {
-                state.revision
-            };
-            if durability == RegistryDurability::Durable && revision == base + u64::from(changed) {
-                state.dirty = false;
-            }
-            events
-        };
-        Ok(Some((
-            PhasedChatUpdate {
-                entry: candidate,
-                durability,
-                changed,
             },
-            events,
-        )))
+            durability,
+            changed,
+        };
+        let retained = matches!(mode, WriteMode::Phased)
+            && update.project_path.is_none()
+            && update.script_policy.is_none();
+        let events = if (durability == RegistryDurability::Durable || retained)
+            && (changed || matches!(mode, WriteMode::Ordinary))
+        {
+            update.events(id, &current.entry, &candidate.entry)
+        } else {
+            Vec::new()
+        };
+        if durability == RegistryDurability::Unknown {
+            if matches!(mode, WriteMode::Phased) && !retained {
+                candidate = current.clone();
+            }
+            candidate.ownership = Rc::new(());
+            state.unknown.insert(id.clone());
+        }
+        state.ownership_revision += u64::from(!Rc::ptr_eq(
+            &target.original.ownership,
+            &candidate.ownership,
+        ));
+        if let Some(binding) = &mut target.delegation {
+            binding.parent_revision = candidate.parent_revision;
+        }
+        target.original = candidate.clone();
+        Rc::make_mut(&mut state.snapshot)
+            .sessions
+            .insert(id.clone(), candidate);
+        let covered = state.revision == base;
+        if changed {
+            state.dirty();
+        }
+        if covered && durability == RegistryDurability::Durable {
+            state.dirty = false;
+            state
+                .removed_executors
+                .retain(|_, (removed, _)| *removed > base);
+        }
+        Ok((result, events))
+    }
+}
+
+impl WriteMode {
+    fn check(self, current: &StoredEntry, next: &ChatRegistryEntry) -> Result<(), RegistryError> {
+        match self {
+            Self::Ordinary => current.check_live_handoff_edit(next),
+            Self::Phased => current.check_handoff_edit(Some(next)),
+        }
     }
 }
 
