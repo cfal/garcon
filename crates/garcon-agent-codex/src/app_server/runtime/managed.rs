@@ -1243,6 +1243,18 @@ impl CodexAppServerRuntime {
             .map(|source| source.model_endpoint_id.clone())
     }
 
+    pub(crate) fn source_permission_mode(
+        &self,
+        thread_id: &str,
+        endpoint: Option<&str>,
+    ) -> ExecutorResult<Option<garcon_contract::chat_modes::PermissionMode>> {
+        let Some(source) = self.settings_source(thread_id) else {
+            return Ok(None);
+        };
+        assert_codex_session_endpoint(source.model_endpoint_id.as_deref(), endpoint)?;
+        Ok(Some(source.settings.permission_mode()))
+    }
+
     pub async fn release_session(&self, chat_id: &str, thread_id: Option<&str>) {
         let sources = self.sources().for_release(chat_id, thread_id);
         let shutdowns = sources

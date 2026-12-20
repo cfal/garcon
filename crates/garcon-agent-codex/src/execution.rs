@@ -330,21 +330,27 @@ impl CodexExecution {
 }
 
 #[async_trait(?Send)]
-impl AgentSessionConfigurationUpdates for CodexExecution {
+impl AgentSessionConfigurationUpdates for CodexAppServerRuntime {
     async fn apply(
         &self,
         thread_id: &str,
         update: AgentSessionConfigurationUpdate,
-        _: AgentSessionConfiguration,
+        previous: AgentSessionConfiguration,
         _options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<()> {
         let next = update.configuration;
-        self.runtime
-            .update_session_settings(
-                thread_id,
-                endpoint_id(next.endpoint.as_ref()),
-                &thread_configuration(&next),
-            )
+        let endpoint = endpoint_id(next.endpoint.as_ref());
+        let mut target = thread_configuration(&next);
+        if !update.permission_mode_explicit {
+            let Some(current) = self.source_permission_mode(thread_id, endpoint)? else {
+                return Ok(());
+            };
+            if next.model == previous.model && next.thinking_mode == previous.thinking_mode {
+                return Ok(());
+            }
+            target.permission_mode = current;
+        }
+        self.update_session_settings(thread_id, endpoint, &target)
             .await
     }
 }
