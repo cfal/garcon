@@ -116,7 +116,7 @@ Schedule rules apply to schedules in the current chat at every scope.
 
 ### Launch Restrictions
 
-Run defaults, a workflow agent declaration and `start_chat` may add a Script
+Run defaults and a workflow chat call's `script_permissions` may add a Script
 restriction beside the provider permission mode. The restriction has three
 modes.
 
@@ -132,9 +132,10 @@ saved with the chat and kept for the active turn. It has no editor and never
 becomes a chat policy.
 
 A workflow step resolves its Script access in order. An explicit
-`script_permissions` in the step takes precedence over the saved run default,
-and the executor rules stay the ceiling. A step with neither uses the executor
-rules.
+`script_permissions` in the call takes precedence over a choice made in the
+launch dialog, then the saved run default, and the executor rules stay the
+ceiling. A step with none of these uses the executor rules. A later answer
+cannot add bypass or widen Script authority.
 
 ### Delegation
 

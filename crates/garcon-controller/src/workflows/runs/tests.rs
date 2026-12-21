@@ -118,6 +118,14 @@ impl Harness {
         harness
     }
 
+    async fn use_monty(&mut self) {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
+        self.service.programs.close().await;
+        self.service.programs = Rc::new(ProgramValidator::new(Arc::new(
+            super::super::evaluator::MontyWorkflowEvaluator,
+        )));
+    }
+
     async fn shut(self) -> TempDir {
         self.service.programs.close().await;
         self.service.driver.drain().await;
@@ -155,6 +163,8 @@ fn source() -> WorkflowLaunchSource {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
+        model_spec: None,
+        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
@@ -1152,6 +1162,214 @@ async fn sidebar_claim(
     }
 }
 
+async fn pending_operation(
+    service: &WorkflowRunService,
+    source: WorkflowLaunchSource,
+    action: &str,
+    kind: WorkflowOperationKind,
+) -> (String, String) {
+    let preview = service
+        .preview(
+            &browser(),
+            intent(WorkflowPreviewRequest {
+                source: source.clone(),
+                ..preview_request(4)
+            }),
+        )
+        .await
+        .unwrap();
+    let run = service
+        .start(
+            &browser(),
+            intent(WorkflowStartRequest {
+                source,
+                ..start_request("start-late", 4, &preview.preview_digest)
+            }),
+        )
+        .await
+        .unwrap();
+    let run_id = run.run_id;
+    let operation = sidebar_operation(&run_id, 0, action, kind);
+    let operation_id = operation.id.clone();
+    service
+        .journal
+        .commit(
+            run_id.clone(),
+            JournalCommit {
+                expected_version: run.journal_version.get(),
+                operations: vec![operation],
+                subscriptions: Vec::new(),
+                deliveries: Vec::new(),
+                terminal: None,
+            },
+        )
+        .await
+        .unwrap();
+    (run_id, operation_id)
+}
+
+#[tokio::test]
+async fn a_decision_pins_the_provider_revision_and_canonical_project_across_replay() {
+    use garcon_stores::workflows::records::SelectionBinding;
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            harness.use_monty().await;
+            let service = &harness.service;
+            let mut bundle = revision_bundle(2);
+            bundle.files.insert(
+                "main.py".into(),
+                r#"
+async def run(wf, inputs):
+    return await wf.ask("Choose a folder and model", name="pick", fields={"folder": "project", "reviewer": "model"})
+
+workflow(name="Folder", inputs={"topic": "text"}, run=run)
+"#
+                .into(),
+            );
+            service
+                .publish(
+                    &browser(),
+                    intent(WorkflowPublishRequest {
+                        request_id: "publish-question".into(),
+                        definition_id: "example".into(),
+                        expected_revision: Some(1),
+                        name: "Folder".into(),
+                        bundle,
+                    }),
+                )
+                .await
+                .unwrap();
+            let (run_id, operation_id) = pending_operation(
+                service,
+                WorkflowLaunchSource::Published {
+                    definition_id: "example".into(),
+                    revision: 2,
+                },
+                "pick",
+                WorkflowOperationKind::UserDecision,
+            )
+            .await;
+            let answer = |executor: &str| {
+                intent(WorkflowDecideRequest {
+                    request_id: "choose".into(),
+                    run_id: run_id.clone(),
+                    operation_id: operation_id.clone(),
+                    choice: String::new(),
+                    fields: WorkflowData::from([(
+                        "folder".into(),
+                        json!({"kind":"project","executorId":executor,"projectPath":"/selected"}),
+                    ), ("reviewer".into(), json!({
+                        "kind":"model","executorId":"local","agentId":"agent-a","model":"remote-a",
+                        "apiProviderId":"provider-a","modelEndpointId":"endpoint-a","thinkingMode":null
+                    }))]),
+                    approve_bypass: false,
+                    bypass_settings: None,
+                })
+            };
+            assert!(service.decide(&browser(), answer("offline")).await.is_err());
+            harness.launch.folders.borrow_mut().insert(
+                ("local".into(), "/selected".into()),
+                Ok("/canonical".into()),
+            );
+            let accepted = service.decide(&browser(), answer("local")).await.unwrap();
+            *harness.launch.provider_revision.borrow_mut() = 2;
+            harness.launch.folders.borrow_mut().insert(
+                ("local".into(), "/selected".into()),
+                Err("not-found".into()),
+            );
+            let replay = service.decide(&browser(), answer("local")).await.unwrap();
+            assert_eq!(accepted.journal_version, replay.journal_version);
+            let targets = service.run_detail_record(&run_id).await.unwrap().snapshot.targets;
+            assert!(targets.selections.iter().any(|binding| matches!(binding,
+                SelectionBinding::Model { spec, provider_revision: Some(1) }
+                    if spec.api_provider_id.as_deref() == Some("provider-a") && spec.model == "remote-a")));
+            assert!(targets.selections.iter().any(|binding| matches!(binding,
+                SelectionBinding::Project { spec, canonical_path: Some(path) }
+                    if spec.project_path == "/selected" && path == "/canonical")));
+            let view = service
+                .run_detail(&browser(), run_id.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(
+                view.trace[0].result,
+                Some(json!(answer("local").body.fields))
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn late_bypass_approves_the_pending_scope_once_and_replays_the_receipt() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let (run_id, operation_id) =
+                pending_operation(service, source(), "write", WorkflowOperationKind::Agent).await;
+            let scope = garcon_contract::workflows::WorkflowSettings {
+                permission_mode: Some(PermissionMode::BypassPermissions),
+                executor_id: Some("local".into()),
+                project_path: Some("/synthetic".into()),
+                agent_id: Some("writer".into()),
+                model: Some("native-a".into()),
+                ..Default::default()
+            };
+            let approval = |id: &str| {
+                intent(WorkflowDecideRequest {
+                    request_id: id.into(),
+                    run_id: run_id.clone(),
+                    operation_id: operation_id.clone(),
+                    choice: String::new(),
+                    fields: WorkflowData::new(),
+                    approve_bypass: true,
+                    bypass_settings: Some(scope.clone()),
+                })
+            };
+            assert!(
+                service
+                    .decide(&browser(), approval("premature"))
+                    .await
+                    .is_err()
+            );
+            service
+                .journal
+                .request_bypass(run_id.clone(), operation_id.clone(), scope.clone())
+                .await
+                .unwrap();
+            let view = service
+                .run_detail(&browser(), run_id.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(view.pending.len(), 1);
+            assert_eq!(view.pending[0].pending_bypass.as_ref(), Some(&scope));
+            let mut stale = approval("stale").body;
+            stale.bypass_settings.as_mut().unwrap().project_path = Some("/different".into());
+            assert!(service.decide(&browser(), intent(stale)).await.is_err());
+            let accepted = service
+                .decide(&browser(), approval("approve"))
+                .await
+                .unwrap();
+            let replay = service
+                .decide(&browser(), approval("approve"))
+                .await
+                .unwrap();
+            assert_eq!(accepted.journal_version, replay.journal_version);
+            assert!(
+                service
+                    .decide(&browser(), approval("duplicate"))
+                    .await
+                    .is_err()
+            );
+            let detail = service.run_detail_record(&run_id).await.unwrap();
+            assert!(detail.pending_bypass.is_empty());
+            assert_eq!(detail.approved_scopes, [scope]);
+            harness.close().await;
+        })
+        .await;
+}
+
 #[tokio::test]
 async fn sidebar_read_projects_mixed_activity_and_confirmed_attempt_links() {
     LocalSet::new()
@@ -1540,6 +1758,64 @@ async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
             harness.close().await;
         })
         .await;
+}
+
+#[test]
+fn sidebar_group_uses_only_unambiguous_launch_projects_or_the_effective_default() {
+    let mut program = crate::workflows::test_support::agent_program();
+    let mut target = target();
+    let mut values = inputs("synthetic");
+    let group = |executor: &str, path: &str| SidebarGroup {
+        executor_id: executor.to_owned(),
+        project_path: path.to_owned(),
+    };
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        group("local", "/projects/synthetic")
+    );
+    let settings = &mut program.actions[0].settings;
+    settings.inherits_project = true;
+    settings.executor_id = Some("saved".into());
+    settings.project_path = Some("/saved".into());
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        group("saved", "/saved")
+    );
+    target.project_spec = Some(WorkflowProjectSpec {
+        executor_id: "temporary".into(),
+        project_path: "/override".into(),
+    });
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        group("temporary", "/override")
+    );
+    let project =
+        |executor: &str| json!({"kind":"project","executorId":executor,"projectPath":"/chosen"});
+    values.insert("other".into(), project("ignored"));
+    program
+        .inputs
+        .insert("other".into(), WorkflowFieldType::Json);
+    program
+        .inputs
+        .insert("primary".into(), WorkflowFieldType::Project);
+    values.insert("primary".into(), project("remote"));
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        group("remote", "/chosen")
+    );
+    program
+        .inputs
+        .insert("second".into(), WorkflowFieldType::ProjectAllowNew);
+    values.insert("second".into(), project("remote"));
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        group("remote", "/chosen")
+    );
+    values.insert("second".into(), project("other"));
+    assert_eq!(
+        SidebarGroup::resolve(&target, &program, &values),
+        SidebarGroup::default()
+    );
 }
 
 #[tokio::test]
@@ -2080,6 +2356,58 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                     .unwrap()
                     .runs
                     .is_empty()
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn publication_rejects_invalid_input_keys_and_preserves_unused_defaults() {
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            harness.use_monty().await;
+            let publish = |name: &str| {
+                let mut bundle = revision_bundle(2);
+                bundle.run_defaults = Some(
+                    serde_json::from_value(json!({
+                        "inputDefaults":{(name):{"kind":"model","executorId":"local","agentId":"writer","model":"native","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null}}
+                    }))
+                    .unwrap(),
+                );
+                intent(WorkflowPublishRequest {
+                    request_id: "publish-defaults".into(),
+                    definition_id: "example".into(),
+                    expected_revision: Some(1),
+                    name: "Example".into(),
+                    bundle,
+                })
+            };
+            for invalid in ["   ", "bad-name", "2reviewers"] {
+                let error = harness
+                    .service
+                    .publish(&browser(), publish(invalid))
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_VALIDATION_FAILED);
+            }
+            let saved = harness
+                .service
+                .publish(&browser(), publish("_former_reviewer2"))
+                .await
+                .unwrap();
+            assert_eq!(saved.revision, 2);
+            let stored = harness
+                .service
+                .journal
+                .bundle(saved.bundle_digest)
+                .await
+                .unwrap()
+                .unwrap();
+            assert_eq!(
+                stored.bundle.run_defaults.unwrap().input_defaults["_former_reviewer2"]["model"],
+                "native"
             );
             harness.close().await;
         })

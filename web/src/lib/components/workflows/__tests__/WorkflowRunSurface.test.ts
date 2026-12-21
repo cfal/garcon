@@ -129,6 +129,24 @@ function parallelDecisions(): WorkflowRunDetail {
 }
 
 describe('WorkflowRunSurface', () => {
+	it('shows the resolved destination before approving a late bypass on an agent step', async () => {
+		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
+		const pendingBypass = { executorId: 'remote', projectPath: '/review', providerRevision: 12, permissionMode: 'bypassPermissions' as const };
+		const operation = { ...reviewLoopTrace()[0], status: 'pending' as const };
+		const pending = { ...pendingDecision(operation.id, 1), kind: operation.kind, choices: [], pendingBypass };
+		const session = mount(detail({ trace: [operation], pending: [pending] }), { decide });
+		const submit = await screen.findByRole('button', { name: 'Submit with bypass' });
+		expect(submit.parentElement?.textContent).toContain('/review');
+		expect(submit.parentElement?.textContent).toContain('Full bypass');
+		expect(screen.queryByRole('button', { name: 'Record decision' })).toBeNull();
+		expect(decide).not.toHaveBeenCalled();
+		await fireEvent.click(submit);
+		await waitFor(() => expect(decide).toHaveBeenCalledWith(expect.objectContaining({
+			operationId: operation.id, bypassSettings: pendingBypass, approveBypass: true,
+		})));
+		session.dispose();
+	});
+
 	it('requires an explicit live choice before submission and presents it before metadata', async () => {
 		const decide = vi.fn<WorkflowRunApi['decide']>(() => new Promise(() => undefined));
 		const session = mount(parallelDecisions(), { decide });
@@ -316,7 +334,7 @@ describe('WorkflowRunSurface', () => {
 			...trace[0],
 			status: 'unknown',
 			attempts: [{
-				number: 1, status: 'unknown', outstandingUnknown: true, reason: 'The executor disconnected after dispatch.',
+				number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true, reason: 'The executor disconnected after dispatch.',
 			}],
 		};
 		const session = mount(
@@ -337,6 +355,27 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
+	it.each([
+		['get_turn', 'failed'],
+		['start-agent', 'completed'],
+	] as const)('allows abandonment without retry on an eligible %s attempt', async (kind, status) => {
+		const operation = { ...reviewLoopTrace()[0], kind, status, attempts: [{ number: 1, status, canAbandon: true }] };
+		const retry = vi.fn<WorkflowRunApi['retry']>();
+		const session = mount(detail({
+			trace: [operation],
+			outstanding: outstanding({ canAbandon: true }),
+		}), { retry });
+		try {
+			session.traceView.select(operation.id);
+			expect(await screen.findByRole('button', { name: 'Abandon run' })).toBeTruthy();
+			expect(screen.queryByRole('button', { name: 'Retry' })).toBeNull();
+			expect(await session.retry(operation.id, 1)).toBe(false);
+			expect(retry).not.toHaveBeenCalled();
+		} finally {
+			session.dispose();
+		}
+	});
+
 	it('offers Retry for a failed workspace read but never for an exact workspace Stop', async () => {
 		const operation = { ...reviewLoopTrace()[0], kind: 'workspace' as const, status: 'failed' as const, result: undefined };
 		const trace: WorkflowRunDetail['trace'] = [
@@ -350,7 +389,7 @@ describe('WorkflowRunSurface', () => {
 				...operation,
 				id: 'op-read',
 				actionId: 'workspace:read_chat',
-				attempts: [{ number: 1, status: 'failed' }, { number: 2, status: 'failed' }],
+				attempts: [{ number: 1, status: 'failed' }, { number: 2, status: 'failed', canRetry: true }],
 			},
 		];
 		const retry = vi.fn<WorkflowRunApi['retry']>(async () => ({ run: detail().run }));
@@ -429,7 +468,7 @@ describe('WorkflowRunSurface', () => {
 
 	it('offers abandon on a stopped run and withholds archive while an unknown outcome is unresolved', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const session = mount(
 			detail({
 				run: { ...detail().run, status: 'stopped' },
@@ -463,7 +502,7 @@ describe('WorkflowRunSurface', () => {
 			causes: [{ kind: 'entry' as const }],
 		}));
 		operations[10] = {
-			...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+			...operations[10], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 		};
 		let head = detail({
 			run: { ...detail().run, status: 'stopped', journalVersion: 7 },
@@ -554,7 +593,7 @@ describe('WorkflowRunSurface', () => {
 			previewDigest: 'sha256:synthetic-budget',
 			bundleDigest: 'sha256:synthetic-review',
 			inputsDigest: 'sha256:synthetic-inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: false,

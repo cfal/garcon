@@ -66,6 +66,8 @@ mod bounds;
 mod mixed_executors;
 mod program_drift;
 mod races;
+#[path = "receipt_tests.rs"]
+mod receipt_tests;
 mod recovery;
 mod script_readiness;
 mod signals;
@@ -79,51 +81,43 @@ const WAIT_STEPS: usize = 2_000;
 const START_MS: i64 = 1_735_776_000_000;
 
 const ONE_AGENT: &str = r#"
-write = agent(name="write", prompt="Draft.")
 async def run(wf, inputs):
-    return (await wf.run(write, {}))["text"]
+    return (await wf.start_chat_blocking("Draft.", name="write"))["text"]
 
 workflow(name="One", run=run)
 "#;
 
 const REVIEW: &str = r#"
-write = agent(name="write", prompt="Draft.")
-fix = agent(name="fix", prompt="Revise.")
-review = user_decision(name="review", prompt="Ready?", choices=[{"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}])
 async def run(wf, inputs):
-    draft = await wf.run(write, {})
+    draft = await wf.start_chat_blocking("Draft.", name="write")
     while True:
-      answer = await wf.ask(review, { "text": draft["text"] })
+      answer = await wf.ask("Ready?", name="review", choices=[{"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}], data={ "text": draft["text"] })
       if answer["choice"] == "approve":
           return draft["text"]
-      draft = await wf.fork(fix, draft["checkpoint"], { "feedback": answer["feedback"] })
+      draft = await wf.fork(draft["checkpoint"], "Revise.", name="fix", data={ "feedback": answer["feedback"] })
 
 workflow(name="Review", run=run)
 "#;
 
 const FAN_OUT: &str = r#"
-research = agent(name="research", prompt="Find.", signals={"finding": {"claim": "text"}})
-check = user_decision(name="check", prompt="Check.", choices=[{"id": "ok"}])
 async def run(wf, inputs):
     async def verify(branch, item):
-        return (await branch.ask(check, item["data"]))["choice"]
-    return await wf.each(research, "finding", {}, {"verify": verify, "audit": verify})
+        return (await branch.ask("Check.", name="check", choices=[{"id": "ok"}], data=item["data"]))["choice"]
+    return await wf.each("Find.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"verify": verify, "audit": verify})
 
 workflow(name="Fan out", run=run)
 "#;
 
 const SHELL: &str = r#"
-printer = shell(name="print", script="""printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json""")
 async def run(wf, inputs):
-    return (await wf.run(printer, { "zeta": "last", "label": 'a $name; "q"', "alpha": { "b": "two", "a": "one" } }))["exit_code"]
+    return (await wf.run_shell_blocking("""printf '%s' "$GARCON_WORKFLOW_INPUT_JSON" > out.json""", name="print", data={ "zeta": "last", "label": 'a $name; "q"', "alpha": { "b": "two", "a": "one" } }))["exit_code"]
 
 workflow(name="Shell", run=run)
 "#;
 
 const DECISION_ONLY: &str = r#"
-choose = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}, {"id": "no"}])
 async def run(wf, inputs):
-    return (await wf.ask(choose, {}))["choice"]
+    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}]))["choice"]
 
 workflow(name="Choice", run=run)
 "#;
@@ -159,6 +153,7 @@ fn launch(executor_id: &str, model: &str) -> ApprovedLaunch {
 
 fn agent_launch(executor_id: &str, agent_id: &str, model: &str) -> ApprovedLaunch {
     ApprovedLaunch {
+        provider_revision: None,
         executor_id: executor_id.into(),
         project_path: "/synthetic/project".into(),
         requested_project_path: "/synthetic/project".into(),
@@ -234,6 +229,13 @@ fn revoked() -> DomainError {
 
 #[async_trait(?Send)]
 impl LaunchAdmission for FakeAdmission {
+    async fn resolve_resume(
+        &self,
+        chat: &garcon_chats::registry_contracts::ChatRegistryEntry,
+    ) -> Result<garcon_contract::workflows::WorkflowSettings, DomainError> {
+        Ok(crate::workflows::launch::resume_settings(chat))
+    }
+
     fn executor_ready(&self, _: &str) -> bool {
         let callback = self.on_ready.take();
         if let Some(callback) = callback {
@@ -337,6 +339,7 @@ pub(super) struct FakeManaged {
     dispatched: RefCell<Vec<Dispatched>>,
     accepted: Cell<usize>,
     stops: RefCell<Vec<ManagedTurnKey>>,
+    continuation: RefCell<Option<(ManagedTurnKey, ManagedTurnKey)>>,
     fenced_stops: RefCell<Vec<bool>>,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
     watch_limit: Cell<Option<usize>>,
@@ -429,6 +432,21 @@ impl FakeManaged {
 
     fn dispatched(&self, index: usize) -> Dispatched {
         self.dispatched.borrow()[index].clone()
+    }
+
+    fn link_continuation(&self, original: &ManagedTurnKey) -> ManagedTurnKey {
+        assert!(
+            self.watches
+                .borrow()
+                .contains_key(original.chat_id.as_str())
+        );
+        let continuation = ManagedTurnKey {
+            chat_id: original.chat_id.clone(),
+            turn_id: "script-reply".into(),
+        };
+        self.continuation
+            .replace(Some((original.clone(), continuation.clone())));
+        continuation
     }
 
     fn stops(&self) -> Vec<ManagedTurnKey> {
@@ -677,7 +695,15 @@ impl ManagedExecution for FakeManaged {
             .iter()
             .any(|dispatched| dispatched.turn == *turn && dispatched.fence.is_closed());
         self.fenced_stops.borrow_mut().push(fenced);
-        self.stops.borrow_mut().push(turn.clone());
+        let target = self
+            .continuation
+            .borrow()
+            .as_ref()
+            .filter(|(original, _)| {
+                original == turn && self.watches.borrow().contains_key(turn.chat_id.as_str())
+            })
+            .map_or_else(|| turn.clone(), |(_, reply)| reply.clone());
+        self.stops.borrow_mut().push(target);
         let held = self.stop_hold.borrow_mut().take();
         if let Some(held) = held {
             let _ = held.await;
@@ -717,18 +743,72 @@ struct Composed {
 
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
+    managed: std::rc::Weak<FakeManaged>,
+    uncertain_start: Cell<bool>,
+    resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
+
     calls: RefCell<Vec<WorkflowWorkspaceCall>>,
     hold: RefCell<Option<oneshot::Receiver<()>>>,
     scheduled: Cell<usize>,
-    sent: Cell<usize>,
-    uncertain_send: Cell<bool>,
-    resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
-    send_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
-    queued_send: RefCell<Option<super::workspace::QueuedSendAuthority>>,
 }
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for FakeWorkspace {
+    fn resume_chat(
+        &self,
+        chat_id: &ChatId,
+    ) -> Option<garcon_chats::registry_contracts::ChatRegistryEntry> {
+        let mut chat = garcon_chats::store::NewChatRegistryEntry::new(
+            chat_id.clone(),
+            "claude".into(),
+            "synthetic-model".into(),
+            "/synthetic/project".into(),
+            garcon_contract::preambles::ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        )
+        .entry;
+        chat.agent_ownership_epoch = "epoch-a".into();
+        Some(chat)
+    }
+
+    async fn resume(
+        &self,
+        request: super::workspace::ResumeRequest,
+    ) -> Result<super::workspace::ResumeAccepted, ManagedDispatchError> {
+        let fence = request.fence;
+        let dispatch_allowed =
+            Rc::new(move || !fence.signal.is_cancelled() && (fence.is_current)());
+        if !dispatch_allowed() {
+            return Err(ManagedDispatchError::Refused(revoked().into()));
+        }
+        self.resume_fence.replace(Some(dispatch_allowed));
+        let turn = ManagedTurnKey {
+            chat_id: request.chat_id,
+            turn_id: if request.allow_steer {
+                "active".into()
+            } else {
+                request.turn_id
+            },
+        };
+        let events = self
+            .managed
+            .upgrade()
+            .unwrap()
+            .watch(
+                turn.clone(),
+                garcon_execution::managed_operation::ManagedSignalIntake::None,
+            )
+            .unwrap();
+        Ok(super::workspace::ResumeAccepted {
+            turn,
+            steered: request.allow_steer,
+            uncertain_start: !request.allow_steer && self.uncertain_start.get(),
+            events,
+        })
+    }
+
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
@@ -738,52 +818,6 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         let hold = self.hold.borrow_mut().take();
         if let Some(hold) = hold {
             let _ = hold.await;
-        }
-        if let WorkflowWorkspaceCall::ResumeAgent { chat_id, .. } = call {
-            if !(context.dispatch_allowed)() {
-                return Err(ManagedDispatchError::Refused(revoked().into()).into());
-            }
-            self.resume_fence.replace(Some(context.dispatch_allowed));
-            return Ok(WorkflowWorkspaceResult::ResumeAgent {
-                chat_id: chat_id.clone(),
-                turn_id: Some("synthetic-turn".into()),
-                uncertain: false,
-            }
-            .into());
-        }
-        if let WorkflowWorkspaceCall::SendMessage { recipients, .. } = call {
-            use garcon_contract::script_result::{
-                ScriptMessageEffect, ScriptMessageEffectStatus as Status,
-            };
-            let allowed = (context.dispatch_allowed)();
-            if allowed {
-                self.sent.set(self.sent.get() + 1);
-                self.send_fence.replace(Some(context.dispatch_allowed));
-                self.queued_send.replace(context.queued_send);
-            }
-            return Ok(WorkflowWorkspaceResult::SendMessage {
-                recipients: recipients
-                    .iter()
-                    .enumerate()
-                    .map(|(index, chat_id)| {
-                        let (status, reason) = if !allowed {
-                            (Status::Rejected, Some("target-unavailable".into()))
-                        } else if index == 0 {
-                            (Status::Queued, None)
-                        } else if self.uncertain_send.get() {
-                            (Status::Unknown, Some("delivery-unknown".into()))
-                        } else {
-                            (Status::Rejected, Some("target-not-found".into()))
-                        };
-                        ScriptMessageEffect {
-                            chat_id: chat_id.clone(),
-                            status,
-                            reason,
-                        }
-                    })
-                    .collect(),
-            }
-            .into());
         }
         if let WorkflowWorkspaceCall::SchedulePrompt { chat_id, schedule } = call {
             if !(context.dispatch_allowed)() {
@@ -862,6 +896,7 @@ fn compose(
         dispatched: RefCell::default(),
         accepted: Cell::new(0),
         stops: RefCell::default(),
+        continuation: RefCell::default(),
         fenced_stops: RefCell::default(),
         watches: Rc::default(),
         watch_limit: Cell::new(None),
@@ -871,7 +906,10 @@ fn compose(
         }),
     });
     let admission = Rc::new(FakeAdmission::default());
-    let workspace = Rc::new(FakeWorkspace::default());
+    let workspace = Rc::new(FakeWorkspace {
+        managed: Rc::downgrade(&managed),
+        ..Default::default()
+    });
     let allocation_fails = Rc::new(Cell::new(false));
     let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
     let next_id = Rc::new(Cell::new(0u64));
@@ -981,10 +1019,10 @@ impl Harness {
             receipt: receipt("start"),
             run_id: RUN.into(),
             source: RunSource::Draft {
-                bundle: PinnedBundle {
+                bundle: Box::new(PinnedBundle {
                     digest: digest.clone(),
                     bundle,
-                },
+                }),
             },
             snapshot: RunSnapshot {
                 snapshot_version: crate::workflows::preview::WORKFLOW_SNAPSHOT_VERSION,
@@ -995,6 +1033,7 @@ impl Harness {
                     executor_id: EXECUTOR.into(),
                     project_path: "/synthetic/project".into(),
                     agent_id: "claude".into(),
+                    ..Default::default()
                 },
                 name: program.name.clone(),
                 inputs: WorkflowData::new(),
@@ -1010,6 +1049,7 @@ impl Harness {
                 targets: RunTargets {
                     executors: BTreeSet::from([EXECUTOR.into()]),
                     api_providers: BTreeSet::new(),
+                    selections: Vec::new(),
                 },
                 budget: RunBudget {
                     launches,
@@ -1094,6 +1134,9 @@ impl Harness {
     async fn decide(&self, operation_id: &str, choice: &str, fields: WorkflowData) {
         self.journal
             .decide(DecideRequest {
+                approve_bypass: false,
+                selections: Vec::new(),
+                bypass_settings: None,
                 receipt: receipt(&format!("decide-{operation_id}")),
                 run_id: RUN.into(),
                 operation_id: operation_id.into(),
@@ -1209,7 +1252,7 @@ fn each_review_pass_forks_the_exact_recorded_checkpoint() {
             .checks
             .borrow()
             .iter()
-            .filter(|check| check.action_id == "fix")
+            .filter(|check| matches!(check.action_id.as_str(), "fix" | "fix_b"))
             .cloned()
             .collect();
         assert_eq!(fork_checks.len(), 2);

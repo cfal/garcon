@@ -92,6 +92,7 @@
 	let saving = $state.raw<{
 		session: WorkflowDraftSession;
 		action: 'import' | 'duplicate' | 'defaults';
+		program?: WorkflowPreparedRevision['program'];
 	} | null>(null);
 	let deleting = $state.raw<{
 		name: string;
@@ -501,7 +502,7 @@
 				prepared.bundle,
 				action === 'duplicate',
 			);
-			saving = { session, action };
+			saving = { session, action, program: prepared.program };
 			return;
 		}
 		if (!prepared.program || prepared.diagnostics.some((d) => d.severity === 'error')) return;
@@ -825,6 +826,7 @@
 		{#snippet defaultsEditor()}
 			{#if pending.action === 'defaults'}
 				<WorkflowRunDefaults
+					program={pending.program ?? undefined}
 					defaults={pending.session.runDefaults}
 					onchange={(value) => pending.session.setRunDefaults(value)}
 					executorId={workspaceContext.current?.executorId ?? 'local'}

@@ -66,9 +66,10 @@ into the call as keyword arguments, for example `list_chats(limit=10)`.
 Drop empty options dictionaries entirely, as in `list_chats()`. Keep nested
 data such as `script_permissions={"mode": "off"}` and ticket patches intact.
 Update installed [script preambles](garcon-script-preambles.md) and their
-guidance as well. [Workflows](workflow-engine.md) retain their own call
-signatures, including the positional `emit_signal(signal, key, data)` directive
-for subscribed turns.
+guidance as well. [Workflows](workflow-engine.md) use the same names and
+keyword arguments after `await`, as in `await wf.list_chats(limit=10)`. A
+subscribed producer keeps the positional `emit_signal(signal, key, data)`
+directive.
 
 ## Authoring and execution
 

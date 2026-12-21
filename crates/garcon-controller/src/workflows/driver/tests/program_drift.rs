@@ -6,10 +6,10 @@ fn restart_refuses_drift_in_an_unused_declaration_before_first_intent() {
         let harness = Harness::open().await;
         let mut request = harness.start_request(
             r#"
-active = agent(name="active", prompt="Prepare a draft.")
-unused = agent(name="unused", prompt="Review the draft.")
 async def run(wf, inputs):
-    return (await wf.run(active, {}))["text"]
+    if False:
+        return await wf.start_chat_blocking("Review the draft.", name="unused")
+    return (await wf.start_chat_blocking("Prepare a draft.", name="active"))["text"]
 
 workflow(name="Approval", run=run)
 "#,

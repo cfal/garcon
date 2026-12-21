@@ -52,7 +52,7 @@ crates/
   garcon-chats/                  Chat registry, metadata, carryover, ownership journal
   garcon-ledger/                 Authoritative per-chat SQLite transcript
   garcon-stores/                 Other workspace stores; tickets on a SQLite worker, and the workflow stores
-  garcon-workflows/              Workflow declarations, journal replay and fixture-only simulation
+  garcon-workflows/              Workflow call sites, turn results, journal replay and fixture-only simulation
   garcon-script/                 Stateless script stepping and host call verification
   garcon-eval-protocol/          Private evaluator messages and limits
   garcon-eval-client/            Evaluator child launch, isolation and supervision

@@ -1,3 +1,7 @@
+import { nativeCatalogAgent } from '../../../../test/model-catalog';
+import * as files from '$lib/api/files';
+import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture.js';
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type {
@@ -17,8 +21,11 @@ import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.j
 import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import WorkflowSavedLaunchTestHost from './WorkflowSavedLaunchTestHost.svelte';
 
+vi.mock('$lib/api/files', () => ({ browseDirectory: vi.fn(), createDirectory: vi.fn() }));
+
 const server = vi.hoisted(() => ({
 	previews: [] as WorkflowPreviewRequest[],
+	previewDigest: undefined as string | undefined,
 	starts: [] as WorkflowStartRequest[],
 	runs: new Map<string, string>(),
 	failures: [] as unknown[],
@@ -31,10 +38,10 @@ vi.mock('$lib/api/workflows.js', () => ({
 		const published = 'published' in request.source ? request.source.published : null;
 		const revision = published?.revision ?? 0;
 		return {
-			previewDigest: `sha256:preview-${revision}`,
+			previewDigest: server.previewDigest ?? `sha256:preview-${revision}`,
 			bundleDigest: `sha256:bundle-${revision}`,
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: revision === 99,
@@ -68,6 +75,7 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 	server.previews.length = 0;
+	server.previewDigest = undefined;
 	server.starts.length = 0;
 	server.runs.clear();
 	server.failures.length = 0;
@@ -97,10 +105,356 @@ async function previewAndStart(label = 'Run', topic?: string): Promise<void> {
 }
 
 function folder(): HTMLInputElement {
-	return screen.getByRole('textbox', { name: 'Folder' }) as HTMLInputElement;
+	return screen.getByRole('textbox', { name: 'Project Path' }) as HTMLInputElement;
 }
 
 describe('saved launch', () => {
+	function modelTarget() {
+		const executors = new ExecutorsStore();
+		executors.applySnapshot([localExecutor]);
+		const catalog = new ModelCatalogStore();
+		catalog.reconcileExecutors([localExecutor]);
+		catalog.agentModels = {
+			claude: [{ value: 'opus', label: 'Opus' }],
+			codex: [{ value: 'gpt-5.5', label: 'GPT-5.5' }],
+		};
+		catalog.agentMetadata = {
+			claude: { ...nativeCatalogAgent('claude', catalog.agentModels.claude), label: 'Claude' },
+			codex: { ...nativeCatalogAgent('codex', catalog.agentModels.codex), label: 'Codex', supportedThinkingModes: ['none', 'high'] },
+		};
+		catalog.lastValidatedAt = Date.now();
+		return { executors, catalog };
+	}
+
+	const codex = { kind: 'model', executorId: 'local', agentId: 'codex', model: 'gpt-5.5', thinkingMode: 'none', apiProviderId: null, modelEndpointId: null } as const;
+	const claude = { ...codex, agentId: 'claude', model: 'opus', thinkingMode: null };
+
+	it('submits one shared role prefill as ordinary input and invalidates approval when cleared', async () => {
+		const reviewer = { ...codex, thinkingMode: 'high' } as const;
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			inputSchema: { reviewer: 'model' }, runDefaults: { inputDefaults: { reviewer } },
+			actions: [
+				{ id: 'first', kind: 'agent', settings: { dynamicModel: true, }, choices: [], signals: {} },
+				{ id: 'second', kind: 'agent', settings: { dynamicModel: true,  agentId: 'codex' }, choices: [], signals: {} },
+			],
+		});
+		expect(document.querySelectorAll('[data-workflow-model-input]')).toHaveLength(1);
+		expect(document.querySelector('[data-workflow-launch-model]')).toBeNull();
+		const run = element('[data-workflow-start]');
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(server.previews[0].inputs).toEqual({ reviewer });
+		await fireEvent.click(run);
+		await waitFor(() => expect(server.starts[0].inputs).toEqual({ reviewer }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+		expect(run).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+		expect(document.querySelector('[data-workflow-preview-summary]')).toBeNull();
+	});
+
+	it('prefills Run again from previous inputs ahead of defaults and omits undeclared fields', async () => {
+		const reviewer = codex;
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			inputSchema: { reviewer: 'model', task: 'text' },
+			runDefaults: { inputDefaults: { reviewer: claude } },
+			previousInputs: { reviewer, task: 'Check this', removed: true },
+		});
+		expect(screen.getByRole('textbox', { name: /task/ })).toHaveProperty('value', 'Check this');
+		await waitFor(() => expect(server.previews[0]?.inputs).toEqual({ reviewer, task: 'Check this' }));
+	});
+
+	it('keeps a missing executor visible and blocks the stale model', () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			inputSchema: { reviewer: 'model' },
+			previousInputs: { reviewer: { ...claude, executorId: 'missing' } },
+		});
+		expect(screen.getByRole('option', {name: 'missing'})).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+	});
+
+	it('requires an explicit model for an empty role and allows choosing its agent', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			inputSchema: { reviewer: 'model' },
+			actions: [{ id: 'review', kind: 'agent', settings: { dynamicModel: true,  agentId: 'codex' }, choices: [], signals: {} }],
+		});
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+		await fireEvent.click(element('[data-slot="model-selector-trigger"]'));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Codex\b/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /GPT-5.5/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Default Provider default effort/ }));
+		await waitFor(() => expect(server.previews[0]?.inputs).toEqual({ reviewer: codex }));
+	});
+
+	it('starts a question without a placeholder model or folder', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(),
+			project: {executorId: 'local', projectPath: ''},
+			actions: [{id: 'ask', kind: 'user_decision', choices: [], settings: {}, signals: {}}],
+		});
+		expect(document.querySelector('[data-workflow-launch-folder]')).toBeNull();
+		await waitFor(() => expect(server.previews[0]?.inputs).toEqual({}));
+		expect(server.previews[0]?.target).toEqual({ executorId: 'local', projectPath: '', agentId: '' });
+	});
+
+	it.each([false, true])('allows choosing the target agent for a fixed route without an agent (mixed roles: %s)', async (mixed) => {
+		const reviewer = claude;
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			inputSchema: mixed ? { reviewer: 'model' } : {},
+			runDefaults: mixed ? { inputDefaults: { reviewer } } : undefined,
+			actions: [
+				{
+					id: 'write', kind: 'agent', choices: [], signals: {},
+					settings: { inheritsProject: true, model: 'fixed-model', apiProviderId: 'provider', modelEndpointId: 'endpoint' },
+				},
+				...(mixed ? [{ id: 'review', kind: 'agent' as const, settings: { dynamicModel: true, }, choices: [], signals: {} }] : []),
+			],
+		});
+		expect(document.querySelector('[data-workflow-launch-model]')).toBeNull();
+		await fireEvent.click(screen.getByText('Run defaults'));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Agent' }), { target: { value: 'codex' } });
+		await fireEvent.click(element('[data-workflow-preview]'));
+		expect(server.previews[0].target).toEqual({ executorId: 'local', projectPath: '/synthetic/project', agentId: 'codex' });
+		expect(server.previews[0].inputs).toEqual(mixed ? { reviewer } : {});
+	});
+
+	it.each([
+		{ inheritsModel: undefined, inheritsProject: undefined },
+		{ inheritsModel: true, inheritsProject: false },
+		{ inheritsModel: false, inheritsProject: true },
+	])('uses inheritance flags when literal values equal saved defaults: %o', (flags) => {
+		const projectSpec = { kind: 'project', executorId: 'local', projectPath: '/saved' } as const;
+		const settings = { agentId: 'claude', model: 'opus', executorId: 'local', projectPath: '/saved', ...flags };
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			runDefaults: { modelSpec: claude, projectSpec },
+			actions: [{ id: 'review', kind: 'agent', settings, choices: [], signals: {} }],
+		});
+		expect(!!document.querySelector('[data-workflow-launch-model]')).toBe(!!flags.inheritsModel);
+		expect(!!document.querySelector('[data-workflow-launch-folder]')).toBe(!!flags.inheritsProject);
+	});
+
+	it('offers a model for a named agent while ignoring an incompatible saved default', () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			runDefaults: { modelSpec: { ...claude, executorId: 'missing' } },
+			actions: [{ id: 'review', kind: 'agent', settings: { agentId: 'codex', inheritsModel: true }, choices: [], signals: {} }],
+		});
+		expect(within(element('[data-workflow-launch-model]')).getByRole('button', { name: 'Choose a model' })).toBeTruthy();
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', false);
+		expect(document.querySelector('[data-workflow-launch-folder]')).toBeNull();
+	});
+
+	it('omits conversational defaults for Shell', () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: modelTarget(),
+			actions: [{ id: 'tests', kind: 'shell', settings: { inheritsProject: true }, choices: [], signals: {} }],
+		});
+		expect(document.querySelector('[data-workflow-launch-model]')).toBeNull();
+	});
+
+	it('commits the first run-wide model with default effort for the current agent', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1,
+			receipt: receiptFor(),
+			onstarted: vi.fn(),
+			targetContext: modelTarget(),
+			runDefaults: { agentId: 'codex' },
+			actions: [
+				{ id: 'review', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true }, choices: [], signals: {} },
+			],
+		});
+		await fireEvent.click(screen.getByText('Run defaults'));
+		await fireEvent.click(element('[data-slot="model-selector-trigger"]'));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Codex\b/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /GPT-5.5/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Default Provider default effort/ }));
+		await waitFor(() =>
+			expect(server.previews.at(-1)?.target).toMatchObject({
+				agentId: 'codex',
+				modelSpec: { model: 'gpt-5.5', thinkingMode: 'none' },
+			}),
+		);
+	});
+
+	it('offers temporary overrides for resolved saved specs and blocks an unfinished executor change', async () => {
+		const { executors, catalog } = modelTarget();
+		const inventory = [localExecutor, { ...remoteExecutor, availability: 'offline' as const }];
+		executors.applySnapshot(inventory);
+		catalog.reconcileExecutors(inventory);
+		const projectSpec = { kind: 'project', executorId: 'local', projectPath: '/saved' } as const;
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: { executors, catalog },
+			runDefaults: { modelSpec: claude, projectSpec },
+			actions: [{ id: 'review', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true, agentId: 'claude', model: 'opus', executorId: 'local', projectPath: '/saved' }, choices: [], signals: {} }],
+		});
+		await fireEvent.click(screen.getByText('Run defaults'));
+		expect(folder().value).toBe('/saved');
+		const model = within(screen.getByRole('group', { name: 'Default model for this run' }));
+		const previewButton = element('[data-workflow-preview]');
+		expect(previewButton).toHaveProperty('disabled', false);
+		await fireEvent.change(model.getByRole('combobox'), {target: {value: remoteExecutor.id}});
+		expect(previewButton).toHaveProperty('disabled', true);
+		expect(folder().value).toBe('/saved');
+		await fireEvent.click(model.getByRole('button', {name: 'Clear'}));
+		expect(previewButton).toHaveProperty('disabled', false);
+		expect(model.getByRole('combobox')).toHaveProperty('value', 'local');
+	});
+
+	it('shows saved defaults without sending an override until the Settings picker commits a choice', async () => {
+		const { executors, catalog } = modelTarget();
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: { executors, catalog },
+			runDefaults: { modelSpec: claude },
+			actions: [{ id: 'review', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true }, choices: [], signals: {} }],
+		});
+		const run = screen.getByRole('button', { name: 'Run' });
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(server.previews[0].target).not.toHaveProperty('modelSpec');
+		await fireEvent.click(screen.getByText('Run defaults'));
+		expect(screen.getByRole('group', { name: 'Default model for this run' })).toBeTruthy();
+		expect(screen.getByText('Applies to steps without a model. Your saved workflow stays unchanged.')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Use defaults' })).toBeNull();
+		expect(screen.queryByRole('combobox', { name: 'Agent' })).toBeNull();
+		expect(element('[data-workflow-launch-model]').textContent).toContain('Opus');
+		await fireEvent.click(element('[data-slot="model-selector-trigger"]'));
+		await fireEvent.click(await screen.findByRole('button', { name: /^Codex\b/ }));
+		await fireEvent.click(await screen.findByRole('option', { name: /GPT-5.5/ }));
+		await fireEvent.click(screen.getByRole('button', { name: /^Default Provider default effort/ }));
+		expect(run).toHaveProperty('disabled', true);
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(server.previews.at(-1)?.target).toMatchObject({ modelSpec: codex });
+		await fireEvent.click(run);
+		expect(server.starts[0].target).toEqual(server.previews.at(-1)?.target);
+		await fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+		expect(element('[data-workflow-launch-model]').textContent).toContain('Opus');
+	});
+
+	it('shows a pin failure and rolls back without changing the selected path', async () => {
+		const remoteSettings = createRemoteSettingsStore();
+		remoteSettings.snapshot = makeRemoteSettingsSnapshot();
+		vi.spyOn(remoteSettings, 'update').mockRejectedValue(new Error('offline'));
+		render(WorkflowSavedLaunchTestHost, { revision: 1, receipt: receiptFor(), remoteSettings, onstarted: vi.fn() });
+		await fireEvent.click(screen.getByRole('button', { name: 'Pin project path' }));
+		expect((await screen.findByRole('alert')).textContent).toContain('Could not update pinned project paths');
+		expect(remoteSettings.snapshot.paths.pinnedProjectPaths).toEqual([]);
+		expect(folder().value).toBe('/synthetic/project');
+	});
+
+	it('keeps project fields accessible and hides only redundant legends', () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), actions: [],
+			inputSchema: { project: 'project', project_path: 'project', output_project: 'project' },
+		});
+		for (const name of ['project', 'project_path', 'output_project']) {
+			const group = screen.getByRole('group', { name });
+			expect(group.querySelector('legend')?.classList.contains('sr-only')).toBe(name !== 'output_project');
+			expect(within(group).getByRole('textbox', { name: 'Project Path' })).toBeTruthy();
+		}
+	});
+
+	it('pairs a cross-executor pin with its field and keeps a prospective path independent', async () => {
+		const remoteSettings = createRemoteSettingsStore();
+		remoteSettings.snapshot = makeRemoteSettingsSnapshot({
+			paths: { byExecutor: { 'remote-default': { pinnedPaths: ['/worker/app'], recentPaths: [] } } },
+		});
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), remoteSettings, onstarted: vi.fn(), actions: [],
+			inputSchema: { source: 'project', destination: { type: 'project', allowNew: true } },
+		});
+		const destination = within(screen.getByRole('group', { name: 'destination' }));
+		expect(destination.getByRole('button', {name: 'Browse folders'})).toHaveProperty('disabled', true);
+		await fireEvent.input(destination.getByRole('textbox'), {target: {value: '/new/folder'}});
+		const source = within(screen.getByRole('group', {name: 'source'}));
+		await fireEvent.click(source.getByRole('button', { name: 'Other executors…' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Other executor: \/worker\/app/ }));
+		await waitFor(() => expect(server.previews[0]?.inputs).toEqual({
+			source: {kind: 'project', executorId: 'remote-default', projectPath: '/worker/app'},
+			destination: {kind: 'project', executorId: 'local', projectPath: '/new/folder'},
+		}));
+		expect(source.getByRole('button', {name: 'Browse folders'})).toHaveProperty('disabled', false);
+		expect(files.browseDirectory).not.toHaveBeenCalled();
+	});
+
+	it('applies another executor’s pin and replaces the previous preview before starting', async () => {
+		const remoteSettings = createRemoteSettingsStore();
+		remoteSettings.snapshot = makeRemoteSettingsSnapshot({
+			paths: { byExecutor: { 'remote-default': { pinnedPaths: ['/worker/app'], recentPaths: [] } } },
+		});
+		render(WorkflowSavedLaunchTestHost, { revision: 1, receipt: receiptFor(), remoteSettings, onstarted: vi.fn() });
+		const run = screen.getByRole('button', { name: 'Run' });
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(screen.getByRole('button', { name: 'Browse folders' })).toHaveProperty('disabled', true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Other executors…' }));
+		await fireEvent.click(await screen.findByRole('button', { name: /Other executor: \/worker\/app/ }));
+		expect(run).toHaveProperty('disabled', true);
+		expect(folder().value).toBe('/worker/app');
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		await fireEvent.click(run);
+		const target = { executorId: 'remote-default', projectPath: '/worker/app', agentId: 'synthetic-default', projectSpec: {kind: 'project', executorId: 'remote-default', projectPath: '/worker/app'} };
+		expect(server.previews.at(-1)?.target).toEqual(target);
+		expect(server.starts[0].target).toEqual(target);
+	});
+
+	it('keeps the mobile Project Path editable on tap and browses only from the button', async () => {
+		const browse = vi.mocked(files.browseDirectory).mockResolvedValue([]);
+		try {
+			render(WorkflowSavedLaunchTestHost, {
+				revision: 1, receipt: receiptFor(), isMobile: true, onstarted: vi.fn(),
+				project: { executorId: 'remote-default', projectPath: '' },
+			});
+			const field = folder();
+			const browser = screen.getByRole('button', { name: 'Browse folders' });
+			expect(browser).toHaveProperty('disabled', false);
+			await fireEvent.pointerDown(field, { pointerType: 'touch' });
+			field.focus();
+			await fireEvent.pointerUp(field, { pointerType: 'touch' });
+			await fireEvent.click(field);
+			expect(field.getAttribute('inputmode')).not.toBe('none');
+			expect(document.activeElement).toBe(field);
+			expect(field.readOnly).toBe(false);
+			await fireEvent.input(field, { target: { value: '/worker/typed' } });
+			expect(browse).not.toHaveBeenCalled();
+			await fireEvent.click(element('[data-workflow-preview]'));
+			expect(server.previews[0].target.projectPath).toBe('/worker/typed');
+			await fireEvent.click(browser);
+			await waitFor(() => expect(browse).toHaveBeenCalledWith('/worker/typed', expect.anything(), 'remote-default'));
+		} finally {
+			browse.mockRestore();
+		}
+	});
+
+	it('pins and unpins only on the selected executor and browses there', async () => {
+		const remoteSettings = createRemoteSettingsStore();
+		remoteSettings.snapshot = makeRemoteSettingsSnapshot({ paths: { pinnedProjectPaths: ['/local'] } });
+		const update = vi.spyOn(remoteSettings, 'update').mockImplementation(async () => remoteSettings.snapshot!);
+		const browse = vi.mocked(files.browseDirectory).mockResolvedValue([]);
+		try {
+			render(WorkflowSavedLaunchTestHost, {
+				revision: 1, receipt: receiptFor(), remoteSettings, onstarted: vi.fn(),
+				project: { executorId: 'remote-default', projectPath: '/worker/app' },
+			});
+			await fireEvent.click(screen.getByRole('button', { name: 'Pin project path' }));
+			const pin = await screen.findByRole('button', { name: '/worker/app' });
+			expect(update).toHaveBeenCalledWith({ paths: { byExecutor: { 'remote-default': { pinnedPaths: ['/worker/app'] } } } });
+			await fireEvent.input(folder(), { target: { value: '/other' } });
+			await fireEvent.click(pin);
+			expect(folder().value).toBe('/worker/app');
+			await fireEvent.click(screen.getByRole('button', { name: 'Unpin project path' }));
+			await waitFor(() => expect(update).toHaveBeenLastCalledWith({ paths: { byExecutor: { 'remote-default': { pinnedPaths: [] } } } }));
+			expect(remoteSettings.snapshot.paths.pinnedProjectPaths).toEqual(['/local']);
+			const browser = screen.getByRole('button', { name: 'Browse folders' });
+			await waitFor(() => expect(browser).toHaveProperty('disabled', false));
+			await fireEvent.click(browser);
+			await waitFor(() => expect(browse).toHaveBeenCalledWith('/worker', expect.anything(), 'remote-default'));
+		} finally {
+			browse.mockRestore();
+		}
+	});
+
 	it('shows the only executor in the heading and keeps its default folder editable', async () => {
 		const executors = new ExecutorsStore();
 		executors.applySnapshot([localExecutor]);
@@ -112,27 +466,27 @@ describe('saved launch', () => {
 		});
 		expect(element('[data-workflow-launch-context]').textContent?.trim()).toBe('Revision 1 · Local');
 		expect(document.querySelector('[data-workflow-launch-executor]')).toBeNull();
-		expect(element('[data-workflow-launch-folder]').closest('details')).toBeNull();
+		expect(element('[data-workflow-launch-folder]').closest('details')).toBeTruthy();
 		expect(folder().value).toBe('/synthetic/project');
 		await fireEvent.input(folder(), { target: { value: '/local/edit' } });
 		expect(folder().value).toBe('/local/edit');
 	});
 
-	it('asks for a missing folder outside advanced options on the selected executor', async () => {
+	it('asks for a missing folder in run defaults on the selected executor', async () => {
 		render(WorkflowSavedLaunchTestHost, {
 			revision: 1, receipt: receiptFor(), onstarted: vi.fn(),
 			project: { executorId: 'remote-shared', projectPath: '' },
 		});
 		expect(element('[data-workflow-launch-context]').textContent?.trim()).toBe('Revision 1');
-		expect(element('[data-workflow-launch-executor]').closest('details')).toBeNull();
+		expect(element('[data-workflow-launch-executor]').closest('details')).toBeTruthy();
 		expect(element('[data-workflow-launch-executor]')).toHaveProperty('value', 'remote-shared');
 		expect(screen.getByRole('option', { name: 'Shared executor' })).toBeTruthy();
-		expect(folder().closest('details')).toBeNull();
+		expect(folder().closest('details')).toBeTruthy();
 		expect(element('[data-workflow-launch] details')).toHaveProperty('open', false);
 		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
 		await fireEvent.input(folder(), { target: { value: '/remote/work' } });
 		await waitFor(() => expect(server.previews[0]?.target).toEqual({
-			executorId: 'remote-shared', projectPath: '/remote/work', agentId: 'synthetic-other',
+			executorId: 'remote-shared', projectPath: '/remote/work', agentId: 'synthetic-other', projectSpec: { kind: 'project', executorId: 'remote-shared', projectPath: '/remote/work' },
 		}));
 	});
 
@@ -196,6 +550,59 @@ describe('saved launch', () => {
 		});
 	});
 
+	it.each(['roles', 'fixed', 'unavailable'])('handles delayed worker discovery for %s without retargeting', async (kind) => {
+		const { executors, catalog } = modelTarget();
+		const inventory = [localExecutor, remoteExecutor];
+		executors.applySnapshot(inventory);
+		catalog.reconcileExecutors(inventory);
+		const pending = Promise.withResolvers<Response>();
+		vi.stubGlobal('fetch', vi.fn().mockReturnValue(pending.promise));
+		const reviewer = { ...codex, executorId: remoteExecutor.id, model: 'worker-model', thinkingMode: null };
+		const roles = kind === 'roles';
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, onstarted: vi.fn(), targetContext: { catalog, executors },
+			inputSchema: roles ? { reviewer: 'model', task: 'text' } : {},
+			runDefaults: roles ? { inputDefaults: { reviewer } } : kind === 'unavailable' ? { agentId: 'claude' } : undefined,
+			actions: [{
+				id: 'review', kind: 'agent', choices: [], signals: {},
+				settings: { inheritsProject: true, ...(roles ? { dynamicModel: true } : { model: reviewer.model }) },
+			}],
+		});
+		await fireEvent.change(element('[data-workflow-launch-executor]'), { target: { value: remoteExecutor.id } });
+		await fireEvent.input(folder(), { target: { value: '/worker/project' } });
+		if (roles) await fireEvent.input(screen.getByRole('textbox', { name: /task/ }), { target: { value: 'Review' } });
+		const run = element('[data-workflow-start]');
+		expect(run).toHaveProperty('disabled', true);
+		if (kind !== 'roles') expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+		const worker = catalog.forExecutor(remoteExecutor.id);
+		const discovery = worker.refreshIfStale();
+		pending.resolve(Response.json({
+			catalog: { agents: [nativeCatalogAgent('codex', [{ value: reviewer.model, label: 'Worker model' }])] },
+		}, { headers: { [CATALOG_INSTANCE_HEADER]: remoteExecutor.instanceId } }));
+		await act(() => discovery);
+		if (kind === 'unavailable') {
+			expect(element('[data-workflow-launch-agent]')).toHaveProperty('value', 'claude');
+			expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+			expect(server.previews).toHaveLength(0);
+			return;
+		}
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', false);
+		if (roles) expect(document.querySelector('[data-workflow-launch-agent]')).toBeNull();
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		if (roles) {
+			const agents = worker.agentMetadata;
+			await act(() => { worker.agentMetadata = {}; });
+			expect(run).toHaveProperty('disabled', true);
+			await act(() => { worker.agentMetadata = agents; });
+			expect(run).toHaveProperty('disabled', true);
+			await waitFor(() => expect(run).toHaveProperty('disabled', false));
+			expect(server.previews).toHaveLength(2);
+		}
+		await fireEvent.click(run);
+		expect(server.starts[0].target).toEqual({ executorId: remoteExecutor.id, projectPath: '/worker/project', projectSpec: {kind: 'project', executorId: remoteExecutor.id, projectPath: '/worker/project'}, agentId: roles ? '' : 'codex' });
+		expect(server.starts[0].inputs).toEqual(roles ? { reviewer, task: 'Review' } : {});
+	});
+
 	it('loads only the selected ready worker catalog and ignores a reply from its retired instance', async () => {
 		const executors = new ExecutorsStore();
 		const catalog = new ModelCatalogStore();
@@ -242,8 +649,7 @@ describe('saved launch', () => {
 		current.resolve(agentResponse('worker-agent', 'Worker agent', replacement.instanceId));
 		await act(() => discovery);
 		expect(within(agent).getByRole('option', { name: 'Worker agent' })).toBeTruthy();
-		expect(previewButton).toHaveProperty('disabled', true);
-		await fireEvent.change(agent, { target: { value: 'worker-agent' } });
+		expect(agent).toHaveProperty('value', 'worker-agent');
 		retired.resolve(agentResponse('retired-agent', 'Retired agent', remoteExecutor.instanceId));
 		await act(() => retiredDiscovery);
 		expect(within(agent).queryByRole('option', { name: 'Retired agent' })).toBeNull();
@@ -251,7 +657,7 @@ describe('saved launch', () => {
 		expect(agent).toHaveProperty('value', 'worker-agent');
 		await fireEvent.click(previewButton);
 		expect(server.previews[0]?.target).toEqual({
-			executorId: remoteExecutor.id, projectPath: '/worker/project', agentId: 'worker-agent',
+			executorId: remoteExecutor.id, projectPath: '/worker/project', projectSpec: {kind: 'project', executorId: remoteExecutor.id, projectPath: '/worker/project'}, agentId: 'worker-agent',
 		});
 		expect(fetcher).toHaveBeenCalledTimes(2);
 	});
@@ -283,6 +689,40 @@ describe('saved launch', () => {
 			previewDigest: 'sha256:preview-1',
 		});
 		expect(server.runs.size).toBe(1);
+	});
+
+	it('requires a matching preview digest to retry an earlier save after adding a trailing slash', async () => {
+		server.failures.push(new TypeError('Failed to fetch'));
+		const storage = new MemoryIntentReceiptStorage();
+		const props = {
+			revision: 1, onstarted: vi.fn(),
+			inputSchema: { run_tests: 'boolean' as const },
+			actions: [{ id: 'command', kind: 'shell' as const, settings: { inheritsProject: true }, choices: [], signals: {} }],
+		};
+		const first = render(WorkflowSavedLaunchTestHost, { ...props, receipt: receiptFor(storage) });
+		await fireEvent.input(folder(), { target: { value: '' } });
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project' } });
+		await fireEvent.click(element('[data-workflow-preview]'));
+		const start = element('[data-workflow-start]');
+		await waitFor(() => expect(start).toHaveProperty('disabled', false));
+		await fireEvent.click(start);
+		await waitFor(() => expect(element('[data-workflow-start-uncertain]')).toBeTruthy());
+		first.unmount();
+
+		render(WorkflowSavedLaunchTestHost, { ...props, earlier: true, receipt: receiptFor(storage) });
+		await fireEvent.input(folder(), { target: { value: '' } });
+		await fireEvent.input(folder(), { target: { value: '/synthetic/project/' } });
+		server.previewDigest = 'sha256:changed';
+		await fireEvent.click(element('[data-workflow-preview]'));
+		await waitFor(() => expect(element('[data-workflow-preview-summary]')).toBeTruthy());
+		expect(server.previews.at(-1)?.target.projectSpec?.projectPath).toBe('/synthetic/project/');
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-start-uncertain]').dataset.workflowStartRecovery).toBe('blocked');
+		server.previewDigest = server.starts[0].previewDigest;
+		await fireEvent.click(element('[data-workflow-preview]'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Retry start' }));
+		await waitFor(() => expect(server.starts[1]).toEqual(server.starts[0]));
+		expect(server.starts[1].target.projectSpec?.projectPath).toBe('/synthetic/project');
 	});
 
 	it('replays the original folder spelling after an ambiguous start and a reload', async () => {
@@ -409,7 +849,7 @@ describe('saved launch', () => {
 		expect(server.starts[1].requestId).not.toBe(server.starts[0].requestId);
 	});
 
-	it('names a JSON input that contains null and keeps Preview disabled until it is valid', async () => {
+	it('rejects malformed JSON and top-level null but accepts nested nulls', async () => {
 		render(WorkflowSavedLaunchTestHost, {
 			receipt: receiptFor(),
 			revision: 1,
@@ -417,10 +857,12 @@ describe('saved launch', () => {
 			onstarted: vi.fn(),
 		});
 		const payload = screen.getByRole('textbox', { name: 'payload (json)' });
+		for (const value of ['{"items":[', 'null']) {
+			await fireEvent.input(payload, { target: { value } });
+			expect(element('[data-workflow-launch-input-invalid]').dataset.workflowLaunchInputInvalid).toBe('payload');
+			expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', true);
+		}
 		await fireEvent.input(payload, { target: { value: '{"items":[null]}' } });
-		expect(element('[data-workflow-launch-input-invalid]').dataset.workflowLaunchInputInvalid).toBe('payload');
-		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', true);
-		await fireEvent.input(payload, { target: { value: '{"items":[1]}' } });
 		expect(document.querySelector('[data-workflow-launch-input-invalid]')).toBeNull();
 		expect(screen.getByRole('button', { name: 'Preview' })).toHaveProperty('disabled', false);
 	});
@@ -473,7 +915,7 @@ describe('saved launch', () => {
 		expect(screen.queryByRole('checkbox')).toBeNull();
 		expect(document.querySelectorAll('[data-workflow-bypass-context]')).toHaveLength(1);
 		expect(document.querySelector('[data-workflow-launch] [class*="status-warning"]')).toBeNull();
-		expect(screen.getByText('Advanced options').closest('details')?.open).toBe(false);
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
 		expect(server.starts).toHaveLength(0);
 		await fireEvent.click(run);
 		expect(server.starts[0]).toMatchObject({ source: { published: { revision: 99 } }, confirmBypass: true });

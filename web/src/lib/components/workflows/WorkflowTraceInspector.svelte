@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowResolvedSettings from './WorkflowResolvedSettings.svelte';
 	import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 	import type { Snippet } from 'svelte';
 	import type { WorkflowCause, WorkflowSourceRef } from '$shared/workflow-types';
@@ -42,7 +43,7 @@
 	const resultText = $derived.by(() => {
 		if (!node) return null;
 		if (node.resultText !== null) return bounded(node.resultText);
-		const result = node.operation.result;
+		const result = node.operation.turn ?? node.operation.receipt ?? node.operation.result;
 		return result === undefined ? null : bounded(JSON.stringify(result, null, 2));
 	});
 
@@ -99,6 +100,16 @@
 				{model.origin === 'simulation' ? m.workflow_origin_simulation() : m.workflow_origin_live()}
 				· {operationKindLabel(node.kind)} · {operationStatusLabel(node.status, node.awaiting)}
 			</p>
+			{#if node.operation.turn || node.operation.receipt}
+				{@const evidence = node.operation.turn ?? node.operation.receipt}
+				<p class="break-all">{evidence?.kind} · {evidence?.delivery} · {node.operation.turn?.status ?? m.workflow_receipt()} · {evidence?.turnId}</p>
+				{#if node.operation.turn?.error}<p class="text-destructive">{node.operation.turn.error}</p>{/if}
+			{/if}
+			{#if node.operation.resolvedSettings}
+				<details><summary>{m.workflow_preview_details()}</summary>
+					<WorkflowResolvedSettings settings={node.operation.resolvedSettings} />
+				</details>
+			{/if}
 		</header>
 		{@const pendingDecision = node.capabilities.kind === 'live' && node.capabilities.canDecide}
 		{#if actions && pendingDecision}

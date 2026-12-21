@@ -1676,3 +1676,40 @@ async fn workflow_update_reports_unknown_outcome_and_invalidates_when_timer_regi
     assert!(grant.matches(&stored));
     assert_eq!(f.store.revision(), 2);
 }
+
+#[tokio::test]
+async fn scheduled_route_is_bound_to_the_approved_executor_at_dispatch() {
+    let f = Fixture::new().await;
+    let dispatch = bind(&f);
+    let mut proposed = config(2);
+    proposed.target.model_spec = Some(
+        serde_json::from_value(json!({
+            "kind":"model","executorId":REMOTE,"agentId":"synthetic","model":"chosen",
+            "apiProviderId":PROVIDER,"modelEndpointId":"endpoint-a","thinkingMode":"high"
+        }))
+        .unwrap(),
+    );
+    proposed.target.project_spec = Some(
+        serde_json::from_value(json!({
+            "kind":"project","executorId":REMOTE,"projectPath":"/synthetic"
+        }))
+        .unwrap(),
+    );
+    let mut conflicting = proposed.clone();
+    conflicting.target.model_spec.as_mut().unwrap().executor_id = "local".into();
+    assert!(enroll_config(&f, conflicting).await.is_err());
+    for candidate in [config(2), proposed.clone()] {
+        let mut wire = json!(candidate);
+        wire["target"]["modelSelection"] = json!({
+            "model":"review-model","apiProviderId":"p","modelEndpointId":"e","thinkingMode":"high"
+        });
+        let error = serde_json::from_value::<WorkflowScheduleConfig>(wire).unwrap_err();
+        assert!(error.to_string().contains("unknown field `modelSelection`"));
+    }
+    enroll_config(&f, proposed.clone()).await.unwrap();
+    f.time(FIRST);
+    (f.cron.at(FIRST).callback)().await;
+    let calls = dispatch.calls.borrow();
+    assert_eq!(calls.len(), 1);
+    assert_eq!(calls[0].0.config.target, proposed.target);
+}

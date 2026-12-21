@@ -325,7 +325,12 @@ impl SessionCommands {
         let accepted = if let Some(record) = replay {
             LedgerAcceptResult::Duplicate { record }
         } else {
-            self.accept_http_run(&input, request, payload).await?
+            let reserved = match &origin {
+                DirectRunOrigin::Workflow(_, guard) => guard.reserved_turn.clone(),
+                _ => None,
+            };
+            self.accept_http_run(&input, request, payload, reserved)
+                .await?
         };
         let cli_authority = match &origin {
             DirectRunOrigin::Cli(check) => Some((*check).clone()),
@@ -397,7 +402,7 @@ impl SessionCommands {
                 self.assert_execution_effort(&chat, &run.options)?;
             }
         }
-        let accepted = self.accept_http_run(input, request, payload).await?;
+        let accepted = self.accept_http_run(input, request, payload, None).await?;
         self.schedule_accepted_http_run_locked(accepted, run).await
     }
 
@@ -421,6 +426,7 @@ impl SessionCommands {
         input: &AgentRunCommandRequest,
         request: &str,
         payload: Opaque,
+        reserved: Option<String>,
     ) -> ExecutionOperationResult<LedgerAcceptResult> {
         Ok(self
             .ledger
@@ -429,7 +435,7 @@ impl SessionCommands {
                 chat_id: input.chat_id.to_string(),
                 client_request_id: request.into(),
                 payload,
-                turn_id: Some((self.new_id)()),
+                turn_id: Some(reserved.unwrap_or_else(|| (self.new_id)())),
                 entry_id: None,
             })
             .await?)

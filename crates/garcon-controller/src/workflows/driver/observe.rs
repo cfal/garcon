@@ -2,7 +2,9 @@ use std::rc::Rc;
 
 use garcon_base::log::Logger;
 use garcon_contract::workflows::WorkflowOperationKind;
-use garcon_execution::managed_operation::{ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey};
+use garcon_execution::managed_operation::{
+    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
+};
 use garcon_stores::workflows::records::{
     AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
 };
@@ -66,10 +68,20 @@ impl WorkflowDriver {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return,
+                () = watched.live.retired.cancelled(), if recorded != Recorded::Claimed => return,
                 event = events.next() => event,
             };
             match event {
-                None => return,
+                None => {
+                    if recorded == Recorded::Claimed {
+                        self.settle(
+                            watched,
+                            unknown(unknown_reason(ManagedUnknownReason::ObserverClosed)),
+                        )
+                        .await;
+                    }
+                    return;
+                }
                 Some(ManagedTurnEvent::SignalScript { occurrence }) => {
                     self.accept_signal_script(watched, recorded, &mut intake, occurrence)
                         .await;

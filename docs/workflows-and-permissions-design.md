@@ -4,7 +4,7 @@
 
 Provider tool modes and Garcon Script rules are independent. Provider bypass affects provider tools alone. An executor owns the Script rules for code originating there. Remove the global Script master, workspace-read switch, separate command toggles, profile manager and editable chat overrides. Equivalent commands and Script operations use the same rule, including Get chat ID. Keep the existing command implementations until their separate retirement.
 
-Run defaults and an individual agent declaration or start_chat may specify both the provider mode and a Script restriction. Resolve an explicit step first, then the saved run defaults, then the normal executor and agent defaults. By default use the executor rules. A launch restriction can only narrow access, including for delegation. A child cannot obtain more access through a parent, a workflow or a provider mode. It never becomes an editable chat policy. A handoff discards old approvals and uses the destination's live rules. Preserve any restriction on the active turn. If an active workflow turn cannot be moved safely, prevent that move until it finishes.
+Run defaults and individual chat calls may specify both the provider mode and a Script restriction. Resolve explicit call settings first, followed by temporary run defaults, saved defaults and the normal executor and agent defaults. By default use the executor rules. A launch restriction can only narrow access, including for delegation. A child cannot obtain more access through a parent, a workflow or a provider mode. It never becomes an editable chat policy. A handoff discards old approvals and uses the destination's live rules. Preserve any restriction on the active turn. If an active workflow turn cannot be moved safely, prevent that move until it finishes.
 
 Apply changes on the next operation, including in existing sessions. Allow runs immediately. Ask offers once or this session for supported interactive actions. Invalidate affected grants after a policy or destination changes. Deny is final. A single action has a single decision, including when called through a command alias. Avoid repeated prompts. Session approvals can be revoked from the chat that granted them.
 
@@ -32,9 +32,33 @@ Scope narrows allowed actions and cannot grant a denied operation. Default to th
 
 ### Workflows
 
+See [Workflow authoring and inputs](workflow-authoring-design.md) for the agreed Python API, record design and execution policies.
+
+Write each operation once. Keep `workflow(...)` for registration and the optional launch form. The workflow context tracks the current branch and its recorded results. Garcon derives the preview from calls in the saved source.
+
+#### Shell
+
+`wf.run_shell(...)` returns a receipt through `wf.start_chat(..., agent_id="shell")`. `wf.run_shell_blocking(...)` returns the completed result through `wf.start_chat_blocking(..., agent_id="shell")`. Each wrapper only selects the Shell agent.
+
+#### Busy chats and steering
+
+Replace `wf.send_message` with optional `allow_steer=True` on both `wf.resume_chat` and `wf.resume_chat_blocking`. By default both require a new turn. With steering enabled, start a turn if idle or guide an eligible active turn. Return the chat ID, turn ID and delivery mode. Blocking resume also waits for that exact turn’s final answer. A steered turn can give several callers the same answer. Delivery cannot guarantee the model acted on the guidance.
+
+If delivery is unavailable, refuse without waiting for an idle slot, queuing or resubmitting. The workflow API gives up automatic queued delivery and batch receipts. Interactive Script keeps its distinct messaging and child delegation rules.
+
+#### Turn results
+
+`wf.start_chat`, `wf.resume_chat` and `wf.run_shell` return receipts. The contract pairs `ChatReceipt` with `ChatTurnResult` and `ShellReceipt` with `ShellTurnResult`. Use typed records in Rust, TypeScript and Python, with a `kind` field and Python dictionary access. Pass the receipt directly to `wf.get_turn(receipt)`. This is the only workflow lookup form and waits for completion by default. Both wait modes return the same keys for a given turn. Set `wait=False` to inspect the current status immediately. A chat’s `text` stays `None` until the final answer. Either mode pauses on failure by default. Use `check=False` to handle failures in Python. The blocking variants wrap submission and a waiting read. Start several chats before collecting their replies for simple parallel work. Keep `wf.parallel` for branches with their own logic.
+
+Bind the turn before sending. Save its exact outcome once and record what each lookup observed for replay. A later turn cannot replace that answer. Observing a steered or independent turn must leave its ownership and cancellation rules intact. Rereading a result never repeats the original prompt. Keep every receipt immutable. Explicitly retrying an eligible failed blocking step creates a fresh attempt. A standalone read cannot replace a submission that Python already observed.
+
+#### Starting a workflow
+
 Starting a saved workflow is always available. There is no switch, environment flag, stored setting, paused state or settings link for manual starts. The Automation settings tab keeps its other cards. A browser administrator's manual launch authorizes the supported controller operations shown in its preview. Keep provider, project and executor identity checks and evaluate live rules on each new operation. Ordinary Script policy does not gate workflow signals. Scheduled starts are optional and keep their own rules.
 
-Show the actual resolved choices for every step, with one Run or Run with bypass action and concise context where needed. Drop the acknowledgment and fixed 20-launch limit. Launch limits are optional. Manual workflow agents may pause on Ask through the existing approvals UI. Distinguish agent permissions from workflow decisions. Scheduled runs never auto-approve Ask or run in bypass. There are no pull request triggers.
+Launch forms and later questions share the same model, project and multiline text controls. A model includes its executor and uses the Automation picker. A project pairs an executor with a path and uses New Chat’s browser, pins and manual entry. A proposed output path may be new. Selecting it creates nothing. A working directory must exist on its executor before a step runs. One project selection can serve several calls, including a chat and its Shell tests. Python passes these values at each call. A chat needs its model and project on the same executor.
+
+Keep run defaults optional. A workflow can ask its first question after launch. Preview possible operations, literal commands, permissions and known settings across branches. Simulation shows the path taken with the supplied inputs and mock results. Mark unresolved choices **Chosen later**. Record each answer as it arrives and the effective destination before dispatch. Reuse selections within the run without repeating ordinary confirmations. Preserve explicit consent for bypass. A manual run uses **Run** or **Run with bypass**. Reuse approval for the same work and destination within the run, including follow-ups in its own bypass chats. A later selection that needs new authority uses **Submit with bypass** once. There is no separate acknowledgment or fixed 20-launch limit. Manual workflow agents may pause on Ask through the existing approvals UI. Workflow decisions are separate from agent permissions. Scheduled runs wait for human answers when needed, never auto-approve Ask and never run in bypass. There are no pull request triggers.
 
 ### Pull requests
 
@@ -44,7 +68,7 @@ The pull request view is read-only and shows the selected project's open pull re
 
 Use one maximizable Workflows modal. Import before running. Provide Edit, Run, View runs and Duplicate on saved definitions. Duplicate copies source and defaults without schedules, history or decisions. Remove templates and the Runs tab. Keep revisions, comparison, restore and drafts. Save and run makes the version clear. Reuse the model selector. Use a full editor tab and a Simulate tab with graph and controls separated by a resizable divider. Stack on phones. Follow the application theme. Keep timed tasks in Scheduled Prompts and defer scheduled workflow authoring.
 
-Open executions in the main pane. View runs filters the regular sidebar by stable definition identity. Support workflow: searches, quoted names, archive filters and all history. Use the same chat rows, grouping, activity, ordering, drag, pins and child branches, without filter tabs. Group under the primary executor and project. Chats created by a workflow belong under its execution and can have delegated children. Existing chats contacted by a run keep their parent. Keep one entry per chat. Grouping does not grant control.
+Open executions in the main pane. View runs filters the regular sidebar by stable definition identity. Support workflow: searches, quoted names, archive filters and all history. Use the same chat rows, grouping, activity, ordering, drag, pins and child branches, without filter tabs. Keep sidebar grouping independent of where individual steps execute. Use a single unambiguous launch project or the effective project default for grouping. Leave a run with no clear primary project ungrouped. Later step choices never move it between groups. Chats created by a workflow belong under its execution and can have delegated children. Existing chats contacted by a run keep their parent. Keep one entry per chat. Grouping does not grant control.
 
 ## Identity, storage and deletion
 
@@ -56,10 +80,10 @@ Use the existing 16-digit epoch microsecond format and one allocator. Begin at t
 | chat-metadata.json | Rebuildable previews and recent activity |
 | project-settings.json | Shared manual order, pins and archived ordering |
 | workflows.sqlite | Definitions, revisions, scheduling, launch receipts and cross-run coordination |
-| workflow-runs/<id>/journal.sqlite | Frozen source and configuration, steps, attempts, events, decisions, signals, checkpoints, recovery and final results |
+| workflow-runs/<id>/journal.sqlite | Pinned source and launch values, step destinations, attempts, events, decisions, signals, checkpoints, recovery and final results |
 | workflow-runs/<id>/artifacts/ | Execution-owned files |
 | Existing chat directories | Each chat's own transcript ledger |
 
 Persist a result and progress together. Recover interrupted creation and deletion by ID. Enumerate history without opening every journal. Keep heavy work off the event loop. Clean cutover with no migration, legacy workflow readers, deprecation period or duplicate writes. Preserve chat IDs and ledgers.
 
-Stop cancels only active turns owned by the run. Ownership is fixed at creation and is separate from sidebar hierarchy. Archive the settled owned branch together, recording the membership first and applying the sidebar change as one batch. Finish only an incomplete archive at startup. Delete run preserves child chats as independent entries. Delete run and child chats confirms the exact owned list, including descendants moved under other chats, and explicitly removes the owned branch. An interrupted branch deletion is never resumed automatically. The remaining chats are archived and need a fresh confirmation. Preserve existing contacted chats. Deleting a saved workflow preserves its runs and requires pausing every schedule pinned to its revisions. Archived runs are retained until a user deletes them, with no age-based cleanup. Keep live work, unresolved effects and receipts needed to prevent duplicate launches.
+Stop requests cancellation only for active turns owned by the run. The authoring design covers the boundary for newly submitted turns and steers. Chat ownership for archive and deletion is fixed at chat creation and is separate from both turn cancellation and sidebar hierarchy. Archive the settled owned branch together, recording the membership first and applying the sidebar change as one batch. Finish only an incomplete archive at startup. Delete run preserves child chats as independent entries. Delete run and child chats confirms the exact owned list, including descendants moved under other chats, and explicitly removes the owned branch. An interrupted branch deletion is never resumed automatically. The remaining chats are archived and need a fresh confirmation. Preserve existing contacted chats. Deleting a saved workflow preserves its runs and requires pausing every schedule pinned to its revisions. Archived runs are retained until a user deletes them, with no age-based cleanup. Keep live work, unresolved effects and receipts needed to prevent duplicate launches.

@@ -3,6 +3,8 @@ use tokio_util::sync::CancellationToken;
 
 pub struct ManagedScript {
     watch: Weak<Watch>,
+    passive: bool,
+    detached: Cell<Option<Subscription>>,
     ordinal: u64,
     origin_run: String,
     lifetime: CancellationToken,
@@ -18,6 +20,7 @@ impl ManagedScript {
     }
 
     fn release(&self, lost: bool) {
+        self.detached.take();
         let Some(watch) = self.watch.upgrade() else {
             return;
         };
@@ -42,16 +45,17 @@ impl ManagedScript {
     }
 
     pub(crate) fn launch(&self, run: &str) -> Result<(), garcon_base::keyed_lock::LockAborted> {
+        self.detached.take();
         let aborted = garcon_base::keyed_lock::LockAborted;
-        let Some(watch) = self.watch.upgrade() else {
+        if self.lifetime.is_cancelled() {
             return Err(aborted);
+        }
+        let Some(watch) = self.watch.upgrade() else {
+            return if self.passive { Ok(()) } else { Err(aborted) };
         };
         let mut state = watch.state.borrow_mut();
-        if state.settled
-            || self.lifetime.is_cancelled()
-            || !state.scripts.contains_key(&self.ordinal)
-        {
-            return Err(aborted);
+        if state.settled || !state.scripts.contains_key(&self.ordinal) {
+            return if self.passive { Ok(()) } else { Err(aborted) };
         }
         state.scripts.remove(&self.ordinal);
         state.terminal = None;
@@ -98,11 +102,61 @@ impl Watch {
 
 impl Drop for Watch {
     fn drop(&mut self) {
-        self.cancel_scripts();
+        if matches!(self.observation, Observation::Managed(_)) {
+            self.cancel_scripts();
+        } else if let Some(observer) = self.observer.upgrade() {
+            let state = self.state.get_mut();
+            for script in state.scripts.values().filter_map(Weak::upgrade) {
+                script
+                    .detached
+                    .set(Some(observer.untracked_script(ManagedTurnKey {
+                        chat_id: self.key.chat_id.clone(),
+                        turn_id: state.run.clone(),
+                    })));
+            }
+        }
     }
 }
 
 impl ManagedTurnObserver {
+    pub fn track_script(
+        self: &Rc<Self>,
+        chat: &str,
+        run: &str,
+        ordinal: u64,
+        lifetime: &mut CancellationToken,
+    ) -> Option<Subscription> {
+        if let Some(pending) = self.begin_script(chat, run, ordinal, lifetime) {
+            *lifetime = pending.lifetime();
+            return Some(Subscription::new(move || drop(pending)));
+        }
+        let key = ManagedTurnKey {
+            chat_id: garcon_contract::chat_id::ChatId::parse_str(chat).ok()?,
+            turn_id: run.into(),
+        };
+        Some(self.untracked_script(key))
+    }
+
+    fn untracked_script(self: &Rc<Self>, key: ManagedTurnKey) -> Subscription {
+        *self
+            .untracked_scripts
+            .borrow_mut()
+            .entry(key.clone())
+            .or_default() += 1;
+        let observer = Rc::downgrade(self);
+        Subscription::new(move || {
+            if let Some(observer) = observer.upgrade() {
+                let mut pending = observer.untracked_scripts.borrow_mut();
+                if let Some(count) = pending.get_mut(&key) {
+                    *count -= 1;
+                    if *count == 0 {
+                        pending.remove(&key);
+                    }
+                }
+            }
+        })
+    }
+
     pub fn begin_script(
         &self,
         chat: &str,
@@ -113,6 +167,8 @@ impl ManagedTurnObserver {
         let watch = self.exact(chat, run)?;
         let script = Rc::new(ManagedScript {
             watch: Rc::downgrade(&watch),
+            passive: !matches!(watch.observation, Observation::Managed(_)),
+            detached: Cell::default(),
             ordinal,
             origin_run: run.into(),
             lifetime: lifetime.child_token(),
@@ -126,22 +182,24 @@ impl ManagedTurnObserver {
     }
 
     pub fn script(&self, chat: &str, run: &str, ordinal: u64) -> Option<Rc<ManagedScript>> {
-        self.pending(chat)?
-            .state
-            .borrow()
-            .scripts
-            .get(&ordinal)?
-            .upgrade()
-            .filter(|script| script.origin_run == run)
+        self.for_chat(chat).into_iter().find_map(|watch| {
+            watch
+                .state
+                .borrow()
+                .scripts
+                .get(&ordinal)?
+                .upgrade()
+                .filter(|script| script.origin_run == run)
+        })
     }
 
     pub fn stop_target(&self, key: &ManagedTurnKey) -> ManagedTurnKey {
-        let Some(watch) = self
-            .pending(key.chat_id.as_str())
-            .filter(|watch| watch.key == *key)
-        else {
+        let Some(watch) = self.watches.borrow().get(key).cloned() else {
             return key.clone();
         };
+        if watch.observation == Observation::Steering {
+            return key.clone();
+        }
         if !watch.state.borrow().scripts.is_empty() {
             watch.state.borrow_mut().scripts_cancelled = true;
             watch.cancel_scripts();

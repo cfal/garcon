@@ -1,14 +1,24 @@
 <script lang="ts">
-	import type { WorkflowRunDefaults } from '$shared/workflow-types';
+	import type { WorkflowProgram, WorkflowRunDefaults } from '$shared/workflow-types';
 	import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
-	import { setModelCatalog } from '$lib/context';
+	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
+	import { WorkspaceInteractionGate } from '$lib/workspace/workspace-interaction-gate.svelte';
+	import { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
+	import { setAppShell, setRemoteSettings, setTransientLayers, setModelCatalog } from '$lib/context';
+	import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { nativeCatalogAgent } from '../../../../test/model-catalog';
 	import RunDefaults from '../WorkflowRunDefaults.svelte';
 
-	let { defaults, onchange, executorId = 'local' }: { executorId?: string; defaults?: WorkflowRunDefaults; onchange: (value: WorkflowRunDefaults) => void } = $props();
-	setExecutorsTestContext();
+	let { program, defaults, onchange, executorId = 'local' }: { program?: WorkflowProgram; executorId?: string; defaults?: WorkflowRunDefaults; onchange: (value: WorkflowRunDefaults) => void } = $props();
+	const inventory = [localExecutor, remoteExecutor];
+	setExecutorsTestContext(inventory);
+	setAppShell(createAppShellStore());
+	setRemoteSettings(createRemoteSettingsStore());
+	setTransientLayers(new TransientLayerRegistry(new WorkspaceInteractionGate()));
 	const catalog = new ModelCatalogStore();
+	catalog.reconcileExecutors(inventory);
 	catalog.agentModels = {
 		claude: [{ value: 'opus', label: 'Opus' }],
 		codex: [{ value: 'gpt-5.5', label: 'GPT-5.5' }],
@@ -21,4 +31,4 @@
 	setModelCatalog(catalog);
 </script>
 
-<RunDefaults {executorId} {defaults} {onchange} />
+<RunDefaults {program} {executorId} {defaults} {onchange} />

@@ -16,10 +16,9 @@ pub(super) fn parallel_writers(count: usize) -> String {
         .join(", ");
     format!(
         r#"
-write = agent(name="write", prompt="Draft.")
 async def run(wf, inputs):
     async def member(branch):
-        return (await branch.run(write, {{}}))["text"]
+        return (await branch.start_chat_blocking("Draft.", name="write"))["text"]
     return await wf.parallel({{{members}}})
 
 workflow(name="Wide", run=run)
@@ -53,6 +52,7 @@ fn changing_pinned_source_blocks_live_evaluation() {
     for bundle_digest in [&pinned_digest, &changed_digest] {
         let reply = evaluate_live(
             LiveJob {
+                target: None,
                 domain: Domain::Live {
                     run_id: RUN.into(),
                     launch_digest: "synthetic-launch".into(),
@@ -92,6 +92,7 @@ fn an_unknown_snapshot_tag_blocks_before_replay() {
     };
     let reply = evaluate_live(
         LiveJob {
+            target: None,
             domain: Domain::Live {
                 run_id: RUN.into(),
                 launch_digest: "synthetic-launch".into(),
@@ -346,6 +347,7 @@ fn an_extension_before_an_exhausted_probe_only_charges_the_real_dispatch() {
             .bundle;
         let LiveReply::Frontier(frontier) = evaluate_live(
             LiveJob {
+                target: None,
                 domain: live_domain(RUN, &snapshot),
                 approved_program: snapshot.program,
                 evaluator_version: snapshot.evaluator_version,

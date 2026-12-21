@@ -1,7 +1,7 @@
 use garcon_contract::{
     chat_command_contracts::{ChatStartOrigin, CommandRoutingOverrides},
     chat_id::ChatId,
-    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind, workflow_data_json},
+    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind},
 };
 use garcon_execution::{
     managed_operation::{
@@ -71,20 +71,27 @@ pub(super) enum CommandError {
 
 pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest, CommandError> {
     match (dispatch.kind, dispatch.source) {
-        (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None) => {
+        (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None)
+            if dispatch.launch.agent_id != "shell" =>
+        {
             Ok(fresh_start(
                 dispatch,
                 agent_command(dispatch.action, dispatch.signal, dispatch.data)?,
                 ManagedStartKind::Agent,
             ))
         }
-        (WorkflowOperationKind::Shell, None) => {
+        (WorkflowOperationKind::Shell | WorkflowOperationKind::StartAgent, None) => {
             let script = dispatch
                 .action
                 .script
                 .as_ref()
                 .ok_or(CommandError::MissingScript)?;
-            let input = WorkflowInputJson::parse(&workflow_data_json(dispatch.data))?;
+            let input = WorkflowInputJson::parse(
+                &dispatch
+                    .data
+                    .get("data")
+                    .map_or_else(|| "{}".to_owned(), canonical_input),
+            )?;
             Ok(fresh_start(
                 dispatch,
                 script.clone(),
@@ -100,12 +107,30 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
     }
 }
 
+fn canonical_input(value: &serde_json::Value) -> String {
+    let mut input = value.clone();
+    input.sort_all_objects();
+    input.to_string()
+}
+
+pub(super) fn append_workflow_input(prompt: &mut String, data: &WorkflowData) {
+    if let Some(input) = data.get("data") {
+        prompt.push_str("\n\nWorkflow input (JSON):\n");
+        prompt.push_str(&canonical_input(input));
+    }
+}
+
 fn agent_command(
     action: &WorkflowAction,
     signal: Option<&str>,
     data: &WorkflowData,
 ) -> Result<String, CommandError> {
-    let mut prompt = action.prompt.clone().ok_or(CommandError::MissingPrompt)?;
+    let mut prompt = data
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .or_else(|| action.prompt.clone())
+        .ok_or(CommandError::MissingPrompt)?;
     if let Some(signal) = signal {
         let schema = action
             .signals
@@ -116,10 +141,7 @@ fn agent_command(
 
 For this turn, use only emit_signal("{signal}", key, data) in a Python <garcon-script> block. Use one block per message on its own lines. Give each item a unique string key and a dictionary matching this schema {fields}."#));
     }
-    if !data.is_empty() {
-        prompt.push_str("\n\nWorkflow input (JSON):\n");
-        prompt.push_str(&workflow_data_json(data));
-    }
+    append_workflow_input(&mut prompt, data);
     Ok(prompt)
 }
 
@@ -227,7 +249,7 @@ mod tests {
             ]
             .into(),
         );
-        let data = WorkflowData::from([("topic".into(), serde_json::json!("sample"))]);
+        let data = WorkflowData::from([("data".into(), serde_json::json!({"topic":"sample"}))]);
         let command = agent_command(action, Some("finding"), &data).unwrap();
         assert_eq!(
             command,

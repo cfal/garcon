@@ -5,16 +5,17 @@ use garcon_base::reference_retention::ReferenceLease;
 use garcon_contract::{
     error_codes::ErrorCode,
     workflows::{
-        WorkflowAbandonRequest, WorkflowActionKind, WorkflowAddOperationRequest,
+        WorkflowAbandonRequest, WorkflowAction, WorkflowActionKind, WorkflowAddOperationRequest,
         WorkflowBrowserActor, WorkflowBudget, WorkflowBudgetPreviewRequest, WorkflowBundle,
         WorkflowBundleResponse, WorkflowCause, WorkflowData, WorkflowDecideRequest,
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
-        WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowItemRequest, WorkflowLaunchSource,
-        WorkflowOperationKind, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowProgram,
-        WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
-        WorkflowRunDetail, WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion,
-        WorkflowSeverity, WorkflowSidebarResponse, WorkflowStartRequest, WorkflowTarget,
-        workflow_data_digest, workflow_json_digest,
+        WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowFieldType, WorkflowItemRequest,
+        WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
+        WorkflowPreviewResponse, WorkflowProgram, WorkflowProjectSpec, WorkflowPublishRequest,
+        WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
+        WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity,
+        WorkflowSidebarResponse, WorkflowStartRequest, WorkflowTarget, workflow_data_digest,
+        workflow_decision_choice, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -28,12 +29,14 @@ use garcon_stores::workflows::{
     identity::operation_id,
     records::{
         AbandonRequest, AddItemRequest, AddOperationRequest, ArchiveRequest, Cursor, DecideRequest,
-        DeletedDefinition, ExtendBudgetRequest, NewOperation, OperationAdded, PinnedBundle,
-        PublishRequest, PublishedRevision, Receipt, RetryRequest, RunBudget, RunConsent, RunDetail,
-        RunFilter, RunSnapshot, RunSource, SignalOutcome, StartRunRequest, StartedRun, StopRequest,
+        Decided, DeletedDefinition, ExtendBudgetRequest, NewOperation, OperationAdded,
+        PinnedBundle, PublishRequest, PublishedRevision, Receipt, RetryRequest, RunBudget,
+        RunConsent, RunDetail, RunFilter, RunSnapshot, RunSource, SignalOutcome, StartRunRequest,
+        StartedRun, StopRequest,
     },
 };
 use garcon_workflows::check_signal;
+use serde::Deserialize;
 use serde_json::Value;
 use tokio_util::sync::CancellationToken;
 
@@ -76,6 +79,64 @@ pub(crate) struct TriggeredWorkflowPreview {
     pub(crate) target: WorkflowTarget,
     pub(crate) inputs: WorkflowData,
     pub(crate) budget: WorkflowBudget,
+}
+
+#[derive(Default, Debug, PartialEq, Eq)]
+struct SidebarGroup {
+    executor_id: String,
+    project_path: String,
+}
+
+impl SidebarGroup {
+    fn from_launch(snapshot: &RunSnapshot) -> Self {
+        Self::resolve(&snapshot.target, &snapshot.program, &snapshot.inputs)
+    }
+
+    fn resolve(target: &WorkflowTarget, program: &WorkflowProgram, inputs: &WorkflowData) -> Self {
+        let mut projects = program.inputs.iter().filter_map(|(name, kind)| {
+            if !matches!(
+                kind,
+                WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew
+            ) {
+                return None;
+            }
+            WorkflowProjectSpec::deserialize(inputs.get(name)?).ok()
+        });
+        if let Some(project) = projects.next() {
+            if projects.any(|other| other != project) {
+                return Self::default();
+            }
+            return Self {
+                executor_id: project.executor_id,
+                project_path: project.project_path,
+            };
+        }
+        if let Some(project) = &target.project_spec {
+            return Self {
+                executor_id: project.executor_id.clone(),
+                project_path: project.project_path.clone(),
+            };
+        }
+        for action in &program.actions {
+            let settings = &action.settings;
+            if settings.inherits_project
+                && let (Some(executor_id), Some(project_path)) =
+                    (&settings.executor_id, &settings.project_path)
+            {
+                return Self {
+                    executor_id: executor_id.clone(),
+                    project_path: project_path.clone(),
+                };
+            }
+        }
+        if target.project_path.trim().is_empty() || target.executor_id.trim().is_empty() {
+            return Self::default();
+        }
+        Self {
+            executor_id: target.executor_id.clone(),
+            project_path: target.project_path.clone(),
+        }
+    }
 }
 
 struct PreparedStart {
@@ -164,6 +225,17 @@ fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -
     }
 }
 
+pub(super) fn run_only_kind(action: &WorkflowAction) -> Option<WorkflowOperationKind> {
+    if action.settings.dynamic_model || action.settings.dynamic_project {
+        return None;
+    }
+    match action.kind {
+        WorkflowActionKind::Agent if action.prompt.is_some() => Some(WorkflowOperationKind::Agent),
+        WorkflowActionKind::Shell if action.script.is_some() => Some(WorkflowOperationKind::Shell),
+        _ => None,
+    }
+}
+
 fn run_only_segment(receipt: &Receipt) -> String {
     let digest = workflow_json_digest(Value::from(vec![
         "run-only".to_owned(),
@@ -234,8 +306,9 @@ impl WorkflowRunService {
         &self,
         signal: &CancellationToken,
         bundle: WorkflowBundle,
+        launch: Option<(&WorkflowTarget, &WorkflowData)>,
     ) -> ExecutorResult<(Program, WorkflowBundle)> {
-        let (validated, bundle) = self.programs.validate(bundle, signal).await?;
+        let (validated, bundle) = self.programs.validate(bundle, launch, signal).await?;
         let valid = first_error(&validated.diagnostics).is_none();
         Ok((
             Program {
@@ -258,7 +331,7 @@ impl WorkflowRunService {
     ) -> ExecutorResult<PreparedStart> {
         check_budget(budget)?;
         let (source, bundle) = self.source(source).await?;
-        let (program, bundle) = self.program(signal, bundle).await?;
+        let (program, bundle) = self.program(signal, bundle, Some((target, inputs))).await?;
         let semantics = bundle.semantics_version;
         let source_program = program.program.ok_or_else(preview_changed)?;
         let plan = plan_launch(
@@ -333,20 +406,15 @@ impl WorkflowRunService {
             confirmed_username: request.actor_username,
             confirmed_at: self.now()?,
         };
-        let (start, _reservation) = prepared.request(
-            request.receipt,
-            target.clone(),
-            inputs,
-            budget,
-            consent,
-            self,
-        )?;
+        let (start, _reservation) =
+            prepared.request(request.receipt, target, inputs, budget, consent, self)?;
+        let group = SidebarGroup::from_launch(&start.snapshot);
         let started = self
             .journal
             .start_triggered_run(start, request.origin, signal)
             .await
             .map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(target)).await?;
+        self.ensure_registered(&started.run, Some(group)).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
     }
@@ -515,13 +583,15 @@ impl WorkflowRunService {
     async fn ensure_registered(
         &self,
         summary: &garcon_stores::workflows::records::RunSummary,
-        target: Option<WorkflowTarget>,
+        group: Option<SidebarGroup>,
     ) -> ExecutorResult<()> {
         let id = garcon_contract::chat_id::ChatId::parse_str(&summary.id)?;
         if !self.registry.snapshot().workflow_runs.contains_key(&id) {
-            let target = match target {
-                Some(target) => target,
-                None => self.run_detail_record(&summary.id).await?.snapshot.target,
+            let group = match group {
+                Some(group) => group,
+                None => {
+                    SidebarGroup::from_launch(&self.run_detail_record(&summary.id).await?.snapshot)
+                }
             };
             self.registry
                 .register_workflow_run(
@@ -532,8 +602,8 @@ impl WorkflowRunService {
                             .clone()
                             .ok_or_else(|| invalid("Workflow run requires a saved definition."))?,
                         title: summary.name.clone(),
-                        executor_id: target.executor_id,
-                        project_path: target.project_path,
+                        executor_id: group.executor_id,
+                        project_path: group.project_path,
                     },
                 )
                 .await?;
@@ -720,7 +790,7 @@ impl WorkflowRuns for WorkflowRunService {
         {
             return Ok(definition_view(&recorded));
         }
-        let (program, bundle) = self.program(request.signal(), body.bundle).await?;
+        let (program, bundle) = self.program(request.signal(), body.bundle, None).await?;
         if program.program.is_none() {
             let message = first_error(&program.diagnostics)
                 .map_or("The workflow source is invalid.", |diagnostic| {
@@ -773,7 +843,9 @@ impl WorkflowRuns for WorkflowRunService {
         let inputs_digest = data_digest.ok_or_else(missing_inputs_digest)?;
         check_budget(&body.budget)?;
         let (source, bundle) = self.source(body.source).await?;
-        let (program, bundle) = self.program(request.signal(), bundle).await?;
+        let (program, bundle) = self
+            .program(request.signal(), bundle, Some((&body.target, &body.inputs)))
+            .await?;
         let semantics = bundle.semantics_version;
         let Some(source_program) = &program.program else {
             return Ok(WorkflowPreviewResponse {
@@ -856,15 +928,15 @@ impl WorkflowRuns for WorkflowRunService {
         )?;
         let (start, _reservation) = prepared.request(
             receipt,
-            body.target.clone(),
+            body.target,
             body.inputs,
             body.budget,
             consent,
             self,
         )?;
+        let group = SidebarGroup::from_launch(&start.snapshot);
         let started = self.journal.start_run(start).await.map_err(store_error)?;
-        self.ensure_registered(&started.run, Some(body.target))
-            .await?;
+        self.ensure_registered(&started.run, Some(group)).await?;
         self.driver.wake(&started.result.run_id);
         Ok(run_view(&started.run))
     }
@@ -944,13 +1016,52 @@ impl WorkflowRuns for WorkflowRunService {
     ) -> ExecutorResult<WorkflowRun> {
         let WorkflowIntent { body, digest, .. } = intent;
         let receipt = receipt(request, &body.request_id, digest);
+        if self
+            .journal
+            .recorded::<Decided>(receipt.clone())
+            .await
+            .map_err(store_error)?
+            .is_some()
+        {
+            return self.run_view(&body.run_id).await;
+        }
+        if body.approve_bypass != body.bypass_settings.is_some() {
+            return Err(invalid("A bypass approval requires the exact pending settings.").into());
+        }
+        let selections = if body.approve_bypass {
+            Vec::new()
+        } else {
+            let operation = self
+                .journal
+                .operation(body.run_id.clone(), body.operation_id.clone())
+                .await
+                .map_err(store_error)?
+                .ok_or_else(|| not_found("The workflow operation does not exist."))?;
+            let detail = self.run_detail_record(&body.run_id).await?;
+            let choice = detail
+                .snapshot
+                .program
+                .actions
+                .iter()
+                .find(|action| {
+                    action.id == operation.record.action_id
+                        && action.kind == WorkflowActionKind::UserDecision
+                })
+                .and_then(|action| workflow_decision_choice(action, &body.choice))
+                .ok_or_else(|| invalid("The choice is not available for this question."))?;
+            super::launch::validate_selections(self.launch.as_ref(), &choice.fields, &body.fields)
+                .await?
+        };
         let decided = self
             .journal
             .decide(DecideRequest {
+                selections,
                 receipt,
                 run_id: body.run_id.clone(),
                 operation_id: body.operation_id,
                 choice_id: body.choice,
+                approve_bypass: body.approve_bypass,
+                bypass_settings: body.bypass_settings,
                 fields: body.fields,
             })
             .await
@@ -1040,15 +1151,11 @@ impl WorkflowRuns for WorkflowRunService {
             .iter()
             .find(|action| action.id == body.action_id)
             .ok_or_else(|| invalid("The action is not declared by this run."))?;
-        let kind = match action.kind {
-            WorkflowActionKind::Agent => WorkflowOperationKind::Agent,
-            WorkflowActionKind::Shell => WorkflowOperationKind::Shell,
-            WorkflowActionKind::UserDecision => {
-                return Err(
-                    invalid("A run-only operation must be an agent or Shell action.").into(),
-                );
-            }
-        };
+        let kind = run_only_kind(action).ok_or_else(|| {
+            invalid(
+                "A run-only operation needs a fixed target and a literal prompt or Shell command.",
+            )
+        })?;
         verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;
         let branch_path = vec![run_only_segment(&receipt)];
         let causes = vec![WorkflowCause::Completion {
@@ -1105,7 +1212,8 @@ impl WorkflowRuns for WorkflowRunService {
         self.driver.retire_evaluation(&body.run_id);
         self.driver.cancel_workspace_call(&body.run_id);
         self.driver
-            .cancel_claimed(
+            .cancel_run(
+                &body.run_id,
                 stopped
                     .result
                     .claimed
@@ -1160,7 +1268,9 @@ impl WorkflowRuns for WorkflowRunService {
             .map_err(store_error)?;
         self.driver.retire_evaluation(&body.run_id);
         self.driver.cancel_workspace_call(&body.run_id);
-        self.driver.cancel_claimed(abandoned.result.claimed).await;
+        self.driver
+            .abandon_run(&body.run_id, abandoned.result.claimed)
+            .await;
         drop(fence);
         Ok(run_view(&abandoned.run))
     }

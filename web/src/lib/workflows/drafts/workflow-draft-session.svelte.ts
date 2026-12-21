@@ -235,7 +235,7 @@ export class WorkflowDraftSession {
 			simulate: deps.simulate,
 			currentBundle: () => this.bundle,
 			currentRevision: () => this.revision,
-			inputSchema: () => this.validation.result?.response.program?.inputs ?? null,
+			program: () => this.validation.result?.response.program,
 			onResult: () => this.#syncMarkers(),
 		});
 		this.#unsubscribeSource = this.source.onChange(() => {

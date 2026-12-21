@@ -16,7 +16,6 @@ use garcon_contract::{
     chat_id::ChatId,
     script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
-    workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult},
 };
 use garcon_execution::{
     agent_command_ports::AgentCommandQueue, types::ChatExecutionCommands,
@@ -451,17 +450,6 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
             assert_eq!(effects[0].reason.as_deref(), Some("delivery-unknown"));
             assert_eq!(effects[1].status, ScriptMessageEffectStatus::Rejected);
             assert_eq!(effects[1].reason.as_deref(), Some("not-attempted"));
-            let result = WorkflowWorkspaceResult::SendMessage {
-                recipients: effects,
-            };
-            assert!(result.has_uncertain_effect());
-            assert!(
-                WorkflowWorkspaceCall::SendMessage {
-                    recipients: recipients.to_vec(),
-                    body: "Synthetic fanout".into(),
-                }
-                .accepts(&result)
-            );
             assert_eq!(views.adoptions.get(), 0);
             assert_eq!(views.notices.get(), 0);
             assert_eq!(*ports.effects.borrow(), [json!(["steer"])]);

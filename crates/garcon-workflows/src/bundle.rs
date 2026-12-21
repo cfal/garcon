@@ -1,8 +1,8 @@
 use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowDiagnostic, WorkflowRunDefaults, WorkflowSemanticsVersion,
-    validate_workflow_relative_path,
+    WorkflowBundle, WorkflowData, WorkflowDiagnostic, WorkflowRunDefaults,
+    WorkflowSemanticsVersion, WorkflowTarget, validate_workflow_relative_path,
 };
 
 use crate::diagnostics::{DiagnosticCode, error};
@@ -10,6 +10,8 @@ use crate::limits::Limits;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Bundle {
+    pub(crate) inputs: Option<WorkflowData>,
+    pub(crate) target: Option<WorkflowTarget>,
     pub(crate) run_defaults: WorkflowRunDefaults,
     entry: String,
     files: BTreeMap<String, String>,
@@ -42,6 +44,15 @@ impl Bundle {
             diagnostics.push(error(
                 DiagnosticCode::InvalidDeclaration,
                 "Run defaults must omit unset agent, model, provider and endpoint selections.",
+                None,
+            ));
+        }
+        if let Some(defaults) = &source.run_defaults
+            && !crate::declarations::valid_field_names(&defaults.input_defaults)
+        {
+            diagnostics.push(error(
+                DiagnosticCode::InvalidDeclaration,
+                "Input defaults contain an invalid field name or too many entries.",
                 None,
             ));
         }
@@ -104,12 +115,24 @@ impl Bundle {
             });
         }
         Ok(Bundle {
+            inputs: None,
+            target: None,
             run_defaults: source.run_defaults.clone().unwrap_or_default(),
             entry: source.entry.clone(),
             files: source.files.clone(),
             digest,
             semantics_version: source.semantics_version,
         })
+    }
+
+    pub fn with_inputs(mut self, inputs: &WorkflowData) -> Self {
+        self.inputs = Some(inputs.clone());
+        self
+    }
+
+    pub fn with_target(mut self, target: Option<WorkflowTarget>) -> Self {
+        self.target = target;
+        self
     }
 
     pub fn digest(&self) -> &str {

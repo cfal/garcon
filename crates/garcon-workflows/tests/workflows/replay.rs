@@ -150,8 +150,8 @@ fn restarting_at_every_boundary_reproduces_intents_causes_and_lineage() {
 }
 
 const SHARED_CAPTURES: &str = r#"
-writer = agent(name="write", prompt="Draft.")
-fixer = agent(name="fix", prompt="Fix.")
+async def write_draft(wf, data):
+    return await wf.start_chat_blocking("Draft.", name="write", data=data)
 
 async def run(wf, inputs):
     log = []
@@ -159,17 +159,17 @@ async def run(wf, inputs):
 
     async def a(branch):
         nonlocal latest
-        latest = await branch.run(writer, {"part": "a"})
+        latest = await write_draft(branch, {"part": "a"})
         log.append("a")
 
     async def b(branch):
         nonlocal latest
-        latest = await branch.run(writer, {"part": "b"})
+        latest = await write_draft(branch, {"part": "b"})
         log.append("b")
 
     await wf.parallel({"a": a, "b": b})
     order = ",".join(log)
-    fixed = await wf.fork(fixer, latest["checkpoint"], {"order": order})
+    fixed = await wf.fork(latest["checkpoint"], "Fix.", name="fix", data={"order": order})
     return {"order": order, "fixed": fixed["text"]}
 
 workflow(name="Sample", run=run)
@@ -232,7 +232,7 @@ fn shared_captures_follow_the_journaled_completion_order_and_replay_exactly() {
                 let fix = &replayed.operations[2];
                 assert_eq!(fix.trace.fork_from.as_deref(), Some(last));
                 assert_eq!(
-                    fix.trace.data["order"],
+                    fix.trace.data["data"]["order"],
                     run.response.result.as_ref().unwrap()["order"]
                 );
             }
@@ -276,6 +276,11 @@ fn a_changed_program_halts_on_recorded_history_instead_of_issuing_a_different_ca
     assert!(replayed.frontier().next().is_none());
 }
 
+fn completed_chat(chat: &str, turn: &str, text: &str, checkpoint: Option<&str>) -> Value {
+    json!({"turn":{"result":{"kind":"chat","chatId":chat,"turnId":turn,"delivery":"started",
+        "status":"completed","text":text,"checkpoint":checkpoint,"error":null}}})
+}
+
 fn live_step(
     scenario: &WorkflowSimulateRequest,
     prefix: &mut ReplayPrefix,
@@ -295,6 +300,15 @@ fn live_step(
             .intents
             .insert(operation.key.clone(), operation.intent.clone());
     }
+    let observed = match observed["agent"]["text"].as_str() {
+        Some(text) if target.accepts.contains(&WorkflowObservationKind::Turn) => completed_chat(
+            "1700000000000001",
+            &format!("turn-{}", prefix.journal.len()),
+            text,
+            checkpoint,
+        ),
+        _ => observed,
+    };
     prefix.journal.push(JournalEntry {
         operation: target.key.clone(),
         intent: target.intent.clone(),
@@ -302,8 +316,10 @@ fn live_step(
         agent_chat_id: observed
             .get("agent")
             .map(|_| ChatId::parse_str("1700000000000001").unwrap()),
+        admitted_turn_id: observed
+            .get("agent")
+            .map(|_| format!("turn-{}", prefix.journal.len())),
         observation: observation(observed),
-        admitted_turn_id: None,
         checkpoint: checkpoint.map(str::to_owned),
         occurrence_id: None,
     });
@@ -354,19 +370,20 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
         operation: write.key.clone(),
         intent: write.intent.clone(),
         attempt: 1,
-        observation: observation(agent("A")),
+        observation: observation(completed_chat(
+            "1700000000000001",
+            "turn-0",
+            "A",
+            Some("checkpoint-a"),
+        )),
         agent_chat_id: Some(ChatId::parse_str("1700000000000001").unwrap()),
-        admitted_turn_id: None,
-        checkpoint: None,
+        admitted_turn_id: Some("turn-0".into()),
+        checkpoint: Some("different-point".into()),
         occurrence_id: None,
     });
     let refused = replay(&scenario, live(), &missing);
     assert_eq!(refused.status, EvaluationStatus::Invalid);
-    assert!(
-        refused.diagnostics[0]
-            .message
-            .contains("checkpoint reference")
-    );
+    assert_eq!(refused.diagnostics[0].code, "observation-rejected");
 
     let other_run = Domain::Live {
         run_id: "run-2".to_owned(),
@@ -380,13 +397,10 @@ fn a_live_run_uses_its_own_identities_and_checkpoint_references() {
 #[test]
 fn agent_identity_and_fork_without_source_list() {
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
-reviewer = agent(name="review", prompt="Review.")
-
 async def run(wf, inputs):
-    draft = await wf.run(writer)
+    draft = await wf.start_chat_blocking("Draft.", name="write")
     if inputs["fork"]:
-        return (await wf.fork(reviewer, draft["checkpoint"]))["text"]
+        return (await wf.fork(draft["checkpoint"], "Review.", name="review"))["text"]
     return {"text": draft["text"], "chat_id": draft["chat_id"], "run_id": wf.run_id}
 
 workflow(name="Sample", run=run, inputs={"fork":"boolean"})
@@ -415,13 +429,13 @@ workflow(name="Sample", run=run, inputs={"fork":"boolean"})
 }
 
 const NAMED_FORK: &str = r#"
-writer = agent(name="write", prompt="Draft.")
-reviewer = agent(name="review", prompt="Review.")
+async def write_draft(wf, data):
+    return await wf.start_chat_blocking("Draft.", name="write", data=data)
 
 async def run(wf, inputs):
-    first = await wf.run(writer, {"phase":"first"})
-    second = await wf.run(writer, {"phase":"second"})
-    fork = await wf.fork(reviewer, first["checkpoint"])
+    first = await write_draft(wf, {"phase":"first"})
+    second = await write_draft(wf, {"phase":"second"})
+    fork = await wf.fork(first["checkpoint"], "Review.", name="review")
     return {"run_id": wf.run_id, "first": first["chat_id"], "second": second["chat_id"], "fork": fork["chat_id"]}
 
 workflow(name="Sample", run=run)
@@ -482,9 +496,18 @@ fn live_replay_requires_and_returns_the_recorded_chat_ids() {
             operation: op.key.clone(),
             intent: op.intent.clone(),
             attempt: 1,
-            observation: observation(agent("Synthetic")),
+            observation: observation(if position == 2 {
+                agent("Synthetic")
+            } else {
+                completed_chat(
+                    chat_id,
+                    &format!("turn-{position}"),
+                    "Synthetic",
+                    Some(&format!("point-{position}")),
+                )
+            }),
             agent_chat_id: Some(ChatId::parse_str(chat_id).unwrap()),
-            admitted_turn_id: None,
+            admitted_turn_id: Some(format!("turn-{position}")),
             checkpoint: Some(format!("point-{position}")),
             occurrence_id: None,
         });
@@ -497,7 +520,7 @@ fn live_replay_requires_and_returns_the_recorded_chat_ids() {
             "second": "1700000000000002", "fork": "1700000000000003",
         }))
     );
-    prefix.journal[0].agent_chat_id = None;
+    prefix.journal[2].agent_chat_id = None;
     let refused = replay(&scenario, live(), &prefix);
     assert_eq!(refused.status, EvaluationStatus::Invalid);
     assert_eq!(refused.diagnostics[0].code, "observation-rejected");
@@ -506,14 +529,11 @@ fn live_replay_requires_and_returns_the_recorded_chat_ids() {
 #[test]
 fn signal_helpers_keep_each_producers_intake_order() {
     let source = r#"
-research = agent(name="research", prompt="Find claims.", signals={"finding": {"claim": "text"}})
-verifier = agent(name="verify", prompt="Verify the finding.")
-
 async def run(wf, inputs):
     async def check(branch, item):
-        return (await branch.run(verifier, item["data"]))["text"]
-    batch = await wf.collect_signals(research, "finding", {})
-    checked = await wf.each_signal(research, "finding", {}, check)
+        return (await branch.start_chat_blocking("Verify the finding.", name="verify", data=item["data"]))["text"]
+    batch = await wf.collect_signals("Find claims.", name='collect', signal="finding", schema={"claim": "text"}, data={})
+    checked = await wf.each_signal("Find claims.", name="research", signal="finding", schema={"claim": "text"}, callback=check, data={})
     return {"batch": batch, "checked": checked}
 
 workflow(name="Sample", run=run)
@@ -524,34 +544,34 @@ workflow(name="Sample", run=run)
         json!([
             fixture(
                 &[],
-                "research",
+                "collect",
                 1,
                 signal("finding", "B", json!({"claim": "b"}))
             ),
             fixture(
                 &[],
-                "research",
+                "collect",
                 1,
                 signal("finding", "A", json!({"claim": "a"}))
             ),
-            fixture(&[], "research", 1, agent("First search")),
-            fixture(&[], "research", 1, close("finding")),
+            fixture(&[], "collect", 1, agent("First search")),
+            fixture(&[], "collect", 1, close("finding")),
             fixture(
                 &[],
                 "research",
-                2,
+                1,
                 signal("finding", "A", json!({"claim": "independent"}))
             ),
             fixture(
                 &[],
                 "research",
-                2,
+                1,
                 signal("finding", "B", json!({"claim": "also independent"}))
             ),
             fixture(&["2:item:B"], "verify", 1, agent("Second completed first")),
             fixture(&["2:item:A"], "verify", 1, agent("First completed second")),
-            fixture(&[], "research", 2, agent("Second search")),
-            fixture(&[], "research", 2, close("finding")),
+            fixture(&[], "research", 1, agent("Second search")),
+            fixture(&[], "research", 1, close("finding")),
         ]),
     );
     let run = simulate(&scenario);
@@ -647,11 +667,9 @@ workflow(name="Sample", run=run)
 #[test]
 fn workspace_checkpoint_replays_as_an_opaque_exact_fork_point() {
     let source = r#"
-review = agent(name="review", prompt="Check.")
-
 async def run(wf, inputs):
     point = await wf.checkpoint("1700000000000001")
-    return (await wf.fork(review, point))["text"]
+    return (await wf.fork(point, "Check.", name="review"))["text"]
 
 workflow(name="Sample", run=run)
 "#;
@@ -739,19 +757,17 @@ workflow(name="Sample", run=run)
 #[test]
 fn simulated_admission_and_completion_addresses_chain_through_workspace_fixtures() {
     let source = r#"
-worker = agent(name="worker", prompt="Inspect the sample.")
-
 async def run(wf, inputs):
-    started = await wf.start_chat(worker)
+    started = await wf.start_chat("Inspect the sample.", name="worker")
     stopped = await wf.stop_chat(started["chat_id"], started["turn_id"])
-    finished = await wf.run(worker)
+    finished = await wf.start_chat_blocking("Inspect the sample.", name='run')
     window = await wf.read_chat(finished["chat_id"], {"limit": 1})
     point = await wf.checkpoint(window["chat_id"])
-    forked = await wf.fork(worker, point)
-    sent = await wf.send_message([started["chat_id"], forked["chat_id"]], "Synthetic message.")
-    resumed = await wf.resume_chat(forked["chat_id"], "Continue.")
+    forked = await wf.fork(point, "Inspect the sample.", name='fork')
+    resumed = await wf.resume_chat(forked["chat_id"], "Continue.", name="resume")
+    sent = await wf.resume_chat(resumed["chat_id"], "Synthetic message.", allow_steer=True, name="steer")
     saved = await wf.schedule(resumed["chat_id"], {"after":"4h", "busy":"skip", "body":"Synthetic reminder."})
-    return {"stopped":stopped["outcome"], "view":window["transcript_view_id"], "forked":forked["chat_id"], "destination":sent["recipients"][1]["chat_id"], "schedule":saved["schedule_id"]}
+    return {"stopped":stopped["outcome"], "view":window["transcript_view_id"], "forked":forked["chat_id"], "destination":sent["chat_id"], "schedule":saved["schedule_id"]}
 
 workflow(name="Sample", run=run)
 "#;
@@ -768,14 +784,19 @@ workflow(name="Sample", run=run)
         source,
         json!({}),
         json!([
-            fixture(&[], "worker", 1, json!({"agentStarted":{}})),
+            fixture(
+                &[],
+                "worker",
+                1,
+                receipt("sim:sim/1:1", "sim-turn:sim/1:1", "started", "one")
+            ),
             observed(
                 "workspace:stop_agent",
                 1,
                 json!({"kind":"stopAgent", "chatId":"sim:sim/1:1",
             "turnId":"sim-turn:sim/1:1", "outcome":"interrupt-requested"})
             ),
-            fixture(&[], "worker", 2, agent("synthetic completion")),
+            fixture(&[], "run", 1, agent("synthetic completion")),
             observed(
                 "workspace:read_chat",
                 1,
@@ -788,20 +809,18 @@ workflow(name="Sample", run=run)
                 1,
                 json!({"kind":"captureCheckpoint", "chatId":"sim:sim/3:1", "checkpointId":"sample-point"})
             ),
-            fixture(&[], "worker", 3, agent("synthetic fork")),
-            observed(
-                "workspace:send_message",
+            fixture(&[], "fork", 1, agent("synthetic fork")),
+            fixture(
+                &[],
+                "resume",
                 1,
-                json!({"kind":"sendMessage", "recipients":[
-                    {"chatId":"sim:sim/1:1", "status":"queued"},
-                    {"chatId":"sim:sim/6:1", "status":"delivered"},
-                ]})
+                receipt("sim:sim/6:1", "sim-turn:sim/7:1", "started", "resume")
             ),
-            observed(
-                "workspace:resume_agent",
+            fixture(
+                &[],
+                "steer",
                 1,
-                json!({"kind":"resumeAgent", "chatId":"sim:sim/6:1",
-            "turnId":"synthetic-resumed-turn", "uncertain":false})
+                receipt("sim:sim/6:1", "sim-turn:sim/7:1", "steered", "steer")
             ),
             observed(
                 "workspace:schedule",
@@ -850,7 +869,6 @@ workflow(name="Sample", run=run)
 fn workspace_calls_refuse_unissued_simulated_ids_and_cross_chat_turns() {
     for expression in [
         "read_chat('sim:sim/1:1', {'limit':1})",
-        "send_message(['1700000000000001', 'sim:sim/1:1'], 'synthetic')",
         "stop_chat('sim:sim/1:1', 'sim-turn:sim/1:1')",
         "resume_chat('sim:sim/1:1', 'synthetic')",
         "checkpoint('sim:sim/1:1')",
@@ -869,11 +887,12 @@ fn workspace_calls_refuse_unissued_simulated_ids_and_cross_chat_turns() {
     }
 
     let source = r#"
-worker = agent(name="worker", prompt="Inspect the sample.")
+async def start_inspection(wf):
+    return await wf.start_chat("Inspect the sample.", name="worker")
 
 async def run(wf, inputs):
-    first = await wf.start_chat(worker)
-    second = await wf.start_chat(worker)
+    first = await start_inspection(wf)
+    second = await start_inspection(wf)
     return await wf.stop_chat(first["chat_id"], second["turn_id"])
 
 workflow(name="Sample", run=run)
@@ -882,8 +901,18 @@ workflow(name="Sample", run=run)
         source,
         json!({}),
         json!([
-            fixture(&[], "worker", 1, json!({"agentStarted":{}})),
-            fixture(&[], "worker", 2, json!({"agentStarted":{}})),
+            fixture(
+                &[],
+                "worker",
+                1,
+                receipt("sim:sim/1:1", "sim-turn:sim/1:1", "started", "one")
+            ),
+            fixture(
+                &[],
+                "worker",
+                2,
+                receipt("sim:sim/2:1", "sim-turn:sim/2:1", "started", "two")
+            ),
         ]),
     );
     let simulated = simulate(&scenario);
@@ -978,16 +1007,19 @@ workflow(name="Sample", run=run)
 fn admission_only_uses_synthetic_receipts_and_no_checkpoint() {
     let scenario = request(
         r#"
-worker = agent(name="worker", prompt="Inspect the sample.")
-
 async def run(wf, inputs):
-    admitted = await wf.start_chat(worker)
+    admitted = await wf.start_chat("Inspect the sample.", name="worker")
     return {"chat":admitted["chat_id"], "turn":admitted["turn_id"], "settled":"checkpoint" in admitted}
 
 workflow(name="Sample", run=run)
 "#,
         json!({}),
-        json!([fixture(&[], "worker", 1, json!({"agentStarted": {}}))]),
+        json!([fixture(
+            &[],
+            "worker",
+            1,
+            receipt("sim:sim/1:1", "sim-turn:sim/1:1", "started", "one")
+        )]),
     );
     let result = simulate(&scenario);
     assert_status(&result.response, WorkflowSimulationStatus::Completed);
@@ -1031,77 +1063,66 @@ fn bug_hunt_fixture_streams_checks_before_the_report() {
 #[test]
 fn live_replay_and_simulation_use_the_exact_journal_result_byte_limit() {
     let limit = Limits::SERVER.max_value_bytes;
-    for (is_agent, declaration, empty_result) in [
-        (
-            true,
-            r#"agent(name="op", prompt="Write.")"#,
-            json!({"text": "", "chat_id":"1700000000000001"}),
-        ),
-        (
-            false,
-            r#"shell(name="op", script="true")"#,
-            json!({"exit_code": 0, "output": "", "complete": true}),
-        ),
+    for (declaration, field) in [
+        (r#"wf.start_chat_blocking("Write.", name="op")"#, "text"),
+        (r#"wf.run_shell_blocking("true", name="op")"#, "output"),
     ] {
         let source = format!(
-            "op = {declaration}\nasync def run(wf, inputs):\n    await wf.run(op)\n    return 'done'\nworkflow(name='Bound', run=run)"
+            "async def run(wf, inputs):\n    await {declaration}\n    return 'done'\nworkflow(name='Bound', run=run)"
         );
         for target_bytes in [limit - 1, limit, limit + 1] {
-            let available = target_bytes - empty_result.to_string().len();
-            let text = "\"".repeat(available / 2) + &"x".repeat(available % 2);
-            let observed = if is_agent {
-                agent(&text)
-            } else {
-                json!({"shell": {"exitCode": 0, "output": text, "complete": true}})
-            };
-            let scenario = request(
-                &source,
-                json!({}),
-                json!([fixture(&[], "op", 1, observed.clone())]),
-            );
-            let mut simulation = scenario.clone();
-            if is_agent {
-                let padding = "1700000000000001".len() - "sim:sim/1:1".len();
-                simulation.scenario = request(
+            for (domain, chat) in [
+                (live(), "1700000000000001"),
+                (Domain::Simulation, "sim:sim/1:1"),
+            ] {
+                let mut observed = if field == "text" {
+                    completed_chat(chat, "turn", "", None)
+                } else {
+                    json!({"turn":{"result":{"kind":"shell","chatId":chat,"turnId":"turn","delivery":"started","status":"completed","error":null,"exitCode":0,"output":"","complete":true}}})
+                };
+                let result = &mut observed["turn"]["result"];
+                let available = target_bytes - result.to_string().len();
+                result[field] = json!("\"".repeat(available / 2) + &"x".repeat(available % 2));
+                assert_eq!(result.to_string().len(), target_bytes);
+                let scenario = request(
                     &source,
                     json!({}),
-                    json!([fixture(
-                        &[],
+                    json!([fixture(&[], "op", 1, observed.clone())]),
+                );
+                let outcome = if domain == Domain::Simulation {
+                    simulate(&scenario).evaluation
+                } else {
+                    live_step(
+                        &scenario,
+                        &mut ReplayPrefix::default(),
                         "op",
-                        1,
-                        agent(&(text.clone() + &"x".repeat(padding)))
-                    )]),
-                )
-                .scenario;
+                        observed,
+                        None,
+                    )
+                };
+                let expected = if target_bytes <= limit {
+                    EvaluationStatus::Completed
+                } else {
+                    EvaluationStatus::Invalid
+                };
+                assert_eq!(
+                    outcome.status, expected,
+                    "{declaration}, {target_bytes}: {:?}",
+                    outcome.diagnostics
+                );
+                assert_eq!(
+                    outcome.result,
+                    (target_bytes <= limit).then(|| json!("done"))
+                );
+                assert_eq!(
+                    outcome.operations[0]
+                        .trace
+                        .turn
+                        .as_ref()
+                        .map(|turn| json!(turn).to_string().len()),
+                    (target_bytes <= limit).then_some(target_bytes)
+                );
             }
-            let simulated = simulate(&simulation);
-            let live = live_step(
-                &scenario,
-                &mut ReplayPrefix::default(),
-                "op",
-                observed,
-                is_agent.then_some("checkpoint"),
-            );
-            let expected = if target_bytes <= limit {
-                EvaluationStatus::Completed
-            } else {
-                EvaluationStatus::Unknown
-            };
-            assert_eq!(
-                live.status, expected,
-                "{declaration}, {target_bytes}: {:?}",
-                live.diagnostics
-            );
-            assert_eq!(simulated.evaluation.status, expected);
-            assert_eq!(live.result, (target_bytes <= limit).then(|| json!("done")));
-            assert_eq!(
-                live.operations[0]
-                    .trace
-                    .result
-                    .as_ref()
-                    .map(|value| value.to_string().len()),
-                (target_bytes <= limit).then_some(target_bytes)
-            );
         }
     }
 }
@@ -1135,7 +1156,7 @@ fn retries_follow_definite_failure_and_unknown_never_buys_a_new_attempt() {
     let write = &failed.operations[0];
     assert_eq!(write.trace.status, WorkflowOperationStatus::Failed);
     assert_eq!(write.next_attempt, 2);
-    assert!(write.accepts.contains(&WorkflowObservationKind::Agent));
+    assert!(write.accepts.contains(&WorkflowObservationKind::Turn));
     let retried = live_step(
         &scenario,
         &mut prefix,
@@ -1181,7 +1202,7 @@ fn retries_follow_definite_failure_and_unknown_never_buys_a_new_attempt() {
     assert_eq!(
         write.accepts,
         [
-            WorkflowObservationKind::Agent,
+            WorkflowObservationKind::Turn,
             WorkflowObservationKind::Failure
         ]
     );
@@ -1189,7 +1210,12 @@ fn retries_follow_definite_failure_and_unknown_never_buys_a_new_attempt() {
     second_attempt.journal.push(JournalEntry {
         attempt: 2,
         agent_chat_id: Some(ChatId::parse_str("1700000000000001").unwrap()),
-        observation: observation(agent("A")),
+        observation: observation(completed_chat(
+            "1700000000000001",
+            "turn-0",
+            "A",
+            Some("checkpoint-a"),
+        )),
         checkpoint: Some("checkpoint-a".to_owned()),
         ..unknown_prefix.journal[0].clone()
     });
@@ -1356,12 +1382,13 @@ fn replay_rejects_future_intents_changed_arguments_and_wrong_attempts() {
 #[test]
 fn nested_same_action_branches_keep_their_own_sequence_and_occurrence() {
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
+async def write_draft(wf, data):
+    return await wf.start_chat_blocking("Draft.", name="write", data=data)
 
 async def run(wf, inputs):
     async def leaf(branch):
-        first = await branch.run(writer)
-        second = await branch.run(writer, {"prior": first["text"]})
+        first = await write_draft(branch, {})
+        second = await write_draft(branch, {"prior": first["text"]})
         return second["text"]
 
     async def nested(branch):
@@ -1392,7 +1419,7 @@ workflow(name="Nested", run=run)
     for (id, prior) in [("sim/1:a/1:inner/2", "a"), ("sim/1:z/2", "z")] {
         let op = operation(&run.response, id);
         assert_eq!(op.occurrence, 2);
-        assert_eq!(op.data["prior"], json!(prior));
+        assert_eq!(op.data["data"]["prior"], json!(prior));
     }
     for boundary in 0..=4 {
         replay_boundary(&scenario, &run.prefix, boundary);
@@ -1511,11 +1538,447 @@ fn manually_supplied_signal_after_producer_completion_needs_an_occurrence_and_op
     let summary = joined.frontier().next().unwrap();
     assert_eq!(summary.request.action_id, "summary");
     assert_eq!(
-        summary.request.data["verified"],
+        summary.request.data["data"]["verified"],
         json!([{"key":"manual","value":"verified"}])
     );
     assert_eq!(
-        summary.request.data["audited"],
+        summary.request.data["data"]["audited"],
         json!([{"key":"manual","value":"audited"}])
     );
+}
+
+const ROLE_REVIEW: &str = r#"
+async def run(wf, inputs):
+    if inputs["has_quota"]:
+        return await wf.start_chat_blocking("Review", name="primary", model=inputs["first"], data={"task":inputs["task"]})
+    if inputs["task"] == "audit":
+        return await wf.start_chat_blocking("Audit", name="audit", model=create_model_spec(executor_id="remote-b", agent_id="fixed", model="audit", reasoning_effort="low"))
+    return await wf.start_chat_blocking("Review", name="backup", model=inputs["second"], agent_id="fixed", data={"task":inputs["task"]})
+workflow(name="Review", inputs={"task":"text","has_quota":"boolean","first":"model","second":"model"}, run=run)
+"#;
+
+fn role_request(has_quota: bool) -> WorkflowSimulateRequest {
+    let selected = if has_quota { "primary" } else { "backup" };
+    let mut scenario = request(
+        ROLE_REVIEW,
+        json!({
+            "task":"review", "has_quota":has_quota,
+            "first":{"kind":"model","executorId":"remote-a","agentId":"chosen","model":"routed","apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"},
+            "second":{"kind":"model","executorId":"remote-b","agentId":"fixed","model":"native","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null}
+        }),
+        json!([fixture(&[], selected, 1, agent("done"))]),
+    );
+    scenario.bundle.run_defaults = Some(serde_json::from_value(json!({
+        "agentId":"saved","model":"old","apiProviderId":"old-provider","modelEndpointId":"old-endpoint",
+        "permissionMode":"plan","scriptPermissions":{"mode":"off"},
+        "inputDefaults":{"first":{"kind":"model","executorId":"remote-a","agentId":"prefill","model":"prefill","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null}}
+    })).unwrap());
+    scenario
+}
+
+#[test]
+fn role_preview_requires_explicit_inputs_and_preserves_declaration_constraints() {
+    use garcon_contract::workflows::WorkflowValidateRequest;
+    let scenario = role_request(true);
+    let request = WorkflowValidateRequest {
+        draft_revision: 1,
+        bundle: scenario.bundle,
+    };
+    let interrupt = Interrupt::new();
+    let inspected = garcon_workflows::validate(&request, &interrupt)
+        .program
+        .unwrap();
+    let first = &inspected.actions[0];
+    assert!(first.settings.dynamic_model);
+    assert!(first.settings.model.is_none());
+    assert_eq!(
+        inspected.actions[2].settings.agent_id.as_deref(),
+        Some("fixed")
+    );
+    let target = serde_json::from_value(json!({
+        "agentId":"temporary","executorId":"local","projectPath":"/project",
+        "modelSpec":{
+            "kind":"model","executorId":"local","agentId":"temporary","model":"temporary",
+            "apiProviderId":null,"modelEndpointId":null,"thinkingMode":null
+        }
+    }))
+    .unwrap();
+    let preview = garcon_workflows::validate_for_target(
+        &request,
+        Some(target),
+        Some(&scenario.inputs),
+        &interrupt,
+    )
+    .program
+    .unwrap();
+    assert!(preview.actions[0].settings.dynamic_model);
+    assert!(preview.actions[2].settings.dynamic_model);
+    assert_eq!(
+        preview.actions[2].settings.agent_id.as_deref(),
+        Some("fixed")
+    );
+    let audit = &preview.actions[1].settings;
+    assert_eq!(audit.executor_id.as_deref(), Some("remote-b"));
+    assert_eq!(audit.model.as_deref(), Some("audit"));
+    assert_eq!(json!(audit.thinking_mode), "low");
+    assert_eq!(
+        garcon_workflows::validate(&request, &interrupt).program,
+        Some(inspected)
+    );
+}
+
+#[test]
+fn role_quota_branch_dispatches_only_the_selected_declaration_and_replays_frozen_choices() {
+    for (has_quota, selected, role) in [(true, "primary", "first"), (false, "backup", "second")] {
+        let mut scenario = role_request(has_quota);
+        let simulation = simulate(&scenario);
+        assert_eq!(
+            simulation.response.status,
+            WorkflowSimulationStatus::Completed,
+            "{:?}",
+            simulation.response.diagnostics
+        );
+        assert_eq!(simulation.response.trace.len(), 1);
+        assert_eq!(simulation.response.trace[0].action_id, selected);
+        let mut prefix = ReplayPrefix::default();
+        let completed = live_step(
+            &scenario,
+            &mut prefix,
+            selected,
+            agent("done"),
+            Some("point"),
+        );
+        assert_eq!(completed.status, EvaluationStatus::Completed);
+        assert_eq!(completed.operations.len(), 1);
+        assert_eq!(
+            completed.operations[0].request.data["model"],
+            scenario.inputs[role]
+        );
+        assert_same_history(&completed, &replay(&scenario, live(), &prefix));
+        let frozen = bundle_for(&scenario).with_inputs(&scenario.inputs);
+        scenario.inputs.get_mut(role).unwrap()["model"] = json!("changed");
+        assert_eq!(
+            replay(&scenario, live(), &prefix).status,
+            EvaluationStatus::Invalid
+        );
+        let changed = garcon_workflows::evaluate_approved(
+            EvaluationRequest {
+                bundle: &frozen,
+                inputs: &scenario.inputs,
+                domain: live(),
+                prefix: &prefix,
+                limits: &Limits::SERVER,
+                interrupt: &Interrupt::new(),
+            },
+            completed.program.as_ref().unwrap(),
+        );
+        assert_eq!(changed.status, EvaluationStatus::Invalid);
+        assert!(changed.operations.is_empty());
+    }
+}
+
+#[test]
+fn role_launch_checks_unused_branches_and_never_uses_saved_prefills() {
+    for (key, value) in [
+        ("first", None),
+        (
+            "second",
+            Some(json!({"agentId":"different","model":"native"})),
+        ),
+        (
+            "second",
+            Some(json!({"agentId":"fixed","model":"native","executorId":"local"})),
+        ),
+        (
+            "second",
+            Some(json!({"agentId":"fixed","model":"native","thinkingMode":null})),
+        ),
+    ] {
+        let mut scenario = role_request(true);
+        scenario.inputs.remove(key);
+        if let Some(value) = value {
+            scenario.inputs.insert(key.into(), value);
+        }
+        let preview = garcon_workflows::validate_for_target(
+            &garcon_contract::workflows::WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: scenario.bundle.clone(),
+            },
+            None,
+            Some(&scenario.inputs),
+            &Interrupt::new(),
+        );
+        assert!(preview.program.is_none(), "{key}");
+        assert!(preview.diagnostics[0].message.contains(key));
+        let run = simulate(&scenario);
+        assert_eq!(run.response.status, WorkflowSimulationStatus::Invalid);
+        assert!(run.response.trace.is_empty());
+    }
+}
+
+#[test]
+fn turn_snapshots_are_independent_and_replay_only_the_receipted_turn() {
+    let source = r#"
+async def run(wf, inputs):
+    receipt = await wf.start_chat("Review", name="launch")
+    snapshot = await wf.get_turn(receipt, wait=False, name="snapshot")
+    final = await wf.get_turn(receipt, name="answer")
+    return [receipt["kind"], receipt["receipt_id"], snapshot["status"], snapshot["text"] is None, final["text"]]
+
+workflow(name="Review", run=run)
+"#;
+    let chat = "sim:sim/1:1";
+    let turn = "sim-turn:sim/1:1";
+    let result = |turn_id: &str, status: &str, text: Option<&str>| {
+        json!({"turn":{"result":{"kind":"chat","chatId":chat,"turnId":turn_id,
+            "delivery":"started","status":status,"text":text,"error":null,"checkpoint":null}}})
+    };
+    let mut scenario = request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "launch", 1, receipt(chat, turn, "started", "review")),
+            fixture(&[], "snapshot", 1, result(turn, "running", None)),
+            fixture(&[], "answer", 1, result(turn, "completed", Some("done")))
+        ]),
+    );
+    let run = simulate(&scenario);
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        run.response.result,
+        Some(json!(["chat", "review", "running", true, "done"]))
+    );
+    assert_same_history(
+        &run.evaluation,
+        &replay(&scenario, Domain::Simulation, &run.prefix),
+    );
+    scenario.scenario[2].observation =
+        observation(result("sim-turn:sim/2:1", "completed", Some("wrong")));
+    let refused = simulate(&scenario);
+    assert_status(&refused.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(codes(&refused.response), ["observation-rejected"]);
+}
+
+#[test]
+fn failed_shell_turn_stops_by_default_and_returns_verified_details_when_unchecked() {
+    for check in ["", ", check=False"] {
+        let source = format!(
+            r#"
+async def run(wf, inputs):
+    receipt = await wf.run_shell("exit 7", name="launch")
+    result = await wf.get_turn(receipt, name="read"{check})
+    return [result["kind"], result["status"], result["exit_code"], result["output"], result["complete"], result["error"]]
+
+workflow(name="Command", run=run)
+"#
+        );
+        let mut accepted = receipt("sim:sim/1:1", "sim-turn:sim/1:1", "started", "command");
+        accepted["receipt"]["receipt"]["kind"] = json!("shell");
+        let outcome = json!({"turn":{"result":{"kind":"shell","chatId":"sim:sim/1:1","turnId":"sim-turn:sim/1:1",
+            "delivery":"started","status":"failed","exitCode":7,"output":"failed","complete":true,"error":"exit 7"}}});
+        let scenario = request(
+            &source,
+            json!({}),
+            json!([
+                fixture(&[], "launch", 1, accepted),
+                fixture(&[], "read", 1, outcome)
+            ]),
+        );
+        let run = simulate(&scenario);
+        if check.is_empty() {
+            assert_status(&run.response, WorkflowSimulationStatus::Failed);
+            assert!(run.response.result.is_none());
+        } else {
+            assert_status(&run.response, WorkflowSimulationStatus::Completed);
+            assert_eq!(
+                run.response.result,
+                Some(json!(["shell", "failed", 7, "failed", true, "exit 7"]))
+            );
+        }
+        assert_same_history(
+            &run.evaluation,
+            &replay(&scenario, Domain::Simulation, &run.prefix),
+        );
+    }
+}
+
+#[test]
+fn later_model_and_project_answers_feed_the_same_invocation_on_replay() {
+    let source = r#"
+async def run(wf, inputs):
+    fields = await wf.ask("Select", name="select", fields={"reviewer":"model", "repo":{"type":"project", "allow_new":True}})
+    reviewer = fields["reviewer"]
+    repo = fields["repo"]
+    result = await wf.start_chat_blocking("Review", name="review", model=reviewer, project=repo)
+    return [executor_of(reviewer), repo["project_path"], reviewer["provider_id"] is None, result["text"]]
+workflow(name="Later choices", run=run)
+"#;
+    let fields = json!({
+        "reviewer":{"kind":"model","executorId":"remote","agentId":"writer","model":"native","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null},
+        "repo":{"kind":"project","executorId":"remote","projectPath":"/repo"}
+    });
+    let scenario = request(
+        source,
+        json!({}),
+        json!([
+            fixture(&[], "select", 1, decision("", fields.clone())),
+            fixture(&[], "review", 1, agent("done"))
+        ]),
+    );
+    let run = simulate(&scenario);
+    assert_status(&run.response, WorkflowSimulationStatus::Completed);
+    assert_eq!(
+        run.response.result,
+        Some(json!(["remote", "/repo", true, "done"]))
+    );
+    let invocation = &run.evaluation.operations[1].request.data;
+    assert_eq!(invocation["model"], fields["reviewer"]);
+    assert_eq!(invocation["project"], fields["repo"]);
+    assert_same_history(
+        &run.evaluation,
+        &replay(&scenario, Domain::Simulation, &run.prefix),
+    );
+    let mut mismatched = fields;
+    mismatched["repo"]["executorId"] = json!("other");
+    let rejected = simulate(&request(
+        source,
+        json!({}),
+        json!([fixture(&[], "select", 1, decision("", mismatched))]),
+    ));
+    assert_status(&rejected.response, WorkflowSimulationStatus::Error);
+    assert_eq!(rejected.evaluation.applied, 1);
+    assert!(rejected.evaluation.frontier().next().is_none());
+}
+
+#[test]
+fn modified_receipts_cannot_read_another_submission() {
+    let source = r#"
+async def run(wf, inputs):
+    receipt = await wf.start_chat("Review", name="launch")
+    receipt[inputs["key"]] = inputs["replacement"]
+    return await wf.get_turn(receipt, name="read")
+workflow(name="Changed receipt", run=run, inputs={"key":"text", "replacement":"text"})
+"#;
+    for (key, replacement) in [
+        ("chat_id", "sim:sim/2:1"),
+        ("turn_id", "sim-turn:sim/2:1"),
+        ("receipt_id", "different"),
+        ("kind", "shell"),
+        ("delivery", "steered"),
+    ] {
+        let scenario = request(
+            source,
+            json!({"key":key,"replacement":replacement}),
+            json!([fixture(
+                &[],
+                "launch",
+                1,
+                receipt("sim:sim/1:1", "sim-turn:sim/1:1", "started", "review")
+            )]),
+        );
+        let run = simulate(&scenario);
+        assert_status(&run.response, WorkflowSimulationStatus::Error);
+        assert_eq!(run.evaluation.applied, 1);
+        assert!(run.evaluation.frontier().next().is_none());
+    }
+}
+
+#[test]
+fn refused_resumes_can_steer_on_retry_in_simulation_and_live_replay() {
+    let chat = "1700000000000001";
+    let mut completed = completed_chat(chat, "active", "answer", None);
+    completed["turn"]["result"]["delivery"] = json!("steered");
+    for (method, accepted) in [
+        ("resume_chat", receipt(chat, "active", "steered", "retry")),
+        ("resume_chat_blocking", completed),
+    ] {
+        let source = format!(
+            r#"
+async def run(wf, inputs):
+    result = await wf.{method}("{chat}", "Continue", allow_steer=True, name="resume")
+    return [result["delivery"], result["turn_id"]]
+
+workflow(name="Resume", run=run)
+"#
+        );
+        let refused = json!({"refused":{"message":"Unavailable"}});
+        let scenario = request(
+            &source,
+            json!({}),
+            json!([
+                fixture(&[], "resume", 1, refused.clone()),
+                fixture(&[], "resume", 1, accepted.clone())
+            ]),
+        );
+        let run = simulate(&scenario);
+        assert_status(&run.response, WorkflowSimulationStatus::Completed);
+        assert_same_history(
+            &run.evaluation,
+            &replay(&scenario, Domain::Simulation, &run.prefix),
+        );
+        let mut prefix = ReplayPrefix::default();
+        assert_eq!(
+            live_step(&scenario, &mut prefix, "resume", refused, None).status,
+            EvaluationStatus::Failed
+        );
+        let retried = live_step(&scenario, &mut prefix, "resume", accepted, None);
+        for evaluation in [&run.evaluation, &retried] {
+            assert_eq!(evaluation.status, EvaluationStatus::Completed);
+            assert_eq!(evaluation.result, Some(json!(["steered", "active"])));
+            let attempts = &evaluation.operations[0].trace.attempts;
+            assert_eq!(attempts.len(), 2);
+            assert_eq!(attempts[0].status, WorkflowOperationStatus::Failed);
+            assert_eq!(attempts[1].number, 2);
+            assert_eq!(attempts[1].status, WorkflowOperationStatus::Completed);
+        }
+    }
+}
+
+#[test]
+fn a_failed_started_resume_stays_idle_only_even_after_a_later_refusal() {
+    let source = r#"
+async def run(wf, inputs):
+    result = await wf.resume_chat_blocking("1700000000000001", "Continue", allow_steer=True, name="resume")
+    return result["delivery"]
+
+workflow(name="Resume", run=run)
+"#;
+    let chat = "1700000000000001";
+    let failed = json!({"turn":{"result":{"kind":"chat","chatId":chat,"turnId":"first","delivery":"started",
+        "status":"failed","text":null,"checkpoint":null,"error":"Failed"}}});
+    let refused = json!({"refused":{"message":"Busy"}});
+    for (delivery, expected) in [
+        ("steered", EvaluationStatus::Invalid),
+        ("started", EvaluationStatus::Completed),
+    ] {
+        let mut retried = completed_chat(chat, "next", "answer", None);
+        retried["turn"]["result"]["delivery"] = json!(delivery);
+        let scenario = request(
+            source,
+            json!({}),
+            json!([
+                fixture(&[], "resume", 1, failed.clone()),
+                fixture(&[], "resume", 1, refused.clone()),
+                fixture(&[], "resume", 1, retried.clone())
+            ]),
+        );
+        let run = simulate(&scenario);
+        let mut prefix = ReplayPrefix::default();
+        for observation in [failed.clone(), refused.clone()] {
+            assert_eq!(
+                live_step(&scenario, &mut prefix, "resume", observation, None).status,
+                EvaluationStatus::Failed
+            );
+        }
+        let replayed = live_step(&scenario, &mut prefix, "resume", retried, None);
+        for evaluation in [&run.evaluation, &replayed] {
+            assert_eq!(evaluation.status, expected);
+            if expected == EvaluationStatus::Invalid {
+                assert_eq!(evaluation.diagnostics[0].code, "observation-rejected");
+                assert_eq!(evaluation.applied, 2);
+            } else {
+                assert_eq!(evaluation.result, Some(json!("started")));
+            }
+        }
+    }
 }

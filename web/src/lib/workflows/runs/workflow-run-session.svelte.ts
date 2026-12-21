@@ -17,6 +17,7 @@ import type {
 	WorkflowRunResponse,
 	WorkflowRunStatus,
 	WorkflowSourceRef,
+	WorkflowSettings,
 	WorkflowTraceOperation,
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
@@ -354,6 +355,16 @@ export class WorkflowRunSession {
 		if (!this.#disposed) this.#decisionDrafts.set(operationId, draft);
 	}
 
+	async approveBypass(operationId: string, bypassSettings: WorkflowSettings): Promise<boolean> {
+		const pending = this.detail?.pending.find((item) => item.operationId === operationId);
+		if (!pending?.pendingBypass || this.actionsLocked || !this.active || this.detail?.run.archived) return false;
+		if (stableJsonStringify(pending.pendingBypass) !== stableJsonStringify(bypassSettings)) return false;
+		const key = stableJsonStringify(['approve-bypass', operationId, bypassSettings]);
+		return this.#perform('decide', () => this.#singleUseIdentity(key), (requestId) =>
+			this.api.decide({ requestId, runId: this.runId, operationId, choice: '', fields: {}, approveBypass: true, bypassSettings }),
+		);
+	}
+
 	async decide(operationId: string, choice: string, fields: JsonObject): Promise<boolean> {
 		const detail = this.detail;
 		if (
@@ -361,7 +372,7 @@ export class WorkflowRunSession {
 			!detail ||
 			!this.active ||
 			detail.run.archived ||
-			!detail.pending.some((item) => item.operationId === operationId && item.kind === 'user_decision')
+			!detail.pending.some((item) => item.operationId === operationId && item.kind === 'user_decision' && !item.pendingBypass)
 		) {
 			return false;
 		}

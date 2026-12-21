@@ -47,8 +47,8 @@ describe('workflow trace model', () => {
 				{ number: 2, status: 'completed', chatId: '1700000000000001' },
 			],
 		};
-		trace[1] = { ...trace[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
-		trace[2] = { ...trace[2], status: 'failed', attempts: [{ number: 1, status: 'failed' }] };
+		trace[1] = { ...trace[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
+		trace[2] = { ...trace[2], status: 'failed', attempts: [{ number: 1, status: 'failed', canRetry: true }] };
 		trace[5] = { ...trace[5], status: 'pending' };
 		const pending = [pendingDecision('op-review-3', 3)];
 		const active = buildWorkflowTraceModel('live', trace, pending, { runActive: true, runAbandonable: true });
@@ -71,9 +71,18 @@ describe('workflow trace model', () => {
 		expect(stopped.byId.get('op-review-3')?.capabilities).toMatchObject({ canDecide: false });
 	});
 
-	it.each([false, undefined])('does not offer abandonment without explicit outstanding evidence (%s)', (outstandingUnknown) => {
+	it.each(['resume_agent', 'agent'] as const)('does not infer retry from failed %s attempts', (kind) => {
+		const operation = { ...reviewLoopTrace()[0], kind, status: 'failed' as const, attempts: [
+			{ number: 1, status: 'failed' as const, canRetry: true },
+			{ number: 2, status: 'failed' as const },
+		] };
+		const model = buildWorkflowTraceModel('live', [operation], [], { runActive: true, runAbandonable: true });
+		expect(model.nodes[0].capabilities).toMatchObject({ retryAttempt: null, abandonAttempt: null });
+	});
+
+	it.each([false, undefined])('does not offer abandonment without explicit eligibility (%s)', (canAbandon) => {
 		const trace = reviewLoopTrace().slice(0, 1);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon }] };
 		const model = buildWorkflowTraceModel('live', trace, [], { runActive: false, runAbandonable: true });
 		expect(model.byId.get('op-write')?.capabilities).toMatchObject({ abandonAttempt: null });
 		expect(model.byId.get('op-write')?.operation.attempts[0].status).toBe('unknown');

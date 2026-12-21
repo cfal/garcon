@@ -45,13 +45,18 @@ async function openSavedDetails(page: Page, definitionId: string): Promise<Locat
 async function launchFromDialog(
   page: Page,
   dialog: Locator,
-  project: string,
+  executorId: string,
   source: WorkflowLaunchSource,
   inputs: Record<string, string>,
 ): Promise<{ preview: WorkflowPreviewResponse; run: WorkflowRunResponse['run'] }> {
-  await configureLaunch(dialog, { projectPath: project, agentId: 'shell' });
+  await configureLaunch(dialog, { projectPath: '' });
+  const context = dialog.locator('[data-workflow-launch-context]');
+  if (executorId === 'local') await expect(context).toContainText('· Local');
+  else await expect(context).not.toContainText('· Local');
+  await expect(dialog.locator('[data-workflow-launch-folder]')).toHaveCount(0);
   const start = dialog.locator('[data-workflow-start]');
   const { request: previewRequest, preview } = await refreshLaunchPreview(dialog);
+  expect(previewRequest.target).toMatchObject({ executorId: 'local', projectPath: '', agentId: '' });
   expect(previewRequest.source).toEqual(source);
   expect(previewRequest.inputs).toEqual(inputs);
   await expect(start).toHaveText(preview.requiresBypassConfirmation ? 'Run with bypass' : /^(Run|Start earlier save)$/);
@@ -64,6 +69,7 @@ async function launchFromDialog(
   ]);
   const startRequest: WorkflowStartRequest = startResponse.request().postDataJSON();
   expect(startRequest.previewDigest).toBe(preview.previewDigest);
+  expect(startRequest.target).toEqual(previewRequest.target);
   expect(startRequest.source).toEqual(source);
   expect(startRequest.inputs).toEqual(inputs);
   expect(startResponse.ok()).toBe(true);
@@ -95,7 +101,7 @@ async function expectPinnedRun(
 
 test('the Workflows Library shows save history, compares saves, and intentionally starts an earlier save without changing head', async () => {
   await withChromiumFixture('workflow-save-history', async ({ page, integration }, phase) => {
-    const { client, executionDirs } = integration;
+    const { client } = integration;
     const definitionId = crypto.randomUUID();
     const firstBundle = revisionBundle('first_value', 'published revision one');
     const secondBundle = revisionBundle('second_value', 'published revision two');
@@ -198,11 +204,10 @@ test('the Workflows Library shows save history, compares saves, and intentionall
     await expect(context).toContainText('latest save is not changed');
     await expect(context).toContainText('Revision 1');
     await expect(launch.getByRole('button', { name: /publish/i })).toHaveCount(0);
-    const launchInputs = launch.locator('[data-workflow-launch-inputs]');
-    await launchInputs.getByLabel('first_value (text)', { exact: true }).fill('from the browser');
-    await expect(launchInputs.getByLabel('second_value (text)', { exact: true })).toHaveCount(0);
+    await launch.getByRole('textbox', { name: /^first_value\b/ }).fill('from the browser');
+    await expect(launch.getByRole('textbox', { name: /^second_value\b/ })).toHaveCount(0);
     await expect(page.locator('[data-workflow-editor-surface]')).toHaveCount(0);
-    const published = await launchFromDialog(page, launch, executionDirs.project,
+    const published = await launchFromDialog(page, launch, client.executorId,
       { published: { definitionId, revision: 1 } }, { first_value: 'from the browser' });
     expect(published.preview.bundleDigest).toBe(first.bundleDigest);
     expect(published.run).toMatchObject({ bundleDigest: first.bundleDigest, published: { definitionId, revision: 1 } });
@@ -259,7 +264,7 @@ workflow(name="${NAME}", run=run)`,
     expect(copy.definitionId).not.toBe(definitionId);
     expect(copy.revision).toBe(1);
     const tested = await launchFromDialog(page, page.getByRole('dialog', { name: 'Run Independent copy', exact: true }),
-      executionDirs.project, { published: { definitionId: copy.definitionId, revision: 1 } }, {});
+      client.executorId, { published: { definitionId: copy.definitionId, revision: 1 } }, {});
     expect(tested.run.runId).not.toBe(published.run.runId);
     expect(tested.preview.bundleDigest).not.toBe(first.bundleDigest);
     expect(tested.preview.bundleDigest).not.toBe(second.bundleDigest);

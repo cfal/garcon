@@ -24,18 +24,23 @@ workflow(name=${JSON.stringify(name)}, run=run)
 }
 
 function decisionSource(name: string): string {
-  return `gate = user_decision(name="gate", prompt="Continue?", choices=[{"id": "continue"}])
-async def run(wf, inputs):
-    return (await wf.ask(gate, {}))["choice"]
+  return `async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="gate", choices=[{"id": "continue"}]))["choice"]
 workflow(name=${JSON.stringify(name)}, run=run)
 `;
 }
 
 function agentSource(integration: IntegrationFixture, name: string, prompt: string): string {
   const { agentId, provider } = integration.directAgents.openAi;
-  return `write = agent(name="write", prompt=${JSON.stringify(prompt)}, agent_id=${JSON.stringify(agentId)}, model=${JSON.stringify(provider.model)}, api_provider_id=${JSON.stringify(provider.providerId)}, model_endpoint_id=${JSON.stringify(provider.endpointId)})
-async def run(wf, inputs):
-    return (await wf.run(write, {}))["text"]
+  const model = [
+    `executor_id=${JSON.stringify(integration.client.executorId)}`,
+    `agent_id=${JSON.stringify(agentId)}`,
+    `model=${JSON.stringify(provider.model)}`,
+    `provider_id=${JSON.stringify(provider.providerId)}`,
+    `endpoint_id=${JSON.stringify(provider.endpointId)}`,
+  ].join(', ');
+  return `async def run(wf, inputs):
+    return (await wf.start_chat_blocking(${JSON.stringify(prompt)}, name="write", model=create_model_spec(${model})))["text"]
 workflow(name=${JSON.stringify(name)}, run=run)
 `;
 }

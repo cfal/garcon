@@ -1,14 +1,11 @@
 use super::*;
 
 const AFTER_DECISION: &str = r#"
-choose = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}, {"id": "no"}])
-producer = agent(name="producer", prompt="Find.", signals={"finding": {"claim": "text"}})
-writer = agent(name="writer", prompt="Draft.")
 async def run(wf, inputs):
-    answer = await wf.ask(choose, {})
+    answer = await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}])
     if answer["choice"] == "yes":
-        return await wf.collect_signals(producer, "finding", {})
-    return (await wf.run(writer, {}))["text"]
+        return await wf.collect_signals("Find.", name="producer", signal="finding", schema={"claim": "text"})
+    return (await wf.start_chat_blocking("Draft.", name="writer"))["text"]
 
 workflow(name="Readiness", run=run)
 "#;
@@ -137,13 +134,11 @@ fn scripted_siblings(extra_member: &str) -> String {
         .collect::<String>();
     format!(
         r#"
-scripted = agent(name="scripted", prompt="Use scripts.", script_permissions={{"mode":"custom"}})
-ordinary = agent(name="ordinary", prompt="Plain draft.")
 async def run(wf, inputs):
     async def scripted_member(branch):
-        return (await branch.run(scripted, {{}}))["text"]
+        return (await branch.start_chat_blocking("Use scripts.", name="scripted", script_permissions={{"mode":"custom"}}))["text"]
     async def ordinary_member(branch):
-        return (await branch.run(ordinary, {{}}))["text"]
+        return (await branch.start_chat_blocking("Plain draft.", name="ordinary"))["text"]
     return await wf.parallel({{{members}{extra_member}}})
 
 workflow(name="Mixed readiness", run=run)

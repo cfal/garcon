@@ -1,12 +1,10 @@
 use super::*;
 
 pub(super) const SIGNAL_FAN_OUT: &str = r#"
-producer = agent(name="producer", prompt="Find.", signals={"finding": {"claim": "text"}})
-check = user_decision(name="check", prompt="Check.", choices=[{"id": "ok"}])
 async def run(wf, inputs):
     async def verify(branch, item):
-        return (await branch.ask(check, item["data"]))["choice"]
-    return await wf.each_signal(producer, "finding", {}, verify)
+        return (await branch.ask("Check.", name="check", choices=[{"id": "ok"}], data=item["data"]))["choice"]
+    return await wf.each_signal("Find.", name="producer", signal="finding", schema={"claim": "text"}, callback=verify)
 
 workflow(name="Signal script", run=run)
 "#;
@@ -279,6 +277,9 @@ fn live_signal_keys_at_the_raw_byte_limit_keep_their_exact_consumer_ids() {
             harness
                 .journal
                 .decide(DecideRequest {
+                    approve_bypass: false,
+                    selections: Vec::new(),
+                    bypass_settings: None,
                     receipt: receipt(&format!("decide-long-key-{index}")),
                     run_id: RUN.into(),
                     operation_id: id,
@@ -450,7 +451,7 @@ fn stop_cancels_a_held_signal_script_without_waiting_for_the_executor() {
         until("the held script", || steps.calls.borrow().len() == 1).await;
         let fence = harness.driver.fence(RUN);
         let claimed = harness.stop().await;
-        harness.driver.cancel_claimed(claimed).await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         harness.managed.succeed(&producer, "Late answer");
         until("the exact turn watch to drop", || {
@@ -753,12 +754,10 @@ fn live_signals_feed_both_subscribers_before_the_producer_settles() {
 #[test]
 fn recovery_closes_a_durable_producer_once_and_dispatches_each_subscriber_once() {
     const SOURCE: &str = r#"
-research = agent(name="research", prompt="Find.", signals={"finding": {"claim": "text"}})
-check = agent(name="check", prompt="Check.")
 async def run(wf, inputs):
     async def verify(branch, item):
-        return (await branch.run(check, {"key": item["key"]}))["text"]
-    return await wf.each(research, "finding", {}, {"verify": verify, "audit": verify})
+        return (await branch.start_chat_blocking("Check.", name="check", data={"key": item["key"]}))["text"]
+    return await wf.each("Find.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"verify": verify, "audit": verify})
 
 workflow(name="Recover fan out", run=run)
 "#;
@@ -813,7 +812,10 @@ workflow(name="Recover fan out", run=run)
             .until_attempts(
                 "four live subscribers and their original producer",
                 |attempts| {
-                    attempts.len() == 5 && attempts.iter().all(|attempt| attempt.chat_confirmed)
+                    attempts.len() == 5
+                        && attempts.iter().all(|attempt| {
+                            attempt.operation_id == source.id || attempt.receipt.is_some()
+                        })
                 },
             )
             .await;
@@ -849,11 +851,28 @@ workflow(name="Recover fan out", run=run)
         );
         assert!(recovered[1..].iter().all(|op| op.action_id == "check"));
         let after = events(&harness).await;
-        assert!(
-            matches!(after.strip_prefix(before.as_slice()), Some([closed])
-            if matches!(&closed.event, JournalEventKind::IntakeClosed { producer_operation_id, attempt: 1, signal_id, items: 2 }
-                if producer_operation_id == &source.id && signal_id == "finding"))
-        );
+        let [closed, confirmations @ ..] = after.strip_prefix(before.as_slice()).unwrap() else {
+            panic!("expected intake closure before the subscriber confirmations");
+        };
+        assert!(matches!(&closed.event, JournalEventKind::IntakeClosed {
+            producer_operation_id, attempt: 1, signal_id, items: 2
+        } if producer_operation_id == &source.id && signal_id == "finding"));
+        let confirmed_ids: BTreeSet<_> = confirmations
+            .iter()
+            .map(|event| {
+                let JournalEventKind::TurnConfirmed {
+                    operation_id,
+                    attempt: 1,
+                    ..
+                } = &event.event
+                else {
+                    panic!("expected the subscriber's first turn confirmation");
+                };
+                operation_id.clone()
+            })
+            .collect();
+        assert_eq!(confirmations.len(), expected_ids.len());
+        assert_eq!(confirmed_ids, expected_ids);
 
         harness.driver.recover(&opened).await;
         until("the second recovery pass is idle", || {
@@ -880,9 +899,10 @@ workflow(name="Recover fan out", run=run)
                 .iter()
                 .find(|op| op.id == attempt.operation_id)
                 .unwrap();
-            harness
-                .managed
-                .succeed(&dispatched.turn, operation.data["key"].as_str().unwrap());
+            harness.managed.succeed(
+                &dispatched.turn,
+                operation.data["data"]["key"].as_str().unwrap(),
+            );
         }
         let run = harness
             .until_run("completion in accepted signal order", |run| {
@@ -911,26 +931,128 @@ workflow(name="Recover fan out", run=run)
     });
 }
 
-#[test]
-fn a_producer_retry_keeps_completed_subscribers_and_closes_only_the_successful_attempt() {
-    use garcon_stores::workflows::records::SignalSource;
-
-    const SOURCE: &str = r#"
-producer = agent(name="producer", prompt="Find.", signals={"finding": {"claim": "text"}})
-check = agent(name="check", prompt="Check.")
+const RETRY_FAN_OUT: &str = r#"
 async def run(wf, inputs):
     async def verify(branch, item):
-        return (await branch.run(check, {"key": item["key"]}))["text"]
-    return await wf.each_signal(producer, "finding", {}, verify)
+        return (await branch.start_chat_blocking("Check.", name="check", data={"key": item["key"]}))["text"]
+    return await wf.each_signal("Find.", name="producer", signal="finding", schema={"claim": "text"}, callback=verify)
 
 workflow(name="Retry fan out", run=run)
 "#;
 
+async fn record_producer_failure(harness: &Harness, first: &ManagedTurnKey) {
+    harness.managed.emit(
+        first,
+        ManagedTurnEvent::Settled {
+            evidence: ManagedTurnEvidence::Failed {
+                code: "SYNTHETIC_FAILURE".into(),
+                message: Some("First producer failed.".into()),
+            },
+        },
+    );
+    harness
+        .until_attempts("definitive failure of attempt one", |attempts| {
+            attempts[0].status == AttemptStatus::Failed
+        })
+        .await;
+}
+
+async fn fail_producer(harness: &Harness, first: &ManagedTurnKey) {
+    record_producer_failure(harness, first).await;
+    until("the failed producer is no longer observed", || {
+        harness.driver.state.borrow().attempts.is_empty()
+            && harness.driver.state.borrow().passes.is_empty()
+    })
+    .await;
+    assert_eq!(harness.run().await.summary.status, RunStatus::Active);
+    assert!(!intake_closed(&events(harness).await));
+}
+
+fn producer_retry(producer: &OperationRecord) -> RetryRequest {
+    RetryRequest {
+        receipt: receipt("retry-producer"),
+        run_id: RUN.into(),
+        operation_id: producer.id.clone(),
+        attempt: 1,
+    }
+}
+
+#[test]
+fn a_durable_signal_prevents_retry_even_before_the_subscriber_starts() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(RETRY_FAN_OUT, 5).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let first = harness.managed.dispatched(0).turn;
+        let permits = super::super::LIVE_EVALUATION_BUDGET
+            .queued
+            .try_into()
+            .unwrap();
+        let gate = harness.driver.gate.acquire_many(permits).await.unwrap();
+        harness.managed.signal(&first, "A", r#"{"claim":"one"}"#);
+        record_producer_failure(&harness, &first).await;
+        let operations = harness.operations().await;
+        assert_eq!(operations.len(), 1);
+        let error = harness
+            .journal
+            .retry(producer_retry(&operations[0]))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, WorkflowStoreErrorKind::Conflict);
+        assert_eq!(harness.managed.count(), 1);
+        assert!(events(&harness).await.iter().any(
+            |event| matches!(&event.event,JournalEventKind::Signal{item_key,..} if item_key=="A")
+        ));
+        drop(gate);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn an_accepted_signal_prevents_retry_and_preserves_the_completed_subscriber() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(RETRY_FAN_OUT, 5).await;
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let first = harness.managed.dispatched(0).turn;
+        harness.managed.signal(&first, "A", r#"{"claim":"one"}"#);
+        harness.until_dispatched(2).await;
+        harness
+            .managed
+            .succeed(&harness.managed.dispatched(1).turn, "Checked A");
+        let prior = harness
+            .until_operations("subscriber A is completed", |operations| {
+                operations.len() == 2 && operations[1].status == WorkflowOperationStatus::Completed
+            })
+            .await;
+        let (producer, child_a) = (&prior[0], &prior[1]);
+        assert_eq!(child_a.data["data"]["key"], "A");
+        fail_producer(&harness, &first).await;
+        let error = harness
+            .journal
+            .retry(producer_retry(producer))
+            .await
+            .unwrap_err();
+        assert_eq!(error.kind, WorkflowStoreErrorKind::Conflict);
+        harness.driver.wake(RUN);
+        settle_quietly().await;
+        assert_eq!(harness.operations().await[1], *child_a);
+        assert_eq!(harness.managed.count(), 2);
+        assert!(!intake_closed(&events(&harness).await));
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_producer_failure_before_signals_can_retry_and_close_only_the_successful_attempt() {
+    use garcon_stores::workflows::records::SignalSource;
     on_local(async {
         let harness = Harness::open().await;
         let steps = &harness.managed.signal_scripts;
         steps.enabled.set(true);
-        harness.start(SOURCE, 5).await;
+        harness.start(RETRY_FAN_OUT, 5).await;
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         let first = harness.managed.dispatched(0).turn;
@@ -944,55 +1066,31 @@ workflow(name="Retry fan out", run=run)
             );
             queue_signal_script(&harness, turn);
         };
-        emit(&first, vec![item("A", "one")]);
+        let operations = harness.operations().await;
+        let producer = &operations[0];
+        fail_producer(&harness, &first).await;
+        assert_eq!(harness.managed.count(), 1);
+        harness
+            .journal
+            .retry(producer_retry(producer))
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
         harness.until_dispatched(2).await;
+        let retry = harness.managed.dispatched(1).turn;
+        assert_ne!(retry, first);
+        emit(&retry, vec![item("A", "one")]);
+        harness.until_dispatched(3).await;
         harness
             .managed
-            .succeed(&harness.managed.dispatched(1).turn, "Checked A");
+            .succeed(&harness.managed.dispatched(2).turn, "Checked A");
         let prior = harness
             .until_operations("subscriber A is completed", |operations| {
                 operations.len() == 2 && operations[1].status == WorkflowOperationStatus::Completed
             })
             .await;
         let (producer, child_a) = (&prior[0], &prior[1]);
-        assert_eq!(child_a.data["key"], "A");
-        harness.managed.emit(
-            &first,
-            ManagedTurnEvent::Settled {
-                evidence: ManagedTurnEvidence::Failed {
-                    code: "SYNTHETIC_FAILURE".into(),
-                    message: Some("First producer failed.".into()),
-                },
-            },
-        );
-        harness
-            .until_attempts("definitive failure of attempt one", |attempts| {
-                attempts[0].status == AttemptStatus::Failed
-            })
-            .await;
-        until("the failed producer is no longer observed", || {
-            harness.driver.state.borrow().attempts.is_empty()
-                && harness.driver.state.borrow().passes.is_empty()
-        })
-        .await;
-        assert_eq!(harness.run().await.summary.status, RunStatus::Active);
-        assert_eq!(harness.managed.count(), 2);
-        assert!(!intake_closed(&events(&harness).await));
-
-        harness
-            .journal
-            .retry(RetryRequest {
-                receipt: receipt("retry-producer"),
-                run_id: RUN.into(),
-                operation_id: producer.id.clone(),
-                attempt: 1,
-            })
-            .await
-            .unwrap();
-        harness.driver.wake(RUN);
-        harness.until_dispatched(3).await;
-        let retry = harness.managed.dispatched(2).turn;
-        assert_ne!(retry, first);
+        assert_eq!(child_a.data["data"]["key"], "A");
         emit(&retry, vec![item("A", "one"), item("B", "two")]);
         harness.until_dispatched(4).await;
         harness
@@ -1006,7 +1104,7 @@ workflow(name="Retry fan out", run=run)
         assert_eq!(operations[0].id, producer.id);
         assert_eq!(operations[0].attempts, 2);
         assert_eq!(&operations[1], child_a);
-        assert_eq!(operations[2].data["key"], "B");
+        assert_eq!(operations[2].data["data"]["key"], "B");
         assert_eq!(operations[2].attempts, 1);
         let child_b = (RUN.to_owned(), operations[2].id.clone());
         until("both children settled without joining", || {
@@ -1050,7 +1148,7 @@ workflow(name="Retry fan out", run=run)
                 _ => None,
             })
             .collect();
-        assert_eq!(items, [("A", 1), ("B", 2)]);
+        assert_eq!(items, [("A", 2), ("B", 2)]);
         let closures: Vec<_> = evidence
             .iter()
             .filter_map(|entry| match &entry.event {

@@ -10,14 +10,11 @@ use garcon_contract::{settings::RemoteExecutionDefaults, workflows::WorkflowBudg
 
 const REMOTE: &str = "remote-a";
 const MIXED: &str = r#"
-choose = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}, {"id": "no"}])
-producer = agent(name="producer", executor_id="remote-a", prompt="Find.", signals={"finding": {"claim": "text"}})
-writer = agent(name="writer", prompt="Draft.")
 async def run(wf, inputs):
-    answer = await wf.ask(choose, {})
+    answer = await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}])
     if answer["choice"] == "yes":
-        return (await wf.run(writer, {}))["text"]
-    return await wf.collect_signals(producer, "finding", {})
+        return (await wf.start_chat_blocking("Draft.", name="writer"))["text"]
+    return await wf.collect_signals("Find.", name="producer", signal="finding", schema={"claim": "text"}, project=create_project_spec(executor_id="remote-a", project_path="/synthetic/project"))
 
 workflow(name="Mixed", run=run)
 "#;

@@ -1,5 +1,6 @@
 import type { JsonObject } from '$shared/json';
-import { stableJsonStringify } from '$shared/json';
+import { isWorkflowModelSpec, isWorkflowProjectSpec } from '$shared/workflow-types';
+import { isRecord, stableJsonStringify } from '$shared/json';
 import type {
 	WorkflowLaunchSource,
 	WorkflowPreviewRequest,
@@ -25,14 +26,21 @@ export type WorkflowStartReceipt = WorkflowIntentReceipt<WorkflowStartIntent>;
 
 export type WorkflowIntentRecovery = 'none' | 'retry' | 'blocked';
 
+const targetFields = new Set<string>([
+	'executorId', 'projectPath', 'agentId', 'modelSpec', 'projectSpec',
+] satisfies (keyof WorkflowTarget)[]);
+
 export function parseStartIntent(value: unknown): WorkflowStartIntent | null {
-	if (typeof value !== 'object' || value === null) return null;
-	const source = value as Record<string, unknown>;
-	const target = source.target as Record<string, unknown> | null | undefined;
+	if (!isRecord(value) || !isRecord(value.target)) return null;
+	const source = value;
+	const target = value.target;
 	if (
-		typeof target?.executorId !== 'string' ||
+		Object.keys(target).some((key) => !targetFields.has(key)) ||
+		typeof target.executorId !== 'string' ||
 		typeof target.projectPath !== 'string' ||
 		typeof target.agentId !== 'string' ||
+		(target.modelSpec !== undefined && !isWorkflowModelSpec(target.modelSpec)) ||
+		(target.projectSpec !== undefined && !isWorkflowProjectSpec(target.projectSpec)) ||
 		!validLaunchLimit(source.maxLaunches) ||
 		typeof source.previewDigest !== 'string' ||
 		typeof source.confirmBypass !== 'boolean'
@@ -40,7 +48,11 @@ export function parseStartIntent(value: unknown): WorkflowStartIntent | null {
 		return null;
 	}
 	return {
-		target: { executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId },
+		target: {
+			executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId,
+			...(target.modelSpec && { modelSpec: target.modelSpec }),
+			...(target.projectSpec && { projectSpec: target.projectSpec }),
+		},
 		maxLaunches: source.maxLaunches,
 		previewDigest: source.previewDigest,
 		confirmBypass: source.confirmBypass,
@@ -69,6 +81,8 @@ export class WorkflowLaunchState {
 	executorId = $state('');
 	projectPath = $state('');
 	agentId = $state('');
+	modelSpec = $state.raw<WorkflowTarget['modelSpec']>();
+	projectSpec = $state.raw<WorkflowTarget['projectSpec']>();
 	maxLaunches = $state<number | undefined>();
 	preview = $state.raw<WorkflowLaunchPreview | null>(null);
 	previewing = $state(false);
@@ -88,14 +102,20 @@ export class WorkflowLaunchState {
 		this.executorId = original?.target.executorId ?? target.executorId ?? '';
 		this.projectPath = original?.target.projectPath ?? target.projectPath ?? '';
 		this.agentId = original?.target.agentId ?? target.agentId ?? '';
+		this.modelSpec = (original?.target ?? target).modelSpec;
+		this.projectSpec = (original?.target ?? target).projectSpec;
 		this.maxLaunches = original ? original.maxLaunches : maxLaunches;
 	}
 
 	get target(): WorkflowTarget {
-		return { executorId: this.executorId, projectPath: this.projectPath, agentId: this.agentId };
+		return {
+			executorId: this.executorId, projectPath: this.projectPath, agentId: this.agentId,
+			...(this.modelSpec && { modelSpec: this.modelSpec }),
+			...(this.projectSpec && { projectSpec: this.projectSpec }),
+		};
 	}
 
-	switchExecutor(executorId: string, agents: readonly string[]): void {
+	switchExecutor(executorId: string, agents: readonly string[], savedAgentId?: string): void {
 		if (this.starting || executorId === this.executorId) return;
 		this.#targets.set(this.executorId, this.target);
 		const restored = this.#targets.get(executorId);
@@ -105,7 +125,7 @@ export class WorkflowLaunchState {
 		this.refusal = null;
 		this.executorId = executorId;
 		this.projectPath = restored?.projectPath ?? '';
-		this.agentId = restored?.agentId ?? (agents.includes(this.agentId) ? this.agentId : agents[0] ?? '');
+		this.agentId = restored?.agentId ?? savedAgentId ?? (agents.includes(this.agentId) ? this.agentId : agents[0] ?? '');
 	}
 
 	get outcomeUnknown(): boolean {
@@ -116,7 +136,12 @@ export class WorkflowLaunchState {
 		const pending = this.deps.receipt.pending;
 		if (!pending) return 'none';
 		const { target, maxLaunches } = pending.intent;
-		if (target.executorId !== this.executorId || target.agentId !== this.agentId || maxLaunches !== this.maxLaunches) {
+		if (
+			target.executorId !== this.executorId || target.agentId !== this.agentId ||
+			maxLaunches !== this.maxLaunches ||
+			stableJsonStringify(target.modelSpec ?? null) !== stableJsonStringify(this.modelSpec ?? null) ||
+			(target.projectSpec?.executorId ?? target.executorId) !== (this.projectSpec?.executorId ?? this.executorId)
+		) {
 			return 'blocked';
 		}
 		return this.deps.receipt.matches(this.#startKey()) ? 'retry' : 'blocked';
@@ -132,7 +157,7 @@ export class WorkflowLaunchState {
 	}
 
 	get targetComplete(): boolean {
-		return Boolean(this.executorId && this.projectPath.trim() && this.agentId && this.deps.targetAvailable(this.target));
+		return Boolean(this.executorId && this.deps.targetAvailable(this.target));
 	}
 
 	get budgetValid(): boolean {

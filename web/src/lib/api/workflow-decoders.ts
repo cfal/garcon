@@ -1,3 +1,4 @@
+import { isWorkflowModelSpec, isWorkflowProjectSpec, isWorkflowTurnReceipt, isWorkflowTurnResult } from '$shared/workflow-types';
 import {
 	PERMISSION_MODE_VALUES,
 	THINKING_MODE_VALUES,
@@ -50,6 +51,7 @@ import type {
 	WorkflowSettings,
 	WorkflowSimulateResponse,
 	WorkflowSourceRef,
+	WorkflowTraceAttempt,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
 	WorkflowWorkspaceResult,
@@ -76,11 +78,17 @@ import {
 export { WorkflowDecodeError } from './workflow-decode-error.js';
 export { decodeSidebarResponse } from './workflow-sidebar-decoder.js';
 
-const fieldType = oneOf<WorkflowFieldType>(['text', 'number', 'boolean', 'json']);
+const scalarType = oneOf(['text', 'number', 'boolean', 'json', 'model', 'project'] as const);
+const fieldType: Decoder<WorkflowFieldType> = (value, path) => {
+	if (typeof value === 'string') return scalarType(value, path);
+	const field = record(value, path);
+	if (field.type !== 'project' || field.allowNew !== true) throw new WorkflowDecodeError(path);
+	return { type: 'project', allowNew: true };
+};
 const permissionMode = oneOf<PermissionMode>(PERMISSION_MODE_VALUES);
 const thinkingMode = oneOf<ThinkingMode>(THINKING_MODE_VALUES);
-const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'user_decision']);
-const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'user_decision', 'fork', 'start-agent', 'timer', 'workspace']);
+const actionKind = oneOf<WorkflowActionKind>(['agent', 'shell', 'get_turn', 'resume_agent', 'user_decision']);
+const operationKind = oneOf<WorkflowOperationKind>(['agent', 'shell', 'get_turn', 'resume_agent', 'user_decision', 'fork', 'start-agent', 'timer', 'workspace']);
 const operationStatus = oneOf<WorkflowOperationStatus>([
 	'pending',
 	'running',
@@ -104,6 +112,9 @@ const simulationStatus = oneOf<WorkflowSimulateResponse['status']>([
 const observationKind = oneOf<WorkflowObservationKind>([
 	'agent',
 	'agent-started',
+	'receipt',
+	'turn',
+	'refused',
 	'shell',
 	'decision',
 	'signal',
@@ -170,6 +181,10 @@ const SETTINGS_TEXT_KEYS = [
 function settings(value: unknown, path: string): WorkflowSettings {
 	const source = record(value ?? {}, path);
 	const result: WorkflowSettings = {};
+	for (const key of ['dynamicModel', 'dynamicProject', 'inheritsModel', 'inheritsProject'] as const) {
+		if (source[key] !== undefined) result[key] = flag(source[key], `${path}.${key}`);
+	}
+	if (source.providerRevision !== undefined) result.providerRevision = integer(source.providerRevision, `${path}.providerRevision`);
 	for (const key of SETTINGS_TEXT_KEYS) {
 		const entry = optional(source[key], `${path}.${key}`, text);
 		if (entry !== undefined) result[key] = entry;
@@ -263,22 +278,25 @@ function traceOperation(value: unknown, path: string, chatIdDecoder: Decoder<str
 		actionId: text(source.actionId, `${path}.actionId`),
 		occurrence: integer(source.occurrence, `${path}.occurrence`),
 		status: operationStatus(source.status, `${path}.status`),
+		...(source.resolvedSettings !== undefined && { resolvedSettings: settings(source.resolvedSettings, `${path}.resolvedSettings`) }),
+		...(source.receipt !== undefined && { receipt: checked(source.receipt, `${path}.receipt`, isWorkflowTurnReceipt) }),
+		...(source.turn !== undefined && { turn: checked(source.turn, `${path}.turn`, isWorkflowTurnResult) }),
 		data: jsonObject(source.data ?? {}, `${path}.data`),
 		...(result !== undefined ? { result } : {}),
 		attempts: list(source.attempts ?? [], `${path}.attempts`, (raw, attemptPath) => {
 			const attempt = record(raw, attemptPath);
 			const chatId = optional(attempt.chatId, `${attemptPath}.chatId`, chatIdDecoder);
 			const reason = optional(attempt.reason, `${attemptPath}.reason`, text);
-			const outstandingUnknown =
-				attempt.outstandingUnknown === undefined
-					? undefined
-					: flag(attempt.outstandingUnknown, `${attemptPath}.outstandingUnknown`);
+			const flags: Pick<WorkflowTraceAttempt, 'outstandingUnknown' | 'canRetry' | 'canAbandon'> = {};
+			for (const key of ['outstandingUnknown', 'canRetry', 'canAbandon'] as const) {
+				if (attempt[key] !== undefined) flags[key] = flag(attempt[key], `${attemptPath}.${key}`);
+			}
 			return {
 				number: integer(attempt.number, `${attemptPath}.number`),
 				status: operationStatus(attempt.status, `${attemptPath}.status`),
 				...(chatId ? { chatId } : {}),
 				...(reason ? { reason } : {}),
-				...(outstandingUnknown === undefined ? {} : { outstandingUnknown }),
+				...flags,
 			};
 		}),
 		causes: list(source.causes ?? [], `${path}.causes`, cause),
@@ -294,6 +312,8 @@ function simulationChatId(value: unknown, path: string): string {
 function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 	const source = record(value, path);
 	return {
+		...(source.prompt !== undefined && { prompt: text(source.prompt, `${path}.prompt`) }),
+		...(source.pendingBypass !== undefined && { pendingBypass: settings(source.pendingBypass, `${path}.pendingBypass`) }),
 		operationId: text(source.operationId, `${path}.operationId`),
 		branchPath: list(source.branchPath, `${path}.branchPath`, text),
 		actionId: text(source.actionId, `${path}.actionId`),
@@ -308,7 +328,18 @@ export function decodeWorkflowDefaults(value: unknown, path: string): WorkflowBu
 	if (value === undefined) return undefined;
 	const defaults = settings(value, path);
 	if (defaults.executorId !== undefined || defaults.projectPath !== undefined) throw new WorkflowDecodeError(path);
-	return defaults;
+	const { inputDefaults, modelSpec, projectSpec } = record(value, path);
+	return {
+		...defaults,
+		...(inputDefaults !== undefined && { inputDefaults: jsonObject(inputDefaults, `${path}.inputDefaults`) }),
+		...(modelSpec !== undefined && { modelSpec: checked(modelSpec, `${path}.modelSpec`, isWorkflowModelSpec) }),
+		...(projectSpec !== undefined && { projectSpec: checked(projectSpec, `${path}.projectSpec`, isWorkflowProjectSpec) }),
+	};
+}
+
+function checked<T>(value: unknown, path: string, valid: (value: unknown) => value is T): T {
+	if (!valid(value)) throw new WorkflowDecodeError(path);
+	return value;
 }
 
 function bundle(value: unknown, path: string): WorkflowBundle {
@@ -338,7 +369,7 @@ export function decodeWorkflowWorkspaceFixtureResult(value: unknown): WorkflowWo
 
 function workspaceResult(value: unknown, path: string, targetChatId: Decoder<string>): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
 	if (kind === 'schedulePrompt') {
 		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const outcome = scheduleOutcome(source.outcome, `${path}.outcome`);
@@ -365,17 +396,6 @@ function workspaceResult(value: unknown, path: string, targetChatId: Decoder<str
 		return kind === 'resumeAgent'
 			? { kind, ...target, uncertain: flag(source.uncertain, `${path}.uncertain`) }
 			: { kind, ...target, outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`) };
-	}
-	if (kind === 'sendMessage') {
-		const status = oneOf(['delivered', 'queued', 'rejected', 'unknown'] as const);
-		return { kind, recipients: list(source.recipients, `${path}.recipients`, (value, itemPath) => {
-			const entry = record(value, itemPath);
-			const reason = optional(entry.reason, `${itemPath}.reason`, text);
-			return {
-				chatId: targetChatId(entry.chatId, `${itemPath}.chatId`), status: status(entry.status, `${itemPath}.status`),
-				...(reason === undefined ? {} : { reason }),
-			};
-		}) };
 	}
 	if (kind === 'captureCheckpoint') {
 		return { kind, chatId: targetChatId(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
@@ -580,7 +600,7 @@ function launchBudget(value: unknown, path: string): WorkflowBudget {
 }
 
 const controllerCapability = oneOf<WorkflowControllerCapability>([
-	'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
+	'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat',
 	'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
 ]);
 

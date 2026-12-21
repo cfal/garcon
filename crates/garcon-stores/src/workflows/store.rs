@@ -270,8 +270,10 @@ impl WorkflowStore {
         let mut recovered = Vec::new();
         for id in interrupted {
             recovered.extend(
-                self.write_run(&id, false, |db, _| recover_claimed_attempts(db, now))
-                    .0?,
+                self.write_run(&id, false, |db, changes| {
+                    recover_claimed_attempts(db, changes, now)
+                })
+                .0?,
             );
         }
         self.read(|db| {
@@ -313,7 +315,12 @@ impl WorkflowStore {
     }
 }
 
-fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<AttemptRef>> {
+fn recover_claimed_attempts(
+    db: &Connection,
+    changes: &mut Changes,
+    now: &str,
+) -> FaultResult<Vec<AttemptRef>> {
+    super::journal::turns::recover(db)?;
     let claimed = rows(
         db,
         &format!(
@@ -332,6 +339,14 @@ fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<Attem
     )?;
     let mut native = Vec::new();
     for (run_id, operation_id, number, reservation) in claimed {
+        if super::journal::turns::recover_attempt(
+            db,
+            changes,
+            (&run_id, &operation_id, number),
+            now,
+        )? {
+            continue;
+        }
         db.execute(
             "UPDATE workflow_attempts SET status = 'unknown', settled_at = ?, reason = ?
              WHERE run_id = ? AND operation_id = ? AND number = ?",
@@ -347,6 +362,7 @@ fn recover_claimed_attempts(db: &Connection, now: &str) -> FaultResult<Vec<Attem
             now,
             Some(&operation_id),
             &JournalEventKind::Unknown {
+                turn: None,
                 operation_id: operation_id.clone(),
                 attempt: number,
                 reason: RESTART_REASON.to_owned(),
@@ -476,6 +492,8 @@ pub(crate) fn append_event(
 
 fn event_kind_name(event: &JournalEventKind) -> &'static str {
     match event {
+        JournalEventKind::TurnConfirmed { .. } => "turn-confirmed",
+        JournalEventKind::BypassApproved { .. } => "bypass-approved",
         JournalEventKind::Succeeded { .. } => "succeeded",
         JournalEventKind::Failed { .. } => "failed",
         JournalEventKind::Unknown { .. } => "unknown",

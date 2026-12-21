@@ -266,7 +266,7 @@ pub(in crate::workflows) fn project(db: &Connection, id: &str) -> FaultResult<()
         "INSERT INTO workflow_runs(id,evaluator_version,status,origin_kind,archived,updated_at,
            claimed,unresolved,summary_json,links_json,references_json)
          SELECT id,evaluator_version,status,origin_kind,archived,updated_at,
-           EXISTS(SELECT 1 FROM workflow_attempts WHERE run_id=?1 AND status='claimed'),
+           EXISTS(SELECT 1 FROM workflow_attempts WHERE run_id=?1 AND status='claimed') OR EXISTS(SELECT 1 FROM turn_evidence WHERE outcome IS NULL AND detached=0),
            ?2,?3,?4,?5 FROM execution_state WHERE id=?1
          ON CONFLICT(id) DO UPDATE SET status=excluded.status, archived=excluded.archived,
            updated_at=excluded.updated_at, claimed=excluded.claimed, unresolved=excluded.unresolved,

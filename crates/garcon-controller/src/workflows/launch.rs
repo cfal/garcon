@@ -23,7 +23,7 @@ use garcon_execution::agent_start_selection_service::AgentStartSelectionService;
 use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorCallOptions;
 use garcon_remote_client::{directory::AgentDirectory, executor_manager::ExecutorManager};
-use garcon_stores::workflows::records::RunSnapshot;
+use garcon_stores::workflows::records::{RunSnapshot, SelectionBinding};
 use garcon_stores::{
     api_providers::access::ApiProviderAccess,
     settings::{SettingsChange, SettingsStore},
@@ -38,6 +38,14 @@ use super::errors::{conflict, consent_required, not_found, preview_changed};
 use super::preview::{
     LaunchPreview, LiteralAgent, PreviewContext, ProjectKeys, ResolvedAction, ResolvedTarget,
     resolve_launch_preview,
+};
+
+mod selections;
+
+use super::preview::{deferred, executor_chosen_later, incompatible_project_default, launches};
+use garcon_contract::workflows::WorkflowSettings;
+pub(crate) use selections::{
+    approved_settings, resume_bypass_allowed, resume_settings, validate_selections,
 };
 
 pub(crate) enum ProjectLookupError {
@@ -221,6 +229,8 @@ pub(crate) struct LaunchRequest<'a> {
 }
 
 pub(crate) struct LaunchPlan {
+    input_targets: RunTargets,
+    route_bindings: Vec<SelectionBinding>,
     executor_unavailable: bool,
     pub(crate) preview: LaunchPreview,
     pub(crate) inputs_digest: String,
@@ -234,19 +244,14 @@ impl LaunchPlan {
     }
 
     pub(crate) fn targets(&self) -> RunTargets {
-        let mut targets = RunTargets::default();
-        for action in &self.preview.resolved {
-            if action.target.kind == WorkflowActionKind::UserDecision {
-                continue;
+        let mut targets = self.input_targets.clone();
+        targets.selections.extend_from_slice(&self.route_bindings);
+        for action in &self.preview.actions {
+            if let Some(executor) = &action.settings.executor_id {
+                targets.executors.insert(executor.clone());
             }
-            targets.executors.insert(action.target.executor_id.clone());
-            if let Some(provider) = action
-                .target
-                .agent
-                .as_ref()
-                .and_then(|agent| agent.selection.model_selection.api_provider_id.clone())
-            {
-                targets.api_providers.insert(provider);
+            if let Some(provider) = &action.settings.api_provider_id {
+                targets.api_providers.insert(provider.clone());
             }
         }
         targets
@@ -274,8 +279,14 @@ impl LaunchPlan {
         target: &WorkflowTarget,
         budget: &WorkflowBudget,
     ) -> Result<String, serde_json::Error> {
-        let identity =
-            launch_identity_digest(self.semantics, bundle_digest, None, target, &self.preview)?;
+        let identity = launch_identity_digest(
+            self.semantics,
+            bundle_digest,
+            None,
+            target,
+            &self.preview,
+            &self.input_targets.selections,
+        )?;
         Ok(workflow_json_digest(serde_json::json!({
             "definitionId": definition_id,
             "revision": revision,
@@ -297,6 +308,12 @@ impl LaunchPlan {
             .collect::<Vec<_>>();
         self.is_launchable()
             && !self.preview.requires_bypass_confirmation
+            && !self.preview.actions.iter().any(|action| {
+                action
+                    .settings
+                    .permission_mode
+                    .is_some_and(|mode| mode.is_bypass())
+            })
             && selection
                 .first()
                 .is_none_or(|first| selection.iter().all(|mode| mode == first))
@@ -364,7 +381,7 @@ pub(crate) async fn plan_launch(
             refreshed.insert(executor);
         }
     }
-    let mut plan = resolve_plan(context, request).await?;
+    let mut plan = resolve_plan(context, request, None).await?;
     for executor in script_targets {
         if !refreshed.contains(executor) || !context.script_ready(executor) {
             plan.preview.diagnostics.push(error_diagnostic(
@@ -379,6 +396,7 @@ pub(crate) async fn plan_launch(
 async fn resolve_plan(
     context: &dyn LaunchContext,
     request: &LaunchRequest<'_>,
+    approved: Option<&[SelectionBinding]>,
 ) -> Result<LaunchPlan, DomainError> {
     let generation = context.generation();
     let mut lookups = request.lookups();
@@ -430,6 +448,26 @@ async fn resolve_plan(
     preview
         .diagnostics
         .extend(check_inputs(request.program, request.inputs));
+    let mut input_targets = match selections::selected_targets(
+        context,
+        &request.program.inputs,
+        request.inputs,
+    )
+    .await
+    {
+        Ok(targets) => targets,
+        Err(error) => {
+            preview.diagnostics.push(input_error(error.message));
+            RunTargets::default()
+        }
+    };
+    if generation != context.generation() {
+        return Err(preview_changed());
+    }
+    if let Some(bindings) = approved {
+        selections::verify_launch_inputs(bindings, &mut input_targets.selections)?;
+    }
+    let route_bindings = selections::route_bindings(request, &preview);
     let inputs_digest = request.inputs_digest.to_owned();
     let launch_identity = launch_identity_digest(
         request.semantics,
@@ -437,6 +475,7 @@ async fn resolve_plan(
         Some(&inputs_digest),
         request.target,
         &preview,
+        &input_targets.selections,
     )
     .map_err(|error| {
         DomainError::new(
@@ -447,6 +486,8 @@ async fn resolve_plan(
         )
     })?;
     Ok(LaunchPlan {
+        input_targets,
+        route_bindings,
         executor_unavailable: project_keys.executor_unavailable,
         preview,
         inputs_digest,
@@ -497,6 +538,7 @@ pub(crate) async fn verified_snapshot_plan(
             inputs: &snapshot.inputs,
             budget: &initial,
         },
+        Some(&snapshot.targets.selections),
     )
     .await?;
     if plan.executor_unavailable || offline() {
@@ -511,6 +553,7 @@ pub(crate) async fn verified_snapshot_plan(
 pub(crate) struct LaunchBatch<'a> {
     pub(crate) snapshot: &'a RunSnapshot,
     plan: Option<LaunchPlan>,
+    pub(crate) pending_bypass: Option<WorkflowSettings>,
 }
 
 impl<'a> LaunchBatch<'a> {
@@ -518,7 +561,68 @@ impl<'a> LaunchBatch<'a> {
         Self {
             snapshot,
             plan: None,
+            pending_bypass: None,
         }
+    }
+
+    async fn resolve_invocation(
+        &self,
+        context: &dyn LaunchContext,
+        action: &WorkflowAction,
+        data: &WorkflowData,
+    ) -> Result<ResolvedTarget, DomainError> {
+        let snapshot = self.snapshot;
+        let mut action = selections::invocation(action, data)?;
+        if action.settings.project_path.is_none() {
+            if incompatible_project_default(&action, &snapshot.target) {
+                return Err(preview_changed());
+            }
+            action.settings.project_path = Some(snapshot.target.project_path.clone());
+        }
+        let program = WorkflowProgram {
+            name: snapshot.program.name.clone(),
+            actions: vec![action],
+            inputs: Default::default(),
+        };
+        let plan = plan_launch(
+            context,
+            &LaunchRequest {
+                program: &program,
+                semantics: WorkflowSemanticsVersion::from_tag(&snapshot.evaluator_version)
+                    .ok_or_else(preview_changed)?,
+                bundle_digest: &snapshot.bundle_digest,
+                inputs_digest: &snapshot.inputs_digest,
+                target: &snapshot.target,
+                inputs: &WorkflowData::new(),
+                budget: &WorkflowBudget {
+                    max_launches: snapshot.budget.launches,
+                },
+            },
+        )
+        .await?;
+        if plan.executor_unavailable {
+            return Err(executor_unavailable());
+        }
+        if let Some(error) = plan
+            .preview
+            .diagnostics
+            .iter()
+            .find(|d| d.severity == WorkflowSeverity::Error)
+        {
+            return Err(DomainError::new_validation(error.message.clone()));
+        }
+        selections::verify_routes(&snapshot.targets.selections, &plan.route_bindings)?;
+        let target = plan
+            .preview
+            .resolved
+            .into_iter()
+            .next()
+            .ok_or_else(preview_changed)?
+            .target;
+        if !context.executor_ready(&target.executor_id) {
+            return Err(executor_unavailable());
+        }
+        Ok(target)
     }
 
     async fn admitted_target(
@@ -545,11 +649,19 @@ impl<'a> LaunchBatch<'a> {
     }
 }
 
+pub(crate) fn invocation_executor(action: &WorkflowAction, data: &WorkflowData) -> Option<String> {
+    selections::invocation(action, data)
+        .ok()?
+        .settings
+        .executor_id
+}
+
 pub(super) fn script_target<'a>(
     action: &'a WorkflowAction,
     target: &'a WorkflowTarget,
 ) -> Option<&'a str> {
-    needs_script(action).then(|| requested_executor(action, target))
+    (launches(action) && !deferred(action) && needs_script(action))
+        .then(|| requested_executor(action, target))
 }
 
 fn requested_executor<'a>(action: &'a WorkflowAction, target: &'a WorkflowTarget) -> &'a str {
@@ -600,17 +712,38 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         self.launch.refresh_script_ready(executor_id).await
     }
 
+    async fn resolve_resume(
+        &self,
+        chat: &garcon_chats::registry_contracts::ChatRegistryEntry,
+    ) -> Result<WorkflowSettings, DomainError> {
+        selections::resolve_resume(self.launch.as_ref(), chat).await
+    }
+
     async fn recheck(
         &self,
         batch: &mut LaunchBatch<'_>,
         check: &LaunchCheck<'_>,
     ) -> Result<ApprovedLaunch, DomainError> {
-        let target = batch
-            .admitted_target(self.launch.as_ref(), &check.action.id)
-            .await;
-        if let Some(executor) = script_target(check.action, &batch.snapshot.target)
-            && !self.launch.script_ready(executor)
-        {
+        batch.pending_bypass = None;
+        let action = batch
+            .snapshot
+            .program
+            .actions
+            .iter()
+            .find(|action| action.id == check.action.id)
+            .filter(|action| launches(action))
+            .ok_or_else(preview_changed)?;
+        let dynamic = deferred(action);
+        let target = if dynamic {
+            batch
+                .resolve_invocation(self.launch.as_ref(), action, check.data)
+                .await?
+        } else {
+            batch
+                .admitted_target(self.launch.as_ref(), &action.id)
+                .await?
+        };
+        if needs_script(action) && !self.launch.script_ready(&target.executor_id) {
             return Err(DomainError::new(
                 ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE,
                 "Executor script evaluation is unavailable.",
@@ -618,7 +751,6 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
                 true,
             ));
         }
-        let target = target?;
         if check
             .fork_source
             .is_some_and(|source| source.executor_id != target.executor_id)
@@ -631,7 +763,8 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             ));
         };
         let generation = self.launch.generation();
-        Ok(ApprovedLaunch {
+        let approved = ApprovedLaunch {
+            provider_revision: agent.provider_revision,
             executor_id: target.executor_id,
             project_path: target.project_path,
             requested_project_path: target.requested_project_path,
@@ -639,7 +772,37 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
             selection: agent.selection,
             script_permissions: target.script_permissions,
             generation,
-        })
+        };
+        if approved.selection.permission_mode.is_bypass() {
+            if check.scheduled {
+                return Err(conflict("Scheduled workflows cannot use bypass."));
+            }
+            if dynamic {
+                let settings = approved_settings(&approved);
+                let late = check
+                    .approved_scopes
+                    .iter()
+                    .any(|scope| selections::covers(scope, &settings));
+                if !late {
+                    let previewed = if batch.snapshot.consent.bypass_confirmed {
+                        let plan =
+                            verified_snapshot_plan(self.launch.as_ref(), batch.snapshot).await?;
+                        plan.preview
+                            .actions
+                            .iter()
+                            .any(|item| selections::covers(&item.settings, &settings))
+                    } else {
+                        false
+                    };
+                    if !previewed {
+                        batch.pending_bypass = Some(settings);
+                        return Err(consent_required());
+                    }
+                }
+            }
+        }
+        self.confirm(check, &approved)?;
+        Ok(approved)
     }
 
     fn confirm(
@@ -751,17 +914,26 @@ impl LaunchRequest<'_> {
     fn lookups(&self) -> LaunchLookups {
         let mut lookups = LaunchLookups::default();
         for action in &self.program.actions {
+            if executor_chosen_later(action) || incompatible_project_default(action, self.target) {
+                continue;
+            }
             let executor = requested_executor(action, self.target);
             let settings = &action.settings;
             match action.kind {
-                WorkflowActionKind::UserDecision => continue,
+                WorkflowActionKind::UserDecision
+                | WorkflowActionKind::ResumeAgent
+                | WorkflowActionKind::GetTurn => continue,
                 WorkflowActionKind::Shell => {
                     lookups.shell_executors.insert(executor.to_owned());
                 }
+                WorkflowActionKind::Agent if settings.dynamic_model => {}
                 WorkflowActionKind::Agent => {
                     let agent = settings.agent_id.as_ref().unwrap_or(&self.target.agent_id);
                     lookups.agents.insert((executor.to_owned(), agent.clone()));
                 }
+            }
+            if settings.dynamic_project {
+                continue;
             }
             let folder = settings
                 .project_path
@@ -784,6 +956,10 @@ struct LaunchIdentity<'a> {
     inputs_digest: Option<&'a str>,
     target_executor_id: &'a str,
     target_agent_id: &'a str,
+    selections: &'a [SelectionBinding],
+    deferred_actions: Vec<(&'a str, &'a WorkflowSettings)>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    model_spec: Option<&'a garcon_contract::workflows::WorkflowModelSpec>,
     controller_actions: &'a garcon_contract::workflows::WorkflowControllerActions,
     actions: Vec<ActionIdentity<'a>>,
     fork_capabilities: Vec<(&'a str, &'a str, bool)>,
@@ -809,13 +985,22 @@ fn launch_identity_digest(
     inputs_digest: Option<&str>,
     target: &WorkflowTarget,
     preview: &LaunchPreview,
+    selections: &[SelectionBinding],
 ) -> Result<String, serde_json::Error> {
     let identity = LaunchIdentity {
+        selections,
         semantics_version: semantics.as_str(),
         bundle_digest,
         inputs_digest,
         target_executor_id: &target.executor_id,
         target_agent_id: &target.agent_id,
+        deferred_actions: preview
+            .actions
+            .iter()
+            .filter(|a| a.settings.dynamic_model || a.settings.dynamic_project)
+            .map(|a| (a.action_id.as_str(), &a.settings))
+            .collect(),
+        model_spec: target.model_spec.as_ref(),
         controller_actions: &preview.controller_actions,
         actions: preview
             .resolved

@@ -107,7 +107,9 @@ impl Harness {
         self.block(self.journal.start_run(StartRunRequest {
             receipt: receipt("start"),
             run_id: RUN.into(),
-            source: RunSource::Draft { bundle: source },
+            source: RunSource::Draft {
+                bundle: Box::new(source),
+            },
             snapshot,
         }))
         .unwrap();
@@ -221,6 +223,20 @@ fn bundle(source: &str) -> PinnedBundle {
     }
 }
 
+#[test]
+fn draft_source_round_trips_the_pinned_bundle_inline() {
+    let pinned = bundle("x = 1");
+    let expected = json!({"kind": "draft", "bundle": pinned});
+    let source = RunSource::Draft {
+        bundle: Box::new(pinned),
+    };
+    assert_eq!(serde_json::to_value(&source).unwrap(), expected);
+    assert_eq!(
+        serde_json::from_value::<RunSource>(expected).unwrap(),
+        source
+    );
+}
+
 fn snapshot(launches: u32) -> RunSnapshot {
     RunSnapshot {
         snapshot_version: 1,
@@ -228,6 +244,8 @@ fn snapshot(launches: u32) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: bundle("x = 1").digest,
         target: WorkflowTarget {
+            model_spec: None,
+            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
@@ -248,6 +266,7 @@ fn snapshot(launches: u32) -> RunSnapshot {
             confirmed_at: "2025-01-02T00:00:00.000Z".into(),
         },
         targets: RunTargets {
+            selections: Vec::new(),
             executors: BTreeSet::from(["remote-a".into()]),
             api_providers: BTreeSet::from(["provider-a".into()]),
         },
@@ -688,7 +707,7 @@ fn restart_turns_claimed_attempts_unknown_and_reconciles_them_once() {
                 receipt: receipt(run_id),
                 run_id: run_id.into(),
                 source: RunSource::Draft {
-                    bundle: bundle("x = 1"),
+                    bundle: Box::new(bundle("x = 1")),
                 },
                 snapshot: snapshot(1),
             }))
@@ -1149,6 +1168,9 @@ fn a_decision_is_recorded_exactly_once() {
     harness.commit(vec![review.clone()]);
     let decide = |operation: &str, choice: &str| {
         harness.block(harness.journal.decide(DecideRequest {
+            selections: Vec::new(),
+            approve_bypass: false,
+            bypass_settings: None,
             receipt: receipt_for(operation, choice),
             run_id: RUN.into(),
             operation_id: review.id.clone(),
@@ -1636,7 +1658,7 @@ fn signal_batches_are_atomic_with_pinned_schema_and_stable_order() {
 }
 
 #[test]
-fn a_conflicting_signal_on_producer_retry_rolls_back_new_keys_in_the_batch() {
+fn a_conflicting_signal_rolls_back_the_batch_and_prior_acceptance_blocks_retry() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
     let producer = signal_producer(&harness, 2);
@@ -1660,21 +1682,6 @@ fn a_conflicting_signal_on_producer_retry_rolls_back_new_keys_in_the_batch() {
     else {
         panic!("attempt one must record the original item");
     };
-    harness.settle(&producer, 1, failed());
-    let retry = harness
-        .block(harness.journal.retry(RetryRequest {
-            receipt: receipt("retry-producer"),
-            run_id: RUN.into(),
-            operation_id: producer.clone(),
-            attempt: 1,
-        }))
-        .unwrap();
-    assert_eq!(retry.result.next_attempt, 2);
-    assert!(matches!(
-        harness.claim(&producer, "signal-retry"),
-        ClaimOutcome::Claimed { attempt } if attempt.number == 2
-    ));
-
     let events = || {
         harness
             .block(harness.journal.events(RUN.into(), None))
@@ -1684,7 +1691,7 @@ fn a_conflicting_signal_on_producer_retry_rolls_back_new_keys_in_the_batch() {
     let revision = harness.journal.revision();
     let second = signal_item("b", "Synthetic new item");
     let error = batch(
-        2,
+        1,
         vec![second.clone(), signal_item("a", "Synthetic conflict")],
     )
     .unwrap_err();
@@ -1703,16 +1710,31 @@ fn a_conflicting_signal_on_producer_retry_rolls_back_new_keys_in_the_batch() {
             } if item_key == "a" && data == &first.data)
     }));
     assert_eq!(
-        batch(2, vec![first]).unwrap(),
+        batch(1, vec![first]).unwrap(),
         [SignalOutcome::Duplicate {
             occurrence_id: occurrence_id.clone(),
             sequence: *sequence,
         }]
     );
     assert!(matches!(
-        batch(2, vec![second]).unwrap().as_slice(),
+        batch(1, vec![second]).unwrap().as_slice(),
         [SignalOutcome::Recorded { .. }]
     ));
+    harness.settle(&producer, 1, failed());
+    let producer_record = harness
+        .block(harness.journal.operation(RUN.into(), producer.clone()))
+        .unwrap()
+        .unwrap();
+    assert!(!producer_record.attempts[0].can_retry);
+    let retry = harness
+        .block(harness.journal.retry(RetryRequest {
+            receipt: receipt("retry-producer"),
+            run_id: RUN.into(),
+            operation_id: producer.clone(),
+            attempt: 1,
+        }))
+        .unwrap_err();
+    assert_eq!(retry.kind, WorkflowStoreErrorKind::Conflict);
     harness.close();
 }
 
@@ -2262,7 +2284,7 @@ fn a_refused_external_reference_does_not_start_the_run() {
         receipt: receipt("start"),
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: bundle("x = 1"),
+            bundle: Box::new(bundle("x = 1")),
         },
         snapshot: snapshot(1),
     }));
@@ -2378,7 +2400,7 @@ fn a_dropped_caller_keeps_reference_holds_until_the_commit_is_published() {
             receipt: receipt("start"),
             run_id: RUN.into(),
             source: RunSource::Draft {
-                bundle: bundle("x = 1"),
+                bundle: Box::new(bundle("x = 1")),
             },
             snapshot: snapshot(1),
         });
@@ -2426,6 +2448,9 @@ fn receipts_ignore_nested_key_order_but_not_array_order() {
     harness.commit(vec![review.clone()]);
     let decide = |fields: serde_json::Value| {
         harness.block(harness.journal.decide(DecideRequest {
+            selections: Vec::new(),
+            approve_bypass: false,
+            bypass_settings: None,
             receipt: Receipt {
                 actor: "user-a".into(),
                 operation_id: "decide".into(),
@@ -2472,7 +2497,7 @@ fn an_unsupported_evaluator_cannot_start_or_recover_a_claim() {
         receipt: receipt("start"),
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: bundle("x = 1"),
+            bundle: Box::new(bundle("x = 1")),
         },
         snapshot: stale,
     }));
@@ -2506,7 +2531,7 @@ fn a_snapshot_must_pin_the_bundle_its_source_resolves_to() {
         receipt: receipt("start"),
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: bundle("x = 2"),
+            bundle: Box::new(bundle("x = 2")),
         },
         snapshot: snapshot(1),
     }));
@@ -2535,7 +2560,7 @@ fn malformed_requests_are_refused_without_fencing_the_store() {
         receipt: receipt("start-empty-scope"),
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: bundle("x = 1"),
+            bundle: Box::new(bundle("x = 1")),
         },
         snapshot: colliding,
     }));
@@ -2924,7 +2949,7 @@ fn a_retry_returns_the_recorded_outcome_after_server_state_moves_on() {
             receipt: receipt("start"),
             run_id: RUN.into(),
             source: RunSource::Draft {
-                bundle: bundle("x = 1"),
+                bundle: Box::new(bundle("x = 1")),
             },
             snapshot,
         }))
@@ -3135,6 +3160,9 @@ fn a_run_page_links_each_operation_to_its_own_evidence() {
     harness.settle(&operations[0].id, 1, failed());
     harness
         .block(harness.journal.decide(DecideRequest {
+            selections: Vec::new(),
+            approve_bypass: false,
+            bypass_settings: None,
             receipt: receipt("decide"),
             run_id: RUN.into(),
             operation_id: early.id.clone(),
@@ -3531,7 +3559,7 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
             receipt: receipt("start"),
             run_id: RUN.into(),
             source: RunSource::Draft {
-                bundle: bundle("x = 1"),
+                bundle: Box::new(bundle("x = 1")),
             },
             snapshot: launch,
         }))
@@ -3571,6 +3599,9 @@ fn pending_decisions_are_a_byte_bounded_prefix_that_advances_as_decisions_settle
     for decision in &decisions[..2] {
         harness
             .block(harness.journal.decide(DecideRequest {
+                selections: Vec::new(),
+                approve_bypass: false,
+                bypass_settings: None,
                 receipt: receipt(&format!("decide-{}", decision.sequence)),
                 run_id: RUN.into(),
                 operation_id: decision.id.clone(),
@@ -3600,7 +3631,7 @@ fn a_duplicate_start_acknowledges_the_durable_run_not_its_own_generated_id() {
             receipt: receipt("start"),
             run_id: run_id.into(),
             source: RunSource::Draft {
-                bundle: bundle("x = 1"),
+                bundle: Box::new(bundle("x = 1")),
             },
             snapshot: snapshot(2),
         }))
@@ -3892,6 +3923,9 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
     let decide =
         |intent: &str, operation: &NewOperation, choice: &str, fields: serde_json::Value| {
             harness.block(harness.journal.decide(DecideRequest {
+                selections: Vec::new(),
+                approve_bypass: false,
+                bypass_settings: None,
                 receipt: receipt_for("decide", intent),
                 run_id: RUN.into(),
                 operation_id: operation.id.clone(),
@@ -3920,11 +3954,6 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
             "missing-field",
             "rated",
             json!({"note": "n", "score": 2, "urgent": true}),
-        ),
-        (
-            "nested-null",
-            "rated",
-            json!({"note": "n", "score": 2, "urgent": true, "details": {"items": [1, null]}}),
         ),
         ("null-json", "changes_requested", json!({"feedback": null})),
     ];
@@ -3956,7 +3985,7 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
     assert_eq!(harness.status(&ghost.id), WorkflowOperationStatus::Pending);
 
     let corrected =
-        json!({"note": "n", "score": 2.5, "urgent": false, "details": {"items": [1, 2]}});
+        json!({"note": "n", "score": 2.5, "urgent": false, "details": {"items": [1, null]}});
     let decided = decide("corrected", &review, "rated", corrected.clone()).unwrap();
     assert_eq!(
         harness.status(&review.id),
@@ -3970,6 +3999,9 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
     );
     assert_eq!(
         kind(harness.block(harness.journal.decide(DecideRequest {
+            selections: Vec::new(),
+            approve_bypass: false,
+            bypass_settings: None,
             receipt: receipt_for("decide-again", "invalid"),
             run_id: RUN.into(),
             operation_id: review.id.clone(),
@@ -3980,3 +4012,5 @@ fn an_invalid_decision_leaves_the_pending_decision_for_a_correction() {
     );
     harness.close();
 }
+
+mod turns;

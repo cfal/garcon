@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowProjectPath from './WorkflowProjectPath.svelte';
 	import { untrack } from 'svelte';
 	import { getExecutors, getModelCatalog } from '$lib/context';
 	import type { WorkflowBudget, WorkflowTarget } from '$shared/workflow-types';
@@ -11,6 +12,7 @@
 		fixedCheckout = false,
 		layout = 'trigger',
 		showExecutor = true,
+		showAgent = true,
 		ontarget,
 		onbudget,
 	}: {
@@ -20,6 +22,7 @@
 		fixedCheckout?: boolean;
 		layout?: 'trigger' | 'location' | 'options';
 		showExecutor?: boolean;
+		showAgent?: boolean;
 		ontarget: (target: WorkflowTarget) => void;
 		onbudget: (value: WorkflowBudget['maxLaunches'] | undefined) => void;
 	} = $props();
@@ -37,6 +40,11 @@
 		untrack(() => void selectedCatalog.refreshIfStale());
 	});
 
+	function selectAgent(agentId: string): void {
+		if (agentId === target.agentId) return;
+		ontarget({ executorId: target.executorId, projectPath: target.projectPath, agentId });
+	}
+
 	function selectExecutor(executorId: string): void {
 		if (executorId === target.executorId) return;
 		ontarget({ executorId, projectPath: '', agentId: '' });
@@ -53,7 +61,7 @@
 			data-workflow-launch-agent={launchLayout || undefined}
 			class="workflow-input text-base mt-1 block w-full"
 			value={target.agentId}
-			onchange={(event) => ontarget({ ...target, agentId: event.currentTarget.value })}
+			onchange={(event) => selectAgent(event.currentTarget.value)}
 		>
 			{#if !agents.some((agent) => agent === target.agentId)}
 				<option value={target.agentId} disabled
@@ -65,20 +73,6 @@
 			{/each}
 		</select>
 	</div>
-{/snippet}
-
-{#snippet folderField()}
-	<label class={['block min-w-0', launchLayout && 'sm:col-span-2']}>
-		<span class:text-muted-foreground={launchLayout}>{m.workflow_launch_folder()}</span>
-		<input
-			class="workflow-input text-base mt-1 block w-full"
-			data-workflow-launch-folder={launchLayout || undefined}
-			required={launchLayout}
-			value={target.projectPath}
-			readonly={fixedCheckout}
-			oninput={(event) => ontarget({ ...target, projectPath: event.currentTarget.value })}
-		/>
-	</label>
 {/snippet}
 
 <fieldset
@@ -107,11 +101,20 @@
 			</select>
 		</div>
 	{/if}
-	{#if layout !== 'location'}
+	{#if layout !== 'location' && showAgent}
 		{@render agentField()}
 	{/if}
 	{#if layout !== 'options'}
-		{@render folderField()}
+		<div class="min-w-0 space-y-1 sm:col-span-2">
+			<label for={fieldId + '-path'} class:text-muted-foreground={launchLayout}>{m.chat_new_chat_project_path()}</label>
+			{#if fixedCheckout}
+				<input id={fieldId + '-path'} class="workflow-input block w-full text-base" value={target.projectPath} readonly />
+			{:else}
+				{#key executors.pathContextKey(target.executorId)}
+					<WorkflowProjectPath id={fieldId + '-path'} {target} {disabled} {launchLayout} {ontarget} />
+				{/key}
+			{/if}
+		</div>
 	{/if}
 	{#if layout !== 'location'}
 		<label class="block min-w-0">

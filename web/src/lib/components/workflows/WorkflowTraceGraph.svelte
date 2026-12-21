@@ -110,8 +110,12 @@
 	});
 </script>
 
-<div class="relative h-full w-full" bind:clientWidth={width} bind:clientHeight={height}>
-	<div class="workflow-trace-flow h-full w-full" data-workflow-graph={flowId}>
+<div class="relative h-full w-full max-sm:flex max-sm:flex-col">
+	<div class="workflow-trace-flow h-full w-full max-sm:min-h-0 max-sm:flex-1"
+		bind:clientWidth={width}
+		bind:clientHeight={height}
+		data-workflow-graph={flowId}
+	>
 		<SvelteFlow
 			bind:nodes
 			bind:edges
@@ -136,7 +140,7 @@
 			<Background patternColor="hsl(var(--border))" gap={24} />
 		</SvelteFlow>
 	</div>
-	<div class="absolute bottom-2 left-2 flex gap-1 rounded-md border border-border bg-card p-0.5 shadow-sm">
+	<div class="max-sm:shrink-0 max-sm:self-start max-sm:ml-2 max-sm:my-1 sm:absolute sm:bottom-2 sm:left-2 flex gap-1 rounded-md border border-border bg-card p-0.5 shadow-sm">
 		<button
 			type="button"
 			class="flex size-11 sm:pointer-fine:size-7 items-center justify-center rounded text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

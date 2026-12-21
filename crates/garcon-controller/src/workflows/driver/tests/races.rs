@@ -29,7 +29,7 @@ fn stop_after_the_claim_and_before_dispatch_issues_no_effect() {
         assert_eq!(harness.managed.count(), 0);
         let claimed = harness.stop().await;
         assert_eq!(claimed.len(), 1);
-        harness.driver.cancel_claimed(claimed).await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         let attempts = harness
             .until_attempts("the pre-dispatch failure", |attempts| {
@@ -77,7 +77,7 @@ fn stop_after_acceptance_closes_the_fence_and_interrupts_only_the_exact_turn() {
         let turn = harness.managed.dispatched(0).turn;
         let fence = harness.driver.fence(RUN);
         let claimed = harness.stop().await;
-        harness.driver.cancel_claimed(claimed).await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         assert_eq!(harness.managed.stops(), vec![turn.clone()]);
         release.send(()).expect("the dispatch is held");
@@ -246,7 +246,7 @@ fn stop_during_the_final_admission_await_issues_no_managed_start() {
             .await;
         let fence = harness.driver.fence(RUN);
         let claimed = harness.stop().await;
-        harness.driver.cancel_claimed(claimed).await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         release.send(()).expect("the admission await is held");
         let attempts = harness
@@ -316,7 +316,7 @@ fn stop_inside_managed_admission_leaves_no_effect() {
         let turn = harness.managed.dispatched(0).turn;
         let fence = harness.driver.fence(RUN);
         let claimed = harness.stop().await;
-        harness.driver.cancel_claimed(claimed).await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         assert_eq!(harness.managed.stops(), vec![turn]);
         assert_eq!(*harness.managed.fenced_stops.borrow(), vec![true]);
@@ -406,7 +406,7 @@ fn stop_fences_every_claimed_attempt_before_waiting_on_any_interrupt() {
         assert_eq!(claimed.len(), 2);
         let driver = harness.driver.clone();
         let cancelling = tokio::task::spawn_local(async move {
-            driver.cancel_claimed(claimed).await;
+            driver.cancel_run(RUN, claimed).await;
         });
         until("both exact interrupts", || {
             harness.managed.stops().len() == 2
@@ -470,15 +470,11 @@ fn run_service_stop_fences_claimed_and_unknown_siblings_before_either_can_advanc
     };
 
     const SIBLINGS: &str = r#"
-work = agent(name="work", prompt="Draft.")
-next = agent(name="next", prompt="Summarize.")
 async def run(wf, inputs):
     async def a(branch):
-        return (await branch.run(work, {}))["text"]
-    async def b(branch):
-        return (await branch.run(work, {}))["text"]
-    await wf.parallel({"a": a, "b": b})
-    return (await wf.run(next, {}))["text"]
+        return (await branch.start_chat_blocking("Draft.", name="work"))["text"]
+    await wf.parallel({"a": a, "b": a})
+    return (await wf.start_chat_blocking("Summarize.", name="next"))["text"]
 
 workflow(name="Siblings", run=run)
 "#;
@@ -612,19 +608,15 @@ workflow(name="Siblings", run=run)
 }
 
 const COPIES: &str = r#"
-write = agent(name="write", prompt="Draft.")
-fix = agent(name="fix", prompt="Revise.")
-other = agent(name="other", prompt="Other.")
-gate = user_decision(name="gate", prompt="Go?", choices=[{"id": "go"}])
 async def run(wf, inputs):
-    draft = await wf.run(write, {})
+    draft = await wf.start_chat_blocking("Draft.", name="write")
     async def a(branch):
-        return (await branch.fork(fix, draft["checkpoint"], { "n": "a" }))["text"]
+        return (await branch.fork(draft["checkpoint"], "Revise.", name="fix", data={ "n": "a" }))["text"]
     async def b(branch):
-        return (await branch.fork(fix, draft["checkpoint"], { "n": "b" }))["text"]
+        return (await branch.fork(draft["checkpoint"], "Revise.", name="fix_b", data={ "n": "b" }))["text"]
     async def c(branch):
-        await branch.ask(gate, {})
-        return (await branch.run(other, {}))["text"]
+        await branch.ask("Go?", name="gate", choices=[{"id": "go"}])
+        return (await branch.start_chat_blocking("Other.", name="other"))["text"]
     return await wf.parallel({"a": a, "b": b, "c": c})
 
 workflow(name="Copies", run=run)
@@ -670,7 +662,7 @@ fn checkpoint_lookup_restarts_a_stale_pass_without_a_new_wake() {
                 .checks
                 .borrow()
                 .iter()
-                .filter(|check| check.action_id == "fix")
+                .filter(|check| matches!(check.action_id.as_str(), "fix" | "fix_b"))
                 .count(),
             5
         );
@@ -686,9 +678,8 @@ fn checkpoint_lookup_restarts_a_stale_pass_without_a_new_wake() {
 
 #[test]
 fn settlement_refuses_a_mismatched_checkpoint_before_a_fork_can_use_it() {
-    use garcon_stores::workflows::records::{
-        AttemptOutcome, CheckpointCapture, SettleRequest, Settlement,
-    };
+    use garcon_contract::workflows::{WorkflowTurnResult, WorkflowTurnStatus};
+    use garcon_stores::workflows::records::CheckpointCapture;
 
     on_local(async {
         let harness = Harness::open().await;
@@ -697,38 +688,42 @@ fn settlement_refuses_a_mismatched_checkpoint_before_a_fork_can_use_it() {
         harness.until_dispatched(1).await;
         let write = harness.managed.dispatched(0).turn;
         let attempt = harness
-            .until_attempts("confirmed source", |attempts| attempts[0].chat_confirmed)
+            .until_attempts("confirmed source", |attempts| attempts[0].receipt.is_some())
             .await
             .remove(0);
         let point = checkpoint(&write);
         let version = harness.run().await.summary.journal_version;
+        let receipt = attempt.receipt.clone().unwrap();
         let error = harness
             .journal
-            .settle(SettleRequest {
-                run_id: RUN.into(),
-                operation_id: attempt.operation_id.clone(),
-                attempt: attempt.number,
-                outcome: AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded {
-                        result: json!({"text":"First draft"}),
-                        checkpoint: Some(CheckpointCapture {
-                            executor_id: EXECUTOR.into(),
-                            chat_id: point.source.chat_id.to_string(),
-                            source_turn_id: "different-turn".into(),
-                            view_id: point.transcript_view_id,
-                            ordinal: point.ordinal,
-                            anchor_ordinal: point.anchor_ordinal,
-                            agent_ownership_epoch: point.agent_ownership_epoch,
-                        }),
-                    },
+            .save_turn(
+                RUN.into(),
+                receipt.clone(),
+                WorkflowTurnResult::Chat {
+                    chat_id: receipt.chat_id,
+                    turn_id: receipt.turn_id,
+                    delivery: receipt.delivery,
+                    status: WorkflowTurnStatus::Completed,
+                    text: Some("First draft".into()),
+                    error: None,
+                    checkpoint: None,
                 },
-            })
+                Some(CheckpointCapture {
+                    executor_id: EXECUTOR.into(),
+                    chat_id: point.source.chat_id.to_string(),
+                    source_turn_id: "different-turn".into(),
+                    view_id: point.transcript_view_id,
+                    ordinal: point.ordinal,
+                    anchor_ordinal: point.anchor_ordinal,
+                    agent_ownership_epoch: point.agent_ownership_epoch,
+                }),
+            )
             .await
             .unwrap_err();
         assert_eq!(error.kind, WorkflowStoreErrorKind::Invalid);
         assert_eq!(
             error.message,
-            "The checkpoint does not match the confirmed attempt."
+            "Checkpoint does not match the observed turn."
         );
         harness.driver.wake(RUN);
         until("replay after rejected settlement", || {
@@ -808,6 +803,89 @@ fn copy_only_fork_uncertainty_releases_its_watch_and_stays_unknown() {
         let run = harness.run().await;
         assert_eq!(run.summary.status, RunStatus::Active);
         assert_eq!(run.summary.attention.unknown, 2);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_dynamic_project_retry_cannot_switch_the_inherited_model() {
+    on_local(async {
+        let harness = Harness::open().await;
+        let mut request = harness.start_request(
+            r#"
+async def run(wf, inputs):
+    return await wf.start_chat_blocking("Draft.", name="write", project=inputs["folder"])
+
+workflow(name="One", inputs={"folder":"project"}, run=run)
+"#,
+            3,
+        );
+        let project = garcon_contract::workflows::WorkflowProjectSpec {
+            executor_id: EXECUTOR.into(),
+            project_path: "/synthetic/project".into(),
+        };
+        request
+            .snapshot
+            .inputs
+            .insert("folder".into(), json!(project));
+        request.snapshot.inputs_digest =
+            garcon_contract::workflows::workflow_data_digest(&request.snapshot.inputs);
+        request.snapshot.targets.selections.push(
+            garcon_stores::workflows::records::SelectionBinding::Project {
+                canonical_path: Some(project.project_path.clone()),
+                spec: project,
+            },
+        );
+        harness.journal.start_run(request).await.unwrap();
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        harness.managed.emit(
+            &harness.managed.dispatched(0).turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::Failed {
+                    code: "SYNTHETIC_FAILURE".into(),
+                    message: Some("The first attempt failed.".into()),
+                },
+            },
+        );
+        let attempts = harness
+            .until_attempts("first failed launch", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        let original = attempts[0].resolved_settings.as_ref().unwrap();
+        assert_eq!(original.model.as_deref(), Some("synthetic-model"));
+        harness
+            .admission
+            .for_action("write", launch(EXECUTOR, "changed-default"));
+        harness
+            .journal
+            .retry(RetryRequest {
+                receipt: receipt("retry"),
+                run_id: RUN.into(),
+                operation_id: attempts[0].operation_id.clone(),
+                attempt: 1,
+            })
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("retry refusal before dispatch", |attempts| {
+                attempts
+                    .iter()
+                    .any(|attempt| attempt.number == 2 && attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        let refused = attempts.iter().find(|attempt| attempt.number == 2).unwrap();
+        assert_eq!(
+            refused.reason.as_deref(),
+            Some("The retry destination or permissions differ from the original launch.")
+        );
+        assert!(refused.resolved_settings.is_none());
+        assert!(refused.receipt.is_none());
+        assert_eq!(harness.managed.count(), 1);
         harness.close().await;
     });
 }

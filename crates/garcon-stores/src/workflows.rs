@@ -8,6 +8,7 @@ mod receipts;
 pub mod records;
 mod runs;
 mod schema;
+mod selections;
 pub mod service;
 mod sidebar;
 pub mod store;

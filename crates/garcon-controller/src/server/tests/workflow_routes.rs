@@ -21,12 +21,10 @@ use super::workspace_write_shutdown::start_with_http_chats;
 use crate::workflows::WorkflowRunService;
 
 const REVIEW_LOOP: &str = r#"
-writer = agent(name="write", prompt="Draft a synthetic note.")
-review = user_decision(name="review", prompt="Approve the note.", choices=[{"id": "approved"}])
 async def run(wf, inputs):
-    draft = await wf.run(writer, { "topic": inputs["topic"] })
-    await wf.ask(review, { "text": draft["text"] })
-    return draft
+    draft = await wf.start_chat_blocking("Draft a synthetic note about " + inputs["topic"], name="write")
+    await wf.ask("Approve the note: " + draft["text"], name="review", choices=[{"id": "approved"}])
+    return draft["text"]
 
 workflow(name="Synthetic review", inputs={"topic": "text"}, run=run)
 "#;
@@ -65,7 +63,7 @@ async fn simulation_through_the_composed_server_has_no_live_effect() {
         .run_until(async {
             let (_root, _, controller) = start_with_http_chats(&[]).await;
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let bundle = json!({"semanticsVersion": "garcon-workflows/3 monty-1.7.0", "entry": "main.py", "files": {"main.py": REVIEW_LOOP}});
+            let bundle = json!({"semanticsVersion": WorkflowSemanticsVersion::Monty, "entry": "main.py", "files": {"main.py": REVIEW_LOOP}});
             let (status, validated) = exchange(
                 address,
                 "POST",
@@ -95,6 +93,8 @@ async fn simulation_through_the_composed_server_has_no_live_effect() {
             .await;
             assert_eq!(status, 200, "{simulated}");
             assert_eq!(simulated["kind"], "simulation");
+            assert_eq!(simulated["status"], "completed", "{simulated}");
+            assert_eq!(simulated["result"], "draft");
             let (status, runs) = exchange(address, "GET", "/runs", None).await;
             assert_eq!(status, 200, "{runs}");
             assert_eq!(runs["runs"], json!([]));
@@ -108,6 +108,82 @@ async fn simulation_through_the_composed_server_has_no_live_effect() {
                     .list_chat_ids()
                     .is_empty()
             );
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn a_saved_run_can_choose_its_project_after_launch_and_restart() {
+    LocalSet::new()
+        .run_until(async {
+            let (root, _, controller) = start_with_http_chats(&[]).await;
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let source = r#"
+async def run(wf, inputs):
+    answer = await wf.ask("Choose a reviewer and a project", name="pick", fields={"reviewer": "model", "project": "project"})
+    result = await wf.start_chat_blocking("Review the synthetic change.", name="review", model=answer["reviewer"], project=answer["project"])
+    return result["text"]
+
+workflow(name="Synthetic first question", run=run)
+"#;
+            let publish = json!({
+                "requestId":"publish-question", "definitionId":"question", "name":"Synthetic first question",
+                "bundle":{"semanticsVersion": WorkflowSemanticsVersion::Monty, "entry":"main.py", "files":{"main.py":source}}
+            });
+            let (status, saved) = exchange(address, "POST", "/definitions/publish", Some(&publish)).await;
+            assert_eq!(status, 200, "{saved}");
+            let mut launch = json!({
+                "source":{"published":{"definitionId":saved["definitionId"],"revision":saved["revision"]}},
+                "target":{"executorId":"local","projectPath":"","agentId":""},
+                "inputs":{}, "budget":{}
+            });
+            let (status, preview) = exchange(address, "POST", "/preview", Some(&launch)).await;
+            assert_eq!(status, 200, "{preview}");
+            launch["requestId"] = json!("start-question");
+            launch["confirmBypass"] = json!(false);
+            launch["previewDigest"] = preview["previewDigest"].clone();
+            let (status, started) = exchange(address, "POST", "/runs", Some(&launch)).await;
+            assert_eq!(status, 200, "{started}");
+            let id = garcon_contract::chat_id::ChatId::parse_str(started["run"]["runId"].as_str().unwrap()).unwrap();
+            let detail_path = format!("/runs/detail?runId={id}");
+            tokio::time::timeout(std::time::Duration::from_secs(10), async {
+                loop {
+                    let (status, detail) = exchange(address, "GET", &detail_path, None).await;
+                    assert_eq!(status, 200, "{detail}");
+                    if detail["pending"][0]["actionId"] == "pick" {
+                        break;
+                    }
+                    assert_eq!(detail["run"]["status"], "running", "{detail}");
+                    tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+                }
+            }).await.unwrap();
+            assert_eq!(controller.chats().registry().snapshot().workflow_runs[&id].project_path, "");
+            controller.shutdown().await.unwrap();
+
+            let mut config = super::config(root.path());
+            config.auth_disabled = true;
+            let controller = super::Controller::start_for_test(config).await.unwrap();
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (status, replayed) = exchange(address, "POST", "/runs", Some(&launch)).await;
+            assert_eq!(status, 200, "{replayed}");
+            assert_eq!(replayed["run"]["runId"], id.as_str());
+            let (status, detail) = exchange(address, "GET", &detail_path, None).await;
+            assert_eq!(status, 200, "{detail}");
+            assert_eq!(detail["pending"][0]["actionId"], "pick", "{detail}");
+            let registry = controller.chats().registry().snapshot();
+            assert_eq!(registry.workflow_runs.len(), 1);
+            assert_eq!(registry.workflow_runs[&id].project_path, "");
+            assert_eq!(registry.workflow_runs[&id].executor_id, "");
+            controller.chats().registry().remove_workflow_run(&id).await.unwrap();
+            controller.shutdown().await.unwrap();
+
+            let mut config = super::config(root.path());
+            config.auth_disabled = true;
+            let controller = super::Controller::start_for_test(config).await.unwrap();
+            let repaired = controller.chats().registry().snapshot();
+            assert_eq!(repaired.workflow_runs.len(), 1);
+            assert_eq!(repaired.workflow_runs[&id], registry.workflow_runs[&id]);
             controller.shutdown().await.unwrap();
         })
         .await;
@@ -136,10 +212,10 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
             },
             run_id: run_id.clone(),
             source: RunSource::Draft {
-                bundle: PinnedBundle {
+                bundle: Box::new(PinnedBundle {
                     digest: digest.clone(),
                     bundle,
-                },
+                }),
             },
             snapshot: RunSnapshot {
                 snapshot_version: 1,
@@ -147,6 +223,8 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
                 evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
                 bundle_digest: digest,
                 target: WorkflowTarget {
+                    model_spec: None,
+                    project_spec: None,
                     executor_id: "local".into(),
                     project_path: "/projects/synthetic".into(),
                     agent_id: "agent-a".into(),
@@ -167,6 +245,7 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
                     confirmed_at: "2025-01-02T00:00:00.000Z".into(),
                 },
                 targets: RunTargets {
+                    selections: Vec::new(),
                     executors: BTreeSet::new(),
                     api_providers: BTreeSet::new(),
                 },

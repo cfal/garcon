@@ -1,6 +1,6 @@
 import { CHAT_ID_LENGTH } from './chat-id.js';
 import type { ApiProtocol } from './api-providers.js';
-import type { WorkflowBudget, WorkflowPreviewResponse, WorkflowTarget } from './workflow-types.js';
+import { isWorkflowModelSpec, isWorkflowProjectSpec, type WorkflowBudget, type WorkflowPreviewResponse, type WorkflowTarget } from './workflow-types.js';
 import { stableJsonStringify, type JsonObject } from './json.js';
 import { parseExecutorId, LOCAL_EXECUTOR_ID } from './executors.js';
 import {
@@ -481,9 +481,19 @@ export function normalizeScheduledPromptTarget(value: unknown): ScheduledPromptT
         raw.remainingFirings < 0 || raw.remainingFirings > MAX_WORKFLOW_SCHEDULE_FIRINGS ||
         !target || typeof target.executorId !== 'string' || typeof target.agentId !== 'string' || typeof target.projectPath !== 'string' ||
         !budget || (budget.maxLaunches !== undefined && (typeof budget.maxLaunches !== 'number' || !Number.isSafeInteger(budget.maxLaunches) || budget.maxLaunches < 1 || budget.maxLaunches > 0xffffffff)) || !inputs) return null;
+    const { modelSpec, projectSpec } = target;
+    if ('modelSelection' in target ||
+        (modelSpec !== undefined && (!isWorkflowModelSpec(modelSpec) ||
+          modelSpec.executorId !== target.executorId || modelSpec.agentId !== target.agentId)) ||
+        (projectSpec !== undefined && (!isWorkflowProjectSpec(projectSpec) ||
+          projectSpec.executorId !== target.executorId || projectSpec.projectPath !== target.projectPath))) return null;
     return {
       type: raw.type, definitionId, revision: raw.revision, remainingFirings: raw.remainingFirings,
-      target: { executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId },
+      target: {
+        executorId: target.executorId, projectPath: target.projectPath, agentId: target.agentId,
+        ...(modelSpec && { modelSpec }),
+        ...(projectSpec && { projectSpec }),
+      },
       budget: budget.maxLaunches === undefined ? {} : { maxLaunches: budget.maxLaunches }, inputs: inputs as JsonObject,
     };
   }

@@ -8,6 +8,29 @@ use garcon_stores::workflows::{
 };
 use garcon_workflows::SuccessfulOutput;
 
+pub(super) fn capture(
+    executor_id: &str,
+    key: &ManagedTurnKey,
+    checkpoint: garcon_execution::managed_operation::ManagedCheckpoint,
+) -> Option<CheckpointCapture> {
+    if checkpoint.source != *key
+        || checkpoint.anchor_ordinal >= checkpoint.ordinal
+        || checkpoint.transcript_view_id.is_empty()
+        || checkpoint.agent_ownership_epoch.is_empty()
+    {
+        return None;
+    }
+    let capture = CheckpointCapture {
+        executor_id: executor_id.to_owned(),
+        chat_id: key.chat_id.to_string(),
+        source_turn_id: key.turn_id.clone(),
+        view_id: checkpoint.transcript_view_id,
+        ordinal: checkpoint.ordinal,
+        anchor_ordinal: checkpoint.anchor_ordinal,
+        agent_ownership_epoch: checkpoint.agent_ownership_epoch,
+    };
+    Some(capture)
+}
 pub(super) fn attempt_outcome(
     executor_id: &str,
     key: &ManagedTurnKey,
@@ -21,27 +44,21 @@ pub(super) fn attempt_outcome(
                 WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
             ) =>
         {
-            if checkpoint.source != *key
-                || checkpoint.anchor_ordinal >= checkpoint.ordinal
-                || checkpoint.transcript_view_id.is_empty()
-                || checkpoint.agent_ownership_epoch.is_empty()
-            {
+            let Some(capture) = capture(executor_id, key, checkpoint) else {
                 return unknown("The settled checkpoint does not match the reserved turn.");
-            }
-            let capture = CheckpointCapture {
-                executor_id: executor_id.to_owned(),
-                chat_id: key.chat_id.to_string(),
-                source_turn_id: key.turn_id.clone(),
-                view_id: checkpoint.transcript_view_id,
-                ordinal: checkpoint.ordinal,
-                anchor_ordinal: checkpoint.anchor_ordinal,
-                agent_ownership_epoch: checkpoint.agent_ownership_epoch,
             };
             let output = SuccessfulOutput::AgentWithChat {
                 text: &text,
                 chat_id: key.chat_id.as_str(),
             };
-            success(output, Some(capture))
+            let mut outcome = success(output, Some(capture));
+            if let AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { result, .. },
+            } = &mut outcome
+            {
+                result["turn_id"] = key.turn_id.clone().into();
+            }
+            outcome
         }
         ManagedTurnEvidence::CommandSettled { outcome } if kind == WorkflowOperationKind::Shell => {
             if outcome.signal.is_some() || outcome.exit_code.is_some_and(|code| code != 0) {

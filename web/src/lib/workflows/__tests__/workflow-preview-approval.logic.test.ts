@@ -7,7 +7,7 @@ function preview(overrides: Partial<WorkflowPreviewResponse> = {}): WorkflowPrev
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:bundle',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 		actions: [],
 		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,

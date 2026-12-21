@@ -3,10 +3,10 @@ import type { ChatSearchResponse } from './chat-search.js';
 import type { ChatMessage } from './chat-types.js';
 import type { TicketMutationReceipt } from './garcon-ticket-result.js';
 import type { TicketActivity, TicketDetail, TicketPage, TicketSequencePage } from './tickets.js';
-import type { PermissionMode, ThinkingMode } from './chat-modes.js';
+import { isThinkingMode, type PermissionMode, type ThinkingMode } from './chat-modes.js';
 import type { ScriptPermissions } from './script-permissions.js';
 
-export const WORKFLOW_SEMANTICS = 'garcon-workflows/3 monty-1.7.0' as const;
+export const WORKFLOW_SEMANTICS = 'garcon-workflows/4 monty-1.7.0' as const;
 export type WorkflowSemanticsVersion = typeof WORKFLOW_SEMANTICS;
 
 export function isWorkflowSemanticsVersion(value: unknown): value is WorkflowSemanticsVersion {
@@ -34,23 +34,30 @@ export interface WorkflowDiagnostic {
   source?: WorkflowSourceRef;
 }
 
-export type WorkflowFieldType = 'text' | 'number' | 'boolean' | 'json';
+export const WORKFLOW_FIELDS_CHOICE_ID = '';
+export type WorkflowFieldType = 'text' | 'number' | 'boolean' | 'json' | 'model' | 'project' | { type: 'project'; allowNew: true };
 export type WorkflowSchema = Record<string, WorkflowFieldType>;
 export interface WorkflowChoice { id: string; fields: WorkflowSchema }
-export type WorkflowActionKind = 'agent' | 'shell' | 'user_decision';
+export type WorkflowActionKind = 'agent' | 'shell' | 'user_decision' | 'get_turn' | 'resume_agent';
 export type WorkflowOperationKind = WorkflowActionKind | 'fork' | 'start-agent' | 'timer' | 'workspace';
 
-export interface WorkflowAgentAdmission {
-  chatId: string;
-  turnId: string;
-}
-
-export interface WorkflowSettings extends WorkflowRunDefaults {
+export interface WorkflowSettings extends WorkflowRoute {
+  inheritsModel?: boolean;
+  inheritsProject?: boolean;
+  dynamicModel?: boolean;
+  dynamicProject?: boolean;
+  providerRevision?: number;
   executorId?: string;
   projectPath?: string;
 }
 
-export interface WorkflowRunDefaults {
+export interface WorkflowRunDefaults extends WorkflowRoute {
+  modelSpec?: WorkflowModelSpec;
+  projectSpec?: WorkflowProjectSpec;
+  inputDefaults?: JsonObject;
+}
+
+interface WorkflowRoute {
   agentId?: string;
   model?: string;
   permissionMode?: PermissionMode;
@@ -113,7 +120,6 @@ export type WorkflowWorkspaceResult = {
       messages: { ordinal: number; message: ChatMessage }[];
       truncated: boolean;
     } }
-  | { kind: 'sendMessage'; recipients: WorkflowMessageReceipt[] }
   | { kind: 'resumeAgent'; chatId: string; turnId?: string; uncertain: boolean }
   | { kind: 'stopAgent'; chatId: string; turnId?: string; outcome: WorkflowStopOutcome }
   | { kind: 'ticketRead'; reply:
@@ -131,13 +137,10 @@ export type WorkflowScheduleOutcome =
 
 export type WorkflowStopOutcome = 'not-current' | 'already-idle' | 'interrupt-requested' | 'failed';
 
-export interface WorkflowMessageReceipt {
-  chatId: string;
-  status: 'delivered' | 'queued' | 'rejected' | 'unknown';
-  reason?: string;
-}
-
 export type WorkflowObservation =
+  | { receipt: { receipt: WorkflowTurnReceipt } }
+  | { turn: { result: WorkflowTurnResult } }
+  | { refused: { message: string } }
   | { agent: { text: string } }
   | { agentStarted: Record<string, never> }
   | { shell: { exitCode: number; output: string; complete: boolean } }
@@ -150,7 +153,7 @@ export type WorkflowObservation =
   | { unknown: { message: string } }
   | { stopped: { message: string } };
 
-export type WorkflowObservationKind = 'agent' | 'agent-started' | 'shell' | 'decision' | 'signal' | 'close' | 'timer-fired' | 'workspace' | 'failure' | 'unknown' | 'stopped';
+export type WorkflowObservationKind = 'receipt' | 'turn' | 'refused' | 'agent' | 'agent-started' | 'shell' | 'decision' | 'signal' | 'close' | 'timer-fired' | 'workspace' | 'failure' | 'unknown' | 'stopped';
 
 export interface WorkflowFixture {
   branchPath: string[];
@@ -186,9 +189,14 @@ export interface WorkflowTraceAttempt {
   chatId?: string;
   reason?: string;
   outstandingUnknown?: boolean;
+  canRetry?: boolean;
+  canAbandon?: boolean;
 }
 
 export interface WorkflowTraceOperation {
+  resolvedSettings?: WorkflowSettings;
+  receipt?: WorkflowTurnReceipt;
+  turn?: WorkflowTurnResult;
   id: string;
   kind: WorkflowOperationKind;
   branchPath: string[];
@@ -204,6 +212,8 @@ export interface WorkflowTraceOperation {
 }
 
 export interface WorkflowPendingFixture {
+  pendingBypass?: WorkflowSettings;
+  prompt?: string;
   operationId: string;
   branchPath: string[];
   actionId: string;
@@ -253,7 +263,98 @@ export interface WorkflowPublishRequest {
 export interface WorkflowBundleResponse { bundleDigest: string; bundle: WorkflowBundle }
 export interface WorkflowLaunchSource { published: { definitionId: string; revision: number } }
 
+function nonblank(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+export type WorkflowModelSpec = {
+  kind: 'model';
+  executorId: string;
+  agentId: string;
+  model: string;
+  apiProviderId: string | null;
+  modelEndpointId: string | null;
+  thinkingMode: ThinkingMode | null;
+};
+
+export type WorkflowProjectSpec = { kind: 'project'; executorId: string; projectPath: string };
+export type WorkflowTurnKind = 'chat' | 'shell';
+export type WorkflowDelivery = 'started' | 'steered';
+export type WorkflowTurnStatus = 'running' | 'completed' | 'failed' | 'interrupted' | 'unknown';
+
+type TurnIdentity = { chatId: string; turnId: string };
+type ChatIdentity = TurnIdentity & { kind: 'chat'; delivery: WorkflowDelivery };
+type ShellIdentity = TurnIdentity & { kind: 'shell'; delivery: 'started' };
+export type WorkflowChatReceipt = ChatIdentity & { receiptId: string };
+export type WorkflowShellReceipt = ShellIdentity & { receiptId: string };
+export type WorkflowTurnReceipt = WorkflowChatReceipt | WorkflowShellReceipt;
+type TurnOutcome = { status: WorkflowTurnStatus; error: string | null };
+export type WorkflowChatTurnResult = ChatIdentity & TurnOutcome & {
+  text: string | null;
+  checkpoint: string | null;
+};
+export type WorkflowShellTurnResult = ShellIdentity & TurnOutcome & {
+  exitCode: number | null;
+  output: string | null;
+  complete: boolean | null;
+};
+export type WorkflowTurnResult = WorkflowChatTurnResult | WorkflowShellTurnResult;
+
+function exactRecord(value: unknown, keys: string[]): value is Record<string, unknown> {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+    && Object.keys(value).length === keys.length && keys.every(key => Object.hasOwn(value, key));
+}
+
+export function isWorkflowModelSpec(value: unknown): value is WorkflowModelSpec {
+  return exactRecord(value, ['kind', 'executorId', 'agentId', 'model', 'apiProviderId', 'modelEndpointId', 'thinkingMode'])
+    && value.kind === 'model' && nonblank(value.executorId) && nonblank(value.agentId) && nonblank(value.model)
+    && (value.apiProviderId === null || nonblank(value.apiProviderId))
+    && (value.modelEndpointId === null || (nonblank(value.modelEndpointId) && nonblank(value.apiProviderId)))
+    && (value.thinkingMode === null || isThinkingMode(value.thinkingMode));
+}
+
+export function isWorkflowProjectSpec(value: unknown): value is WorkflowProjectSpec {
+  return exactRecord(value, ['kind', 'executorId', 'projectPath'])
+    && value.kind === 'project' && nonblank(value.executorId) && nonblank(value.projectPath);
+}
+
+const turnKeys = ['kind', 'chatId', 'turnId', 'delivery'];
+
+function validTurnIdentity(value: Record<string, unknown>): boolean {
+  return nonblank(value.chatId) && nonblank(value.turnId)
+    && (value.kind === 'chat' || value.kind === 'shell')
+    && (value.delivery === 'started' || (value.kind === 'chat' && value.delivery === 'steered'));
+}
+
+export function isWorkflowTurnReceipt(value: unknown): value is WorkflowTurnReceipt {
+  return exactRecord(value, [...turnKeys, 'receiptId']) && nonblank(value.receiptId) && validTurnIdentity(value);
+}
+
+export function isWorkflowTurnResult(value: unknown): value is WorkflowTurnResult {
+  const chat = !!value && typeof value === 'object' && 'kind' in value && value.kind === 'chat';
+  const fields = chat ? ['text', 'checkpoint'] : ['exitCode', 'output', 'complete'];
+  if (!exactRecord(value, [...turnKeys, 'status', 'error', ...fields]) || !validTurnIdentity(value)) return false;
+  const { status, error, text, checkpoint, exitCode, output, complete } = value;
+  if (status === 'running' || status === 'completed') {
+    if (error !== null) return false;
+  } else if ((status !== 'failed' && status !== 'interrupted' && status !== 'unknown') || !nonblank(error)) {
+    return false;
+  }
+  if (value.kind === 'chat') {
+    return status === 'completed'
+      ? typeof text === 'string' && (checkpoint === null || nonblank(checkpoint))
+      : text === null && checkpoint === null;
+  }
+  if (status === 'running') return exitCode === null && output === null && complete === null;
+  if (status === 'completed') return exitCode === 0 && typeof output === 'string' && complete === true;
+  return (exitCode === null || (typeof exitCode === 'number' && Number.isInteger(exitCode)
+    && exitCode >= -2147483648 && exitCode <= 2147483647))
+    && (output === null || typeof output === 'string') && (complete === null || typeof complete === 'boolean');
+}
+
 export interface WorkflowTarget {
+  modelSpec?: WorkflowModelSpec;
+  projectSpec?: WorkflowProjectSpec;
   executorId: string;
   projectPath: string;
   agentId: string;
@@ -275,7 +376,7 @@ export interface WorkflowPreviewAction extends WorkflowSettings {
 }
 export type WorkflowControllerCapability =
   | 'listChats' | 'captureCheckpoint' | 'searchTranscripts' | 'readChat'
-  | 'sendMessage' | 'resumeAgent' | 'stopAgent' | 'ticketRead' | 'ticketWrite' | 'schedulePrompt';
+  | 'resumeAgent' | 'stopAgent' | 'ticketRead' | 'ticketWrite' | 'schedulePrompt';
 
 export interface WorkflowControllerActions {
   scope: 'workspace';
@@ -397,6 +498,8 @@ export interface WorkflowDeleteDefinitionRequest {
   requestId: string;
 }
 export interface WorkflowDecideRequest extends WorkflowRunCommand {
+  approveBypass?: boolean;
+  bypassSettings?: WorkflowSettings;
   operationId: string;
   choice: string;
   fields: JsonObject;

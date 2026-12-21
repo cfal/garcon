@@ -186,6 +186,8 @@ impl WorkflowEvaluator for FixedProgramEvaluator {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
+        _: Option<garcon_contract::workflows::WorkflowTarget>,
+        _: Option<&garcon_contract::workflows::WorkflowData>,
         _: &Interrupt,
     ) -> WorkflowValidateResponse {
         WorkflowValidateResponse {

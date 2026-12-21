@@ -7,8 +7,49 @@ use ruff_text_size::Ranged;
 use std::collections::BTreeSet;
 const SCRIPT: &str = "chat_id send_message list_chats search_transcripts read_chat";
 const WORKFLOW_TICKETS: &str = "list read history create update claim release close reopen comment link unlink comment_edit comment_delete";
-const DECLARE: &str = "agent shell user_decision workflow bundled_text";
-const OPS: &str = "run fork ask start_chat resume_chat stop_chat checkpoint list_chats search_transcripts read_chat send_message schedule sleep_until parallel each each_signal collect_signals";
+const DECLARE: &str = "workflow bundled_text";
+const RETIRED: &str = "agent shell user_decision";
+const SPEC: &str = "create_model_spec create_project_spec executor_of";
+const DIRECT: &str = "start_chat start_chat_blocking run_shell run_shell_blocking resume_chat resume_chat_blocking get_turn fork ask each each_signal collect_signals";
+const OPS: &str =
+    "stop_chat checkpoint list_chats search_transcripts read_chat schedule sleep_until parallel";
+fn workflow_keywords(name: &str, args: &Arguments) -> bool {
+    let method = name.split_once('.').map_or(name, |(_, method)| method);
+    let mut keys = BTreeSet::new();
+    for keyword in &args.keywords {
+        let Some(key) = keyword.arg.as_deref() else {
+            return false;
+        };
+        if !keys.insert(key) {
+            return false;
+        }
+    }
+    if method == "schedule" {
+        return keys
+            .iter()
+            .all(|key| has("chat_id options at after busy body", key));
+    }
+    if !has("list_chats read_chat search_transcripts", method) && !method.starts_with("tickets.") {
+        return true;
+    }
+    let script_name = match method {
+        "tickets.comment_edit" => "tickets.edit_comment",
+        "tickets.comment_delete" => "tickets.delete_comment",
+        _ => method,
+    };
+    let Some(function) = ScriptFunction::from_qualified_name(script_name) else {
+        return false;
+    };
+    keys.iter().all(|key| match *key {
+        "options" => true,
+        "include" | "sort" | "hide_sender" | "ref" => false,
+        _ => {
+            function.required_parameters().contains(key)
+                || function.optional_parameters().contains(key)
+        }
+    })
+}
+
 fn last_argument<'a>(args: &'a Arguments, parameters: &[&str]) -> Option<&'a Expr> {
     let remaining = parameters.get(args.args.len()..)?;
     if remaining.len() != args.keywords.len() {
@@ -45,6 +86,7 @@ fn pinned(x: &str) -> bool {
         || is_script_builtin(x)
         || has(SCRIPT, x)
         || has(DECLARE, x)
+        || has(RETIRED, x)
         || has("persist tickets emit_signal args", x)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -101,6 +143,7 @@ struct Gate<'a> {
     imports: BTreeSet<String>,
     depth: usize,
     awaited: Option<usize>,
+    sites: Vec<String>,
     edits: Vec<(usize, usize, String)>,
     error: Option<usize>,
     code: Code,
@@ -126,6 +169,7 @@ impl<'src> Gate<'src> {
     }
     fn bind(&mut self, name: &str, symbol: Symbol) -> bool {
         if pinned(name)
+            || self.workflow() && has(SPEC, name)
             || self.interactive_call(name).is_some()
             || self
                 .symbol(name)
@@ -156,13 +200,22 @@ impl<'src> Gate<'src> {
         let Some((_, method)) = name.split_once('.') else {
             return true;
         };
-        let parameters: &[&str] = match method {
-            "parallel" => &["members"],
-            "each" => &["producer", "signal", "data", "subscribers"],
-            "each_signal" => &["producer", "signal", "data", "callback"],
+        let callback = match method {
+            "parallel" => last_argument(args, &["members"]),
+            "each" | "each_signal" => {
+                let key = if method == "each" {
+                    "subscribers"
+                } else {
+                    "callback"
+                };
+                args.keywords
+                    .iter()
+                    .find(|k| k.arg.as_deref() == Some(key))
+                    .map(|k| &k.value)
+            }
             _ => return true,
         };
-        let Some(callback) = last_argument(args, parameters) else {
+        let Some(callback) = callback else {
             return false;
         };
         if method == "each_signal" {
@@ -268,7 +321,24 @@ impl<'src> Gate<'src> {
         if !self.workflow() || self.helper {
             return false;
         }
-        let declaration = has(DECLARE, name) && self.outer.is_empty();
+        if has("create_model_spec create_project_spec", name) && !c.arguments.args.is_empty() {
+            self.fail(c);
+            return true;
+        }
+        let declaration = has(DECLARE, name) && self.outer.is_empty() || has(SPEC, name);
+        if let Some((receiver, method)) = name.split_once('.')
+            && self.receiver(receiver)
+            && has(DIRECT, method)
+            && self.awaited == Some(c.start().to_usize())
+        {
+            if !workflow_keywords(name, &c.arguments)
+                || !self.callbacks(name, &c.arguments)
+                || self.direct(c, receiver, method).is_none()
+            {
+                self.fail(c)
+            }
+            return true;
+        }
         let op = name.split_once('.').is_some_and(|(r, m)| {
             self.receiver(r)
                 && (has(OPS, m)
@@ -276,7 +346,7 @@ impl<'src> Gate<'src> {
                         .is_some_and(|x| has(WORKFLOW_TICKETS, x)))
         }) && self.awaited == Some(c.start().to_usize());
         if declaration || op {
-            if !self.callbacks(name, &c.arguments) {
+            if !workflow_keywords(name, &c.arguments) || !self.callbacks(name, &c.arguments) {
                 self.fail(c)
             }
             self.edits.push((
@@ -465,6 +535,8 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || has(SCRIPT, x)
                     || self.interactive_call(x).is_some()
                     || has(DECLARE, x)
+                    || has(RETIRED, x)
+                    || self.workflow() && has(SPEC, x)
                     || has("tickets emit_signal", x)
                     || x == "persist" && !self.persist
                     || x == "args" && self.profile != Profile::Interactive
@@ -650,6 +722,7 @@ fn check<'a>(
         imports: BTreeSet::new(),
         depth: 0,
         awaited: None,
+        sites: vec![],
         edits: vec![],
         error: None,
         code: Code::Syntax,
@@ -811,7 +884,8 @@ pub(super) fn compile(
     }
 
     let mut code = format!(
-        "_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
+        "_g_workflow = {}\n_g_limit = {}\n_g_program = [{PROGRAM_LIMIT}]\n{}\n",
+        if wf { "True" } else { "False" },
         limit(p),
         include_str!("common.py")
     );
@@ -869,8 +943,11 @@ pub(super) fn compile(
         code.push_str("def _g_entry():\n");
         code.push_str(&bindings);
     }
-    let (body, columns) =
-        check(source, p, persist, bundle, position, Unit::Entry(&exports))?.rewrite()?;
+    let gate = check(source, p, persist, bundle, position, Unit::Entry(&exports))?;
+    for site in &gate.sites {
+        code.push_str(site);
+    }
+    let (body, columns) = gate.rewrite()?;
     let offset = code.lines().count() as u32;
     code.push_str(&body);
     code.push_str(match p {
@@ -880,4 +957,124 @@ pub(super) fn compile(
         _ => "\n    return _g_silent\n_g_finish(_g_entry(), None)",
     });
     Ok((code, offset, columns))
+}
+
+impl Gate<'_> {
+    fn direct(
+        &mut self,
+        call: &ruff_python_ast::ExprCall,
+        receiver: &str,
+        spelling: &str,
+    ) -> Option<()> {
+        let method = match spelling {
+            "run_shell" => "start_chat",
+            "run_shell_blocking" => "start_chat_blocking",
+            other => other,
+        };
+        let shorthand = method != spelling;
+        let required: &[&str] = match method {
+            "resume_chat" | "resume_chat_blocking" => &["chat_id", "prompt"],
+            "fork" => &["checkpoint", "prompt"],
+            "get_turn" => &["receipt"],
+            _ => &["prompt"],
+        };
+        let args = &call.arguments;
+        if args.args.len() > required.len() {
+            return None;
+        }
+        let mut fields: BTreeMap<_, _> = required.iter().copied().zip(args.args.iter()).collect();
+        for keyword in &args.keywords {
+            let mut key = keyword.arg.as_deref()?;
+            if shorthand && key == "command" {
+                key = "prompt"
+            }
+            if fields.insert(key, &keyword.value).is_some() {
+                return None;
+            }
+        }
+        if required.iter().any(|k| !fields.contains_key(k)) {
+            return None;
+        }
+        let signals = has("each each_signal collect_signals", method);
+        if signals && !(fields.contains_key("signal") && fields.contains_key("schema"))
+            || method == "ask" && fields.contains_key("fields") == fields.contains_key("choices")
+        {
+            return None;
+        }
+        let start = call.func.start().to_usize();
+        let (line, column) = self.coordinates(start);
+        let mut settings = format!("'method':'{method}','line':{line},'column':{column}");
+        let shell = shorthand
+            || matches!(fields.get("agent_id"),Some(Expr::StringLiteral(s)) if s.value.to_str()=="shell");
+        if shell
+            && (!method.starts_with("start_chat")
+                || !matches!(fields.get("prompt"), Some(Expr::StringLiteral(_)))
+                || fields.contains_key("model"))
+        {
+            return None;
+        }
+        if shorthand {
+            settings.push_str(",'agent_id':'shell'")
+        }
+        for (key, value) in fields {
+            let chat = method.starts_with("start_chat") || signals || method == "fork";
+            match key {
+                "prompt" if !matches!(value, Expr::StringLiteral(_)) => continue,
+                "prompt" | "name" => {}
+                "agent_id" if chat && !shorthand && matches!(value, Expr::StringLiteral(_)) => {}
+                "permission_mode" | "script_permissions" if chat => {}
+                "fields" | "choices" if method == "ask" => {}
+                "schema" | "signal" if signals => {}
+                "callback" if method == "each_signal" => continue,
+                "subscribers" if method == "each" => continue,
+                "model" | "project" if chat => {
+                    let constructor = if key == "model" {
+                        "create_model_spec"
+                    } else {
+                        "create_project_spec"
+                    };
+                    if !matches!(value,Expr::Call(c) if self.text(&*c.func)==constructor && c.arguments.args.is_empty() && c.arguments.keywords.iter().all(|k|literal(&k.value,0)))
+                    {
+                        settings.push_str(&format!(",'{key}_dynamic':True"));
+                        continue;
+                    }
+                    settings.push_str(&format!(",'{key}':{}", self.text(value)));
+                    continue;
+                }
+                "data" if method != "get_turn" => continue,
+                "check" if method.ends_with("_blocking") || method == "get_turn" => {
+                    continue;
+                }
+                "allow_steer" if method.starts_with("resume_chat") => continue,
+                "wait" if method == "get_turn" => continue,
+                _ if required.contains(&key) => continue,
+                _ => return None,
+            }
+            if !literal(value, 0) {
+                return None;
+            }
+            settings.push_str(&format!(",'{key}':{}", self.text(value)));
+            if has("fields choices schema script_permissions", key) {
+                let start = value.start().to_usize();
+                let end = value.end().to_usize();
+                let mut replacement = String::from("None");
+                replacement.extend(self.text(value).chars().filter(|c| *c == '\n'));
+                if let Some((_, last)) = self.text(value).rsplit_once('\n') {
+                    replacement.push_str(&" ".repeat(last.chars().count()));
+                }
+                self.edits.push((start, end, replacement));
+            }
+        }
+        let index = self.sites.len();
+        self.sites.push(format!(
+            "_g_site{index} = _g_at({line},{column},_g_site)({{{settings}}})\n"
+        ));
+        let target = format!("_g_direct({receiver},_g_site{index},'{method}',{required:?})");
+        self.edits.push((
+            start,
+            call.func.end().to_usize(),
+            format!("_g_at({line},{column},{target})"),
+        ));
+        Some(())
+    }
 }

@@ -3317,7 +3317,7 @@
               "workflow_runs": [],
               "workflow_triggered_starts": []
             },
-            "userVersion": 5
+            "userVersion": 6
           },
           "workspace/workspace-version.json": {
             "kind": "json",

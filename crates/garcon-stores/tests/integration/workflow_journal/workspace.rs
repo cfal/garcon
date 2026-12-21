@@ -2,9 +2,8 @@ use garcon_contract::{
     chat_id::ChatId,
     workflow_workspace::{
         WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID,
-        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_SEND_ACTION_ID,
-        WORKFLOW_STOP_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage,
-        WorkflowWorkspaceResult,
+        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID,
+        WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage, WorkflowWorkspaceResult,
     },
 };
 use garcon_stores::workflows::records::{
@@ -128,12 +127,18 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
     harness.commit(vec![admission.clone()]);
     let mut reserved = reservation("admitted");
     reserved.chat_id = Some(CHAT.into());
-    harness
+    let ClaimOutcome::Claimed { attempt } = harness
         .block(harness.journal.claim(ClaimRequest {
             run_id: RUN.into(),
             operation_id: admission.id.clone(),
             reservation: reserved.clone(),
         }))
+        .unwrap()
+    else {
+        panic!("claim")
+    };
+    harness
+        .block(harness.journal.reserve_turn(attempt.clone()))
         .unwrap();
     let settle = |turn: &str, checkpoint| {
         harness.block(harness.journal.settle(SettleRequest {
@@ -142,7 +147,7 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
             attempt: 1,
             outcome: AttemptOutcome::Settled {
                 settlement: Settlement::Succeeded {
-                    result: json!({"chatId":CHAT,"turnId":turn}),
+                    result: json!({"chatId":CHAT,"turnId":turn,"delivery":"started","kind":"chat","receiptId":reserved.request_id}),
                     checkpoint,
                 },
             },
@@ -159,6 +164,10 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
             attempt: 1,
             chat_id: CHAT.into(),
         }))
+        .unwrap();
+    let receipt=serde_json::from_value(json!({"chatId":CHAT,"turnId":reserved.turn_id,"delivery":"started","kind":"chat","receiptId":reserved.request_id})).unwrap();
+    harness
+        .block(harness.journal.confirm_turn(attempt, receipt))
         .unwrap();
     assert_eq!(
         kind(settle("another-turn", None)),
@@ -351,12 +360,12 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
         )
     };
     let (first, second) = (resume(0), resume(1));
-    let send = host(
+    let listing = host(
         2,
-        WORKFLOW_SEND_ACTION_ID,
-        json!({"kind":"sendMessage", "recipients":[CHAT], "body":"Note."}),
+        WORKFLOW_LIST_CHATS_ACTION_ID,
+        json!({"kind":"listChats", "limit":1, "offset":0}),
     );
-    harness.commit(vec![first.clone(), second.clone(), send.clone()]);
+    harness.commit(vec![first.clone(), second.clone(), listing.clone()]);
     let claim = |operation: &NewOperation, expected_action_id| {
         harness.block(harness.journal.claim_workspace(
             RUN.into(),
@@ -373,8 +382,8 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
     let before = page();
     for (operation, action) in [
         (&first, WORKFLOW_SCHEDULE_ACTION_ID),
-        (&first, WORKFLOW_SEND_ACTION_ID),
-        (&send, WORKFLOW_LIST_CHATS_ACTION_ID),
+        (&first, WORKFLOW_LIST_CHATS_ACTION_ID),
+        (&listing, WORKFLOW_STOP_ACTION_ID),
     ] {
         assert_eq!(
             kind(claim(operation, action)),
@@ -397,8 +406,10 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
         harness.status(&second.id),
         WorkflowOperationStatus::BudgetLimited
     );
-    assert!(matches!(claim(&send, WORKFLOW_SEND_ACTION_ID).unwrap(),
-        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1));
+    assert!(
+        matches!(claim(&listing, WORKFLOW_LIST_CHATS_ACTION_ID).unwrap(),
+        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1)
+    );
     let final_page = page();
     assert_eq!(final_page.detail.summary.budget.launches_used, 1);
     let attempts: Vec<_> = final_page

@@ -1,30 +1,16 @@
 use crate::Bundle;
-use garcon_contract::chat_modes::{PERMISSION_MODE_VALUES, THINKING_MODE_VALUES};
+use garcon_contract::chat_modes::PERMISSION_MODE_VALUES;
 use garcon_contract::garcon_workflow_signal::is_signal_name;
 use garcon_contract::script::script_encoded_len;
 use garcon_contract::script_permissions::ScriptPermissions;
 use garcon_contract::workflows::{
-    WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowProgram, WorkflowSchema,
-    WorkflowSettings, WorkflowSourceRef,
+    WorkflowAction, WorkflowActionKind, WorkflowChoice, WorkflowFieldType, WorkflowModelSpec,
+    WorkflowProgram, WorkflowProjectSpec, WorkflowSchema, WorkflowSettings, WorkflowSourceRef,
 };
 use garcon_eval_protocol::{Argument, HostValue, ProposedCall};
-use serde::Deserialize;
+
 use serde_json::Value;
 use std::collections::{BTreeMap, BTreeSet};
-const AGENT_FIELDS: [&str; 12] = [
-    "name",
-    "prompt",
-    "signals",
-    "executor_id",
-    "project_path",
-    "agent_id",
-    "model",
-    "permission_mode",
-    "thinking_mode",
-    "api_provider_id",
-    "model_endpoint_id",
-    "script_permissions",
-];
 const MAX_NAME_BYTES: usize = 64;
 const MAX_DECLARATIONS: usize = 256;
 const MAX_DECLARATION_ENTRIES: usize = 256;
@@ -59,16 +45,35 @@ pub(crate) struct Bindings {
     digests: BTreeMap<usize, String>,
     pub(crate) handles: BTreeMap<String, usize>,
 }
-fn schema(value: Option<&Value>) -> Result<WorkflowSchema, String> {
+pub(crate) fn valid_field_names<T>(fields: &BTreeMap<String, T>) -> bool {
+    fields.len() <= MAX_DECLARATION_ENTRIES && fields.keys().all(|name| is_field_name(name))
+}
+
+fn input_schema(value: Option<&Value>) -> Result<WorkflowSchema, String> {
     let Some(value) = value else {
         return Ok(Default::default());
     };
-    let fields: WorkflowSchema = WorkflowSchema::deserialize(value).map_err(|e| e.to_string())?;
-    if fields.len() > MAX_DECLARATION_ENTRIES || fields.keys().any(|k| !is_field_name(k)) {
+    let fields: WorkflowSchema = crate::records::schema(value)?;
+    if !valid_field_names(&fields) {
         return Err("Invalid field name or schema size".into());
     }
     Ok(fields)
 }
+fn schema(value: Option<&Value>) -> Result<WorkflowSchema, String> {
+    let fields = input_schema(value)?;
+    if fields.values().any(|field| {
+        matches!(
+            field,
+            WorkflowFieldType::Model
+                | WorkflowFieldType::Project
+                | WorkflowFieldType::ProjectAllowNew
+        )
+    }) {
+        return Err("Selections are not allowed in signal data".into());
+    }
+    Ok(fields)
+}
+
 pub(crate) fn key() -> String {
     uuid::Uuid::new_v4().simple().to_string()
 }
@@ -121,49 +126,106 @@ impl Declarations {
                 .transpose()
         };
         let required = |field: &str| text(field)?.ok_or_else(|| format!("Missing {field}"));
-        let id = required("name")?;
-        let allowed: &[&str] = match name {
-            "workflow" => &["name", "inputs"],
-            "agent" => &AGENT_FIELDS,
-            "user_decision" => &["name", "prompt", "choices"],
-            "shell" => &["name", "script", "executor_id", "project_path"],
-            _ => return Err("Invalid declaration".into()),
-        };
-        if let Some(field) = obj.keys().find(|k| !allowed.contains(&k.as_str())) {
-            return Err(format!("Unknown setting {field}"));
-        }
         if name == "workflow" {
+            let id = required("name")?;
             if self.workflow.is_some() {
                 return Err("Duplicate workflow".into());
             }
             let header = WorkflowProgram {
                 name: id,
-                inputs: schema(obj.get("inputs"))?,
+                inputs: input_schema(obj.get("inputs"))?,
                 actions: Vec::new(),
             };
             self.charge(&header, limit, 0)?;
             self.workflow = Some((header.name, header.inputs));
             return Ok(HostValue::Ack {});
         }
+        if name != "site" {
+            return Err("Invalid declaration".into());
+        }
+        let method = required("method")?;
+        let id = text("name")?.unwrap_or_else(|| format!("site_{}_{}", call.line, call.column));
         if !is_action_id(&id)
             || self.actions.len() >= MAX_DECLARATIONS
             || self.actions.iter().any(|a| a.id == id)
         {
             return Err(format!("Duplicate or invalid action {id}"));
         }
-        let mut settings = WorkflowSettings {
-            executor_id: text("executor_id")?,
-            project_path: text("project_path")?,
-            ..Default::default()
-        };
+        let mut settings = WorkflowSettings::default();
         let mut signals = BTreeMap::new();
         let mut choices = Vec::new();
-        let kind = match name {
-            "agent" => {
+        let defaults = &bundle.run_defaults;
+        let start = matches!(method.as_str(), "start_chat" | "start_chat_blocking");
+        let shell = text("agent_id")?.as_deref() == Some("shell");
+        if shell
+            && (!start
+                || obj.contains_key("model")
+                || obj.contains_key("model_dynamic")
+                || obj.contains_key("permission_mode")
+                || obj.contains_key("script_permissions"))
+        {
+            return Err("Invalid Shell settings".into());
+        }
+        let kind = match method.as_str() {
+            "get_turn" => WorkflowActionKind::GetTurn,
+            "resume_chat" | "resume_chat_blocking" => WorkflowActionKind::ResumeAgent,
+            "start_chat" | "start_chat_blocking" if shell => WorkflowActionKind::Shell,
+            "start_chat"
+            | "start_chat_blocking"
+            | "fork"
+            | "each"
+            | "each_signal"
+            | "collect_signals" => {
                 settings.agent_id = text("agent_id")?;
-                settings.api_provider_id = text("api_provider_id")?;
-                settings.model_endpoint_id = text("model_endpoint_id")?;
-                settings.model = text("model")?;
+                settings.dynamic_model = obj.get("model_dynamic") == Some(&Value::Bool(true));
+                let model = obj
+                    .get("model")
+                    .map(|v| {
+                        crate::records::selection("model", v).and_then(|v| {
+                            serde_json::from_value::<WorkflowModelSpec>(v)
+                                .map_err(|e| e.to_string())
+                        })
+                    })
+                    .transpose()?;
+                settings.inherits_model = !settings.dynamic_model && model.is_none();
+                if !settings.dynamic_model {
+                    let compatible = |spec: &&WorkflowModelSpec| {
+                        settings
+                            .agent_id
+                            .as_ref()
+                            .is_none_or(|agent| agent == &spec.agent_id)
+                    };
+                    let inherited = bundle
+                        .target
+                        .as_ref()
+                        .and_then(|target| target.model_spec.as_ref())
+                        .filter(compatible)
+                        .or_else(|| defaults.model_spec.as_ref().filter(compatible));
+                    if let Some(m) = model.as_ref().or(inherited) {
+                        if settings.agent_id.as_ref().is_some_and(|a| a != &m.agent_id)
+                            || m.agent_id == "shell"
+                        {
+                            return Err("Conflicting model agent".into());
+                        }
+                        settings.executor_id = Some(m.executor_id.clone());
+                        settings.agent_id = Some(m.agent_id.clone());
+                        settings.model = Some(m.model.clone());
+                        settings.api_provider_id = m.api_provider_id.clone();
+                        settings.model_endpoint_id = m.model_endpoint_id.clone();
+                        settings.thinking_mode = m.thinking_mode;
+                    } else if defaults.model_spec.is_none()
+                        && (settings.agent_id.is_none() || settings.agent_id == defaults.agent_id)
+                    {
+                        settings.agent_id = settings.agent_id.or_else(|| defaults.agent_id.clone());
+                        settings.model = defaults.model.clone();
+                        settings.api_provider_id = defaults.api_provider_id.clone();
+                        settings.model_endpoint_id = defaults.model_endpoint_id.clone();
+                        settings.thinking_mode = defaults.thinking_mode;
+                    }
+                }
+                if settings.agent_id.as_deref() == Some("shell") {
+                    return Err("Conversational defaults cannot select Shell".into());
+                }
                 if let Some(mode) = text("permission_mode")? {
                     settings.permission_mode = Some(
                         PERMISSION_MODE_VALUES
@@ -173,34 +235,14 @@ impl Declarations {
                             .ok_or("Unknown permission_mode")?,
                     )
                 }
-                if let Some(mode) = text("thinking_mode")? {
-                    settings.thinking_mode = Some(
-                        THINKING_MODE_VALUES
-                            .iter()
-                            .copied()
-                            .find(|v| v.as_str() == mode)
-                            .ok_or("Unknown thinking_mode")?,
-                    )
-                }
-                if let Some(v) = obj.get("signals") {
-                    for (signal, fields) in v.as_object().ok_or("Expected signals dictionary")? {
-                        if !is_signal_name(signal) || signals.len() >= MAX_DECLARATION_ENTRIES {
-                            return Err("Invalid signal name or count".into());
-                        }
-                        signals.insert(signal.clone(), schema(Some(fields))?);
+                if let Some(signal) = text("signal")? {
+                    if !is_signal_name(&signal) {
+                        return Err("Invalid signal name".into());
                     }
+                    signals.insert(signal, schema(obj.get("schema"))?);
                 }
-                let defaults = &bundle.run_defaults;
-                settings.agent_id = settings.agent_id.or_else(|| defaults.agent_id.clone());
-                settings.model = settings.model.or_else(|| defaults.model.clone());
-                settings.api_provider_id = settings
-                    .api_provider_id
-                    .or_else(|| defaults.api_provider_id.clone());
-                settings.model_endpoint_id = settings
-                    .model_endpoint_id
-                    .or_else(|| defaults.model_endpoint_id.clone());
                 settings.permission_mode = settings.permission_mode.or(defaults.permission_mode);
-                settings.thinking_mode = settings.thinking_mode.or(defaults.thinking_mode);
+
                 settings.script_permissions = obj
                     .get("script_permissions")
                     .map(|value| {
@@ -211,8 +253,19 @@ impl Declarations {
                     .or_else(|| defaults.script_permissions.clone());
                 WorkflowActionKind::Agent
             }
-            "shell" => WorkflowActionKind::Shell,
-            _ => {
+            "ask" if obj.contains_key("fields") => {
+                let fields = input_schema(obj.get("fields"))?;
+                if fields.is_empty() || fields.contains_key("choice") || obj.contains_key("choices")
+                {
+                    return Err("Invalid decision fields".into());
+                }
+                choices.push(WorkflowChoice {
+                    id: String::new(),
+                    fields,
+                });
+                WorkflowActionKind::UserDecision
+            }
+            "ask" => {
                 let mut seen = BTreeSet::new();
                 for choice in obj
                     .get("choices")
@@ -224,7 +277,7 @@ impl Declarations {
                         .get("id")
                         .and_then(Value::as_str)
                         .ok_or("Expected choice id")?;
-                    let fields = schema(choice.get("fields"))?;
+                    let fields = input_schema(choice.get("fields"))?;
                     if !is_action_id(id)
                         || !seen.insert(id)
                         || fields.contains_key("choice")
@@ -241,7 +294,36 @@ impl Declarations {
                 }
                 WorkflowActionKind::UserDecision
             }
+            _ => return Err("Invalid workflow method".into()),
         };
+        if matches!(kind, WorkflowActionKind::Agent | WorkflowActionKind::Shell) {
+            settings.dynamic_project = obj.get("project_dynamic") == Some(&Value::Bool(true));
+            let project = obj
+                .get("project")
+                .map(|v| {
+                    crate::records::selection("project", v).and_then(|v| {
+                        serde_json::from_value::<WorkflowProjectSpec>(v).map_err(|e| e.to_string())
+                    })
+                })
+                .transpose()?;
+            settings.inherits_project = !settings.dynamic_project && project.is_none();
+            if !settings.dynamic_project
+                && let Some(p) = project
+                    .as_ref()
+                    .or_else(|| bundle.target.as_ref()?.project_spec.as_ref())
+                    .or(defaults.project_spec.as_ref())
+            {
+                if settings
+                    .executor_id
+                    .as_ref()
+                    .is_some_and(|e| e != &p.executor_id)
+                {
+                    return Err("Model and project must use the same executor".into());
+                }
+                settings.executor_id = Some(p.executor_id.clone());
+                settings.project_path = Some(p.project_path.clone());
+            }
+        }
         let action = WorkflowAction {
             id,
             kind,
@@ -249,14 +331,13 @@ impl Declarations {
             signals,
             choices,
             source,
-            prompt: text("prompt")?,
-            script: text("script")?,
+            prompt: if shell { None } else { text("prompt")? },
+            script: if shell {
+                Some(required("prompt")?)
+            } else {
+                None
+            },
         };
-        if kind == WorkflowActionKind::Shell {
-            required("script")?;
-        } else {
-            required("prompt")?;
-        }
         self.charge(&action, limit, usize::from(!self.actions.is_empty()))?;
         let key = key();
         self.bindings

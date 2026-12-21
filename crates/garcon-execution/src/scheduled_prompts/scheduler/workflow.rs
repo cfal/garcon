@@ -159,6 +159,7 @@ impl Workflows {
         grant: &WorkflowScheduleGrant,
         signal: &CancellationToken,
     ) -> ExecutorResult<ReferenceLease> {
+        validate_schedule_target(&grant.config)?;
         self.assert_approver(grant)?;
         let preview = self.dispatch()?.preview(&grant.config, signal).await?;
         if preview.preview_digest != grant.plan_digest {
@@ -205,6 +206,7 @@ impl Workflows {
         slot: &str,
         signal: &CancellationToken,
     ) -> ExecutorResult<String> {
+        validate_schedule_target(&grant.config)?;
         self.assert_approver(&grant)?;
         self.dispatch()?
             .start(grant, id.to_owned(), slot.to_owned(), signal)
@@ -636,9 +638,22 @@ fn workflow_schedule_revision_conflict(message: &str) -> ScheduledPromptDomainEr
     error
 }
 
+fn validate_schedule_target(config: &WorkflowScheduleConfig) -> ExecutorResult<()> {
+    let target = &config.target;
+    if target.model_spec.as_ref().is_some_and(|model| {
+        model.executor_id != target.executor_id || model.agent_id != target.agent_id
+    }) || target.project_spec.as_ref().is_some_and(|project| {
+        project.executor_id != target.executor_id || project.project_path != target.project_path
+    }) {
+        return Err(validation_error("Workflow schedule selections must match the target.").into());
+    }
+    Ok(())
+}
+
 fn validate_config_shape(
     mut config: WorkflowScheduleConfig,
 ) -> ExecutorResult<WorkflowScheduleConfig> {
+    validate_schedule_target(&config)?;
     let valid_instant = |text: &str| is_minute_aligned_iso(&json!(text));
     let (first, valid_cadence) = match &config.schedule {
         ScheduledPromptScheduleInput::Once(schedule) => {

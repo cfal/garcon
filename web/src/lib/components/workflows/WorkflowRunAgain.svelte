@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { JsonObject } from '$shared/json';
 	import { onDestroy } from 'svelte';
 	import type { WorkflowBundle, WorkflowPublishedIdentity, WorkflowRun } from '$shared/workflow-types';
 	import { validateWorkflow } from '$lib/api/workflows.js';
@@ -8,7 +9,8 @@
 	import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import WorkflowSavedLaunch from './WorkflowSavedLaunch.svelte';
 
-	let { run, published, bundle, presentation }: {
+	let { previousInputs, run, published, bundle, presentation }: {
+		previousInputs?: JsonObject;
 		run: WorkflowRun;
 		published: WorkflowPublishedIdentity;
 		bundle: WorkflowBundle;
@@ -61,5 +63,5 @@
 </button>
 {#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 {#if prepared}
-	<WorkflowSavedLaunch {prepared} onstarted={started} onclose={() => (prepared = null)} />
+	<WorkflowSavedLaunch {previousInputs} {prepared} onstarted={started} onclose={() => (prepared = null)} />
 {/if}

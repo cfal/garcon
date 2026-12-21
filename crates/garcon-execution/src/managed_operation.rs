@@ -71,6 +71,9 @@ pub enum ManagedUnknownReason {
     rename_all_fields = "camelCase"
 )]
 pub enum ManagedTurnEvidence {
+    AgentText {
+        text: String,
+    },
     AgentSucceeded {
         text: String,
         checkpoint: ManagedCheckpoint,

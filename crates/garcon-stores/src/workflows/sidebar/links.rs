@@ -30,7 +30,7 @@ const FIRST_LINK_BATCH_SQL: &str = "SELECT a.sequence, a.operation_id, a.number,
                  AND a.executor_id IS NOT NULL
                  AND o.kind IN ('agent','start-agent','shell','fork')
             THEN a.chat_id END,
-       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL)
+       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL) OR EXISTS(SELECT 1 FROM turn_evidence t WHERE t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn AND t.uncertain=1)
      FROM workflow_attempts a
      LEFT JOIN workflow_operations o ON o.run_id = a.run_id AND o.id = a.operation_id
      WHERE a.run_id = ?1
@@ -43,7 +43,7 @@ const OLDER_LINK_BATCH_SQL: &str = "SELECT a.sequence, a.operation_id, a.number,
                  AND a.executor_id IS NOT NULL
                  AND o.kind IN ('agent','start-agent','shell','fork')
             THEN a.chat_id END,
-       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL)
+       a.status = 'claimed' OR (a.status = 'unknown' AND a.late_outcome_json IS NULL) OR EXISTS(SELECT 1 FROM turn_evidence t WHERE t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn AND t.uncertain=1)
      FROM workflow_attempts a
      LEFT JOIN workflow_operations o ON o.run_id = a.run_id AND o.id = a.operation_id
      WHERE a.run_id = ?1

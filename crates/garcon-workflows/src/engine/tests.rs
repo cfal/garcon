@@ -45,10 +45,12 @@ impl EvaluatorPass for Mock {
         let (method, receiver, args) = match (self.next, cmd) {
             (1, Command::Begin { .. }) => (
                 Wire::Declaration {
-                    name: "agent".into(),
+                    name: "site".into(),
                 },
                 None,
-                vec![data(json!({"name":"write","prompt":"Draft."}))],
+                vec![data(
+                    json!({"method":"start_chat_blocking","name":"write","prompt":"Draft."}),
+                )],
             ),
             (
                 2,
@@ -95,24 +97,28 @@ impl EvaluatorPass for Mock {
             ) => {
                 self.members = keys;
                 (
-                    Wire::Operation { name: "run".into() },
+                    Wire::Operation {
+                        name: "start_chat_blocking".into(),
+                    },
                     Some(self.members[0].clone()),
                     vec![
                         Argument::Ref {
                             key: self.action.clone(),
                         },
-                        data(json!({})),
+                        data(json!({"prompt":"Draft."})),
                     ],
                 )
             }
             (6, Command::Park { call: 5 }) => (
-                Wire::Operation { name: "run".into() },
+                Wire::Operation {
+                    name: "start_chat_blocking".into(),
+                },
                 Some(self.members[1].clone()),
                 vec![
                     Argument::Ref {
                         key: self.action.clone(),
                     },
-                    data(json!({})),
+                    data(json!({"prompt":"Draft."})),
                 ],
             ),
             (7, Command::Park { call: 6 }) => {
@@ -453,16 +459,16 @@ fn repeated_prompts_stop_at_the_aggregate_program_budget() {
             column: 1,
             receiver: None,
             method: Wire::Declaration {
-                name: "agent".into(),
+                name: "site".into(),
             },
             args: vec![Argument::Data {
-                value: json!({"name":format!("a{index}"),"prompt":"x".repeat(240000)}),
+                value: json!({"method":"start_chat_blocking","name":format!("a{index}"),"prompt":"x".repeat(240000)}),
             }],
         };
         let result = decl.register(
             &bundle,
             &call,
-            "agent",
+            "site",
             None,
             Limits::SERVER.max_program_bytes,
         );
@@ -550,4 +556,331 @@ fn bundled_text_checks_json_escaping_before_replying() {
                 .contains("bundled_text")
         );
     }
+}
+
+fn observation_for(op: &Op, observation: WorkflowObservation) -> JournalEntry {
+    JournalEntry {
+        operation: op.key.clone(),
+        intent: op.intent.clone(),
+        attempt: Engine::next_attempt(op),
+        observation,
+        agent_chat_id: None,
+        admitted_turn_id: None,
+        checkpoint: None,
+        occurrence_id: None,
+    }
+}
+
+#[test]
+fn snapshots_require_the_confirmed_turn_and_never_retry_a_checked_read() {
+    for wait in [true, false] {
+        for check in [true, false] {
+            for status in [
+                WorkflowTurnStatus::Running,
+                WorkflowTurnStatus::Completed,
+                WorkflowTurnStatus::Failed,
+                WorkflowTurnStatus::Unknown,
+                WorkflowTurnStatus::Interrupted,
+            ] {
+                let mut engine = waiting_engine();
+                let receipt = WorkflowTurnReceipt {
+                    receipt_id: "r".into(),
+                    chat_id: "sim:sim/1:1".into(),
+                    turn_id: "one".into(),
+                    kind: WorkflowTurnKind::Chat,
+                    delivery: WorkflowDelivery::Started,
+                };
+                engine.host.receipts.insert("r".into(), receipt.clone());
+                let request = &mut engine.ops[1].request;
+                request.kind = WorkflowOperationKind::GetTurn;
+                request.data = WorkflowData::from([
+                    ("receipt".into(), json!(receipt)),
+                    ("wait".into(), json!(wait)),
+                    ("check".into(), json!(check)),
+                ]);
+                let failed = !matches!(
+                    status,
+                    WorkflowTurnStatus::Running | WorkflowTurnStatus::Completed
+                );
+                let make = |turn: &str| WorkflowObservation::Turn {
+                    result: WorkflowTurnResult::Chat {
+                        chat_id: receipt.chat_id.clone(),
+                        turn_id: turn.into(),
+                        delivery: receipt.delivery,
+                        status,
+                        error: failed.then(|| "problem".into()),
+                        text: (status == WorkflowTurnStatus::Completed).then(String::new),
+                        checkpoint: None,
+                    },
+                };
+                assert!(
+                    engine
+                        .apply(&observation_for(&engine.ops[1], make("two")))
+                        .is_err()
+                );
+                let applied = engine.apply(&observation_for(&engine.ops[1], make("one")));
+                if wait && status == WorkflowTurnStatus::Running {
+                    assert!(applied.is_err());
+                    continue;
+                }
+                applied.unwrap();
+                let op = &engine.ops[1];
+                assert_eq!(op.result.is_some(), !(failed && check));
+                if op.status == WorkflowOperationStatus::Failed {
+                    assert!(Engine::accepts(op, &engine.domain).is_empty())
+                }
+                if let Some(value) = &op.result {
+                    assert_eq!(value["turn_id"], "one");
+                    assert_eq!(value["checkpoint"], Value::Null);
+                    if status == WorkflowTurnStatus::Completed {
+                        assert_eq!(value["text"], "")
+                    }
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn shell_failure_is_data_only_when_unchecked() {
+    for check in [true, false] {
+        let mut engine = waiting_engine();
+        engine.program.actions[0].kind = garcon_contract::workflows::WorkflowActionKind::Shell;
+        engine.ops[1].request.kind = WorkflowOperationKind::Shell;
+        engine.ops[1]
+            .request
+            .data
+            .insert("check".into(), json!(check));
+        let entry = observation_for(
+            &engine.ops[1],
+            WorkflowObservation::Shell {
+                exit_code: 7,
+                output: "error".into(),
+                complete: true,
+            },
+        );
+        engine.apply(&entry).unwrap();
+        let op = &engine.ops[1];
+        if check {
+            assert_eq!(op.status, WorkflowOperationStatus::Failed);
+            assert_eq!(Engine::next_attempt(op), 2);
+        } else {
+            let value = op.result.as_ref().unwrap();
+            assert_eq!(value["exit_code"], 7);
+            assert_eq!(value["output"], "error");
+            assert!(Engine::accepts(op, &engine.domain).is_empty());
+        }
+    }
+}
+
+#[test]
+fn a_dynamic_destination_must_be_approved_as_a_complete_typed_selection() {
+    let mut engine = loaded_engine();
+    let action = &mut engine.program.actions[0];
+    action.settings.dynamic_model = true;
+    action.settings.dynamic_project = true;
+    let model = json!({"kind":"model","executorId":"worker","agentId":"writer","model":"alpha","apiProviderId":"route","modelEndpointId":"endpoint","thinkingMode":null});
+    let project = json!({"kind":"project","executorId":"worker","projectPath":"/work"});
+    let values = WorkflowData::from([
+        ("model".into(), model.clone()),
+        ("project".into(), project.clone()),
+    ]);
+    let mut invocation = json!({"prompt":"Check","model":crate::records::python(model),"project":crate::records::python(project)});
+    let capture = |e: &Engine, value: &Value| {
+        e.host.capture(
+            &e.bindings,
+            &e.program,
+            "start_chat_blocking",
+            &[
+                Argument::Ref {
+                    key: e.bindings.handles.keys().next().unwrap().clone(),
+                },
+                Argument::Data {
+                    value: value.clone(),
+                },
+            ],
+            None,
+            e.limits.max_value_bytes,
+        )
+    };
+    assert!(capture(&engine, &invocation).is_err());
+    use garcon_contract::workflows::WorkflowFieldType;
+    engine.host.approve(
+        &BTreeMap::from([
+            ("model".into(), WorkflowFieldType::Model),
+            ("project".into(), WorkflowFieldType::ProjectAllowNew),
+        ]),
+        &values,
+    );
+    assert!(capture(&engine, &invocation).is_ok());
+    invocation["model"]["provider_id"] = json!("other");
+    assert!(capture(&engine, &invocation).is_err());
+    invocation["model"]["provider_id"] = json!("route");
+    invocation["project"]["executor_id"] = json!("different");
+    assert!(capture(&engine, &invocation).is_err());
+}
+
+#[test]
+fn receipt_copies_must_match_every_recorded_field() {
+    let mut engine = loaded_engine();
+    engine.program.actions[0].kind = garcon_contract::workflows::WorkflowActionKind::GetTurn;
+    let receipt = WorkflowTurnReceipt {
+        receipt_id: "r".into(),
+        chat_id: "sim:sim/1:1".into(),
+        turn_id: "one".into(),
+        kind: WorkflowTurnKind::Chat,
+        delivery: WorkflowDelivery::Started,
+    };
+    let value = crate::records::python(json!(receipt));
+    engine.host.receipts.insert("r".into(), receipt);
+    let capture = |copy: Value| {
+        engine.host.capture(
+            &engine.bindings,
+            &engine.program,
+            "get_turn",
+            &[
+                Argument::Ref {
+                    key: engine.bindings.handles.keys().next().unwrap().clone(),
+                },
+                Argument::Data {
+                    value: json!({"receipt":copy}),
+                },
+            ],
+            None,
+            engine.limits.max_value_bytes,
+        )
+    };
+    assert!(capture(value.clone()).is_ok());
+    for (name, replacement) in [
+        ("receipt_id", "unknown"),
+        ("chat_id", "other"),
+        ("turn_id", "two"),
+        ("kind", "shell"),
+        ("delivery", "steered"),
+        ("extra", "x"),
+    ] {
+        let mut copy = value.clone();
+        copy[name] = json!(replacement);
+        assert!(capture(copy).is_err());
+    }
+}
+
+#[test]
+fn uncertain_turn_reconciliation_cannot_substitute_a_later_turn() {
+    let mut engine = waiting_engine();
+    let make = |id: &str, status: WorkflowTurnStatus| WorkflowObservation::Turn {
+        result: WorkflowTurnResult::Chat {
+            chat_id: "sim:sim/1:1".into(),
+            turn_id: id.into(),
+            delivery: WorkflowDelivery::Started,
+            status,
+            error: (status == WorkflowTurnStatus::Unknown).then(|| "missing".into()),
+            text: (status == WorkflowTurnStatus::Completed).then(String::new),
+            checkpoint: None,
+        },
+    };
+    engine
+        .apply(&observation_for(
+            &engine.ops[1],
+            make("one", WorkflowTurnStatus::Unknown),
+        ))
+        .unwrap();
+    assert!(
+        engine
+            .apply(&observation_for(
+                &engine.ops[1],
+                make("two", WorkflowTurnStatus::Completed)
+            ))
+            .is_err()
+    );
+    engine
+        .apply(&observation_for(
+            &engine.ops[1],
+            make("one", WorkflowTurnStatus::Completed),
+        ))
+        .unwrap();
+    assert_eq!(engine.ops[1].attempts.len(), 1);
+}
+
+#[test]
+fn failed_producer_with_accepted_work_cannot_start_another_attempt() {
+    let mut engine = waiting_engine();
+    let producer = &mut engine.ops[1];
+    producer.group = Some(0);
+    producer.items.insert("queued".into(), WorkflowData::new());
+    producer.status = WorkflowOperationStatus::Failed;
+    assert!(Engine::accepts(producer, &engine.domain).is_empty());
+    assert!(producer.items.contains_key("queued"));
+}
+
+#[test]
+fn inheritance_depends_on_omitted_arguments_even_when_values_match() {
+    let mut bundle = loaded_engine().bundle;
+    let model = json!({"kind":"model","executor_id":"worker","agent_id":"writer","model":"alpha","provider_id":null,"endpoint_id":null,"reasoning_effort":null});
+    let project = json!({"kind":"project","executor_id":"worker","project_path":"/work"});
+    bundle.run_defaults=serde_json::from_value(json!({"modelSpec":crate::records::wire(model.clone()).unwrap(),"projectSpec":crate::records::wire(project.clone()).unwrap()})).unwrap();
+    let settings = |bundle: &Bundle, mut args: Value| {
+        args["method"] = json!("start_chat_blocking");
+        args["prompt"] = json!("run");
+        let mut decl = Declarations::default();
+        let site = ProposedCall {
+            call: 1,
+            file: "workflow.py".into(),
+            line: 1,
+            column: 1,
+            receiver: None,
+            method: Wire::Declaration {
+                name: "site".into(),
+            },
+            args: vec![Argument::Data { value: args }],
+        };
+        decl.register(
+            bundle,
+            &site,
+            "site",
+            None,
+            Limits::SERVER.max_program_bytes,
+        )?;
+        Ok::<_, String>(decl.actions.remove(0).settings)
+    };
+    let literal = json!({"model":model,"project":project});
+    let explicit = settings(&bundle, literal.clone()).unwrap();
+    let inherited = settings(&bundle, json!({})).unwrap();
+    assert!(!explicit.inherits_model && !explicit.inherits_project);
+    assert!(inherited.inherits_model && inherited.inherits_project);
+    assert_eq!(explicit.model, inherited.model);
+    assert_eq!(explicit.project_path, inherited.project_path);
+    let dynamic = settings(
+        &bundle,
+        json!({"model_dynamic":true,"project_dynamic":true}),
+    )
+    .unwrap();
+    assert!(!dynamic.inherits_model && !dynamic.inherits_project);
+    let shell = settings(&bundle, json!({"agent_id":"shell"})).unwrap();
+    assert!(!shell.inherits_model && shell.inherits_project);
+    let fixed = settings(&bundle, json!({"agent_id":"reviewer"})).unwrap();
+    assert!(fixed.inherits_model && fixed.model.is_none());
+    assert!(settings(&bundle, json!({"agent_id":"reviewer","model":model})).is_err());
+    let mut temporary = crate::records::wire(model).unwrap();
+    temporary["agentId"] = json!("reviewer");
+    temporary["model"] = json!("beta");
+    bundle.target = Some(garcon_contract::workflows::WorkflowTarget {
+        model_spec: Some(serde_json::from_value(temporary).unwrap()),
+        ..Default::default()
+    });
+    assert_eq!(settings(&bundle, literal).unwrap(), explicit);
+    assert_eq!(
+        settings(&bundle, json!({"agent_id":"reviewer"}))
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("beta")
+    );
+    assert_eq!(
+        settings(&bundle, json!({"agent_id":"writer"}))
+            .unwrap()
+            .model
+            .as_deref(),
+        Some("alpha")
+    );
 }

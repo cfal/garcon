@@ -1,4 +1,6 @@
 <script lang="ts">
+	import { getWorkspaceContext } from '$lib/context';
+	import WorkflowLaunchInputs from './WorkflowLaunchInputs.svelte';
 	import Play from '@lucide/svelte/icons/play';
 	import Square from '@lucide/svelte/icons/square';
 	import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
@@ -8,7 +10,6 @@
 	} from '$lib/workflows/simulation/workflow-presets.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import WorkflowScenarioFixtures from './WorkflowScenarioFixtures.svelte';
-	import { simulationInputLabel } from './workflow-simulation-labels.js';
 	import WorkflowSimulationPending from './WorkflowSimulationPending.svelte';
 
 	let {
@@ -20,10 +21,10 @@
 	} = $props();
 	const simulation = $derived(session.simulation);
 	const scenario = $derived(session.scenario);
-	const inputNames = $derived.by(() => {
-		const declared = session.validation.result?.response.program?.inputs;
-		return Object.keys(declared ?? scenario.inputs);
-	});
+	const workspace = getWorkspaceContext();
+	const program = $derived(session.validation.result?.response.program);
+	const inputNames = $derived(Object.keys(program?.inputs ?? scenario.inputs));
+	const values = $derived(scenario.inputValues(program, session.runDefaults));
 	const running = $derived(simulation.activity === 'running');
 	const pending = $derived(simulation.result?.response.pending ?? []);
 	const showResponseHistory = $derived(pending.length === 0 || scenario.fixtures.length > 0);
@@ -86,20 +87,14 @@
 		</select>
 	</label>
 	{#if inputNames.length > 0}
-		<fieldset class="grid gap-3 text-[13px]">
-			<legend class="sr-only">{m.workflow_scenario_inputs()}</legend>
-			{#each inputNames as name (name)}
-				<label class="grid gap-1.5">
-					<span title={name}>{simulationInputLabel(name)}</span>
-					<input
-						class="workflow-input"
-						value={scenario.inputs[name] ?? ''}
-						oninput={(event) => scenario.setInput(name, event.currentTarget.value)}
-						data-workflow-input={name}
-					/>
-				</label>
-			{/each}
-		</fieldset>
+		<WorkflowLaunchInputs
+			simulation
+			schema={program?.inputs ?? Object.fromEntries(inputNames.map((name) => [name, 'text' as const]))}
+			executorId={session.manifest?.executorId ?? workspace.current?.executorId ?? 'local'}
+			{values}
+			disabled={running}
+			onchange={(name, value) => scenario.setInput(name, value)}
+		/>
 	{/if}
 	{#if showResponseHistory}
 		<WorkflowScenarioFixtures {session} {traceId} />

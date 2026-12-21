@@ -94,6 +94,7 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
 pub(super) const JOURNAL_SCHEMA: &[&str] = &[
     EXECUTION_STATE,
     "CREATE TABLE frozen_source (digest TEXT PRIMARY KEY, bundle_json TEXT NOT NULL) STRICT",
+    "CREATE TABLE workflow_selections(spec TEXT PRIMARY KEY, binding TEXT NOT NULL) STRICT",
     "CREATE TABLE workflow_run_targets (
   run_id TEXT NOT NULL REFERENCES execution_state(id),
   kind TEXT NOT NULL CHECK (kind IN ('executor','api-provider')),
@@ -110,6 +111,20 @@ pub(super) const JOURNAL_SCHEMA: &[&str] = &[
     WORKFLOW_OPERATIONS,
     WORKFLOW_OPERATIONS_STATUS,
     WORKFLOW_ATTEMPTS,
+    "CREATE UNIQUE INDEX turn_receipts ON workflow_attempts(request_id) WHERE turn_reserved = 1",
+    "CREATE TABLE turn_evidence(chat_id TEXT, turn_id TEXT, outcome TEXT, detached INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,turn_id)) WITHOUT ROWID, STRICT",
+    "CREATE INDEX unresolved_turns ON turn_evidence(chat_id,turn_id)
+        WHERE outcome IS NULL OR uncertain=1",
+    "CREATE INDEX turn_subscribers ON workflow_attempts(chat_id,accepted_turn)
+        WHERE accepted_turn IS NOT NULL",
+    "CREATE INDEX unconfirmed_turns ON workflow_attempts(status)
+        WHERE turn_reserved=1 AND receipt_json IS NULL AND status IN ('claimed','unknown')",
+    "CREATE TABLE bypass_scopes(
+      operation_id TEXT NOT NULL, settings TEXT NOT NULL, approved INTEGER NOT NULL DEFAULT 0,
+      PRIMARY KEY(operation_id,settings)
+    ) WITHOUT ROWID, STRICT",
+    "CREATE UNIQUE INDEX approved_bypass ON bypass_scopes(settings) WHERE approved=1",
+    "CREATE UNIQUE INDEX pending_bypass ON bypass_scopes(operation_id) WHERE approved=0",
     "CREATE TABLE changed_attempts (run_id TEXT PRIMARY KEY) STRICT",
     "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
     "CREATE TRIGGER updated_attempt AFTER UPDATE ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
@@ -207,6 +222,7 @@ const EXECUTION_STATE: &str = "CREATE TABLE execution_state (
   snapshot_json TEXT NOT NULL,
   journal_version INTEGER NOT NULL CHECK (journal_version >= 0),
   journal_bytes INTEGER NOT NULL CHECK (journal_bytes >= 0),
+  settled_turn_bytes INTEGER NOT NULL DEFAULT 0 CHECK (settled_turn_bytes >= 0),
   last_event INTEGER NOT NULL CHECK (last_event >= 0),
   terminal_json TEXT,
   stopped_json TEXT,
@@ -229,7 +245,7 @@ const WORKFLOW_OPERATIONS: &str = "CREATE TABLE workflow_operations (
   sequence INTEGER NOT NULL CHECK (sequence >= 0),
   action_id TEXT NOT NULL,
   occurrence INTEGER NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork','timer','workspace','start-agent')),
+  kind TEXT NOT NULL CHECK (kind IN ('agent','shell','user_decision','fork','timer','workspace','start-agent','get_turn','resume_agent')),
   origin TEXT NOT NULL CHECK (origin IN ('program','run-only')),
   status TEXT NOT NULL CHECK (status IN ('pending','running','completed','failed','unknown','stopped','budget-limited')),
   intent_digest TEXT NOT NULL,
@@ -266,6 +282,10 @@ const WORKFLOW_ATTEMPTS: &str = "CREATE TABLE workflow_attempts (
   settled_at TEXT,
   reason TEXT,
   late_outcome_json TEXT,
+  settings_json TEXT,
+  turn_reserved INTEGER NOT NULL DEFAULT 0,
+  receipt_json TEXT,
+  accepted_turn TEXT,
   UNIQUE (run_id, operation_id, number),
   FOREIGN KEY (run_id, operation_id) REFERENCES workflow_operations(run_id, id),
   CHECK ((status = 'claimed') = (settled_at IS NULL)),

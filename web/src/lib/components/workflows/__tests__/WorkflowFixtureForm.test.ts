@@ -16,6 +16,32 @@ function nested(levels: number): JsonValue {
 }
 
 describe('WorkflowFixtureForm', () => {
+	it('submits a fields question without asking for a choice', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, { formId: 'question', liveDecision: true, accepts: ['decision'], choices: [{ id: '', fields: { notes: 'text', ready: 'boolean' } }], submitLabel: 'Submit', onsubmit });
+		expect(screen.queryByRole('radio')).toBeNull();
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'first\nsecond' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(onsubmit).toHaveBeenCalledWith({ decision: { choice: '', fields: { notes: 'first\nsecond', ready: false } } });
+	});
+
+	it('binds simulated turn snapshots to the original receipt', async () => {
+		const onsubmit = vi.fn();
+		const receipt = { kind: 'chat', chatId: 'sim:sim/1:1', turnId: 'sim-turn:sim/1:1', delivery: 'steered', receiptId: 'one' };
+		render(WorkflowFixtureForm, { formId: 'check', accepts: ['turn'], workspaceIntent: { receipt, wait: false }, choices: [], submitLabel: 'Continue', onsubmit });
+		const input = screen.getByRole('textbox');
+		const submit = screen.getByRole('button', { name: 'Continue' });
+		const result = { kind: receipt.kind, chatId: receipt.chatId, turnId: receipt.turnId, delivery: receipt.delivery, status: 'running', text: null, error: null, checkpoint: null };
+		for (const patch of [{ turnId: 'other' }, { text: 'early' }]) {
+			await fireEvent.input(input, { target: { value: JSON.stringify({ ...result, ...patch }) } });
+			await fireEvent.click(submit);
+			expect(onsubmit).not.toHaveBeenCalled();
+		}
+		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenCalledWith({ turn: { result } });
+	});
+
 	it('submits an admission-only fixture without a synthetic completion', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, { formId: 'admission', accepts: ['agent-started'], choices: [], submitLabel: 'Continue', onsubmit });
@@ -113,7 +139,7 @@ describe('WorkflowFixtureForm', () => {
 		expect(onsubmit).toHaveBeenLastCalledWith({ workspace: { result: checkpoint } });
 	});
 
-	it('names a decision field whose JSON contains null and submits once it is valid', async () => {
+	it('names a decision field with malformed JSON and submits once it is valid', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {
 			formId: 'decision-form',
@@ -123,9 +149,9 @@ describe('WorkflowFixtureForm', () => {
 			onsubmit,
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'notes (json)' }), {
-			target: { value: '{"lines":[null]}' },
+			target: { value: '{"lines":' },
 		});
-		await fireEvent.input(screen.getByRole('textbox', { name: 'count (number)' }), { target: { value: '2' } });
+		await fireEvent.input(screen.getByLabelText('count (number)'), { target: { value: '2' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe('The value for notes does not match its type.');
 		expect(onsubmit).not.toHaveBeenCalled();
@@ -138,7 +164,7 @@ describe('WorkflowFixtureForm', () => {
 		});
 	});
 
-	it('refuses signal data that contains null', async () => {
+	it('refuses non-finite signal data', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {
 			formId: 'signal-form',
@@ -149,10 +175,10 @@ describe('WorkflowFixtureForm', () => {
 			onsubmit,
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Item key' }), { target: { value: 'item-1' } });
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Data (JSON object)' }), { target: { value: '{"label":null}' } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Data (JSON object)' }), { target: { value: '{"label":1e999}' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe(
-			'Signal data cannot contain null or nest deeper than 32 levels.',
+			'Signal data must be finite and at most 32 levels deep.',
 		);
 		expect(onsubmit).not.toHaveBeenCalled();
 	});
@@ -174,7 +200,7 @@ describe('WorkflowFixtureForm', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe(
-			'Signal data cannot contain null or nest deeper than 32 levels.',
+			'Signal data must be finite and at most 32 levels deep.',
 		);
 		expect(onsubmit).not.toHaveBeenCalled();
 		const accepted = { label: nested(WORKFLOW_DATA_MAX_DEPTH) };

@@ -10,11 +10,10 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 test('a large simulated review stays off the controller loop and leaves no live chats', async () => {
   await withIntegrationFixture('workflow-authoring-responsiveness', async ({ client }) => {
     const passes = 500;
-    const source = `writer = agent(name="write", prompt="Write.")
-async def run(wf, inputs):
+    const source = `async def run(wf, inputs):
     last = ""
     for i in range(1, ${passes} + 1):
-        last = (await wf.run(writer, {"pass": i}))["text"]
+        last = (await wf.start_chat_blocking("Write.", name="write", data={"pass": i}))["text"]
     return last
 workflow(name="Many passes", run=run)`;
     const body: WorkflowSimulateRequest = {
@@ -43,9 +42,9 @@ workflow(name="Many passes", run=run)`;
 
 function agentBundle(actionCount: number) {
   const ids = Array.from({ length: actionCount }, (_, index) => `review${index}`);
-  const declarations = ids.map(id => `${id} = agent(name="${id}", prompt="Review.")`);
+  const calls = ids.map(id => `        await wf.start_chat_blocking("Review.", name="${id}")`);
   const entry = 'dense.py';
-  const files = { [entry]: [...declarations, 'async def run(wf, inputs):\n    return True\nworkflow(name="Dense preview", run=run)'].join('\n') };
+  const files = { [entry]: ['async def run(wf, inputs):', '    if False:', ...calls, '    return True\nworkflow(name="Dense preview", run=run)'].join('\n') };
   return { entry, semanticsVersion: WORKFLOW_SEMANTICS, files };
 }
 

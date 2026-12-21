@@ -6,9 +6,11 @@ mod observe;
 mod pass;
 pub(crate) mod ports;
 mod recovery;
+mod resume;
 mod signal_scripts;
 mod snapshot;
 mod timers;
+mod turn;
 pub(super) mod workspace;
 pub(crate) use workspace::{WorkspaceWorkflowAdapter, WorkspaceWorkflowOperations};
 
@@ -118,6 +120,7 @@ pub(crate) struct WorkflowDriver {
     timer_changed: Notify,
     tasks: TaskTracker,
     workspace_gate: Semaphore,
+    observations: garcon_base::KeyedLock,
     cancel: CancellationToken,
     logger: ScopedLogger,
 }
@@ -149,6 +152,7 @@ impl WorkflowDriver {
             timer_changed: Notify::new(),
             tasks: TaskTracker::new(),
             workspace_gate: Semaphore::new(WORKSPACE_CONCURRENCY),
+            observations: garcon_base::KeyedLock::new(),
             cancel: CancellationToken::new(),
             logger: create_logger("workflows:driver"),
         })
@@ -249,8 +253,35 @@ impl WorkflowDriver {
         }
     }
 
-    pub(crate) async fn cancel_claimed(&self, claimed: Vec<AttemptRef>) {
+    fn retire_observers(&self, run_id: &str) {
+        for ((owner, _), live) in &self.state.borrow().attempts {
+            if owner == run_id {
+                live.retired.cancel();
+            }
+        }
+    }
+
+    pub(crate) async fn abandon_run(&self, run_id: &str, claimed: Vec<AttemptRef>) {
+        self.cancel_run(run_id, claimed).await;
+        self.retire_observers(run_id);
+    }
+
+    pub(crate) async fn cancel_run(&self, run_id: &str, claimed: Vec<AttemptRef>) {
+        let active: Vec<_> = self
+            .state
+            .borrow()
+            .attempts
+            .iter()
+            .filter(|((owner, _), _)| owner == run_id)
+            .map(|(_, live)| live.clone())
+            .collect();
         let mut turns: Vec<ManagedTurnKey> = Vec::new();
+        for live in active {
+            live.cancel();
+            if let Some(turn) = live.dispatched_turn() {
+                turns.push(turn);
+            }
+        }
         for attempt in &claimed {
             let live = self
                 .state
@@ -259,10 +290,7 @@ impl WorkflowDriver {
                 .get(&(attempt.run_id.clone(), attempt.operation_id.clone()))
                 .cloned();
             let turn = match live {
-                Some(live) if live.is(attempt.number) => {
-                    live.cancel();
-                    live.dispatched_turn()
-                }
+                Some(live) if live.is(attempt.number) => continue,
                 _ => reserved_turn(&attempt.reservation),
             };
             if let Some(turn) = turn
@@ -270,6 +298,32 @@ impl WorkflowDriver {
             {
                 turns.push(turn);
             }
+        }
+        match self
+            .deps
+            .journal
+            .cancellation_targets(run_id.to_owned())
+            .await
+        {
+            Ok(receipts) => {
+                for receipt in receipts {
+                    if receipt.delivery == garcon_contract::workflows::WorkflowDelivery::Started
+                        && let Ok(chat_id) = ChatId::parse_str(&receipt.chat_id)
+                    {
+                        let turn = ManagedTurnKey {
+                            chat_id,
+                            turn_id: receipt.turn_id,
+                        };
+                        if !turns.contains(&turn) {
+                            turns.push(turn);
+                        }
+                    }
+                }
+            }
+            Err(error) => self.logger.warn(&format!(
+                "Workflow run {run_id} could not load outstanding turn receipts: {}",
+                error.message
+            )),
         }
         join_all(turns.iter().map(|turn| self.stop_turn(turn))).await;
     }

@@ -71,6 +71,9 @@ fn evaluated(op: &OperationRecord) -> EvaluatedOperation {
         checkpoint: None,
         delivery: None,
         trace: WorkflowTraceOperation {
+            resolved_settings: None,
+            turn: None,
+            receipt: None,
             id: op.id.clone(),
             kind: op.kind,
             branch_path: op.branch_path.clone(),
@@ -142,7 +145,7 @@ fn missing_evidence_and_changed_calls_cannot_admit_even_an_independent_sibling()
 fn agent_and_shell_settlement_require_their_distinct_proofs() {
     assert!(success(WorkflowOperationKind::Fork, &json!({"text":"draft"}), false).is_err());
     assert!(success(WorkflowOperationKind::Agent, &json!({}), true).is_err());
-    assert!(success(WorkflowOperationKind::Agent, &json!({"text":"  "}), true).is_err());
+    assert!(success(WorkflowOperationKind::Agent, &json!({"text":""}), true).is_ok());
     assert!(
         success(
             WorkflowOperationKind::Shell,
@@ -190,4 +193,45 @@ fn a_waiting_sibling_cannot_turn_a_limited_operation_into_a_claimable_intent() {
             .code,
         "workflow-operation-limit"
     );
+}
+
+#[test]
+fn replay_rejects_a_success_that_substitutes_a_different_accepted_turn() {
+    use garcon_contract::workflows::{WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt};
+    let mut op = recorded();
+    op.kind = WorkflowOperationKind::StartAgent;
+    let receipt = WorkflowTurnReceipt {
+        chat_id: "1700000000000001".into(),
+        turn_id: "first".into(),
+        receipt_id: "request".into(),
+        kind: WorkflowTurnKind::Chat,
+        delivery: WorkflowDelivery::Started,
+    };
+    let first = event(
+        1,
+        JournalEventKind::TurnConfirmed {
+            operation_id: op.id.clone(),
+            attempt: 1,
+            receipt: receipt.clone(),
+        },
+    );
+    let saved = |turn: &str| {
+        event(
+            2,
+            JournalEventKind::Succeeded {
+                operation_id: op.id.clone(),
+                attempt: 1,
+                result: json!(WorkflowTurnReceipt {
+                    turn_id: turn.into(),
+                    ..receipt.clone()
+                }),
+                checkpoint_id: None,
+                reconciled: false,
+            },
+        )
+    };
+    let ops = [op.clone()];
+    let matched = history(&domain(), &ops, &[first.clone(), saved("first")]).unwrap();
+    assert_eq!(matched.prefix.journal.len(), 1);
+    assert!(history(&domain(), &ops, &[first, saved("second")]).is_err());
 }

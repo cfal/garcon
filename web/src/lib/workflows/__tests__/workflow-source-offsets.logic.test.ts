@@ -45,7 +45,7 @@ describe('workflow source offsets', () => {
 
 	it('locates a Python helper call after a multiline Unicode string', () => {
 		const prefix = canonicalLfText('prompt = """café\\r\\n中"""\\r\\nasync def helper(wf):\\r\\n    ');
-		const call = 'await wf.run(writer, {})';
+		const call = 'await wf.start_chat("Draft")';
 		const start = new TextEncoder().encode(prefix).length;
 		const range = sourceRefRange(prefix + call, {
 			bundleDigest: DIGEST,

@@ -39,7 +39,10 @@
 						branch: operationBranchLabel(item.branchPath),
 					})}
 				</p>
+				{#if item.prompt}<p class="mb-2 whitespace-pre-wrap break-words">{item.prompt}</p>{/if}
 				<WorkflowFixtureForm
+					operationId={item.operationId}
+					turnKind={actionFor(program, item.actionId)?.kind === 'shell' ? 'shell' : 'chat'}
 					formId={`${traceId}-pending-${item.operationId}`}
 					accepts={item.accepts}
 					choices={item.choices}
@@ -47,7 +50,7 @@
 					timerDeadline={item.kind === 'timer' && typeof deadline === 'number'
 						? deadline
 						: undefined}
-					workspaceIntent={item.kind === 'workspace' ? data : undefined}
+					workspaceIntent={data}
 					submitLabel={m.workflow_pending_continue()}
 					disabled={unavailable}
 					onsubmit={(observation) => {

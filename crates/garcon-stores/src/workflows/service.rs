@@ -42,6 +42,7 @@ const LIFECYCLE_CAPACITY: usize = 16;
 mod deletion;
 #[cfg(test)]
 mod tests;
+mod turns;
 
 pub struct WorkflowJournalOptions {
     pub clock: Rc<dyn Clock>,
@@ -520,13 +521,18 @@ impl WorkflowJournal {
     fn retain_run_targets(&self, request: &StartRunRequest) -> WorkflowResult<Vec<ReferenceLease>> {
         let targets = &request.snapshot.targets;
         self.retain(Retained {
-            executors: targets
-                .executors
-                .iter()
-                .chain([&request.snapshot.target.executor_id])
+            executors: request
+                .snapshot
+                .executor_targets()
+                .chain(targets.selections.iter().map(|s| s.executor_id()))
                 .cloned()
                 .collect(),
-            api_providers: targets.api_providers.iter().cloned().collect(),
+            api_providers: targets
+                .api_providers
+                .iter()
+                .chain(targets.selections.iter().filter_map(|s| s.provider_id()))
+                .cloned()
+                .collect(),
             chats: Vec::new(),
         })
     }
@@ -891,9 +897,29 @@ impl WorkflowJournal {
     }
 
     pub async fn decide(&self, request: DecideRequest) -> WorkflowResult<Acknowledged<Decided>> {
-        self.update_run(request.run_id.clone(), move |db, _, now| {
-            journal::decide(db, &request, now)
-        })
+        let leases = self.retain(Retained {
+            executors: request
+                .selections
+                .iter()
+                .map(|s| s.executor_id().clone())
+                .collect(),
+            api_providers: request
+                .selections
+                .iter()
+                .filter_map(|s| s.provider_id().cloned())
+                .collect(),
+            chats: Vec::new(),
+        })?;
+        let run_id = request.run_id.clone();
+        self.write_run(
+            run_id.clone(),
+            Class::Normal,
+            leases,
+            acknowledged(
+                move |_| run_id,
+                move |db, changes, now| journal::decide(db, changes, &request, now),
+            ),
+        )
         .await
     }
 

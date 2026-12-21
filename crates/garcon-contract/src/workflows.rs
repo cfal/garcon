@@ -13,11 +13,16 @@ use crate::workflow_workspace::{WorkflowChatAddress, WorkflowWorkspaceResult};
 
 pub mod identity;
 mod record_validation;
+mod records;
 mod sidebar;
 
 pub use record_validation::{
     WORKFLOW_DATA_MAX_DEPTH, WorkflowFieldError, WorkflowFieldProblem, check_workflow_record,
     validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
+};
+pub use records::{
+    WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec, WorkflowTurnKind,
+    WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus,
 };
 pub use sidebar::{
     SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarOrders, WorkflowSidebarResponse,
@@ -26,6 +31,7 @@ pub use sidebar::{
 
 pub type WorkflowData = BTreeMap<String, Value>;
 pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
+pub const WORKFLOW_FIELDS_CHOICE_ID: &str = "";
 pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
@@ -124,7 +130,7 @@ fn bounded_depth(value: &Value, remaining: usize) -> bool {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum WorkflowSemanticsVersion {
-    #[serde(rename = "garcon-workflows/3 monty-1.7.0")]
+    #[serde(rename = "garcon-workflows/4 monty-1.7.0")]
     Monty,
 }
 
@@ -135,7 +141,7 @@ impl WorkflowSemanticsVersion {
 
     pub const fn as_str(self) -> &'static str {
         match self {
-            Self::Monty => "garcon-workflows/3 monty-1.7.0",
+            Self::Monty => "garcon-workflows/4 monty-1.7.0",
         }
     }
 }
@@ -143,6 +149,16 @@ impl WorkflowSemanticsVersion {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunDefaults {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_spec: Option<WorkflowModelSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_spec: Option<WorkflowProjectSpec>,
+    #[serde(
+        default,
+        deserialize_with = "read_data",
+        skip_serializing_if = "BTreeMap::is_empty"
+    )]
+    pub input_defaults: WorkflowData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub agent_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -260,19 +276,11 @@ pub struct WorkflowDiagnostic {
     pub source: Option<WorkflowSourceRef>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum WorkflowFieldType {
-    Text,
-    Number,
-    Boolean,
-    Json,
-}
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowChoice {
     pub id: String,
+    #[serde(default)]
     pub fields: WorkflowSchema,
 }
 
@@ -282,6 +290,8 @@ pub enum WorkflowActionKind {
     Agent,
     Shell,
     UserDecision,
+    GetTurn,
+    ResumeAgent,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -292,6 +302,8 @@ pub enum WorkflowOperationKind {
     StartAgent,
     Shell,
     UserDecision,
+    GetTurn,
+    ResumeAgent,
     Fork,
     Timer,
     Workspace,
@@ -303,6 +315,8 @@ impl WorkflowOperationKind {
             Self::Agent => "agent",
             Self::StartAgent => "start-agent",
             Self::Shell => "shell",
+            Self::GetTurn => "get_turn",
+            Self::ResumeAgent => "resume_agent",
             Self::UserDecision => "user_decision",
             Self::Fork => "fork",
             Self::Timer => "timer",
@@ -313,21 +327,24 @@ impl WorkflowOperationKind {
     pub fn launches(self) -> bool {
         matches!(
             self,
-            Self::Agent | Self::StartAgent | Self::Shell | Self::Fork
+            Self::Agent | Self::StartAgent | Self::Shell | Self::Fork | Self::ResumeAgent
         )
     }
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct WorkflowAgentAdmission {
-    pub chat_id: ChatId,
-    pub turn_id: String,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowSettings {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inherits_model: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub inherits_project: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_model: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub dynamic_project: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub provider_revision: Option<i64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub executor_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -396,6 +413,15 @@ pub struct WorkflowValidateResponse {
     deny_unknown_fields
 )]
 pub enum WorkflowObservation {
+    Receipt {
+        receipt: WorkflowTurnReceipt,
+    },
+    Turn {
+        result: WorkflowTurnResult,
+    },
+    Refused {
+        message: String,
+    },
     Agent {
         text: String,
     },
@@ -518,6 +544,10 @@ impl WorkflowOperationStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTraceAttempt {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_retry: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub can_abandon: bool,
     pub number: u32,
     pub status: WorkflowOperationStatus,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -531,6 +561,12 @@ pub struct WorkflowTraceAttempt {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTraceOperation {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resolved_settings: Option<WorkflowSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub receipt: Option<WorkflowTurnReceipt>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn: Option<WorkflowTurnResult>,
     pub id: String,
     pub kind: WorkflowOperationKind,
     pub branch_path: Vec<String>,
@@ -552,6 +588,10 @@ pub struct WorkflowTraceOperation {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowPendingFixture {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pending_bypass: Option<WorkflowSettings>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub prompt: Option<String>,
     pub operation_id: String,
     pub branch_path: Vec<String>,
     pub action_id: String,
@@ -564,6 +604,9 @@ pub struct WorkflowPendingFixture {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum WorkflowObservationKind {
+    Receipt,
+    Turn,
+    Refused,
     Agent,
     AgentStarted,
     Shell,
@@ -678,9 +721,13 @@ pub enum WorkflowLaunchSource {
     },
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Default, Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowTarget {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_spec: Option<WorkflowModelSpec>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_spec: Option<WorkflowProjectSpec>,
     pub executor_id: String,
     pub project_path: String,
     pub agent_id: String,
@@ -753,7 +800,6 @@ pub enum WorkflowControllerCapability {
     CaptureCheckpoint,
     SearchTranscripts,
     ReadChat,
-    SendMessage,
     ResumeAgent,
     StopAgent,
     TicketRead,
@@ -778,7 +824,6 @@ impl WorkflowControllerActions {
                 Capability::CaptureCheckpoint,
                 Capability::SearchTranscripts,
                 Capability::ReadChat,
-                Capability::SendMessage,
                 Capability::ResumeAgent,
                 Capability::StopAgent,
                 Capability::TicketRead,
@@ -1134,6 +1179,10 @@ pub struct WorkflowRunCommand {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDecideRequest {
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub approve_bypass: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bypass_settings: Option<WorkflowSettings>,
     pub request_id: String,
     pub run_id: String,
     pub operation_id: String,
@@ -1197,6 +1246,35 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn workflow_target_accepts_model_spec_and_rejects_legacy_selection() {
+        let mut target = json!({"executorId":"remote","agentId":"chosen","projectPath":"/project"});
+        let selection = json!({"model":"m","apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"});
+        for with_spec in [false, true] {
+            if with_spec {
+                target["modelSpec"] = selection.clone();
+                target["modelSpec"]["kind"] = json!("model");
+                target["modelSpec"]["executorId"] = json!("remote");
+                target["modelSpec"]["agentId"] = json!("chosen");
+            }
+            assert_eq!(
+                json!(serde_json::from_value::<WorkflowTarget>(target.clone()).unwrap()),
+                target
+            );
+            for legacy in [selection.clone(), json!(null)] {
+                let mut invalid = target.clone();
+                invalid["modelSelection"] = legacy;
+                let error = serde_json::from_value::<WorkflowTarget>(invalid).unwrap_err();
+                assert!(error.to_string().contains("unknown field `modelSelection`"));
+            }
+        }
+        for forbidden in ["permissionMode", "scriptPermissions"] {
+            let mut invalid = target.clone();
+            invalid["modelSpec"][forbidden] = json!("bypassPermissions");
+            assert!(serde_json::from_value::<WorkflowTarget>(invalid).is_err());
+        }
+    }
 
     #[test]
     fn workflow_launch_limits_are_optional_and_positive() {
@@ -1342,7 +1420,7 @@ mod tests {
         let pinned = bundle.digest();
         assert_eq!(
             pinned,
-            "sha256:322e681c1e5747bc31d6cbef35c03bcf16e8f43906e529183362120e14e37343"
+            "sha256:0b81b08636b65d850815c5f4820791e601f7184fac8e46eec948d280d0e12c18"
         );
         bundle.files.insert("draft.py".into(), "x = 2\n".into());
         assert_ne!(pinned, bundle.digest());
@@ -1400,7 +1478,7 @@ mod tests {
     #[test]
     fn fixtures_name_one_observation_without_live_identity_fields() {
         let valid = json!({
-            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
+            "draftRevision": 9, "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "x = 1"}},
             "inputs": {}, "limits": {"maxOperations": 5}, "scenario": [{
                 "actionId": "check", "occurrence": 1, "branchPath": ["docs"],
                 "observation": {"decision": {"choice":"accept","fields":{"labels":["a","b"]}}}

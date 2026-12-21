@@ -10,18 +10,16 @@ import { withTimeout } from '../../support/deferred.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { resultFromModelInput } from '../../support/garcon-script.js';
-import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
+import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { disableExecutorScripts, saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail, workspaceControllerActions } from '../../support/workflow-runs.js';
 
-const source = `research = agent(name="research",prompt="Return findings.",signals={"finding": {"claim": "text"}})
-review = user_decision(name="check",prompt="Check finding.",choices=[{"id": "ok"}])
-async def run(wf, inputs):
+const source = `async def run(wf, inputs):
     async def check(branch, item):
-        return (await branch.ask(review, item["data"]))["choice"]
-    return await wf.each(research, "finding", {}, {"verify": check, "audit": check})
+        return (await branch.ask("Check finding.", choices=[{"id": "ok"}], name="check", data=item["data"]))["choice"]
+    return await wf.each("Return findings.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"verify": check, "audit": check})
 workflow(name="Two subscribers", run=run)`;
 
 function signalCause(op: WorkflowTraceOperation) {
@@ -90,12 +88,13 @@ test('a trusted workflow reads and sends once with executor Script rules set to 
     seeded.releaseText('Synthetic target ready.');
     expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
 
-    const data = `proceed = user_decision(name="proceed", prompt="Continue?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
-    window = await wf.read_chat(inputs["recipient"], {"limit": 2})
-    delivery = await wf.send_message(inputs["recipient"], "Synthetic workflow delivery.")
-    await wf.ask(proceed, {})
-    return {"chat_id": window["chat_id"], "status": delivery["recipients"][0]["status"]}
+    const data = `async def run(wf, inputs):
+    listing = await wf.list_chats(limit=10)
+    window = await wf.read_chat(inputs["recipient"], limit=1)
+    delivery = await wf.resume_chat(inputs["recipient"], "Synthetic workflow delivery.")
+    await wf.ask("Continue?", choices=[{"id": "yes"}], name="proceed")
+    return {"listed": listing["items"][0]["chat_id"], "limit": listing["page"]["limit"],
+            "chat_id": window["chat_id"], "count": len(window["messages"]), "status": delivery["delivery"]}
 workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
     const intent: WorkflowPreviewRequest = {
@@ -107,7 +106,7 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
     const preview = await post<WorkflowPreviewResponse>('/preview', intent);
     expect(preview.controllerActions).toEqual(workspaceControllerActions);
     const delivery = fixture.fakeProviders.openAi.holdNext({
-      matchesLastUserText: text => /Workflow run [0-9]{16}:\s+Synthetic workflow delivery\./u.test(text),
+      lastUserText: 'Synthetic workflow delivery.',
     });
     try {
       const { run } = await post<WorkflowRunResponse>('/runs', {
@@ -115,24 +114,21 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       });
       const awaiting = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
       const sent = await withTimeout(delivery.received, 20_000, () => 'No run-attributed workflow delivery reached the synthetic model.');
-      const attributed = `Workflow run ${run.runId}:`;
-      expect(sent.lastUserText).toContain(attributed);
+      expect(sent.lastUserText).toBe('Synthetic workflow delivery.');
+      const receipt = awaiting.trace.find(op => op.kind === 'resume_agent')?.receipt;
+      expect(receipt).toMatchObject({ kind: 'chat', delivery: 'started', chatId });
       delivery.releaseText('Synthetic workflow delivery received.');
       await post('/runs/decide', {
         runId: run.runId, operationId: awaiting.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
       });
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
-      expect(done.result).toEqual({ chat_id: chatId, status: 'queued' });
-      expect(done.budget.launchesUsed).toBe(0);
+      expect(done.result).toEqual({ listed: chatId, limit: 10, chat_id: chatId, count: 1, status: 'started' });
+      expect(done.budget.launchesUsed).toBe(1);
       await post('/runs/delete', {
         runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
       });
       expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
-      const history = await fixture.client.getMessages(chatId);
-      expect(messagesOfType(history.messages, 'transcript-notice')).toContainEqual(expect.objectContaining({
-        title: `Message from workflow ${run.runId}`, content: 'Synthetic workflow delivery.',
-      }));
-      expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText.includes(attributed))).toHaveLength(1);
+      expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText === 'Synthetic workflow delivery.')).toHaveLength(1);
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');
     }
@@ -142,11 +138,10 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
 test('a trusted workflow retains one attributed ticket write and replays its read after restart', async () => {
   await withIntegrationFixture('workflow-trusted-ticket', async fixture => {
     await disableExecutorScripts(fixture);
-    const data = `proceed = user_decision(name="proceed", prompt="Continue?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
+    const data = `async def run(wf, inputs):
     saved = await wf.tickets.create({"title": "Synthetic workflow ticket", "project": "sample"})
     original = await wf.tickets.read({"ticket_id": saved["ticket_id"]})
-    await wf.ask(proceed, {})
+    await wf.ask("Continue?", choices=[{"id": "yes"}], name="proceed")
     return {"ticket_id": saved["ticket_id"], "original_title": original["ticket"]["title"], "revision": saved["revision"]}
 workflow(name="Record sample ticket", run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
@@ -191,10 +186,9 @@ test('a trusted workflow charges for one saved prompt and replays its original r
     expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
     await disableExecutorScripts(fixture);
 
-    const data = `proceed = user_decision(name="proceed", prompt="Continue?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
+    const data = `async def run(wf, inputs):
     saved = await wf.schedule(inputs["recipient"], {"after": "4h", "busy": "skip", "body": "Read the synthetic update."})
-    await wf.ask(proceed, {})
+    await wf.ask("Continue?", choices=[{"id": "yes"}], name="proceed")
     return saved
 workflow(name="Schedule sample", inputs={"recipient": "text"}, run=run)`;
     const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
@@ -239,10 +233,10 @@ test.each(['executor', 'off'] as const)('an admission-only child resolves %s per
   try {
     await withIntegrationFixture(`workflow-native-admission-${mode}`, async fixture => {
       const override = mode === 'executor' ? 'script_permissions={"mode": "executor"}, ' : '';
-      const data = `child = agent(name="child", model="haiku", permission_mode="default", ${override}prompt="Complete the synthetic child.")
-async def run(wf, inputs):
-    admitted = await wf.start_chat(child, {})
-    return {"chat_id": admitted["chat_id"], "turn_id": admitted["turn_id"]}
+      const data = `async def run(wf, inputs):
+    admitted = await wf.start_chat("Complete the synthetic child.", permission_mode="default", ${override}name="child",
+        model=create_model_spec(executor_id="${fixture.client.executorId}", agent_id="claude", model="haiku"))
+    return admitted
 workflow(name="Admission only", run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
@@ -254,7 +248,7 @@ workflow(name="Admission only", run=run)`;
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
       expect(preview.requiresBypassConfirmation).toBe(false);
-      expect(preview.actions).toMatchObject([{ actionId: 'child', permissionMode: 'default', scriptPermissions: { mode } }]);
+      expect(preview.actions).toMatchObject([{ actionId: 'child', model: 'haiku', permissionMode: 'default', scriptPermissions: { mode } }]);
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
         requestId: crypto.randomUUID(),
@@ -266,6 +260,7 @@ workflow(name="Admission only", run=run)`;
       const receipt = done.result as { chat_id: string; turn_id: string };
       const linkedChatId = operation?.attempts[0]?.chatId;
       if (!linkedChatId) throw new Error('Missing confirmed child chat');
+      expect(done.result).toMatchObject({ kind: 'chat', delivery: 'started', receipt_id: operation.receipt?.receiptId });
       expect(receipt.chat_id).toBe(linkedChatId);
       expect(receipt.turn_id).toEqual(expect.any(String));
       expect(done.budget.launchesUsed).toBe(1);
@@ -313,12 +308,10 @@ workflow(name="Admission only", run=run)`;
   }
 }, 75_000);
 
-const singleSubscriberSource = `research = agent(name = "research", prompt = "Return findings.", signals = { "finding": { "claim": "text" } })
-review = user_decision(name = "check", prompt = "Check finding.", choices = [{"id": "ok"}])
-async def run(wf, inputs):
+const singleSubscriberSource = `async def run(wf, inputs):
     async def check(branch, item):
-        return (await branch.ask(review, item["data"]))["choice"]
-    checks = await wf.each_signal(research, "finding", {}, check)
+        return (await branch.ask("Check finding.", choices = [{"id": "ok"}], name="check", data=item["data"]))["choice"]
+    checks = await wf.each_signal("Return findings.", name="research", signal="finding", schema={"claim": "text"}, callback=check)
     return {"run_id": wf.run_id, "checks": checks}
 workflow(name="Single subscriber", run=run)`;
 
@@ -394,9 +387,8 @@ test.each([17, 64, 65])('a producer applies the live block bound to %i emissions
     await withIntegrationFixture(`workflow-signal-bound-${count}`, async fixture => {
       const { client } = fixture;
       await disableExecutorScripts(fixture);
-      const data = `research = agent(name="research", prompt="Return findings.", signals={"finding": {"claim": "text"}})
-async def run(wf, inputs):
-    return {"findings": await wf.collect_signals(research, "finding", {})}
+      const data = `async def run(wf, inputs):
+    return {"findings": await wf.collect_signals("Return findings.", name="research", signal="finding", schema={"claim": "text"})}
 workflow(name="Bounded findings", run=run)`;
       const post = <T>(path: string, body: unknown) => client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
@@ -498,3 +490,62 @@ test('a manual item joins an open intake once, before the held producer settles'
     env.dispose();
   }
 }, 75_000);
+
+test('a workflow steer reads the same active turn with its own delivery identity', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  const held = env.model.scriptHeldTurn([claudeToolUse('toolu_workflow_steer', 'Bash', { command: 'printf synthetic' })]);
+  env.model.scriptTurn([claudeText('Guided answer')]);
+  try {
+    await withIntegrationFixture('workflow-steered-read', async fixture => {
+      const { client } = fixture;
+      const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    original = await wf.start_chat("Prepare a synthetic review.", permission_mode="bypassPermissions")
+    await wf.ask("Guide now?", choices=[{"id": "yes"}])
+    guidance = await wf.resume_chat(original["chat_id"], "Focus on coverage.", allow_steer=True)
+    snapshot = await wf.get_turn(guidance, wait=False)
+    answer = await wf.get_turn(guidance)
+    first = await wf.get_turn(original)
+    return [snapshot["status"], answer["delivery"], answer["text"], first["delivery"], first["text"]]
+workflow(name="Guided review", run=run)`);
+      const intent: WorkflowPreviewRequest = {
+        source: await saveWorkflowSource(client, bundle), inputs: {}, budget: { maxLaunches: 2 },
+        target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const base = '/api/v1/workflows';
+      const preview = await client.post<WorkflowPreviewResponse>(base + '/preview', intent);
+      expect(preview.requiresBypassConfirmation).toBe(true);
+      const { run } = await client.post<WorkflowRunResponse>(base + '/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: true, requestId: crypto.randomUUID(),
+      });
+      await withTimeout(held.requested, 20_000, () => 'Initial review never started');
+      const pending = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
+      await client.post(base + '/runs/decide', {
+        runId: run.runId, operationId: pending.pending[0]!.operationId, choice: 'yes', fields: {}, requestId: crypto.randomUUID(),
+      });
+      const guided = await waitForRunDetail(fixture, run.runId, d => d.trace.some(op => op.kind === 'get_turn' && op.turn?.status === 'running'));
+      const original = guided.trace[0]?.receipt;
+      const steer = guided.trace.find(op => op.kind === 'resume_agent')?.receipt;
+      if (!original || !steer) throw new Error('Missing initial or steering receipt');
+      expect(original).toMatchObject({ kind: 'chat', delivery: 'started' });
+      expect(steer).toMatchObject({ kind: 'chat', delivery: 'steered', chatId: original.chatId, turnId: original.turnId });
+      expect(steer.receiptId).not.toBe(original.receiptId);
+      held.release();
+      const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
+      expect(done.result).toEqual(['running', 'steered', 'Guided answer', 'started', 'Guided answer']);
+      const reads = done.trace.filter(op => op.kind === 'get_turn');
+      expect(reads.map(op => op.data.receipt)).toEqual([steer, steer, original]);
+      expect(reads[0]?.data.wait).toBe(false);
+      expect(reads.map(op => op.turn)).toMatchObject([
+        { status: 'running', delivery: 'steered', text: null, error: null },
+        { status: 'completed', delivery: 'steered', text: 'Guided answer' },
+        { status: 'completed', delivery: 'started', text: 'Guided answer' },
+      ]);
+      expect(done.budget.launchesUsed).toBe(2);
+      expect(claudeModelInputText(env.model.requests().at(-1)!)).toContain('Focus on coverage.');
+      env.model.assertSettled();
+    }, { serverEnvironment: env.serverEnvironment });
+  } finally {
+    held.release();
+    env.dispose();
+  }
+}, 120_000);

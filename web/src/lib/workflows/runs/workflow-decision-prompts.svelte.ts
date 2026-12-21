@@ -4,7 +4,7 @@ import type { WorkflowRunSession } from './workflow-run-session.svelte.js';
 export function decisionPrompts(current: () => WorkflowRunSession | null | undefined) {
 	const bundle = $derived(current()?.bundle);
 	const digest = $derived(current()?.run?.bundleDigest);
-	const awaiting = $derived(current()?.detail?.pending.some((item) => item.kind === 'user_decision'));
+	const awaiting = $derived(current()?.detail?.pending.some((item) => item.kind === 'user_decision' && !item.prompt));
 	let result = $state.raw<{ digest: string; prompts: ReadonlyMap<string, string> } | null>(null);
 
 	$effect(() => {

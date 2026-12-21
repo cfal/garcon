@@ -128,9 +128,8 @@ test('WebKit hides a real waiting run with its tab and restores the pinned sourc
   await withWebKitPage('webkit-workflow-live', async (page, integration) => {
     const chat = await openWorkspace(page, integration);
     const name = 'Synthetic WebKit review';
-    const bundle = singleFileWorkflowBundle(`review = user_decision(name="review", prompt="Continue?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
-    return (await wf.ask(review, {}))["choice"]
+    const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"]
 workflow(name="${name}", run=run)`);
     const { client, executionDirs } = integration;
     const started = await startWorkflowWithoutBypass(client, {

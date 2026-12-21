@@ -4,6 +4,8 @@ import { collapseCanonicalFilesWindow } from './chromium-workspace.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import type {
   WorkflowCause,
+  WorkflowChatTurnResult,
+  WorkflowControllerCapability,
   WorkflowDefinition,
   WorkflowPreviewRequest,
   WorkflowPreviewResponse,
@@ -20,6 +22,18 @@ const SYNTHETIC_DIGEST = `sha256:${'1'.repeat(64)}`;
 export interface Point { x: number; y: number }
 export interface PaintedGraph { nodes: Record<string, Point>; transform: string }
 
+export const WORKFLOW_CONTROLLER_CAPABILITIES: readonly WorkflowControllerCapability[] = [
+  'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat',
+  'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
+];
+
+export function syntheticChatTurn(step: string, text: string): WorkflowChatTurnResult {
+  return {
+    kind: 'chat', chatId: `sim:${step}:1`, turnId: `sim-turn:${step}:1`, delivery: 'started',
+    status: 'completed', error: null, text, checkpoint: `sim-turn:${step}:1:checkpoint`,
+  };
+}
+
 function operation(
   id: string,
   kind: WorkflowTraceOperation['kind'],
@@ -35,20 +49,31 @@ function operation(
   };
 }
 
+function reviewed(step: string, text: string): Pick<WorkflowTraceOperation, 'result' | 'turn'> {
+  const result = syntheticChatTurn(step, text);
+  return { result, turn: result };
+}
+
 function reviewLoopTrace(): WorkflowTraceOperation[] {
   return [
     operation('op-write', 'agent', 'write', 1, [{ kind: 'entry' }], {
-      data: { topic: 'Synthetic topic' }, result: { text: 'Synthetic draft A' },
+      data: { topic: 'Synthetic topic' }, ...reviewed('write', 'Synthetic draft A'),
     }),
-    operation('op-review-1', 'user_decision', 'review', 1, [{ kind: 'completion', operationId: 'op-write' }]),
+    operation('op-review-1', 'user_decision', 'review', 1, [{ kind: 'completion', operationId: 'op-write' }], {
+      data: { feedback: 'Synthetic feedback one' }, result: { choice: 'changes_requested', feedback: 'Synthetic feedback one' },
+    }),
     operation('op-fix-1', 'fork', 'fix', 1, [{ kind: 'choice', operationId: 'op-review-1', choiceId: 'changes_requested' }], {
-      forkFrom: 'op-write', result: { text: 'Synthetic draft B' },
+      forkFrom: 'op-write', ...reviewed('fix-1', 'Synthetic draft B'),
     }),
-    operation('op-review-2', 'user_decision', 'review', 2, [{ kind: 'completion', operationId: 'op-fix-1' }]),
+    operation('op-review-2', 'user_decision', 'review', 2, [{ kind: 'completion', operationId: 'op-fix-1' }], {
+      data: { feedback: 'Synthetic feedback two' }, result: { choice: 'changes_requested', feedback: 'Synthetic feedback two' },
+    }),
     operation('op-fix-2', 'fork', 'fix', 2, [{ kind: 'choice', operationId: 'op-review-2', choiceId: 'changes_requested' }], {
-      forkFrom: 'op-fix-1', result: { text: 'Synthetic draft C' },
+      forkFrom: 'op-fix-1', ...reviewed('fix-2', 'Synthetic draft C'),
     }),
-    operation('op-review-3', 'user_decision', 'review', 3, [{ kind: 'completion', operationId: 'op-fix-2' }]),
+    operation('op-review-3', 'user_decision', 'review', 3, [{ kind: 'completion', operationId: 'op-fix-2' }], {
+      result: { choice: 'approved' },
+    }),
   ];
 }
 
@@ -81,7 +106,7 @@ export async function mockWorkflowAuthoring(page: Page): Promise<AuthoringMock> 
     const response: WorkflowSimulateResponse = {
       kind: 'simulation', draftRevision: request.draftRevision, bundleDigest: SYNTHETIC_DIGEST,
       scenarioDigest: `sha256:${'2'.repeat(64)}`, status: 'completed', pending: [], trace: reviewLoopTrace(),
-      diagnostics: [], unusedFixtures: [], truncated: false, result: { text: 'Synthetic draft C' },
+      diagnostics: [], unusedFixtures: [], truncated: false, result: syntheticChatTurn('fix-2', 'Synthetic draft C'),
     };
     await fulfillJson(route, response).catch(() => {});
   });
@@ -124,42 +149,120 @@ export function savedRow(library: Locator, definitionId: string): Locator {
   return library.getByRole('listitem').filter({ has: library.page().locator(`[data-workflow-library-definition="${definitionId}"]`) });
 }
 
-export async function configureLaunch(
-  launch: Locator,
-  target: { projectPath: string; agentId: string; executorId?: string; maxLaunches?: number },
-): Promise<Locator> {
-  const folder = launch.getByLabel('Folder', { exact: true });
-  await expect(folder).toHaveCount(1);
-  await expect(folder).toBeVisible();
-  await expect(folder).toHaveAttribute('data-workflow-launch-folder');
+interface WorkflowPickerChoice {
+  agent: RegExp;
+  provider: string;
+  model: string;
+}
+
+export async function chooseWorkflowModel(field: Locator, choice: WorkflowPickerChoice, executorId?: string): Promise<void> {
+  if (executorId) await selectFieldExecutor(field, executorId);
+  const trigger = field.locator('[data-slot="model-selector-trigger"]');
+  await trigger.click();
+  const picker = field.page().locator('[data-slot="model-selector-columns"]');
+  await picker.getByRole('button', { name: choice.agent }).click();
+  await picker.getByRole('button', { name: choice.provider, exact: true }).click();
+  await picker.getByRole('option', { name: choice.model, exact: true }).click();
+  const effort = picker.getByRole('button', { name: /^Default Provider default effort/ });
+  if (await effort.isVisible()) await effort.click();
+  await expect(picker).toBeHidden();
+  await expect(trigger).toContainText(choice.model);
+}
+
+export function launchDefaults(launch: Locator): Locator {
+  return launch.locator('details').filter({ has: launch.page().locator('[data-workflow-preview]') });
+}
+
+export async function openLaunchDefaults(launch: Locator): Promise<Locator> {
+  const details = launchDefaults(launch);
+  await expect(details).toBeVisible();
+  const opened = () => details.evaluate(element => (element as HTMLDetailsElement).open);
+  if (!await opened()) await details.locator(':scope > summary').click();
+  await expect.poll(opened).toBe(true);
+  return details;
+}
+
+export async function selectLaunchExecutor(launch: Locator, executorId?: string): Promise<void> {
   const executor = launch.locator('[data-workflow-launch-executor]');
   if (await executor.count()) {
     await expect(executor).toBeVisible();
-    await expect(executor).toHaveAccessibleName('Executor');
-    if (target.executorId) {
-      await executor.selectOption(target.executorId);
-      await expect(executor).toHaveValue(target.executorId);
+    if (executorId) {
+      await executor.selectOption(executorId);
+      await expect(executor).toHaveValue(executorId);
     }
   } else {
-    if (target.executorId) expect(target.executorId).toBe('local');
+    if (executorId) expect(executorId).toBe('local');
     await expect(launch.locator('[data-workflow-launch-context]')).toContainText('· Local');
   }
-  await folder.clear();
-  await expect(launch.locator('[data-workflow-start]')).toBeDisabled();
-  const advanced = launch.locator('details').filter({ has: launch.page().locator('[data-workflow-preview]') });
-  await expect(advanced).toBeVisible();
-  if (!await advanced.evaluate(element => element.hasAttribute('open'))) {
-    await advanced.getByText('Advanced options', { exact: true }).click();
+}
+
+export function launchInputs(scope: Locator): Locator {
+  return scope.locator('[data-workflow-launch-inputs]');
+}
+
+export function modelInput(scope: Locator, name: string): Locator {
+  return scope.locator(`[data-workflow-model-input="${name}"]`);
+}
+
+export function projectInput(scope: Locator, name: string): Locator {
+  return scope.locator(`[data-workflow-project-input="${name}"]`);
+}
+
+export async function selectFieldExecutor(field: Locator, executorId: string): Promise<void> {
+  const executor = field.getByRole('combobox', { name: 'Executor', exact: true });
+  if (executorId === 'local' && !(await executor.count())) return;
+  await expect(executor).toHaveCount(1);
+  await executor.selectOption(executorId);
+  await expect(executor).toHaveValue(executorId);
+}
+
+export function projectPathField(field: Locator): Locator {
+  return field.getByRole('textbox', { name: 'Project Path', exact: true });
+}
+
+export async function fillProjectPath(field: Locator, projectPath: string): Promise<Locator> {
+  const path = projectPathField(field);
+  await path.fill(projectPath);
+  await expect(path).toHaveValue(projectPath);
+  return path;
+}
+
+export interface LaunchTarget {
+  projectPath: string;
+  executorId?: string;
+  agentId?: string;
+  maxLaunches?: number;
+  modelChoice?: WorkflowPickerChoice;
+}
+
+export async function configureLaunch(launch: Locator, target: LaunchTarget): Promise<Locator> {
+  const defaults = await openLaunchDefaults(launch);
+  const project = launch.locator('[data-workflow-launch-folder]');
+  const start = launch.locator('[data-workflow-start]');
+  const hasLaunchProject = (await project.count()) > 0;
+  if (hasLaunchProject) {
+    await selectLaunchExecutor(launch, target.executorId);
+    await expect(project).toBeVisible();
+    await project.clear();
+    await expect(start).toBeDisabled();
   }
-  const agent = advanced.getByLabel('Agent', { exact: true });
-  await expect(agent).toHaveAttribute('data-workflow-launch-agent');
-  await agent.selectOption(target.agentId);
-  const budget = advanced.getByLabel('Launch budget', { exact: true });
+  if (target.modelChoice) {
+    const field = launch.locator('[data-workflow-launch-model]');
+    await chooseWorkflowModel(field, target.modelChoice, target.executorId);
+    await expect(field.getByRole('button', { name: 'Clear', exact: true })).toBeVisible();
+  }
+  const agent = defaults.locator('[data-workflow-launch-agent]');
+  if (target.agentId && (await agent.count()) > 0) {
+    await agent.selectOption(target.agentId);
+    await expect(agent).toHaveValue(target.agentId);
+  }
+  const budget = defaults.getByLabel('Launch budget', { exact: true });
   if (target.maxLaunches !== undefined) await budget.fill(String(target.maxLaunches));
   else await expect(budget).toHaveValue('');
-  await folder.fill(target.projectPath);
-  await expect(folder).toHaveValue(target.projectPath);
-  await expect(agent).toHaveValue(target.agentId);
+  if (hasLaunchProject) {
+    await project.fill(target.projectPath);
+    await expect(project).toHaveValue(target.projectPath);
+  }
   const summary = launch.locator('[data-workflow-preview-summary]');
   await expect(summary).toBeVisible({ timeout: 15_000 });
   return summary;
@@ -169,6 +272,7 @@ export async function refreshLaunchPreview(launch: Locator): Promise<{
   request: WorkflowPreviewRequest;
   preview: WorkflowPreviewResponse;
 }> {
+  await openLaunchDefaults(launch);
   const [reply] = await Promise.all([
     launch.page().waitForResponse(response => response.request().method() === 'POST'
       && new URL(response.url()).pathname === '/api/v1/workflows/preview'),
@@ -210,6 +314,21 @@ export function editorSurface(page: Page, surfaceId: string): Locator {
 
 export function runSurface(page: Page, surfaceId: string): Locator {
   return page.locator(`[data-workflow-run-surface="${surfaceId}"]`);
+}
+
+export function liveActions(run: Locator, operationId: string): Locator {
+  return run.locator(`[data-workflow-live-actions="${operationId}"]`);
+}
+
+export async function recordLiveDecision(actions: Locator, choice?: string): Promise<void> {
+  const record = actions.getByRole('button', { name: 'Record decision', exact: true });
+  if (choice) {
+    await expect(actions.getByRole('radio', { checked: true })).toHaveCount(0);
+    await expect(record).toBeDisabled();
+    await actions.getByRole('radio', { name: choice, exact: true }).check();
+  }
+  await expect(record).toBeEnabled();
+  await record.click();
 }
 
 export function tabFor(page: Page, surfaceId: string): Locator {

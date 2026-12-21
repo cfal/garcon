@@ -19,7 +19,7 @@ it('keeps captured text assets in their own file mode', () => {
 });
 
 const SOURCE =
-	'writer = agent(name="write", prompt="Draft")\nworkflow(name="Synthetic", run=run)\n';
+	'writer = await wf.start_chat_blocking("Draft")\nworkflow(name="Synthetic", run=run)\n';
 
 function createView(
 	readOnly = false,
@@ -60,7 +60,7 @@ describe('WorkflowSourceEditor', () => {
 				await host.attach();
 				await waitFor(() => expect(view.editor?.isAttached).toBe(true));
 				await waitFor(() => expect(view.editor?.status.syntax).toBe('python'), { timeout: 8_000 });
-				expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('agent');
+				expect(rendered.container.querySelector('.cm-content')?.textContent).toContain('start_chat_blocking');
 				host.detach();
 				expect(view.editor?.isAttached).toBe(false);
 				expect(buffer.editorState).not.toBeNull();

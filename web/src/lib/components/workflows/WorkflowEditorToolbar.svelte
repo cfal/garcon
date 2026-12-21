@@ -86,6 +86,7 @@
 			<div class="min-w-0 {compactTools ? '[&_svg]:hidden' : ''}">
 				<WorkflowRunDefaults
 					defaults={session.runDefaults}
+					program={session.validation.result?.response.program}
 					executorId={runDefaultsExecutor}
 					onchange={(value) => session.setRunDefaults(value)}
 				/>

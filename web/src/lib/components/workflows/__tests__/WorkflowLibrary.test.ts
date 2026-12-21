@@ -276,7 +276,7 @@ function previewResponse(request: WorkflowPreviewRequest): WorkflowPreviewRespon
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:saved-a-2',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 		actions: [],
 		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
@@ -458,6 +458,56 @@ describe('WorkflowLibrary navigation', () => {
 			expectedRevision: 2,
 			bundle: { runDefaults: { scriptPermissions: { mode: 'off' } } },
 		});
+		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('sets the first declared role default from the saved workflow menu and reopens it', async () => {
+		let head = definition('saved-a', 2);
+		let bundle = bundleFor(head.bundleDigest);
+		definitionApi.list.mockImplementation(async () => ({ definitions: [head] }));
+		definitionApi.detail.mockImplementation(async () => ({ definition: head, revisions: [head] }));
+		definitionApi.bundle.mockImplementation(async () => ({ bundleDigest: head.bundleDigest, bundle }));
+		definitionApi.validate.mockResolvedValue({
+			...validationResponse(),
+			program: {
+				name: 'Review',
+				inputs: { reviewer: 'model' },
+				actions: [{
+					id: 'review', kind: 'agent',
+					settings: { dynamicModel: true }, choices: [], signals: {},
+				}],
+			},
+		} satisfies WorkflowValidateResponse);
+		const { workspace, publishDefinition } = createWorkspace();
+		publishDefinition.mockImplementation(async (request) => {
+			bundle = request.bundle;
+			head = definition(head.definitionId, head.revision + 1);
+			return head;
+		});
+		const modelCatalog = launchModelCatalog();
+		modelCatalog.agentModels = { claude: [{ value: 'example', label: 'Example' }] };
+		modelCatalog.agentMetadata = { claude: nativeCatalogAgent('claude', modelCatalog.agentModels.claude) };
+		mountLibrary({ workspace, modelCatalog });
+		async function openDefaults() {
+			await fireEvent.click(await screen.findByRole('button', { name: /More actions for Synthetic/ }));
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Run defaults' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Run defaults' }));
+			return within(await screen.findByRole('group', { name: 'reviewer' }));
+		}
+		const role = await openDefaults();
+		await fireEvent.click(role.getByRole('button', { name: 'Choose a model' }));
+		await fireEvent.click(await screen.findByRole('option', { name: /Example/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		const submit = document.querySelector('[data-workflow-save-submit]') as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(submit.isConnected).toBe(false));
+		expect(publishDefinition.mock.calls[0][0]).toMatchObject({
+			expectedRevision: 2,
+			bundle: { runDefaults: { inputDefaults: { reviewer: { agentId: 'claude', model: 'example' } } } },
+		});
+		expect((await openDefaults()).getByRole('button', { name: /Example/ })).toBeTruthy();
 		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
 		workspace.destroy();
 	});

@@ -2,13 +2,47 @@ use std::collections::{BTreeMap, BTreeSet};
 
 use garcon_contract::workflow_workspace::WorkflowWorkspaceResult;
 use garcon_contract::workflows::{
-    WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind,
-    WorkflowOperationStatus, WorkflowProgram, WorkflowRunOrigin, WorkflowSourceRef, WorkflowTarget,
+    WorkflowBundle, WorkflowCause, WorkflowData, WorkflowDiagnostic, WorkflowModelSpec,
+    WorkflowOperationKind, WorkflowOperationStatus, WorkflowProgram, WorkflowProjectSpec,
+    WorkflowRunOrigin, WorkflowSettings, WorkflowSourceRef, WorkflowTarget, WorkflowTurnReceipt,
+    WorkflowTurnResult,
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
 
 pub type Cursor = u64;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum SelectionBinding {
+    Model {
+        spec: WorkflowModelSpec,
+        provider_revision: Option<i64>,
+    },
+    Project {
+        spec: WorkflowProjectSpec,
+        canonical_path: Option<String>,
+    },
+}
+
+impl SelectionBinding {
+    pub(super) fn executor_id(&self) -> &String {
+        match self {
+            Self::Model { spec, .. } => &spec.executor_id,
+            Self::Project { spec, .. } => &spec.executor_id,
+        }
+    }
+    pub(super) fn provider_id(&self) -> Option<&String> {
+        match self {
+            Self::Model { spec, .. } => spec.api_provider_id.as_ref(),
+            Self::Project { .. } => None,
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -161,13 +195,15 @@ pub enum RunSource {
         revision: u32,
     },
     Draft {
-        bundle: PinnedBundle,
+        bundle: Box<PinnedBundle>,
     },
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunTargets {
+    #[serde(default)]
+    pub selections: Vec<SelectionBinding>,
     pub executors: BTreeSet<String>,
     pub api_providers: BTreeSet<String>,
 }
@@ -206,6 +242,15 @@ pub struct RunSnapshot {
     pub consent: RunConsent,
     pub targets: RunTargets,
     pub budget: RunBudget,
+}
+
+impl RunSnapshot {
+    pub(super) fn executor_targets(&self) -> impl Iterator<Item = &String> {
+        self.targets
+            .executors
+            .iter()
+            .chain((!self.target.executor_id.is_empty()).then_some(&self.target.executor_id))
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -337,6 +382,8 @@ pub struct RunMark {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunDetail {
+    pub approved_scopes: Vec<WorkflowSettings>,
+    pub pending_bypass: std::collections::BTreeMap<String, WorkflowSettings>,
     pub summary: RunSummary,
     pub snapshot: RunSnapshot,
     pub terminal: Option<RunTerminal>,
@@ -491,6 +538,7 @@ pub struct RunPageRecord {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingDecision {
+    pub prompt: Option<String>,
     pub operation_id: String,
     pub branch_path: Vec<String>,
     pub action_id: String,
@@ -541,6 +589,12 @@ pub enum WorkspaceClaimOutcome {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AttemptRecord {
+    pub can_retry: bool,
+    pub can_abandon: bool,
+    pub outstanding_unknown: bool,
+    pub turn: Option<WorkflowTurnResult>,
+    pub resolved_settings: Option<WorkflowSettings>,
+    pub receipt: Option<WorkflowTurnReceipt>,
     pub operation_id: String,
     pub number: u32,
     pub status: AttemptStatus,
@@ -784,6 +838,9 @@ pub struct IntakeClosed {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DecideRequest {
+    pub selections: Vec<SelectionBinding>,
+    pub bypass_settings: Option<WorkflowSettings>,
+    pub approve_bypass: bool,
     pub receipt: Receipt,
     pub run_id: String,
     pub operation_id: String,
@@ -920,6 +977,16 @@ pub enum SignalSource {
     rename_all_fields = "camelCase"
 )]
 pub enum JournalEventKind {
+    BypassApproved {
+        operation_id: String,
+        actor: String,
+        settings: WorkflowSettings,
+    },
+    TurnConfirmed {
+        operation_id: String,
+        attempt: u32,
+        receipt: WorkflowTurnReceipt,
+    },
     Succeeded {
         operation_id: String,
         attempt: u32,
@@ -928,12 +995,14 @@ pub enum JournalEventKind {
         reconciled: bool,
     },
     Failed {
+        turn: Option<WorkflowTurnResult>,
         operation_id: String,
         attempt: u32,
         reason: String,
         reconciled: bool,
     },
     Unknown {
+        turn: Option<WorkflowTurnResult>,
         operation_id: String,
         attempt: u32,
         reason: String,
@@ -941,6 +1010,7 @@ pub enum JournalEventKind {
         workspace_result: Option<WorkflowWorkspaceResult>,
     },
     Decided {
+        approve_bypass: bool,
         operation_id: String,
         choice_id: String,
         fields: WorkflowData,

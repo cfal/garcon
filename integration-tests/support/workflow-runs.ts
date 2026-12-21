@@ -10,7 +10,7 @@ import type { IntegrationFixture } from './integration-fixture.js';
 export const workspaceControllerActions: WorkflowControllerActions = {
   scope: 'workspace',
   capabilities: [
-    'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
+    'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat',
     'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
   ],
 };
@@ -59,7 +59,11 @@ export async function waitForRunDetail(
     );
     if (accept(detail)) return detail;
     if (performance.now() >= deadline) {
-      throw new Error(`Workflow did not reach the expected state: ${detail.run.status} at revision ${detail.run.journalVersion}`);
+      const trace = detail.trace.slice(-8).map(op => ({
+        kind: op.kind, status: op.status, attempts: op.attempts.length,
+        delivery: op.receipt?.delivery, turnStatus: op.turn?.status,
+      }));
+      throw new Error(`Workflow did not reach the expected state: ${detail.run.status} at revision ${detail.run.journalVersion}, recent operations ${JSON.stringify(trace)}`);
     }
     await Bun.sleep(50);
   }

@@ -63,31 +63,6 @@ export function storedWorkflowSchedule(prompt: ScheduledPrompt): StoredWorkflowS
 	};
 }
 
-function rawInputValue(type: WorkflowSchema[string] | undefined, value: JsonValue | undefined): string {
-	if (value === undefined) return '';
-	switch (type) {
-		case 'number':
-			return typeof value === 'number' ? String(value) : '';
-		case 'boolean':
-			return typeof value === 'boolean' ? String(value) : '';
-		case 'json':
-			return JSON.stringify(value) ?? '';
-		default:
-			return typeof value === 'string' ? value : '';
-	}
-}
-
-export function initialWorkflowInputValues(
-	schema: WorkflowSchema | null,
-	stored: JsonObject,
-): Record<string, string> {
-	const values: Record<string, string> = {};
-	for (const [field, type] of Object.entries(schema ?? {})) {
-		values[field] = rawInputValue(type, stored[field]);
-	}
-	return values;
-}
-
 export function displayWorkflowInputValue(value: JsonValue | undefined): string | null {
 	if (value === undefined) return null;
 	return typeof value === 'string' ? value : (JSON.stringify(value) ?? '');
@@ -127,7 +102,10 @@ export function buildWorkflowScheduleUpdateProposal(input: {
 }): WorkflowScheduleUpdateProposal | null {
 	const { stored, prepared, target, maxLaunches, inputs, inputBytes, maxInputBytes } = input;
 	if (prepared.revision.definitionId !== stored.definitionId || !prepared.program) return null;
-	if (!target.agentId || !target.projectPath.trim()) return null;
+	const { executorId } = target;
+	const projectPath = target.projectPath.trim();
+	if (!target.agentId || !projectPath) return null;
+	const projectChanged = executorId !== stored.target.executorId || projectPath !== stored.target.projectPath;
 	if (maxLaunches === undefined || !Number.isSafeInteger(maxLaunches) || maxLaunches < 1) return null;
 	if (inputBytes > maxInputBytes) return null;
 	return {
@@ -136,7 +114,13 @@ export function buildWorkflowScheduleUpdateProposal(input: {
 		config: {
 			definitionId: prepared.revision.definitionId,
 			revision: prepared.revision.revision,
-			target: { ...target, projectPath: target.projectPath.trim() },
+			target: {
+				...target,
+				projectPath,
+				...((stored.target.projectSpec || projectChanged) && {
+					projectSpec: { kind: 'project', executorId, projectPath },
+				}),
+			},
 			inputs,
 			budget: { maxLaunches },
 			schedule: stored.schedule,

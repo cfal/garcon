@@ -61,7 +61,10 @@ impl ManagedExecution for ManagedExecutionAdapter {
         turn: ManagedTurnKey,
         intake: ManagedSignalIntake,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
-        Ok(Box::new(self.observer.watch_turn(turn, intake)?))
+        Ok(Box::new(match intake {
+            ManagedSignalIntake::None => self.observer.watch_passive(turn)?,
+            _ => self.observer.watch_turn(turn, intake)?,
+        }))
     }
 
     fn signal_script_executor(&self, executor_id: &str) -> Option<Box<dyn SignalScriptExecutor>> {

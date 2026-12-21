@@ -43,6 +43,16 @@ fn incompatible_journal_is_refused_without_rewriting_the_workspace() {
     });
 }
 
+fn assert_unknown_turn(attempt: &AttemptRecord) {
+    assert_eq!(attempt.status, AttemptStatus::Unknown);
+    let turn = attempt.turn.as_ref().unwrap();
+    assert!(turn.matches_receipt(attempt.receipt.as_ref().unwrap()));
+    assert_eq!(
+        turn.status(),
+        garcon_contract::workflows::WorkflowTurnStatus::Unknown
+    );
+}
+
 #[test]
 fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() {
     on_local(async {
@@ -54,11 +64,11 @@ fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() 
             .until_attempts("the confirmed chat", |attempts| {
                 attempts
                     .first()
-                    .is_some_and(|attempt| attempt.chat_confirmed)
+                    .is_some_and(|attempt| attempt.receipt.is_some())
             })
             .await;
         let (harness, opened) = harness.restart().await;
-        assert_eq!(opened.recovered.len(), 1);
+        assert!(opened.recovered.is_empty());
         harness.driver.recover(&opened).await;
         settle_quietly().await;
         until("recovery passes", || {
@@ -68,7 +78,7 @@ fn a_restart_after_dispatch_leaves_the_attempt_unknown_and_never_redispatches() 
         assert_eq!(harness.managed.count(), 0);
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
-        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
+        assert_unknown_turn(&attempts[0]);
         let run = harness.run().await;
         assert_eq!(run.summary.status, RunStatus::Active);
         assert_eq!(run.summary.attention.unknown, 1);
@@ -169,7 +179,7 @@ fn drain_joins_observers_and_leaves_the_claim_for_restart_recovery() {
             .until_attempts("the confirmed chat", |attempts| {
                 attempts
                     .first()
-                    .is_some_and(|attempt| attempt.chat_confirmed)
+                    .is_some_and(|attempt| attempt.receipt.is_some())
             })
             .await;
         tokio::time::timeout(Duration::from_secs(5), harness.driver.drain())
@@ -192,7 +202,7 @@ async fn dispatched_unknown(harness: &Harness) -> ManagedTurnKey {
         .until_attempts("the confirmed chat", |attempts| {
             attempts
                 .first()
-                .is_some_and(|attempt| attempt.chat_confirmed)
+                .is_some_and(|attempt| attempt.receipt.is_some())
         })
         .await;
     harness.managed.dispatched(0).turn
@@ -220,7 +230,7 @@ fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch
         let harness = Harness::open().await;
         dispatched_unknown(&harness).await;
         let (harness, opened) = harness.restart().await;
-        assert_eq!(opened.recovered.len(), 1);
+        assert!(opened.recovered.is_empty());
         harness.driver.recover(&opened).await;
         until("recovery passes", || {
             harness.driver.state.borrow().passes.is_empty()
@@ -238,7 +248,7 @@ fn two_restarts_keep_the_branch_fenced_without_waiting_subscribers_or_redispatch
         assert_eq!(harness.managed.count(), 0);
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
-        assert_eq!(attempts[0].status, AttemptStatus::Unknown);
+        assert_unknown_turn(&attempts[0]);
         let run = harness.run().await;
         assert_eq!(run.summary.status, RunStatus::Active);
         assert_eq!(run.summary.attention.unknown, 1);
@@ -288,7 +298,10 @@ fn a_run_only_operation_dispatches_like_a_declared_call_and_holds_completion_unt
                     occurrence: 1,
                     kind: WorkflowOperationKind::Agent,
                     intent_digest: "intent-manual".into(),
-                    data: WorkflowData::from([("note".into(), json!("Extra pass."))]),
+                    data: WorkflowData::from([
+                        ("prompt".into(), json!("Draft.")),
+                        ("data".into(), json!({"note":"Extra pass."})),
+                    ]),
                     fork_source: None,
                     causes: vec![WorkflowCause::Completion {
                         operation_id: cause,

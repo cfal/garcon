@@ -1,14 +1,11 @@
-use std::{cell::OnceCell, collections::BTreeMap, rc::Rc};
+use std::{cell::OnceCell, rc::Rc};
 
 use async_trait::async_trait;
-use futures::future::LocalBoxFuture;
 use garcon_base::interactive_deadline::interactive_deadline;
 use garcon_chats::{
-    agent_command_composition::InterAgentMessageComposition,
     agent_schedule_controller::AgentScheduleError,
     chat_list_projector::ChatListProjector,
     chat_message_reader::TranscriptPageReader,
-    inter_agent_message_controller::WorkflowFenceWait,
     store::ChatRegistry,
     workflow_ticket_operations::{
         self as workflow_tickets, TicketOperationError, WorkflowTicketCaller,
@@ -38,7 +35,6 @@ use garcon_execution::{
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::clock::to_iso_string;
 use garcon_stores::tickets::{service::TicketService, setup::TicketRuntime};
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
@@ -60,6 +56,20 @@ use super::{
 
 #[async_trait(?Send)]
 pub(crate) trait WorkspaceWorkflowOperations {
+    fn resume_chat(
+        &self,
+        _chat_id: &ChatId,
+    ) -> Option<garcon_chats::registry_contracts::ChatRegistryEntry> {
+        None
+    }
+    async fn resume(
+        &self,
+        _request: ResumeRequest,
+    ) -> Result<ResumeAccepted, ManagedDispatchError> {
+        Err(ManagedDispatchError::Refused(
+            "Resume is unavailable.".into(),
+        ))
+    }
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
@@ -67,6 +77,21 @@ pub(crate) trait WorkspaceWorkflowOperations {
     ) -> ExecutorResult<WorkspaceEvidence>;
 }
 
+pub(crate) struct ResumeRequest {
+    pub(crate) chat_id: ChatId,
+    pub(crate) turn_id: String,
+    pub(crate) prompt: String,
+    pub(crate) allow_steer: bool,
+    pub(crate) identity: WorkflowControlIdentity,
+    pub(crate) fence: WorkflowControlFence,
+    pub(crate) approved_bypass: bool,
+}
+pub(crate) struct ResumeAccepted {
+    pub(crate) turn: garcon_execution::managed_operation::ManagedTurnKey,
+    pub(crate) steered: bool,
+    pub(crate) uncertain_start: bool,
+    pub(crate) events: Box<dyn super::ports::TurnEvents>,
+}
 pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) run_id: &'a str,
     pub(crate) operation_id: &'a str,
@@ -75,10 +100,8 @@ pub(crate) struct WorkspaceCallContext<'a> {
     pub(crate) approved_username: Option<&'a str>,
     pub(crate) ticket_store_id: Option<&'a str>,
     pub(crate) checkpoint_id: &'a str,
-    pub(crate) at_ms: i64,
     pub(crate) signal: &'a CancellationToken,
     pub(crate) dispatch_allowed: Rc<dyn Fn() -> bool>,
-    pub(crate) queued_send: Option<QueuedSendAuthority>,
 }
 
 impl WorkspaceCallContext<'_> {
@@ -98,11 +121,6 @@ impl WorkspaceCallContext<'_> {
             is_current,
         }
     }
-}
-
-pub(crate) struct QueuedSendAuthority {
-    pub(crate) is_current: Rc<dyn Fn() -> bool>,
-    pub(crate) fence_wait: WorkflowFenceWait,
 }
 
 pub(crate) struct WorkspaceEvidence {
@@ -125,7 +143,6 @@ pub(crate) struct WorkspaceWorkflowAdapter {
     pub(crate) forks: Rc<ForkCommands>,
     pub(crate) pages: Rc<dyn TranscriptPageReader>,
     pub(crate) search: Rc<dyn ChatSearchDep>,
-    pub(crate) messages: InterAgentMessageComposition,
     pub(crate) controls: Rc<WorkflowChatControls>,
     pub(crate) tickets: Rc<OnceCell<Rc<TicketRuntime>>>,
     pub(crate) scheduled: Rc<ScheduledPrompts>,
@@ -149,8 +166,7 @@ fn controller_call_authorized(snapshot: &RunSnapshot, call: &WorkflowWorkspaceCa
         WorkflowWorkspaceCall::CaptureCheckpoint { .. } => Capability::CaptureCheckpoint,
         WorkflowWorkspaceCall::SearchTranscripts { .. } => Capability::SearchTranscripts,
         WorkflowWorkspaceCall::ReadChat { .. } => Capability::ReadChat,
-        WorkflowWorkspaceCall::SendMessage { .. } => Capability::SendMessage,
-        WorkflowWorkspaceCall::ResumeAgent { .. } => Capability::ResumeAgent,
+        WorkflowWorkspaceCall::ResumeAgent { .. } => return false,
         WorkflowWorkspaceCall::StopAgent { .. } => Capability::StopAgent,
         WorkflowWorkspaceCall::TicketRead { .. } => Capability::TicketRead,
         WorkflowWorkspaceCall::TicketWrite { .. } => Capability::TicketWrite,
@@ -204,12 +220,7 @@ impl WorkflowDriver {
         let end = self
             .execute_workspace(run_id, operation_id, &call, snapshot, &cancel)
             .await;
-        if !matches!(
-            call,
-            WorkflowWorkspaceCall::ResumeAgent { .. } | WorkflowWorkspaceCall::SendMessage { .. }
-        ) {
-            cancel.cancel();
-        }
+        cancel.cancel();
         end
     }
 
@@ -285,11 +296,8 @@ impl WorkflowDriver {
                     approved_username: snapshot.consent.confirmed_username.as_deref(),
                     ticket_store_id: snapshot.ticket_store_id.as_deref(),
                     checkpoint_id: &reference,
-                    at_ms: self.deps.clock.now_ms(),
                     signal: cancel,
                     dispatch_allowed,
-                    queued_send: matches!(call, WorkflowWorkspaceCall::SendMessage { .. })
-                        .then(|| self.queued_send_authority(run_id, cancel)),
                 },
             )
             .await;
@@ -404,57 +412,43 @@ impl WorkflowDriver {
             unfenced = self.wait_unfenced(run_id) => unfenced && !cancel.is_cancelled() && !self.sealed(),
         }
     }
-
-    fn queued_send_authority(
-        &self,
-        run_id: &str,
-        cancel: &Rc<CancellationToken>,
-    ) -> QueuedSendAuthority {
-        let is_current = Rc::new({
-            let driver = self.this.clone();
-            let cancel = cancel.clone();
-            move || {
-                !cancel.is_cancelled() && driver.upgrade().is_some_and(|driver| !driver.sealed())
-            }
-        });
-        let fence_wait = Rc::new({
-            let driver = self.this.clone();
-            let run_id = run_id.to_owned();
-            let cancel = cancel.clone();
-            move || -> Option<LocalBoxFuture<'static, ()>> {
-                let fence = driver
-                    .upgrade()?
-                    .state
-                    .borrow()
-                    .fences
-                    .get(&run_id)
-                    .cloned()?;
-                let driver = driver.clone();
-                let cancel = cancel.clone();
-                Some(Box::pin(async move {
-                    let released = fence.released.notified();
-                    if fence.holders.get() == 0
-                        || driver.upgrade().is_none_or(|driver| driver.sealed())
-                    {
-                        return;
-                    }
-                    tokio::select! {
-                        biased;
-                        () = cancel.cancelled() => {},
-                        () = released => {},
-                    }
-                }))
-            }
-        });
-        QueuedSendAuthority {
-            is_current,
-            fence_wait,
-        }
-    }
 }
 
 #[async_trait(?Send)]
 impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
+    fn resume_chat(
+        &self,
+        chat_id: &ChatId,
+    ) -> Option<garcon_chats::registry_contracts::ChatRegistryEntry> {
+        self.registry.get_chat(chat_id.as_str())
+    }
+    async fn resume(&self, request: ResumeRequest) -> Result<ResumeAccepted, ManagedDispatchError> {
+        let target = self
+            .controls
+            .capture_target(request.chat_id, &request.fence)
+            .await
+            .map_err(ManagedDispatchError::Refused)?;
+        let accepted = self
+            .controls
+            .resume_observed(
+                request.identity,
+                target,
+                request.prompt,
+                request.fence,
+                garcon_execution::workflow_control::WorkflowResumeOptions {
+                    turn_id: request.turn_id,
+                    allow_steer: request.allow_steer,
+                    approved_bypass: request.approved_bypass,
+                },
+            )
+            .await?;
+        Ok(ResumeAccepted {
+            turn: accepted.turn,
+            steered: accepted.steered,
+            uncertain_start: accepted.uncertain_start,
+            events: Box::new(accepted.watch),
+        })
+    }
     async fn execute(
         &self,
         call: &WorkflowWorkspaceCall,
@@ -553,77 +547,8 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 }
                 .into())
             }
-            WorkflowWorkspaceCall::SendMessage { recipients, body } => {
-                let check =
-                    self.non_bypass_targets(recipients, context.dispatch_allowed.clone())?;
-                let queued = context
-                    .queued_send
-                    .as_ref()
-                    .ok_or("Missing queued workflow message authority")?;
-                let fence = context.control_fence(queued.is_current.clone());
-                let mut guards = BTreeMap::new();
-                for chat in recipients {
-                    if let Ok(guard) = self
-                        .controls
-                        .capture_message_guard(chat.clone(), &fence)
-                        .await
-                    {
-                        guards.insert(
-                            chat.clone(),
-                            guard.with_fence_wait(queued.fence_wait.clone()),
-                        );
-                    }
-                }
-                let receipts = self
-                    .messages
-                    .send_from_workflow(
-                        context.run_id,
-                        recipients.clone(),
-                        body.clone(),
-                        to_iso_string(context.at_ms)?,
-                        signal,
-                        check,
-                        &guards,
-                    )
-                    .await?;
-                Ok(WorkflowWorkspaceResult::SendMessage {
-                    recipients: receipts.into_iter().map(Into::into).collect(),
-                }
-                .into())
-            }
-            WorkflowWorkspaceCall::ResumeAgent { chat_id, prompt } => {
-                let (target, fence) = self.conversational_target(chat_id, &context).await?;
-                let identity = context.control_identity();
-                let (turn_id, uncertain) = match self
-                    .controls
-                    .resume(identity.clone(), target.clone(), prompt.clone(), fence)
-                    .await
-                {
-                    Ok(receipt)
-                        if receipt.workflow == identity
-                            && receipt.accepted.chat_id == *chat_id
-                            && receipt.accepted.success =>
-                    {
-                        (Some(receipt.accepted.turn_id), false)
-                    }
-                    Err(ManagedDispatchError::Uncertain(_)) => {
-                        let known = self
-                            .controls
-                            .accepted_resume_turn(&identity, &target, prompt)
-                            .await
-                            .filter(|turn| turn.chat_id == *chat_id)
-                            .map(|turn| turn.turn_id);
-                        (known, true)
-                    }
-                    Ok(_) | Err(ManagedDispatchError::ForkCopyUncertain(_)) => (None, true),
-                    Err(error) => return Err(error.into()),
-                };
-                Ok(WorkflowWorkspaceResult::ResumeAgent {
-                    chat_id: chat_id.clone(),
-                    turn_id,
-                    uncertain,
-                }
-                .into())
+            WorkflowWorkspaceCall::ResumeAgent { .. } => {
+                return Err("Resume requires an observed workflow submission.".into());
             }
             WorkflowWorkspaceCall::StopAgent { chat_id, turn_id } => {
                 let identity = context.control_identity();

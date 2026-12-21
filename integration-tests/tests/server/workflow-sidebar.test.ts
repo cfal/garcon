@@ -21,14 +21,12 @@ const fixtureOptions = {
   serverEnvironment: { GARCON_TERMINAL_SHELL: '/bin/sh' },
 } as const;
 
-const decisionSource = `check = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
-    return (await wf.ask(check, {}))["choice"]
+const decisionSource = `async def run(wf, inputs):
+    return (await wf.ask("Continue?", choices=[{"id": "yes"}], name="choose"))["choice"]
 workflow(name="Sidebar decision", run=run)`;
 
-const shellSource = `command = shell(name="print", script=r"""if [ -e first-attempt ]; then printf recovered; else : > first-attempt; while [ ! -f release-sidebar ]; do sleep 0.05; done; exit 7; fi""")
-async def run(wf, inputs):
-    return (await wf.run(command, {}))["output"]
+const shellSource = `async def run(wf, inputs):
+    return (await wf.run_shell_blocking(r"""if [ -e first-attempt ]; then printf recovered; else : > first-attempt; while [ ! -f release-sidebar ]; do sleep 0.05; done; exit 7; fi""", name="print"))["output"]
 workflow(name="Sidebar shell retry", run=run)`;
 
 async function publish(

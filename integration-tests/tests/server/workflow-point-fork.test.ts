@@ -13,18 +13,15 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 import { saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const entry = 'review.py';
-const source = `write = agent(name="write", prompt="Prepare the first draft.")
-fix = agent(name="fix",  prompt="Correct this draft.")
-review = user_decision(name="review", prompt="Ready?", choices=[
-  {"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}
-])
-async def run(wf, inputs):
-    draft = await wf.run(write)
+const source = `async def run(wf, inputs):
+    draft = await wf.start_chat_blocking("Prepare the first draft.", name="write")
     while True:
-        answer = await wf.ask(review, {"text": draft["text"]})
+        answer = await wf.ask("Ready?", choices=[
+            {"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}
+        ], name="review", data={"text": draft["text"]})
         if answer["choice"] == "approve":
             return draft["text"]
-        draft = await wf.fork(fix, draft["checkpoint"], {"feedback": answer["feedback"]})
+        draft = await wf.fork(draft["checkpoint"], "Correct this draft.", name="fix", data={"feedback": answer["feedback"]})
 workflow(name="Point-in-time revision", run=run)`;
 
 async function sidebarRun(fixture: IntegrationFixture, runId: string): Promise<WorkflowSidebarRun> {
@@ -157,12 +154,11 @@ test('a workflow forks a journaled external checkpoint after later source input 
         model: 'haiku',
       });
       expect((await fixture.client.waitForTurnTerminal(sourceChatId, initial.turnId)).type).toBe('agent-run-finished');
-      const data = `reviewer = agent(name="reviewer", model="haiku", prompt="Review the captured text.")
-confirm = user_decision(name="confirm", prompt="Fork the recorded point?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
+      const data = `async def run(wf, inputs):
     point = await wf.checkpoint(inputs["source_chat"])
-    await wf.ask(confirm, {})
-    copied = await wf.fork(reviewer, point, {})
+    await wf.ask("Fork the recorded point?", choices=[{"id": "yes"}], name="confirm")
+    copied = await wf.fork(point, "Review the captured text.", name="reviewer",
+        model=create_model_spec(executor_id="${fixture.client.executorId}", agent_id="claude", model="haiku"))
     return {"chat_id": copied["chat_id"], "text": copied["text"]}
 workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
@@ -173,7 +169,9 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.actions.find(a => a.actionId === 'reviewer')?.nativePointFork).toBe(true);
+      expect(preview.actions.find(a => a.actionId === 'reviewer')).toMatchObject({
+        nativePointFork: true, executorId: fixture.client.executorId, agentId: 'claude', model: 'haiku',
+      });
       expect(preview.semanticsVersion).toBe(WORKFLOW_SEMANTICS);
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,

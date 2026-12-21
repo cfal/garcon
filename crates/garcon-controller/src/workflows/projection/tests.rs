@@ -41,7 +41,7 @@ fn program() -> WorkflowProgram {
         id: id.into(),
         kind,
         prompt: Some("Synthetic instruction.".into()),
-        script: None,
+        script: (kind == WorkflowActionKind::Shell).then(|| "printf synthetic".into()),
         settings: WorkflowSettings::default(),
         choices,
         signals: BTreeMap::new(),
@@ -91,6 +91,8 @@ fn snapshot() -> RunSnapshot {
             .into(),
         bundle_digest: draft_bundle().digest(),
         target: WorkflowTarget {
+            model_spec: None,
+            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
@@ -107,6 +109,7 @@ fn snapshot() -> RunSnapshot {
             confirmed_at: "2025-01-02T00:00:00.000Z".into(),
         },
         targets: RunTargets {
+            selections: Vec::new(),
             executors: BTreeSet::from(["remote-a".into()]),
             api_providers: BTreeSet::new(),
         },
@@ -149,6 +152,8 @@ fn summary(status: RunStatus, attention: RunAttention) -> RunSummary {
 
 fn detail(summary: RunSummary) -> RunDetail {
     RunDetail {
+        approved_scopes: Vec::new(),
+        pending_bypass: BTreeMap::new(),
         summary,
         snapshot: snapshot(),
         terminal: None,
@@ -739,8 +744,26 @@ fn definitions_and_budgets_map_field_for_field() {
 }
 
 #[test]
+fn run_only_additions_require_literal_commands_and_fixed_targets() {
+    let mut run = detail(summary(RunStatus::Active, RunAttention::default()));
+    let actions = &mut run.snapshot.program.actions;
+    actions[0].prompt = None;
+    actions[1].settings.dynamic_model = true;
+    actions[2].settings.dynamic_project = true;
+    actions[4].script = None;
+    assert!(
+        empty_page(run, &[])
+            .additions
+            .unwrap()
+            .action_ids
+            .is_empty()
+    );
+}
+
+#[test]
 fn pending_decisions_are_offered_only_while_the_run_admits_them() {
     let pending = |sequence: u32, action: &str| PendingDecision {
+        prompt: Some("Dynamic question".into()),
         operation_id: operation_id(RUN, &[], sequence),
         branch_path: Vec::new(),
         action_id: action.into(),
@@ -752,9 +775,23 @@ fn pending_decisions_are_offered_only_while_the_run_admits_them() {
         awaiting_decision: 1,
         ..RunAttention::default()
     };
+    let mut awaiting = detail(summary(RunStatus::Active, attention));
+    awaiting.pending_bypass.insert(
+        operations[1].operation_id.clone(),
+        WorkflowSettings::default(),
+    );
+    let with_bypass = empty_page(awaiting, &operations);
+    assert_eq!(with_bypass.pending.len(), 2);
+    assert!(with_bypass.pending[0].pending_bypass.is_none());
+    assert!(with_bypass.pending[1].pending_bypass.is_some());
+    assert!(with_bypass.pending[1].choices.is_empty());
     let active = empty_page(detail(summary(RunStatus::Active, attention)), &operations);
     assert_eq!(active.run.status, WorkflowRunStatus::AwaitingDecision);
     assert_eq!(active.pending.len(), 1);
+    assert_eq!(
+        active.pending[0].prompt.as_deref(),
+        Some("Dynamic question")
+    );
     assert_eq!(active.pending[0].operation_id, decision.operation_id);
     assert!(active.pending_truncated);
     assert_eq!(active.pending[0].choices, review_choices());
@@ -846,24 +883,13 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
         next_cursor: None,
     });
     assert_eq!(last.next_cursor, None);
-    let attempt = |operation: &OperationRecord, number, status| AttemptRecord {
-        operation_id: operation.id.clone(),
-        number,
-        status,
-        reservation: Some(reservation(&format!("{number}"))),
-        chat_confirmed: number == 2,
-        claimed_at: "2025-01-02T00:00:00.000Z".into(),
-        settled_at: None,
-        reason: Some(format!("reason {number}")),
-        late_outcome: None,
-    };
     let mut failing = record(0, "write", WorkflowOperationKind::Agent);
     failing.status = WorkflowOperationStatus::Failed;
     let mut producing = record(1, "probe", WorkflowOperationKind::Agent);
     producing.status = WorkflowOperationStatus::Running;
     let attempts = vec![
-        attempt(&failing, 2, AttemptStatus::Failed),
-        attempt(&failing, 1, AttemptStatus::Failed),
+        trace_attempt(&failing, 2, AttemptStatus::Failed),
+        trace_attempt(&failing, 1, AttemptStatus::Failed),
     ];
     let producing_id = producing.id.clone();
     let view = run_page_view(RunPageRecord {
@@ -913,6 +939,54 @@ fn a_detail_page_carries_inputs_budget_cursor_and_terminal_result() {
     assert_eq!(trace.result, Some(json!({"message": "reason 2"})));
 }
 
+fn trace_attempt(operation: &OperationRecord, number: u32, status: AttemptStatus) -> AttemptRecord {
+    AttemptRecord {
+        can_retry: false,
+        can_abandon: false,
+        outstanding_unknown: false,
+        turn: None,
+        receipt: None,
+        resolved_settings: None,
+        operation_id: operation.id.clone(),
+        number,
+        status,
+        reservation: Some(reservation(&format!("{number}"))),
+        chat_confirmed: number == 2,
+        claimed_at: "2025-01-02T00:00:00.000Z".into(),
+        settled_at: None,
+        reason: Some(format!("reason {number}")),
+        late_outcome: None,
+    }
+}
+
+#[test]
+fn recovery_controls_follow_journal_eligibility_even_for_successful_submissions() {
+    for (kind, status, uncertain) in [
+        (WorkflowOperationKind::GetTurn, AttemptStatus::Failed, false),
+        (
+            WorkflowOperationKind::StartAgent,
+            AttemptStatus::Succeeded,
+            true,
+        ),
+    ] {
+        let mut operation = record(1, "step", kind);
+        operation.status = super::attempt_status(status);
+        let mut attempt = trace_attempt(&operation, 1, status);
+        attempt.can_abandon = true;
+        attempt.outstanding_unknown = uncertain;
+        let trace = super::trace_operation(LinkedOperation {
+            record: operation,
+            attempts: vec![attempt],
+            result: None,
+            open_signals: Vec::new(),
+        });
+        let projected = &trace.attempts[0];
+        assert!(!projected.can_retry);
+        assert!(projected.can_abandon);
+        assert_eq!(projected.outstanding_unknown, Some(uncertain));
+    }
+}
+
 #[test]
 fn completed_results_require_the_exact_event_sequence_and_operation() {
     let linked = |number, kind, event_sequence, matches_id| {
@@ -930,6 +1004,7 @@ fn completed_results_require_the_exact_event_sequence_and_operation() {
                 due_at_ms: 123,
             },
             WorkflowOperationKind::UserDecision => JournalEventKind::Decided {
+                approve_bypass: false,
                 operation_id,
                 choice_id: "changes_requested".into(),
                 fields: BTreeMap::from([("feedback".into(), json!("synthetic feedback"))]),
@@ -981,6 +1056,43 @@ fn completed_results_require_the_exact_event_sequence_and_operation() {
             Some(json!({"choice": "changes_requested", "feedback": "synthetic feedback"})),
         ]
     );
+}
+
+#[test]
+fn turn_reads_only_project_the_observation_matching_the_receipt() {
+    let read = |turn_id: &str| {
+        let mut record = record(1, "read", WorkflowOperationKind::GetTurn);
+        record.status = WorkflowOperationStatus::Completed;
+        record.result_sequence = Some(2);
+        record.data.insert("receipt".into(), json!({
+            "kind":"chat","receiptId":"receipt-a","chatId":"chat-a","turnId":"turn-a","delivery":"steered"
+        }));
+        let event = JournalEventKind::Succeeded {
+            operation_id: record.id.clone(),
+            attempt: 1,
+            result: json!({
+                "kind":"chat","chatId":"chat-a","turnId":turn_id,"delivery":"steered",
+                "status":"completed","text":"Synthetic answer","error":null,"checkpoint":null
+            }),
+            checkpoint_id: None,
+            reconciled: false,
+        };
+        super::trace_operation(LinkedOperation {
+            record,
+            attempts: Vec::new(),
+            result: Some(JournalEvent {
+                sequence: 2,
+                version: 1,
+                at: "2025-01-02T00:00:00.000Z".into(),
+                event,
+            }),
+            open_signals: Vec::new(),
+        })
+    };
+    let exact = read("turn-a");
+    assert_eq!(exact.receipt.unwrap().receipt_id, "receipt-a");
+    assert_eq!(exact.turn.unwrap().turn_id(), "turn-a");
+    assert!(read("turn-b").turn.is_none());
 }
 
 fn reservation(request: &str) -> AttemptReservation {
@@ -1170,10 +1282,10 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
         },
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: PinnedBundle {
+            bundle: Box::new(PinnedBundle {
                 digest: bundle.digest(),
                 bundle,
-            },
+            }),
         },
         snapshot: snapshot(),
     }))
@@ -1200,6 +1312,13 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
             },
         },
     );
+    let failed_view = live.project();
+    let refused = failed_view
+        .trace
+        .iter()
+        .find(|op| op.id == first_fix.id)
+        .unwrap();
+    assert!(refused.attempts[0].can_retry);
     live.block(live.journal.retry(RetryRequest {
         receipt: Receipt {
             actor: "user-a".into(),
@@ -1281,6 +1400,9 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
             ),
         ]
     );
+    assert!(!trace[&first_fix.id].attempts[0].can_retry);
+    assert!(trace[&probe.id].attempts[0].can_abandon);
+    assert!(!trace[&probe.id].attempts[0].can_retry);
     assert_eq!(trace[&probe.id].status, WorkflowOperationStatus::Unknown);
     assert_eq!(
         trace[&probe.id].result,
@@ -1315,6 +1437,9 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
     assert_eq!(view.pending[0].choices, review_choices());
 
     live.block(live.journal.decide(DecideRequest {
+        selections: Vec::new(),
+        bypass_settings: None,
+        approve_bypass: false,
         receipt: Receipt {
             actor: "user-a".into(),
             operation_id: "decide".into(),
@@ -1366,6 +1491,7 @@ fn a_live_journal_projects_exact_fork_lineage_attempts_and_unknown_outcomes() {
         .find(|operation| operation.id == probe.id)
         .unwrap();
     assert_eq!(probe_trace.status, WorkflowOperationStatus::Unknown);
+    assert!(!probe_trace.attempts[0].can_abandon);
     let listed = live
         .block(live.journal.runs(RunFilter::Unarchived, None))
         .unwrap();
@@ -1403,10 +1529,10 @@ fn repeated_wide_decisions_are_projected_within_the_pending_budget() {
         },
         run_id: RUN.into(),
         source: RunSource::Draft {
-            bundle: PinnedBundle {
+            bundle: Box::new(PinnedBundle {
                 digest: bundle.digest(),
                 bundle,
-            },
+            }),
         },
         snapshot: launch,
     }))

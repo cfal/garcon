@@ -91,7 +91,7 @@ function pagedOperation(index: number, extra: Partial<WorkflowTraceOperation> = 
 function twelvePages(): WorkflowTraceOperation[][] {
 	const pages = Array.from({ length: 12 }, (_, index) => [pagedOperation(index + 1)]);
 	pages[10] = [pagedOperation(11, {
-		status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+		status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 	})];
 	return pages;
 }
@@ -222,6 +222,20 @@ describe('workflow run session', () => {
 		expect(session.sourceView?.buffer.readOnly).toBe(true);
 	});
 
+	it('binds bypass approval to the displayed destination and rejects stale settings', async () => {
+		const pendingBypass = { executorId: 'remote', projectPath: '/checkout', providerRevision: 3 };
+		const pending = { ...pendingDecision('op-review-1', 1), choices: [], pendingBypass };
+		const decide = vi.fn<WorkflowRunApi['decide']>().mockResolvedValue({ run: run({ journalVersion: 4 }) });
+		const { session } = harness({ decide, getRun: async () => detail({ pending: [pending] }) });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.decide(pending.operationId, '', {})).toBe(false);
+		expect(await session.approveBypass(pending.operationId, { ...pendingBypass, providerRevision: 2 })).toBe(false);
+		expect(decide).not.toHaveBeenCalled();
+		expect(await session.approveBypass(pending.operationId, pendingBypass)).toBe(true);
+		expect(decide.mock.calls[0][0]).toMatchObject({ approveBypass: true, bypassSettings: pendingBypass, fields: {}, choice: '' });
+	});
+
 	it('keeps the same exact decision identity after uncertain and definite rejections', async () => {
 		const decide = vi
 			.fn<WorkflowRunApi['decide']>()
@@ -259,7 +273,7 @@ describe('workflow run session', () => {
 			trace: [{
 				...reviewLoopTrace()[1],
 				status: 'unknown',
-				attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }],
+				attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 			}],
 			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
 		}));
@@ -275,7 +289,7 @@ describe('workflow run session', () => {
 
 	it('refreshes after a stale abandonment rejection without resending or reopening the resolved attempt', async () => {
 		const candidate = pagedOperation(1, {
-			status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+			status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 		});
 		const before = detail({
 			run: run({ status: 'failed' }),
@@ -474,7 +488,7 @@ describe('workflow run session', () => {
 	it('keeps polling a stopped run with an unresolved unknown until a later terminal reconciles it', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		const unknown = structuredClone(trace);
-		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
+		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace: unknown,
@@ -597,7 +611,7 @@ describe('workflow run session', () => {
 
 	it('takes abandon and archive eligibility from the whole-run outstanding counts', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace,

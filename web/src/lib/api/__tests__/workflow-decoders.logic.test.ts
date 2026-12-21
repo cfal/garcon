@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { WorkflowDefinition, WorkflowRun, WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
 import {
 	decodeBundleResponse,
+	decodeWorkflowDefaults,
 	decodeCaptureResponse,
 	decodeDefinition,
 	decodeDefinitionResponse,
@@ -24,6 +25,23 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('decodes qualified defaults and later selections', () => {
+		const response = validateResponse();
+		const fields = { reviewer: 'model', checkout: { type: 'project', allowNew: true } };
+		const action = { ...response.program!.actions[0], kind: 'user_decision', choices: [{ id: '', fields }] };
+		const program = { name: 'Review', inputs: fields, actions: [action] };
+		expect(decodeValidateResponse({ ...response, program }).program).toEqual(program);
+		const modelSpec = { kind: 'model', executorId: 'remote', agentId: 'agent', model: 'example', thinkingMode: 'high', apiProviderId: null, modelEndpointId: null };
+		const defaults = { modelSpec, projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/repo' }, inputDefaults: { reviewer: modelSpec } };
+		expect(decodeWorkflowDefaults(defaults, 'defaults')).toEqual(defaults);
+		for (const patch of [{ executorId: '' }, { model: '' }, { permissionMode: 'plan' }]) {
+			expect(() => decodeWorkflowDefaults({ modelSpec: { ...modelSpec, ...patch } }, 'defaults')).toThrow('defaults.modelSpec');
+		}
+		for (const checkout of ['unknown', { type: 'project', allowNew: 'yes' }]) {
+			expect(() => decodeValidateResponse({ ...response, program: { ...program, inputs: { checkout } } })).toThrow(WorkflowDecodeError);
+		}
+	});
+
 	it('requires published definitions and does not drop malformed revision or list rows', () => {
 		const head = {
 			definitionId: 'synthetic-definition', name: 'Synthetic workflow', revision: 2, bundleDigest: 'sha256:head',
@@ -72,7 +90,6 @@ describe('workflow boundary decoders', () => {
 			{ kind: 'stopAgent', chatId, turnId, outcome: 'interrupt-requested' },
 			{ kind: 'resumeAgent', chatId, turnId, uncertain: false },
 			{ kind: 'readChat', window: { chatId, transcriptViewId: 'view-synthetic', messages: [], truncated: false } },
-			{ kind: 'sendMessage', recipients: [{ chatId, status: 'delivered' }] },
 			{ kind: 'schedulePrompt', chatId, outcome: { status: 'scheduled', receipt: {
 				schedule_id: '00000000-0000-4000-8000-000000000001', next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip',
 			} } },
@@ -138,14 +155,13 @@ describe('workflow boundary decoders', () => {
 		expect(decodeWorkflowWorkspaceResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
 	});
 
-	it('preserves ordered message receipts including definite and unknown outcomes', () => {
-		const result = { kind: 'sendMessage', recipients: [
-			{ chatId: '1700000000000001', status: 'queued' },
-			{ chatId: '1700000000000002', status: 'unknown', reason: 'Synthetic reply lost' },
-		] };
-		expect(decodeWorkflowWorkspaceResult(result)).toEqual(result);
-		expect(() => decodeWorkflowWorkspaceResult({ ...result, recipients: [{ chatId: '1700000000000001', status: 'yes' }] }))
-			.toThrow('workspace.result.recipients[0].status');
+	it('decodes a running check and rejects a premature answer', () => {
+		const response = simulateResponse();
+		const receipt = { kind: 'chat', turnId: 'turn', chatId: 'chat', delivery: 'steered', receiptId: 'receipt' };
+		const turn = { kind: 'chat', turnId: 'turn', chatId: 'chat', delivery: 'steered', status: 'running', error: null, text: null, checkpoint: null };
+		const operation = { ...response.trace[0], kind: 'get_turn', receipt, turn };
+		expect(decodeSimulateResponse({ ...response, trace: [operation] }).trace).toEqual([operation]);
+		expect(() => decodeSimulateResponse({ ...response, trace: [{ ...operation, turn: { ...turn, text: 'early' } }] })).toThrow(WorkflowDecodeError);
 	});
 	it('decodes timer, workspace and agent admission operations with their observation selectors', () => {
 		const response = simulateResponse();
@@ -166,7 +182,7 @@ describe('workflow boundary decoders', () => {
 
 	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
 		const legacy = { entry: 'main.py', files: { 'main.py': 'return {}' } };
-		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/3 monty-1.7.0' };
+		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
@@ -328,12 +344,24 @@ describe('workflow boundary decoders', () => {
 				trace: [{ ...explained.trace[0], attempts: [{ number: 1, status: 'unknown', reason: 4 }] }],
 			}),
 		).toThrow(WorkflowDecodeError);
-		for (const outstandingUnknown of ['true', null]) {
-			const operation = explained.trace[0];
-			expect(() => decodeRunDetail({
-				...explained,
-				trace: [{ ...operation, attempts: [{ ...operation.attempts[0], outstandingUnknown }] }],
-			})).toThrow('runDetail.trace[0].attempts[0].outstandingUnknown');
+		const operation = explained.trace[0];
+		const withAttempt = (attempt: Record<string, unknown>) => ({
+			...explained, trace: [{ ...operation, attempts: [{ number: 1, ...attempt }] }],
+		});
+		for (const attempt of [
+			{ status: 'failed' },
+			{ status: 'failed', canRetry: true },
+			{ status: 'failed', canRetry: false, canAbandon: true },
+			{ status: 'completed', outstandingUnknown: true, canAbandon: true },
+		]) {
+			const detail = withAttempt(attempt);
+			expect(decodeRunDetail(detail)).toEqual(detail);
+		}
+		for (const key of ['outstandingUnknown', 'canRetry', 'canAbandon']) {
+			for (const invalid of ['true', null, 1]) {
+				expect(() => decodeRunDetail(withAttempt({ status: 'unknown', [key]: invalid })))
+					.toThrow(`runDetail.trace[0].attempts[0].${key}`);
+			}
 		}
 	});
 
@@ -385,6 +413,20 @@ describe('workflow boundary decoders', () => {
 		}
 	});
 
+	it.each(['dynamicModel', 'dynamicProject', 'inheritsModel', 'inheritsProject'])('requires a boolean for %s when present', (key) => {
+		const response = validateResponse();
+		const program = response.program!;
+		const scoped = (settings: Record<string, unknown>) => ({
+			...response, program: { ...program, actions: [{ ...program.actions[0], settings }] },
+		});
+		for (const settings of [{}, { [key]: true }, { [key]: false }]) {
+			expect(decodeValidateResponse(scoped(settings))).toEqual(scoped(settings));
+		}
+		for (const invalid of ['true', null, 1]) {
+			expect(() => decodeValidateResponse(scoped({ [key]: invalid }))).toThrow(`actions[0].settings.${key}`);
+		}
+	});
+
 	it('decodes action settings modes only from the shared contract values', () => {
 		const response = validateResponse();
 		const program = response.program!;
@@ -409,7 +451,7 @@ describe('workflow boundary decoders', () => {
 			previewDigest: 'sha256:preview',
 			bundleDigest: 'sha256:bundle',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [
 				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
 			],
@@ -419,7 +461,7 @@ describe('workflow boundary decoders', () => {
 			diagnostics: [],
 		};
 		expect(decodePreviewResponse(preview)).toEqual(preview);
-		const controllerActions = { scope: 'workspace', capabilities: ['schedulePrompt', 'sendMessage'] };
+		const controllerActions = { scope: 'workspace', capabilities: ['schedulePrompt', 'resumeAgent'] };
 		expect(decodePreviewResponse({ ...preview, actions: [], controllerActions }).controllerActions).toEqual(controllerActions);
 		for (const invalid of [undefined, { ...controllerActions, scope: 'other' }, { ...controllerActions, capabilities: ['unknown'] }]) {
 			expect(() => decodePreviewResponse({ ...preview, controllerActions: invalid })).toThrow('preview.controllerActions');
@@ -447,7 +489,7 @@ describe('workflow boundary decoders', () => {
 		const preview = {
 			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
 			controllerActions: { scope: 'workspace', capabilities: [] },
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0', requiresBypassConfirmation: false,
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0', requiresBypassConfirmation: false,
 			budget: { maxLaunches: 1 }, diagnostics: [],
 			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
 		};

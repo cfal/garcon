@@ -1,4 +1,5 @@
 <script lang="ts">
+	import WorkflowResolvedSettings from './WorkflowResolvedSettings.svelte';
 	import { UNLIMITED_LAUNCHES } from '$lib/workflows/launch/workflow-launch-limit.js';
 	import Archive from '@lucide/svelte/icons/archive';
 	import CircleStop from '@lucide/svelte/icons/circle-stop';
@@ -84,8 +85,8 @@
 		session?.showSource(ref);
 	}
 
-	function pendingChoices(operationId: string) {
-		return detail?.pending.find((entry) => entry.operationId === operationId)?.choices ?? [];
+	function pendingQuestion(operationId: string) {
+		return detail?.pending.find((entry) => entry.operationId === operationId);
 	}
 
 	function decisionDraft(operationId: string): WorkflowObservation | undefined {
@@ -102,24 +103,33 @@
 				<p class="text-status-warning-foreground">{m.workflow_outcome_unknown_help()}</p>
 			{/if}
 			{#if capabilities.canDecide}
-				<h4 class="whitespace-pre-wrap break-words text-sm font-semibold">{prompts.get(node.actionId) ?? m.workflow_decision_help()}</h4>
-				{#key node.id}
-					<WorkflowFixtureForm
-						liveDecision
-						formId={`${traceId}-decide-${node.id}`}
-						accepts={['decision']}
-						choices={pendingChoices(node.id)}
-						initial={decisionDraft(node.id)}
-						submitLabel={m.workflow_decide_submit()}
-						disabled={session.actionsLocked}
-						ondecisiondraft={(draft) => session.saveDecisionDraft(node.id, draft)}
-						onsubmit={(observation) => {
-							if ('decision' in observation) {
-								void session.decide(node.id, observation.decision.choice, observation.decision.fields);
-							}
-						}}
-					/>
-				{/key}
+				{@const question = pendingQuestion(node.id)}
+				{#if question?.pendingBypass}
+					{@const settings = question.pendingBypass}
+					<p>{m.workflow_provider_bypass_notice()}</p>
+					<WorkflowResolvedSettings settings={question.pendingBypass} />
+					<button type="button" class="workflow-button workflow-button-primary" disabled={session.actionsLocked}
+						onclick={() => void session.approveBypass(node.id, settings)}>{m.workflow_submit_bypass()}</button>
+				{:else}
+					<h4 class="whitespace-pre-wrap break-words text-sm font-semibold">{question?.prompt ?? prompts.get(node.actionId) ?? m.workflow_decision_help()}</h4>
+					{#key node.id}
+						<WorkflowFixtureForm
+							liveDecision
+							formId={`${traceId}-decide-${node.id}`}
+							accepts={['decision']}
+							choices={question?.choices ?? []}
+							initial={decisionDraft(node.id)}
+							submitLabel={m.workflow_decide_submit()}
+							disabled={session.actionsLocked}
+							ondecisiondraft={(draft) => session.saveDecisionDraft(node.id, draft)}
+							onsubmit={(observation) => {
+								if ('decision' in observation) {
+									void session.decide(node.id, observation.decision.choice, observation.decision.fields);
+								}
+							}}
+						/>
+					{/key}
+				{/if}
 			{/if}
 			<div class="flex flex-wrap gap-1.5">
 				{#if capabilities.retryAttempt !== null}
@@ -187,7 +197,7 @@
 			<div class="ml-auto flex flex-wrap items-center gap-1.5">
 				{#if !session.active && visible && run?.published && session.bundle}
 					{#key runId}
-						<WorkflowRunAgain {run} published={run.published} bundle={session.bundle} {presentation} />
+						<WorkflowRunAgain previousInputs={detail?.inputs} {run} published={run.published} bundle={session.bundle} {presentation} />
 					{/key}
 				{/if}
 				<button

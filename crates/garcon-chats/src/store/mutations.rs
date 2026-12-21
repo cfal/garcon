@@ -728,8 +728,7 @@ impl ChatRegistry {
             if state.snapshot.sessions.contains_key(&id)
                 || state.pending_children.contains_key(&id)
                 || run.definition_id.is_empty()
-                || run.project_path.is_empty()
-                || run.executor_id.is_empty()
+                || (!run.project_path.is_empty() && run.executor_id.is_empty())
             {
                 return Err(invalid("Invalid workflow run identity"));
             }

@@ -28,7 +28,7 @@ fn ensure_run(db: &Connection, run_id: &str) {
         "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived, created_at, updated_at, origin_kind, origin_json)
-         VALUES (?, ?, 'active', NULL, NULL, 'bundle', 1, 'garcon-workflows/3 monty-1.7.0', '{}',
+         VALUES (?, ?, 'active', NULL, NULL, 'bundle', 1, 'garcon-workflows/4 monty-1.7.0', '{}',
              0, 0, 0, 0, 't0', 't0', 'manual', NULL)
          ON CONFLICT(id) DO NOTHING",
         params![run_id, format!("Run {run_id}")],

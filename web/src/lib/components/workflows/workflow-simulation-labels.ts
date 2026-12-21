@@ -28,7 +28,7 @@ export function observationAccepts(
 ): readonly WorkflowObservationKind[] {
 	const action = actionFor(program, fixture.actionId);
 	const kind = observationKind(fixture.observation);
-	if (kind === 'agent-started') return [kind];
+	if (kind === 'agent-started' || kind === 'receipt' || kind === 'turn' || kind === 'refused') return [kind];
 	if (!action) return [kind];
 	if (action.kind === 'user_decision') return ['decision', 'failure', 'unknown', 'stopped'];
 	if (action.kind === 'shell') return ['shell', 'failure', 'unknown', 'stopped'];
@@ -36,6 +36,8 @@ export function observationAccepts(
 }
 
 export function observationSummary(fixture: WorkflowFixture): string {
+	if ('turn' in fixture.observation) return fixture.observation.turn.result.status;
+	if ('receipt' in fixture.observation) return fixture.observation.receipt.receipt.delivery;
 	if ('agentStarted' in fixture.observation) return m.workflow_observation_agent_started();
 	if ('timerFired' in fixture.observation) {
 		return m.workflow_fixture_timer_summary({ deadline: fixture.observation.timerFired.dueAtMs });
@@ -60,12 +62,12 @@ export function observationSummary(fixture: WorkflowFixture): string {
 	}
 }
 
-export function simulationInputLabel(name: string): string {
-	const words = name.replaceAll(/[_-]+/g, ' ');
-	return words.charAt(0).toUpperCase() + words.slice(1);
-}
-
 export function operationSummary(node: WorkflowTraceNode): string | null {
+	if (node.operation.turn) {
+		const turn = node.operation.turn;
+		return [turn.status, turn.delivery, turn.error ?? (turn.kind === 'chat' ? turn.text : turn.output)].filter(Boolean).join(' · ');
+	}
+	if (node.operation.receipt) return `${node.operation.receipt.delivery} · ${node.operation.receipt.turnId}`;
 	if (node.resultText !== null) return node.resultText;
 	const result = node.operation.result;
 	if (result === undefined || result === null) return null;

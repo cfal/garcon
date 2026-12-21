@@ -210,7 +210,6 @@ impl WorkflowFeatures {
                 forks: chats.fork_handoff.fork.clone(),
                 pages: chats.transcript_reader(),
                 search: chats.workflow_search_index(),
-                messages: chats.inter_agent_messages().clone(),
                 tickets: tickets.clone(),
                 scheduled: scheduled.clone(),
                 controls: garcon_execution::workflow_control::WorkflowChatControls::new(

@@ -10,10 +10,9 @@ fn resume_charges_once_and_stop_revokes_the_admitted_late_dispatch() {
         harness
             .start(
                 r#"
-decision = user_decision(name="decide", prompt="Continue?", choices=[{"id": "yes"}])
 async def run(wf, inputs):
     accepted = await wf.resume_chat("1700000000000001", "Continue the sample.")
-    await wf.ask(decision, { "turn": accepted["turn_id"]})
+    await wf.ask("Continue?", name="decide", choices=[{"id": "yes"}], data={ "turn": accepted["turn_id"]})
     return accepted["turn_id"]
 
 workflow(name="Resume", run=run)
@@ -28,7 +27,12 @@ workflow(name="Resume", run=run)
         assert_eq!(harness.run().await.summary.budget.launches_used, 1);
         let attempts = harness.attempts().await;
         assert_eq!(attempts.len(), 1);
-        assert!(attempts[0].reservation.is_none());
+        let receipt = attempts[0].receipt.as_ref().unwrap();
+        assert_eq!(receipt.chat_id, "1700000000000001");
+        assert_eq!(
+            receipt.turn_id,
+            attempts[0].reservation.as_ref().unwrap().turn_id
+        );
         assert_eq!(attempts[0].status, AttemptStatus::Succeeded);
         let dispatch = harness.workspace.resume_fence.borrow().clone().unwrap();
         assert!(
@@ -36,14 +40,18 @@ workflow(name="Resume", run=run)
             "a recorded receipt is not a closed dispatch fence"
         );
         let fence = harness.driver.fence(RUN);
-        assert!(harness.stop().await.is_empty());
-        harness.driver.cancel_workspace_call(RUN);
+        let claimed = harness.stop().await;
+        assert!(claimed.is_empty());
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         assert!(
             !dispatch(),
             "a durable Stop revokes the pending provider dispatch"
         );
-        assert_eq!(harness.workspace.calls.borrow().len(), 1);
+        let stops = harness.managed.stops();
+        assert_eq!(stops.len(), 1);
+        assert_eq!(stops[0].chat_id.as_str(), receipt.chat_id);
+        assert_eq!(stops[0].turn_id, receipt.turn_id);
         harness.close().await;
     });
 }
@@ -76,7 +84,7 @@ workflow(name="Resume", run=run)
         })
         .await;
         assert!(harness.attempts().await.is_empty());
-        assert!(harness.workspace.calls.borrow().is_empty());
+        assert!(harness.workspace.resume_fence.borrow().is_none());
         assert_eq!(harness.run().await.summary.budget.launches_used, 0);
         harness.close().await;
     });
@@ -169,48 +177,55 @@ fn schedule_spends_one_credit_at_claim_and_stop_revokes_a_waiting_write() {
     });
 }
 
-const SEND: &str = r#"
-next_step = user_decision(name="continue", prompt="Continue?", choices=[{"id": "yes"}])
+const SUBMISSIONS: &str = r#"
 async def run(wf, inputs):
-    delivery = await wf.send_message(["1700000000000001", "1700000000000002"], "Synthetic message.")
-    await wf.ask(next_step, {})
-    return { "first": delivery["recipients"][0]["status"], "second": delivery["recipients"][1]["status"]}
+    first = await wf.start_chat("First message.")
+    second = await wf.start_chat("Second message.")
+    await wf.ask("Continue?", name="continue", choices=[{"id": "yes"}])
+    return [first["receipt_id"], second["receipt_id"]]
 
-workflow(name="Send", run=run)
+workflow(name="Submissions", run=run)
 "#;
 
+async fn partial_delivery(harness: &Harness) -> Vec<AttemptRecord> {
+    harness.managed.reply(Reply::Accept);
+    harness.managed.reply(Reply::Uncertain);
+    harness.start(SUBMISSIONS, 2).await;
+    harness.driver.wake(RUN);
+    let attempts = harness
+        .until_attempts("unknown second delivery", |attempts| {
+            attempts.len() == 2
+                && attempts
+                    .iter()
+                    .any(|attempt| attempt.status == AttemptStatus::Unknown)
+        })
+        .await;
+    let mut ordered = attempts;
+    ordered.sort_by_key(|attempt| attempt.status == AttemptStatus::Unknown);
+    assert_eq!(ordered[0].status, AttemptStatus::Succeeded);
+    assert!(ordered[0].receipt.is_some());
+    assert!(ordered[1].receipt.is_none());
+    ordered
+}
+
 #[test]
-fn rejected_abandon_releases_queued_send_but_committed_abandon_revokes_it() {
+fn only_committed_abandon_cancels_the_admitted_script_continuation() {
     on_local(async {
         let harness = Harness::open().await;
-        harness.workspace.uncertain_send.set(true);
-        harness.start(SEND, 0).await;
-        harness.driver.wake(RUN);
-        let attempts = harness
-            .until_attempts("unknown delivery beside queued recipient", |attempts| {
-                attempts
-                    .first()
-                    .is_some_and(|attempt| attempt.status == AttemptStatus::Unknown)
-            })
-            .await;
-        let queued = harness.workspace.queued_send.take().unwrap();
-        let admission = harness.workspace.send_fence.take().unwrap();
+        let attempts = partial_delivery(&harness).await;
+        let first = harness.managed.dispatched(0).turn;
+        let continuation = harness.managed.link_continuation(&first);
         let version = harness.run().await.summary.journal_version;
-        assert!((queued.is_current)());
-        assert!((queued.fence_wait)().is_none());
-
         let abandon = |id, expected_version| AbandonRequest {
             receipt: receipt(id),
             run_id: RUN.into(),
-            operation_id: attempts[0].operation_id.clone(),
-            attempt: attempts[0].number,
+            operation_id: attempts[1].operation_id.clone(),
+            attempt: attempts[1].number,
             expected_version,
         };
         let fence = harness.driver.fence(RUN);
-        let mut waiting = (queued.fence_wait)().unwrap();
+        let mut waiting = Box::pin(harness.driver.wait_unfenced(RUN));
         assert!(futures::poll!(&mut waiting).is_pending());
-        assert!(!admission());
-        assert!((queued.is_current)());
         let rejected = harness
             .journal
             .abandon(abandon("stale-abandon", version - 1))
@@ -219,113 +234,198 @@ fn rejected_abandon_releases_queued_send_but_committed_abandon_revokes_it() {
         assert_eq!(rejected.kind, WorkflowStoreErrorKind::StaleVersion);
         assert!(futures::poll!(&mut waiting).is_pending());
         drop(fence);
-        tokio::time::timeout(Duration::from_secs(3), waiting)
-            .await
-            .unwrap();
-        assert!((queued.is_current)());
-        assert!(admission());
-        assert!((queued.fence_wait)().is_none());
-
+        assert!(
+            tokio::time::timeout(Duration::from_secs(3), waiting)
+                .await
+                .unwrap()
+        );
+        assert!(harness.managed.stops().is_empty());
         let fence = harness.driver.fence(RUN);
-        let mut waiting = (queued.fence_wait)().unwrap();
-        assert!(futures::poll!(&mut waiting).is_pending());
         let abandoned = harness
             .journal
             .abandon(abandon("current-abandon", version))
             .await
             .unwrap();
-        harness.driver.cancel_workspace_call(RUN);
-        harness
-            .driver
-            .cancel_claimed(abandoned.result.claimed)
-            .await;
-        tokio::time::timeout(Duration::from_secs(3), waiting)
-            .await
-            .unwrap();
-        assert!(!(queued.is_current)());
+        let release = harness.managed.hold_first_stop();
+        tokio::join!(
+            harness.driver.abandon_run(RUN, abandoned.result.claimed),
+            async {
+                until("continuation stop requested", || {
+                    harness.managed.stops().contains(&continuation)
+                })
+                .await;
+                assert!(
+                    harness
+                        .managed
+                        .watches
+                        .borrow()
+                        .contains_key(first.chat_id.as_str())
+                );
+                release.send(()).unwrap();
+            }
+        );
         drop(fence);
-        assert!(!admission());
+        let stops = harness.managed.stops();
+        assert!(!stops.contains(&first));
+        until("all abandoned observers released", || {
+            harness.managed.watches.borrow().is_empty()
+                && harness.driver.state.borrow().attempts.is_empty()
+        })
+        .await;
+        assert_eq!(harness.attempts().await[1].status, AttemptStatus::Unknown);
         assert_eq!(harness.run().await.summary.status, RunStatus::Abandoned);
         harness.close().await;
     });
 }
 
 #[test]
-fn queued_send_keeps_its_fence_after_success_but_stop_revokes_it() {
+fn abandon_stops_a_detached_started_receipt_without_a_live_attempt() {
     on_local(async {
-        let active = Harness::open().await;
-        active.start(SEND, 0).await;
-        active.driver.wake(RUN);
-        active
-            .until_operations("decision after send", |ops| {
-                pending_decisions(ops).len() == 1
+        let harness = Harness::open().await;
+        let attempts = partial_delivery(&harness).await;
+        let first = harness.managed.dispatched(0).turn;
+        let fence = harness.driver.fence(RUN);
+        harness.driver.retire_observers(RUN);
+        until("attempt observers retired", || {
+            harness.managed.watches.borrow().is_empty()
+                && harness.driver.state.borrow().attempts.is_empty()
+        })
+        .await;
+        let abandoned = harness
+            .journal
+            .abandon(AbandonRequest {
+                receipt: receipt("abandon-detached"),
+                run_id: RUN.into(),
+                operation_id: attempts[1].operation_id.clone(),
+                attempt: attempts[1].number,
+                expected_version: harness.run().await.summary.journal_version,
             })
-            .await;
-        let dispatch = active.workspace.send_fence.borrow().clone().unwrap();
-        let queued = active.workspace.queued_send.take().unwrap();
-        assert!(dispatch());
-        let fence = active.driver.fence(RUN);
-        let mut waiting = (queued.fence_wait)().unwrap();
-        assert!(futures::poll!(&mut waiting).is_pending());
-        assert!(active.stop().await.is_empty());
-        active.driver.cancel_workspace_call(RUN);
-        tokio::time::timeout(Duration::from_secs(3), waiting)
             .await
             .unwrap();
-        assert!(!(queued.is_current)());
-        drop(fence);
-        assert!(!dispatch());
-        active.close().await;
-
-        let completed = Harness::open().await;
-        completed
-            .start(
-                r#"
-
-async def run(wf, inputs):
-    delivery = await wf.send_message(["1700000000000001"], "Synthetic message.")
-    return delivery["recipients"][0]["status"]
-
-workflow(name="Send", run=run)
-"#,
-                0,
-            )
+        assert!(abandoned.result.claimed.is_empty());
+        assert!(
+            harness
+                .journal
+                .pending_turns(RUN.into())
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        harness
+            .driver
+            .abandon_run(RUN, abandoned.result.claimed)
             .await;
-        completed.driver.wake(RUN);
-        completed
-            .until_run("completed send", |run| {
-                run.summary.status == RunStatus::Completed
-            })
-            .await;
-        let dispatch = completed.workspace.send_fence.borrow().clone().unwrap();
-        let queued = completed.workspace.queued_send.take().unwrap();
-        assert!(dispatch());
-        let fence = completed.driver.fence(RUN);
-        let mut waiting = (queued.fence_wait)().unwrap();
-        assert!(futures::poll!(&mut waiting).is_pending());
-        completed.driver.seal();
-        tokio::time::timeout(Duration::from_secs(3), waiting)
-            .await
-            .unwrap();
-        assert!(!(queued.is_current)());
-        assert!(!dispatch());
         drop(fence);
-        completed.close().await;
+        assert_eq!(harness.managed.stops(), vec![first]);
+        assert!(harness.run().await.outstanding.can_archive);
+        harness.close().await;
     });
 }
 
 #[test]
-fn a_partial_send_replays_ordered_receipts_without_sending_again() {
+fn stop_revokes_both_started_turns_after_their_receipts_are_recorded() {
     on_local(async {
         let harness = Harness::open().await;
-        harness.start(SEND, 0).await;
+        harness.start(SUBMISSIONS, 2).await;
         harness.driver.wake(RUN);
-        let operations = harness
-            .until_operations("decision after send", |ops| {
+        harness
+            .until_operations("decision after submissions", |ops| {
                 pending_decisions(ops).len() == 1
             })
             .await;
-        assert_eq!(harness.workspace.sent.get(), 1);
+        let fence = harness.driver.fence(RUN);
+        let claimed = harness.stop().await;
+        assert!(claimed.is_empty());
+        harness.driver.cancel_run(RUN, claimed).await;
+        drop(fence);
+        let stops = harness.managed.stops();
+        assert_eq!(stops.len(), 2);
+        for index in 0..2 {
+            let turn = harness.managed.dispatched(index).turn;
+            assert!(stops.contains(&turn));
+            harness.managed.emit(
+                &turn,
+                ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Interrupted,
+                },
+            );
+        }
+        let attempts = harness
+            .until_attempts("both exact interruptions", |attempts| {
+                attempts.len() == 2
+                    && attempts.iter().all(|attempt| {
+                        attempt.turn.as_ref().is_some_and(|turn| {
+                            turn.status()
+                                == garcon_contract::workflows::WorkflowTurnStatus::Interrupted
+                        })
+                    })
+            })
+            .await;
+        assert!(
+            attempts
+                .iter()
+                .all(|attempt| attempt.status == AttemptStatus::Succeeded)
+        );
+        let run = harness.run().await;
+        assert_eq!(run.outstanding.unknown_attempts, 0);
+        assert!(run.outstanding.can_archive);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn replay_preserves_receipt_order_without_resubmitting_either_prompt() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.managed.reply(Reply::Accept);
+        harness.managed.reply(Reply::Refuse);
+        harness.start(SUBMISSIONS, 3).await;
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("refused second submission", |attempts| {
+                attempts
+                    .iter()
+                    .any(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        let refused = attempts
+            .iter()
+            .find(|attempt| attempt.status == AttemptStatus::Failed)
+            .unwrap();
+        assert!(refused.receipt.is_none());
+        assert!(pending_decisions(&harness.operations().await).is_empty());
+        harness
+            .journal
+            .retry(RetryRequest {
+                receipt: receipt("retry"),
+                run_id: RUN.into(),
+                operation_id: refused.operation_id.clone(),
+                attempt: refused.number,
+            })
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
+        let operations = harness
+            .until_operations("decision after submissions", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        let attempts = harness.attempts().await;
+        assert_eq!(harness.managed.count(), 3);
+        assert_ne!(
+            harness.managed.dispatched(1).turn,
+            harness.managed.dispatched(2).turn
+        );
+        let ids = [0, 2].map(|index| {
+            let turn = harness.managed.dispatched(index).turn;
+            let receipt = attempts
+                .iter()
+                .filter_map(|attempt| attempt.receipt.as_ref())
+                .find(|receipt| receipt.turn_id == turn.turn_id)
+                .unwrap();
+            receipt.receipt_id.clone()
+        });
+        assert_ne!(ids[0], ids[1]);
         let (harness, opened) = harness.restart().await;
         harness.driver.recover(&opened).await;
         harness
@@ -342,39 +442,21 @@ fn a_partial_send_replays_ordered_receipts_without_sending_again() {
             .await;
         assert_eq!(
             run.terminal,
-            Some(RunTerminal::Completed {
-                result: json!({"first":"queued", "second":"rejected"})
-            })
+            Some(RunTerminal::Completed { result: json!(ids) })
         );
-        assert_eq!(harness.workspace.sent.get(), 0);
-        assert_eq!(run.summary.budget.launches_used, 0);
+        assert_eq!(harness.managed.count(), 0);
+        assert_eq!(run.summary.budget.launches_used, 3);
         harness.close().await;
     });
 }
 
 #[test]
-fn an_unknown_send_keeps_all_receipts_does_not_retry_or_advance() {
+fn unknown_delivery_preserves_prior_receipt_without_retry_or_advance() {
     on_local(async {
         let harness = Harness::open().await;
-        harness.workspace.uncertain_send.set(true);
-        harness.start(SEND, 0).await;
-        harness.driver.wake(RUN);
-        let attempts = harness
-            .until_attempts("unknown delivery", |attempts| {
-                attempts
-                    .first()
-                    .is_some_and(|attempt| attempt.status == AttemptStatus::Unknown)
-            })
-            .await;
-        assert_eq!(attempts.len(), 1);
-        let events = harness.journal.events(RUN.into(), None).await.unwrap();
-        assert!(events.events.iter().any(|item| matches!(&item.event,
-            JournalEventKind::Unknown { workspace_result: Some(WorkflowWorkspaceResult::SendMessage { recipients }), .. }
-                if recipients.len() == 2
-                    && recipients[0].status == garcon_contract::script_result::ScriptMessageEffectStatus::Queued
-                    && recipients[1].status == garcon_contract::script_result::ScriptMessageEffectStatus::Unknown)));
+        let attempts = partial_delivery(&harness).await;
         assert!(pending_decisions(&harness.operations().await).is_empty());
-        assert_eq!(harness.workspace.sent.get(), 1);
+        assert_eq!(harness.managed.count(), 2);
         let (harness, opened) = harness.restart().await;
         harness.driver.recover(&opened).await;
         harness.driver.wake(RUN);
@@ -382,35 +464,43 @@ fn an_unknown_send_keeps_all_receipts_does_not_retry_or_advance() {
             !harness.driver.state.borrow().passes.contains_key(RUN)
         })
         .await;
-        assert!(harness.workspace.calls.borrow().is_empty());
+        assert_eq!(harness.managed.count(), 0);
+        let replayed = harness.attempts().await;
+        assert_eq!(replayed.len(), 2);
+        assert!(
+            replayed
+                .iter()
+                .any(|attempt| attempt.receipt == attempts[0].receipt)
+        );
+        assert!(
+            replayed
+                .iter()
+                .any(|attempt| attempt.status == AttemptStatus::Unknown)
+        );
         assert!(pending_decisions(&harness.operations().await).is_empty());
         harness.close().await;
     });
 }
 
 #[test]
-fn durable_stop_fences_a_send_waiting_for_destination_custody() {
+fn durable_stop_fences_a_nonblocking_submission_waiting_for_admission() {
     on_local(async {
         let harness = Harness::open().await;
-        harness.start(SEND, 0).await;
-        let (release, held) = oneshot::channel();
-        harness.workspace.hold.replace(Some(held));
+        harness.start(SUBMISSIONS, 2).await;
+        let release = harness.managed.hold_before_fence();
         harness.driver.wake(RUN);
-        until("the held delivery", || {
-            harness.workspace.calls.borrow().len() == 1
-        })
-        .await;
+        harness.until_dispatched(1).await;
         let fence = harness.driver.fence(RUN);
-        harness.stop().await;
-        harness.driver.cancel_workspace_call(RUN);
+        let claimed = harness.stop().await;
+        harness.driver.cancel_run(RUN, claimed).await;
         drop(fence);
         release.send(()).unwrap();
         until("driver idle after Stop", || {
-            !harness.driver.state.borrow().passes.contains_key(RUN)
+            harness.managed.watches.borrow().is_empty()
         })
         .await;
-        assert_eq!(harness.workspace.sent.get(), 0);
-        assert!(pending_decisions(&harness.operations().await).is_empty());
+        assert_eq!(harness.managed.accepted.get(), 0);
+        assert_eq!(harness.managed.count(), 1);
         assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
         harness.close().await;
     });
@@ -423,9 +513,8 @@ fn admission_only_records_one_charged_launch_without_waiting_for_the_terminal() 
         harness
             .start(
                 r#"
-worker = agent(name="worker", prompt="Inspect the sample.")
 async def run(wf, inputs):
-    child = await wf.start_chat(worker, {})
+    child = await wf.start_chat("Inspect the sample.", name="worker")
     return { "chat_id": child["chat_id"], "turn_id": child["turn_id"]}
 
 workflow(name="Admit", run=run)
@@ -448,9 +537,21 @@ workflow(name="Admit", run=run)
             })
         );
         assert_eq!(run.summary.budget.launches_used, 1);
-        assert!(harness.managed.watches.borrow().is_empty());
+        assert!(dispatch.watched);
+        until("completed run releases its observer", || {
+            harness.managed.watches.borrow().is_empty()
+        })
+        .await;
         assert!(harness.managed.stops().is_empty());
         assert_eq!(harness.managed.count(), 1);
+        assert!(run.outstanding.can_archive);
+        let (harness, opened) = harness.restart().await;
+        harness.driver.recover(&opened).await;
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Completed);
+        assert_eq!(run.outstanding.unknown_attempts, 0);
+        assert!(run.outstanding.can_archive);
+        assert!(harness.attempts().await[0].turn.is_none());
         harness.close().await;
     });
 }
@@ -462,10 +563,9 @@ fn workspace_read_is_recorded_without_a_launch_and_is_not_repeated_at_restart() 
         harness
             .start(
                 r#"
-review = user_decision(name="review", prompt="Continue?", choices=[{"id": "yes"}])
 async def run(wf, inputs):
-    chats = await wf.list_chats({ "limit": 1 })
-    return { "count": chats["page"]["total"], "approved": (await wf.ask(review, {}))["choice"] }
+    chats = await wf.list_chats(limit=1)
+    return { "count": chats["page"]["total"], "approved": (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"] }
 
 workflow(name="Read", run=run)
 "#,
@@ -517,10 +617,9 @@ fn workspace_read_that_returns_after_stop_cannot_settle_successfully() {
         harness
             .start(
                 r#"
-worker = agent(name="worker", prompt="Inspect the sample.")
 async def run(wf, inputs):
-    await wf.list_chats({ "limit": 1 })
-    return (await wf.run(worker, {}))["text"]
+    await wf.list_chats(limit=1)
+    return (await wf.start_chat_blocking("Inspect the sample.", name="worker"))["text"]
 
 workflow(name="Read then work", run=run)
 "#,
@@ -568,7 +667,7 @@ async fn start_scheduled(
             definition_id: "scheduled".into(),
             name: request.snapshot.name.clone(),
             expected_head: None,
-            bundle,
+            bundle: *bundle,
         })
         .await
         .unwrap();
@@ -586,11 +685,9 @@ async fn start_scheduled(
 #[test]
 fn only_manual_runs_dispatch_forks_with_approved_destination_permissions() {
     const FORK: &str = r#"
-writer = agent(name="writer", prompt="Draft.")
-editor = agent(name="editor", prompt="Edit.")
 async def run(wf, inputs):
-    draft = await wf.run(writer, {})
-    return await wf.fork(editor, draft["checkpoint"], {})
+    draft = await wf.start_chat_blocking("Draft.", name="writer")
+    return await wf.fork(draft["checkpoint"], "Edit.", name="editor")
 workflow(name="Fork", run=run)
 "#;
     on_local(async {

@@ -41,8 +41,10 @@ use crate::{
     types::ExecutionOperationResult,
 };
 
+mod observed;
 #[cfg(test)]
 mod tests;
+pub use observed::{WorkflowObservedResume, WorkflowResumeOptions};
 
 pub fn require_workflow_conversation(
     directory: &AgentDirectory,
@@ -143,6 +145,7 @@ impl WorkflowControlFence {
 
 #[derive(Clone)]
 pub struct WorkflowControlCheck {
+    pub(crate) reserved_turn: Option<String>,
     check: Rc<dyn Fn() -> ExecutionOperationResult<()>>,
     fence_wait: Option<WorkflowFenceWait>,
 }
@@ -166,6 +169,7 @@ pub(crate) struct WorkflowControlRefused(#[source] Box<dyn Error>);
 impl WorkflowControlCheck {
     pub(crate) fn new(check: impl Fn() -> ExecutionOperationResult<()> + 'static) -> Self {
         Self {
+            reserved_turn: None,
             check: Rc::new(check),
             fence_wait: None,
         }
@@ -449,11 +453,13 @@ impl WorkflowChatControls {
             )
             .into());
         }
-        if matches!(usage, TargetUse::Conversation) {
-            if matches!(
-                chat.permission_mode,
-                PermissionMode::ManualBypass | PermissionMode::BypassPermissions
-            ) {
+        if !matches!(usage, TargetUse::Stop) {
+            if matches!(usage, TargetUse::Conversation)
+                && matches!(
+                    chat.permission_mode,
+                    PermissionMode::ManualBypass | PermissionMode::BypassPermissions
+                )
+            {
                 return Err(DomainError::new(
                     ErrorCode::EXPLICIT_BYPASS_REQUIRED,
                     "A workflow conversational operation cannot use saved bypass permissions",
@@ -491,6 +497,7 @@ impl WorkflowChatControls {
 
 #[derive(Clone, Copy)]
 enum TargetUse {
+    ApprovedConversation,
     Conversation,
     Stop,
 }

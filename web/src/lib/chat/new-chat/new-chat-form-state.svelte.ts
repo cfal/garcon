@@ -537,6 +537,12 @@ export class NewChatFormState {
 		this.#images.revokeAll();
 	}
 
+	selectPinnedPath(executorId: string, path: string): void {
+		this.selectExecutor(executorId);
+		this.selectProjectPath(path);
+		this.showBrowser = false;
+	}
+
 	selectProjectPath(path: string): void {
 		this.projectPath = path;
 		this.clearError();

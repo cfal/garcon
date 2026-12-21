@@ -69,8 +69,14 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
     }
     validation::id("evaluatorVersion", &snapshot.evaluator_version)?;
     validation::id("bundleDigest", &snapshot.bundle_digest)?;
-    validation::id("targetExecutorId", &snapshot.target.executor_id)?;
-    validation::id("targetAgentId", &snapshot.target.agent_id)?;
+    for (field, id) in [
+        ("targetExecutorId", &snapshot.target.executor_id),
+        ("targetAgentId", &snapshot.target.agent_id),
+    ] {
+        if !id.is_empty() {
+            validation::id(field, id)?;
+        }
+    }
     validation::name("name", &snapshot.name)?;
     validation::id("inputsDigest", &snapshot.inputs_digest)?;
     validation::id("previewDigest", &snapshot.consent.preview_digest)?;
@@ -201,10 +207,9 @@ pub(super) fn insert_run(
         origin_json,
     ])?;
     let targets = &request.snapshot.targets;
-    let executors = targets
-        .executors
-        .iter()
-        .chain([&request.snapshot.target.executor_id])
+    let executors = request
+        .snapshot
+        .executor_targets()
         .collect::<std::collections::BTreeSet<_>>();
     for (kind, ids) in [
         ("executor", executors),
@@ -215,6 +220,7 @@ pub(super) fn insert_run(
                 .execute(params![request.run_id, kind, id])?;
         }
     }
+    super::selections::retain(db, changes, &request.run_id, &targets.selections)?;
     let budget = &request.snapshot.budget;
     for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
         budget
@@ -299,6 +305,8 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
         .query_row([run_id], |row| {
             let (_, summary) = summary(db, row)?;
             Ok(RunDetail {
+                approved_scopes: Vec::new(),
+                pending_bypass: Default::default(),
                 summary,
                 snapshot: json_column(row, 12)?,
                 terminal: optional_json_column(row, 13)?,
@@ -314,6 +322,20 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
     };
     if WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version).is_none() {
         return Err(invalid("Unsupported workflow snapshot semantics."));
+    }
+    detail.snapshot.targets.selections =
+        super::selections::accumulated(db, detail.snapshot.targets.selections)?;
+    for (id, settings, approved) in super::store::rows(
+        db,
+        "SELECT operation_id,settings,approved FROM bypass_scopes ORDER BY operation_id",
+        [],
+        |r| Ok((r.get(0)?, json_column(r, 1)?, r.get::<_, bool>(2)?)),
+    )? {
+        if approved {
+            detail.approved_scopes.push(settings);
+        } else {
+            detail.pending_bypass.insert(id, settings);
+        }
     }
     detail.outstanding = outstanding(
         db,
@@ -338,7 +360,16 @@ pub(crate) fn outstanding(
             .query_row([run_id], |row| row.get(0))?)
     };
     let claimed = count("status = 'claimed'")?;
-    let unknown = count(OUTSTANDING_UNKNOWN)?;
+    let unknown = count(UNRESOLVED)?;
+    let pending_stop = status == RunStatus::Stopped
+        && db
+            .prepare_cached(
+                "SELECT 1 FROM workflow_attempts a JOIN turn_evidence t
+         ON t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn
+         WHERE a.run_id=? AND a.status='succeeded' AND t.outcome IS NULL AND t.detached=0
+         AND json_extract(a.receipt_json,'$.delivery')='started' LIMIT 1",
+            )?
+            .exists([run_id])?;
     Ok(RunOutstanding {
         claimed_attempts: claimed,
         unknown_attempts: unknown,
@@ -350,14 +381,15 @@ pub(crate) fn outstanding(
                     | RunStatus::Stopped
                     | RunStatus::Abandoned
             )
+            && !pending_stop
             && claimed == 0
             && (status == RunStatus::Abandoned || unknown == 0),
-        can_abandon: !archived
-            && matches!(
-                status,
-                RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            )
-            && unknown > 0,
+        can_abandon: db
+            .prepare_cached(&format!(
+                "SELECT 1 FROM workflow_attempts WHERE run_id=? AND ({}) LIMIT 1",
+                can_abandon_sql()
+            ))?
+            .exists([run_id])?,
     })
 }
 
@@ -395,6 +427,20 @@ pub(crate) fn claimed_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec
 
 fn outstanding_unknown_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec<AttemptRef>> {
     run_attempts(db, run_id, OUTSTANDING_UNKNOWN)
+}
+
+pub(super) const UNRESOLVED: &str = "((status='unknown' AND late_outcome_json IS NULL)
+    OR (status='succeeded' AND EXISTS(SELECT 1 FROM turn_evidence t
+        WHERE t.chat_id=workflow_attempts.chat_id AND t.turn_id=accepted_turn AND t.uncertain=1)))";
+
+pub(super) fn can_abandon_sql() -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM execution_state e WHERE e.id=workflow_attempts.run_id
+        AND e.archived=0 AND e.status IN ('active','blocked','stopped','completed','failed'))
+        AND ({UNRESOLVED} OR (status='failed' AND EXISTS(SELECT 1 FROM workflow_operations o
+            WHERE o.id=workflow_attempts.operation_id AND o.kind='get_turn'
+              AND o.status='failed' AND o.attempts=workflow_attempts.number)))"
+    )
 }
 
 pub(crate) const OUTSTANDING_UNKNOWN: &str = "status = 'unknown' AND late_outcome_json IS NULL";
@@ -470,6 +516,7 @@ pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultRe
                     &mark,
                 )?;
                 fence_pending(db, &request.run_id)?;
+                super::journal::turns::detach(db, &request.run_id, RunStatus::Stopped, now)?;
                 append_event(
                     db,
                     &request.run_id,
@@ -500,14 +547,6 @@ pub(crate) fn abandon(
 ) -> FaultResult<AbandonedRun> {
     with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
-        if state.archived
-            || !matches!(
-                state.status,
-                RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            )
-        {
-            return Err(conflict("The run can no longer be abandoned."));
-        }
         if state.journal_version != request.expected_version {
             return Err(stale_version(
                 request.expected_version,
@@ -517,7 +556,8 @@ pub(crate) fn abandon(
         let outstanding = db
             .prepare_cached(&format!(
                 "SELECT 1 FROM workflow_attempts
-                 WHERE run_id = ? AND operation_id = ? AND number = ? AND {OUTSTANDING_UNKNOWN}"
+                 WHERE run_id = ? AND operation_id = ? AND number = ? AND ({})",
+                can_abandon_sql()
             ))?
             .exists(params![
                 request.run_id,
@@ -525,7 +565,7 @@ pub(crate) fn abandon(
                 request.attempt
             ])?;
         if !outstanding {
-            return Err(conflict("The attempt is no longer in an unknown state."));
+            return Err(conflict("The attempt is not eligible for abandonment."));
         }
         let mark = RunMark {
             actor: request.receipt.actor.clone(),
@@ -539,6 +579,7 @@ pub(crate) fn abandon(
             &mark,
         )?;
         fence_pending(db, &request.run_id)?;
+        super::journal::turns::detach(db, &request.run_id, RunStatus::Abandoned, now)?;
         let (_, version) = append_event(
             db,
             &request.run_id,

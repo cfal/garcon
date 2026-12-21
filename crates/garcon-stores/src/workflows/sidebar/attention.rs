@@ -10,7 +10,7 @@ pub(super) const ATTENTION_STATUS_SQL: &str = "SELECT status, count(*)
 
 pub(super) const ATTENTION_DECISION_SQL: &str = "SELECT count(*)
      FROM workflow_operations INDEXED BY workflow_operations_status
-     WHERE run_id = ? AND status = 'pending' AND kind = 'user_decision'";
+     WHERE run_id = ? AND status = 'pending' AND (kind = 'user_decision' OR id IN (SELECT operation_id FROM bypass_scopes WHERE approved=0))";
 
 pub(in crate::workflows) fn run_attention(
     db: &Connection,

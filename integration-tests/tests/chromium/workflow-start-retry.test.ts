@@ -19,10 +19,11 @@ import { waitForRunDetail } from '../../support/workflow-runs.js';
 const BASE = '/api/v1/workflows';
 const NAME = 'Synthetic start recovery';
 const RESULT = 'synthetic completion';
-const SOURCE = `unused = shell(name= "declared_command", script = "printf synthetic")
-async def run(wf, inputs):
+const SOURCE = `async def run(wf, inputs):
+    if inputs["run_tests"]:
+        await wf.run_shell("printf synthetic", name="declared_command")
     return "${RESULT}"
-workflow(name="${NAME}", run=run)`;
+workflow(name="${NAME}", inputs={"run_tests": "boolean"}, run=run)`;
 
 function isPost(request: Request, path: string): boolean {
   return request.method() === 'POST' && new URL(request.url()).pathname === `${BASE}${path}`;
@@ -80,12 +81,13 @@ async function preview(
   effectiveFolder: string,
   source: WorkflowLaunchSource,
 ): Promise<WorkflowPreviewResponse> {
-  await configureLaunch(launch, { projectPath: folder, agentId: 'shell' });
+  await configureLaunch(launch, { projectPath: folder });
   const start = launch.locator('[data-workflow-start]');
   const { request, preview: body } = await refreshLaunchPreview(launch);
   expect(request.target.projectPath).toBe(folder);
+  expect(request.inputs).toEqual({ run_tests: false });
   expect(request.source).toEqual(source);
-  expect(body.actions).toEqual([expect.objectContaining({ actionId: 'declared_command', projectPath: effectiveFolder })]);
+  expect(body.actions).toEqual([expect.objectContaining({ actionId: 'declared_command', kind: 'shell', projectPath: effectiveFolder })]);
   await expect(launch.locator('[data-workflow-preview-summary]')).toBeVisible();
   expect(request.budget).toEqual({});
   await expect(start).toBeEnabled();
@@ -205,7 +207,7 @@ test('saved Start replays the original request after its committed reply is lost
     const alternatePreview = await preview(reopened, equivalent, canonical, pinnedSource);
     expect(alternatePreview.previewDigest).toBe(originalPreview.previewDigest);
     expect(alternatePreview.bundleDigest).toBe(definition.bundleDigest);
-    await expect(reopened.getByLabel('Folder', { exact: true })).toHaveValue(equivalent);
+    await expect(reopened.getByRole('textbox', { name: 'Project Path', exact: true })).toHaveValue(equivalent);
     const start = reopened.locator('[data-workflow-start]');
     await expect(start).toBeEnabled();
     const startLabel = await start.innerText();

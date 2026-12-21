@@ -109,7 +109,13 @@ describe('workflow draft session', () => {
 		const { deps } = harness();
 		const session = create(deps);
 		const revision = session.revision;
-		const defaults = { agentId: 'example', model: 'example-model', permissionMode: 'plan', scriptPermissions: { mode: 'off' } } as const;
+		const defaults = {
+			inputDefaults: { reviewer: { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'example', model: 'review' } },
+			agentId: 'example',
+			model: 'example-model',
+			permissionMode: 'plan',
+			scriptPermissions: { mode: 'off' },
+		} as const;
 		session.setRunDefaults(defaults);
 		expect(session.revision).toBeGreaterThan(revision);
 		expect(session.bundle.runDefaults).toEqual(defaults);
@@ -144,6 +150,27 @@ describe('workflow draft session', () => {
 		expect(session.validation.errorCount).toBe(1);
 		expect(session.canLaunch).toBe(false);
 		expect(session.canSave).toBe(false);
+	});
+
+	it('submits the current role prefill as ordinary simulation input and pins it across edits', async () => {
+		const { deps, validations, simulations } = harness();
+		const session = create(deps);
+		const reviewer = { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'example', model: 'review' };
+		session.setRunDefaults({ inputDefaults: { reviewer } });
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		validations[0].reply.resolve(validateResponse({
+			draftRevision: session.revision,
+			program: { name: 'Review', inputs: { reviewer: 'model' }, actions: [] },
+		}));
+		await vi.waitFor(() => expect(session.validation.result).not.toBeNull());
+		const first = session.simulation.run();
+		expect(simulations[0].request.inputs).toEqual({ reviewer });
+		simulations[0].reply.resolve(simulateResponse({ draftRevision: session.revision }));
+		await first;
+		session.setRunDefaults({ inputDefaults: { reviewer: { ...reviewer, model: 'new' } } });
+		expect(session.simulation.sourceStale).toBe(true);
+		void session.simulation.run({ pinned: true });
+		expect(simulations[1].request.inputs).toEqual({ reviewer });
 	});
 
 	it('marks a simulation stale after an edit and never lets a slower older run overwrite a newer one', async () => {

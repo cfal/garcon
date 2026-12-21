@@ -72,6 +72,8 @@ fn snapshot(launches: u32) -> RunSnapshot {
         evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
         bundle_digest: pinned_bundle().digest,
         target: WorkflowTarget {
+            model_spec: None,
+            project_spec: None,
             executor_id: "remote-a".into(),
             project_path: "/synthetic/project".into(),
             agent_id: "agent-a".into(),
@@ -92,6 +94,7 @@ fn snapshot(launches: u32) -> RunSnapshot {
             confirmed_at: "2025-01-02T00:00:00.000Z".into(),
         },
         targets: RunTargets {
+            selections: Vec::new(),
             executors: BTreeSet::from(["remote-a".into()]),
             api_providers: BTreeSet::new(),
         },
@@ -146,7 +149,7 @@ async fn start(harness: &Harness, run_id: &str, launches: u32) {
             receipt: receipt(&format!("start-{run_id}")),
             run_id: run_id.into(),
             source: RunSource::Draft {
-                bundle: pinned_bundle(),
+                bundle: Box::new(pinned_bundle()),
             },
             snapshot: snapshot(launches),
         })
@@ -670,7 +673,7 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
                 receipt: receipt("start-producer"),
                 run_id: RUN_A.into(),
                 source: RunSource::Draft {
-                    bundle: pinned_bundle(),
+                    bundle: Box::new(pinned_bundle()),
                 },
                 snapshot: producer,
             })
@@ -836,7 +839,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
             receipt: receipt(&format!("start-{id}")),
             run_id: "1796947943196001".into(),
             source: RunSource::Draft {
-                bundle: pinned_bundle(),
+                bundle: Box::new(pinned_bundle()),
             },
             snapshot: snapshot(1),
         };

@@ -358,17 +358,12 @@ impl Ports {
         origin: &mut ScriptInvocationOrigin,
         ordinal: u64,
     ) -> Option<Subscription> {
-        if !origin.managed {
-            return None;
-        }
-        let pending = self.coordinator.managed_observer()?.begin_script(
+        self.coordinator.managed_observer()?.track_script(
             origin.ledger_key.chat_id(),
             &origin.run_id,
             ordinal,
-            &origin.lifetime,
-        )?;
-        origin.lifetime = pending.lifetime();
-        Some(Subscription::new(move || drop(pending)))
+            &mut origin.lifetime,
+        )
     }
 
     fn denyable_producer(

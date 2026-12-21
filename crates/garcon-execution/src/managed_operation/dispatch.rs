@@ -41,6 +41,15 @@ impl ManagedOperations {
             &request.input.client_request_id,
         );
         match self.start.submit_managed_start(request).await {
+            Ok(response)
+                if !response.success
+                    || response.chat_id != turn.chat_id
+                    || response.turn_id != turn.turn_id =>
+            {
+                Err(ManagedDispatchError::Uncertain(
+                    "Managed turn acknowledgement mismatch".into(),
+                ))
+            }
             Ok(response) => Ok(ManagedDispatch {
                 turn,
                 accepted_at: response.accepted_at,
@@ -59,6 +68,15 @@ impl ManagedOperations {
         };
         let key = command_ledger_key("fork-run", &request.chat_id, &request.client_request_id);
         match self.fork.submit_managed_point_fork_run(request).await {
+            Ok(response)
+                if !response.accepted.success
+                    || response.accepted.chat_id != turn.chat_id
+                    || response.accepted.turn_id != turn.turn_id =>
+            {
+                Err(ManagedDispatchError::Uncertain(
+                    "Managed turn acknowledgement mismatch".into(),
+                ))
+            }
             Ok(response) => Ok(ManagedDispatch {
                 turn,
                 accepted_at: response.accepted.accepted_at,

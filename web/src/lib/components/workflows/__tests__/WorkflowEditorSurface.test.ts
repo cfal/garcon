@@ -1,3 +1,7 @@
+import { remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
+import { CATALOG_INSTANCE_HEADER } from '$shared/model-catalog';
+import * as modelApi from '$lib/api/model-catalog.js';
+import { nativeCatalogAgent } from '../../../../test/model-catalog';
 import { workflowSnippet } from '$lib/workflows/source/workflow-source-snippets.js';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -108,7 +112,7 @@ describe('WorkflowEditorSurface', () => {
 		await waitFor(() => expect(draft.editor?.isAttached).toBe(true), { timeout: 3000 });
 		expect(draft.editor?.insertAtSelection(workflowSnippet('agent') + '\n')).toBe(true);
 		expect(draft.source.content).toBe(
-			`step = agent(name="step", prompt="Write a summary.")\n${original}`,
+			`step = await wf.start_chat_blocking("Write a summary.")\n${original}`,
 		);
 		expect(draft.editor?.run('undo')).toBe(true);
 		expect(draft.source.content).toBe(original);
@@ -671,6 +675,90 @@ describe('WorkflowEditorSurface authoring layout', () => {
 		workflows.destroy();
 	});
 
+	it.each([remoteExecutor.id, 'offline'])(
+		'keeps mocks usable during discovery and respects the role agent on %s',
+		async (executorId) => {
+			const reply = Promise.withResolvers<Response>();
+			const discover = vi.spyOn(modelApi, 'fetchModelCatalogResponse').mockReturnValue(reply.promise);
+			const workflows = workspace(undefined, undefined, {
+				...resolving,
+				validate: async ({ draftRevision }) => validateResponse({
+					draftRevision,
+					program: {
+						name: 'Review',
+						inputs: { reviewer: 'model' },
+						actions: [{
+							id: 'review', kind: 'agent',
+							settings: { dynamicModel: true }, choices: [], signals: {},
+						}],
+					},
+				}),
+			});
+			const draft = workflows.createDraft();
+			const rendered = await openEditor(workflows, draft);
+			const panel = await showSimulation(rendered, draft);
+			const mock = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="reviewer (JSON)"]')!;
+			const value = JSON.stringify({ kind: 'model', executorId, agentId: 'claude', model: 'example', apiProviderId: null, modelEndpointId: null, thinkingMode: null });
+			await fireEvent.input(mock, { target: { value } });
+			expect(draft.scenario.inputs.reviewer).toBe(value);
+			const picker = panel.querySelector<HTMLElement>('[data-workflow-model-input="reviewer"]')!;
+			const trigger = within(picker).getAllByRole('button')[0];
+			expect(trigger).toHaveProperty('disabled', true);
+			if (executorId === 'offline') {
+				expect(discover).not.toHaveBeenCalled();
+				expect(mock.value).toBe(value);
+				return;
+			}
+			expect(discover.mock.calls[0][0]).toBe(remoteExecutor.id);
+			reply.resolve(Response.json({
+				catalog: { agents: [nativeCatalogAgent('claude', [{ value: 'example', label: 'Worker model' }])] },
+			}, { headers: { [CATALOG_INSTANCE_HEADER]: remoteExecutor.instanceId } }));
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+			expect(trigger.textContent).toContain('Worker model');
+			expect(mock.value).toBe(value);
+			expect(discover).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it('keeps multiline scenario text and synchronizes the role picker with optional mock JSON', async () => {
+		const workflows = workspace(undefined, undefined, {
+			...resolving,
+			validate: async ({ draftRevision }) => validateResponse({
+				draftRevision,
+				program: {
+					name: 'Review',
+					inputs: { topic: 'text', reviewer: 'model' },
+					actions: [{
+						id: 'review', kind: 'agent',
+						settings: { dynamicModel: true }, choices: [], signals: {},
+					}],
+				},
+			}),
+		});
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft);
+		const panel = await showSimulation(rendered, draft);
+		const text = panel.querySelector<HTMLTextAreaElement>('textarea[data-workflow-launch-input="topic"]')!;
+		await fireEvent.input(text, { target: { value: 'one\ntwo' } });
+		expect(draft.scenario.inputs.topic).toBe('one\ntwo');
+		const mock = panel.querySelector<HTMLTextAreaElement>('textarea[aria-label="reviewer (JSON)"]')!;
+		const fallback = { kind: 'model', executorId: 'local', agentId: 'mock', model: 'mock', apiProviderId: null, modelEndpointId: null, thinkingMode: null };
+		expect(JSON.parse(mock.value)).toEqual(fallback);
+		expect(draft.simulation.result?.request.inputs.reviewer).toEqual(fallback);
+		expect(mock.closest('details')?.open).toBe(false);
+		const picker = panel.querySelector<HTMLElement>('[data-workflow-model-input="reviewer"]')!;
+		await fireEvent.click(within(panel).getByText('reviewer (JSON)'));
+		await fireEvent.input(mock, { target: { value: JSON.stringify({ ...fallback, agentId: 'claude', model: 'example' }) } });
+		expect(picker.textContent).toContain('Example');
+		await fireEvent.input(mock, { target: { value: '{' } });
+		expect(draft.scenario.inputsFor(draft.validation.result?.response.program).ok).toBe(false);
+		expect(picker.textContent).not.toContain('Example');
+		await fireEvent.click(within(picker).getByRole('button', { name: 'Choose a model' }));
+		await fireEvent.click(await screen.findByRole('option', { name: /Example/ }));
+		expect(JSON.parse(mock.value)).toMatchObject({ agentId: 'claude', model: 'example' });
+		expect(draft.scenario.inputsFor(draft.validation.result?.response.program).ok).toBe(true);
+	});
+
 	it('summarizes a simulated trace next to the scenario controls', async () => {
 		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(1100);
 		vi.spyOn(HTMLElement.prototype, 'clientHeight', 'get').mockReturnValue(700);
@@ -683,7 +771,7 @@ describe('WorkflowEditorSurface authoring layout', () => {
 		expect(scenario.querySelector<HTMLSelectElement>('[data-workflow-preset]')?.value).toBe(
 			'approve-immediately',
 		);
-		expect(within(scenario).getByLabelText('Topic')).toHaveProperty(
+		expect(within(scenario).getByLabelText('topic (text)')).toHaveProperty(
 			'value',
 			'Synthetic release topic',
 		);

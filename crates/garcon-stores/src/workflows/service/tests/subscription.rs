@@ -84,6 +84,8 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
             evaluator_version: WorkflowSemanticsVersion::Monty.as_str().into(),
             bundle_digest: published.digest.clone(),
             target: WorkflowTarget {
+                model_spec: None,
+                project_spec: None,
                 executor_id: "remote-a".into(),
                 project_path: "/synthetic/project".into(),
                 agent_id: "agent-a".into(),
@@ -104,6 +106,7 @@ fn start_request(run_id: &str, published: &PinnedBundle) -> StartRunRequest {
                 confirmed_at: "2025-01-02T00:00:00.000Z".into(),
             },
             targets: RunTargets {
+                selections: Vec::new(),
                 executors: BTreeSet::from(["remote-a".into()]),
                 api_providers: BTreeSet::new(),
             },

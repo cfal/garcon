@@ -23,10 +23,10 @@ test('an operator can stop an older run with full browser storage and an outstan
       expect(preview.diagnostics.filter(issue => issue.severity === 'error')).toEqual([]);
       return { ...request, previewDigest: preview.previewDigest, confirmBypass: false };
     }
-    const waiting = await launchRequest('Earlier review', `review = user_decision(name= "review", prompt = "Continue?", choices = [ { "id": "yes" } ])
-async def run(wf, inputs):
-    await wf.ask(review, {})
-    return (await wf.ask(review, {}))["choice"]
+    const waiting = await launchRequest('Earlier review', `async def run(wf, inputs):
+    for attempt in [1, 2]:
+        verdict = await wf.ask("Continue?", name="review", choices=[{"id": "yes"}])
+    return verdict["choice"]
 workflow(name="Earlier review", run=run)`);
     const { run } = await client.post<WorkflowRunResponse>(api + '/runs', { ...waiting, requestId: crypto.randomUUID() });
     await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.actionId === 'review'));

@@ -1,11 +1,13 @@
 <script lang="ts">
+	import type { JsonObject } from '$shared/json';
 	import type { WorkflowRun } from '$shared/workflow-types';
 	import { getWorkflowWorkspace } from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import WorkflowLaunchDialog from './WorkflowLaunchDialog.svelte';
 
-	let { prepared, earlier = false, onstarted, onclose }: {
+	let { previousInputs, prepared, earlier = false, onstarted, onclose }: {
+		previousInputs?: JsonObject;
 		prepared: WorkflowPreparedRevision;
 		earlier?: boolean;
 		onstarted: (run: WorkflowRun) => void;
@@ -16,6 +18,7 @@
 		definitionId: prepared.revision.definitionId,
 		revision: prepared.revision.revision,
 	});
+	const defaults = $derived(prepared.bundle.runDefaults);
 	const title = $derived.by(() => {
 		const name = prepared.revision.name;
 		return earlier
@@ -29,7 +32,9 @@
 	{title}
 	source={() => ({ published })}
 	inputSchema={prepared.program?.inputs ?? {}}
-	initialAgentId={prepared.bundle.runDefaults?.agentId}
+	{defaults}
+	{previousInputs}
+	actions={prepared.program?.actions ?? []}
 	receipt={workflows.publishedStartReceipt(published.definitionId, published.revision)}
 	{earlier}
 	{onstarted}

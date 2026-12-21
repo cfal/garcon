@@ -1,17 +1,18 @@
-import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
+import { realpath } from 'node:fs/promises';
+import { effectiveExecutorId } from '../../../contract/executors.js';
+import { isWorkflowModelSpec, WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect as bunExpect, test } from 'bun:test';
 import { expect, type Locator, type Page } from 'playwright/test';
-import type { WorkflowDefinition, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
+import type { WorkflowDefinition, WorkflowDefinitionResponse, WorkflowModelSpec, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withTimeout } from '../../support/deferred.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { importAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions } from '../../support/workflow-browser-scenarios.js';
-import { configureLaunch, editorSurface, openLiveRunById, openNewWorkflow, openWorkflowLibrary, runSurface, saveAndRun, savedRow, showSimulationPane } from '../../support/workflow-browser.js';
+import { chooseWorkflowModel, configureLaunch, editorSurface, openLaunchDefaults, openLiveRunById, openNewWorkflow, openWorkflowLibrary, refreshLaunchPreview, runSurface, saveAndRun, savedRow, selectLaunchExecutor, showSimulationPane } from '../../support/workflow-browser.js';
 
-const CHOICE_SOURCE = `check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" }, { "id": "no" } ])
-async def run(wf, inputs):
-    return (await wf.ask(check, {}))["choice"]
+const CHOICE_SOURCE = `async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}]))["choice"]
 workflow(name="Synthetic choice", run=run)
 `;
 
@@ -117,7 +118,9 @@ test('Run on an unsaved draft saves a linked workflow and launches the saved sel
     await replaceSource(page, draft, CHOICE_SOURCE);
     await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
     const launch = await saveAndRun(draft, 'Synthetic saved run');
-    const summary = await configureLaunch(launch, { projectPath: integration.executionDirs.project, agentId: 'shell' });
+    await expect(launch.locator('[data-workflow-launch-folder], [data-workflow-launch-model], [data-workflow-launch-agent]')).toHaveCount(0);
+    const summary = launch.locator('[data-workflow-preview-summary]');
+    await expect(summary).toBeVisible({ timeout: 15_000 });
     await expect(summary.locator('summary').filter({ hasText: 'choose' })).toContainText('You');
     await summary.getByText('Run details', { exact: true }).click();
     await expect(summary.getByText('No launch limit', { exact: true })).toBeVisible();
@@ -157,18 +160,129 @@ test('Run on an unsaved draft saves a linked workflow and launches the saved sel
   });
 }, 180_000);
 
-test('bypass is authorized by the Run with bypass action alone', async () => {
+test('a workflow keeps writer and reviewer choices separate without changing saved prefills', async () => {
+  await withChromiumFixture('workflow-role-models', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const { client, executionDirs, directAgents, fakeProviders } = integration;
+    const name = 'Synthetic two-role review';
+    const task = 'Summarize the patch.\n\nCheck the revised tests.';
+    const source = `async def run(wf, inputs):
+    draft = await wf.start_chat_blocking("Synthetic drafting step", name="write", model=inputs["author"], data={"task": inputs["task"]})
+    review = await wf.start_chat_blocking("Synthetic review step", name="review", model=inputs["reviewer"], data={"draft": draft["text"]})
+    return {"task": inputs["task"], "review": review["text"]}
+workflow(name="${name}", inputs={"task": "text", "author": "model", "reviewer": "model"}, run=run)`;
+    const route = ({ agentId, provider }: typeof directAgents.openAi): WorkflowModelSpec => ({
+      kind: 'model', executorId: client.executorId, thinkingMode: 'none',
+      agentId, model: provider.model, apiProviderId: provider.providerId, modelEndpointId: provider.endpointId,
+    });
+    const author = route(directAgents.openAi);
+    const reviewer = route(directAgents.anthropic);
+    const base = '/api/v1/workflows';
+    const saved = await client.post<WorkflowDefinition>(`${base}/definitions/publish`, {
+      definitionId: crypto.randomUUID(), requestId: crypto.randomUUID(), name,
+      bundle: { ...singleFileWorkflowBundle(source), runDefaults: { inputDefaults: { reviewer: { ...author, thinkingMode: null } } } },
+    });
+    const published = { definitionId: saved.definitionId, revision: saved.revision };
+    await openWorkspace(page, integration.garcon.baseUrl);
+    const launch = page.getByRole('dialog', { name: `Run ${name}`, exact: true });
+    const open = async () => {
+      const library = await openWorkflowLibrary(page);
+      await savedRow(library, saved.definitionId).getByRole('button', { name: 'Run', exact: true }).click();
+      await expect(launch).toBeVisible();
+      await openLaunchDefaults(launch);
+      await selectLaunchExecutor(launch, client.executorId);
+    };
+    await open();
+    const writerField = launch.locator('[data-workflow-model-input="author"]');
+    const reviewField = launch.locator('[data-workflow-model-input="reviewer"]');
+    const trigger = '[data-slot="model-selector-trigger"]';
+    const start = launch.getByRole('button', { name: 'Run', exact: true });
+    await expect(launch.locator('[data-workflow-launch-model]')).toHaveCount(0);
+    await expect(reviewField.locator(trigger)).toContainText('Integration Echo');
+    await expect(start).toBeDisabled();
+
+    phase('checking the compact role picker and preserving the saved reviewer on dismissal');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await reviewField.locator(trigger).click();
+    const compact = page.locator('[data-slot="model-selector-compact"]');
+    await expect(compact).toBeVisible();
+    await page.keyboard.press('Escape');
+    await expect(compact).toBeHidden();
+    await expect(reviewField.locator(trigger)).toContainText('Integration Echo');
+    await page.setViewportSize({ width: 1600, height: 900 });
+
+    phase('selecting distinct models and entering a multiline task');
+    const projectPath = await realpath(executionDirs.project);
+    await launch.locator('[data-workflow-launch-folder]').fill(projectPath);
+    const input = launch.getByRole('textbox', { name: /^task\b/i });
+    await input.fill(task);
+    await expect(input).toHaveValue(task);
+    await chooseWorkflowModel(reviewField, {
+      agent: /^Anthropic\b/, provider: 'Integration Fake Anthropic', model: 'Integration Anthropic Echo',
+    });
+    await expect(start).toBeDisabled();
+    await chooseWorkflowModel(writerField, {
+      agent: /^Chat Completions\b/, provider: 'Integration Fake OpenAI', model: 'Integration Echo',
+    });
+    await expect(reviewField.locator(trigger)).toContainText('Integration Anthropic Echo');
+    await expect(start).toBeEnabled({ timeout: 15_000 });
+    const { request, preview } = await refreshLaunchPreview(launch);
+    bunExpect(request.source).toEqual({ published });
+    bunExpect(request.target).toMatchObject({ executorId: client.executorId, projectPath });
+    bunExpect(request.target.modelSpec).toBeUndefined();
+    bunExpect(request.inputs).toMatchObject({ task, author, reviewer });
+    bunExpect(isWorkflowModelSpec(request.inputs.author)).toBe(true);
+    bunExpect(isWorkflowModelSpec(request.inputs.reviewer)).toBe(true);
+    bunExpect(preview.bundleDigest).toBe(saved.bundleDigest);
+    const steps = [['write', author], ['review', reviewer]] as const;
+    await expect(launch.getByText('Model Chosen later', { exact: true })).toHaveCount(steps.length);
+    for (const [actionId] of steps) {
+      bunExpect(preview.actions.find(action => action.actionId === actionId)).toMatchObject({
+        dynamicModel: true, executorId: client.executorId, projectPath,
+      });
+    }
+    bunExpect(fakeProviders.openAi.requests()).toHaveLength(0);
+    bunExpect(fakeProviders.anthropic.requests()).toHaveLength(0);
+    const [reply] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'POST'
+        && new URL(response.url()).pathname === `${base}/runs`),
+      start.click(),
+    ]);
+    bunExpect(reply.ok()).toBe(true);
+    const sent: WorkflowStartRequest = reply.request().postDataJSON();
+    bunExpect(sent.inputs).toEqual(request.inputs);
+    bunExpect(sent.target).toEqual(request.target);
+    bunExpect(sent.previewDigest).toBe(preview.previewDigest);
+    const { run }: WorkflowRunResponse = await reply.json();
+    await expect(runSurface(page, `workflow-run:${run.runId}`)).toBeVisible();
+    const detail = await waitForRunDetail(integration, run.runId, value => value.run.status === 'completed');
+    bunExpect(detail.run).toMatchObject({ runId: run.runId, published, bundleDigest: saved.bundleDigest });
+    bunExpect(detail.inputs).toEqual(request.inputs);
+    for (const [actionId, model] of steps) {
+      const chatId = detail.trace.find(step => step.actionId === actionId)?.attempts[0]?.chatId;
+      if (!chatId) throw new Error(`Missing chat for ${actionId}`);
+      const { chat } = await client.getChatSnapshot(chatId, 0);
+      bunExpect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+      bunExpect(chat).toMatchObject({
+        agentId: model.agentId, model: model.model, apiProviderId: model.apiProviderId, modelEndpointId: model.modelEndpointId, projectPath,
+      });
+    }
+    bunExpect(fakeProviders.openAi.requests()).toMatchObject([{ body: { model: author.model } }]);
+    bunExpect(fakeProviders.anthropic.requests()).toMatchObject([{ body: { model: reviewer.model } }]);
+    bunExpect(detail.result).toMatchObject({ task });
+    const head = await client.get<WorkflowDefinitionResponse>(`${base}/definitions/detail?id=${saved.definitionId}`);
+    bunExpect(head.definition).toEqual(saved);
+    await open();
+    await expect(reviewField.locator(trigger)).toContainText('Integration Echo');
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('the step inherits the selected launch model and only Run with bypass authorizes it', async () => {
   await withChromiumFixture('workflow-bypass-consent', async ({ page, integration, assertNoBrowserErrors }) => {
     const reviewer = integration.directAgents.openAi;
     const prompt = 'Write the synthetic consent note.';
-    const source = `write = agent(name= "write",
-  prompt = ${JSON.stringify(prompt)},
-  model = ${JSON.stringify(reviewer.provider.model)},
-  api_provider_id = ${JSON.stringify(reviewer.provider.providerId)},
-  model_endpoint_id = ${JSON.stringify(reviewer.provider.endpointId)},
-  permission_mode = "bypassPermissions")
-async def run(wf, inputs):
-    return (await wf.run(write, {}))["text"]
+    const source = `async def run(wf, inputs):
+    return (await wf.start_chat_blocking(${JSON.stringify(prompt)}, name="write", permission_mode="bypassPermissions"))["text"]
 workflow(name="Synthetic bypass consent", run=run)
 `;
     const runs = () => integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs');
@@ -181,7 +295,20 @@ workflow(name="Synthetic bypass consent", run=run)
     const launch = await saveAndRun(draft, 'Synthetic bypass consent');
     const summary = await configureLaunch(launch, {
       executorId: integration.client.executorId, projectPath: integration.executionDirs.project, agentId: reviewer.agentId,
+      modelChoice: { agent: /^Chat Completions\b/, provider: 'Integration Fake OpenAI', model: 'Integration Echo' },
     });
+    const { model, providerId: apiProviderId, endpointId: modelEndpointId } = reviewer.provider;
+    const modelSelection = { model, apiProviderId, modelEndpointId };
+    const canonicalProject = await realpath(integration.executionDirs.project);
+    const { request, preview } = await refreshLaunchPreview(launch);
+    bunExpect(request.target).toMatchObject({
+      executorId: integration.client.executorId, projectPath: integration.executionDirs.project,
+      modelSpec: { kind: 'model', executorId: integration.client.executorId, agentId: reviewer.agentId, ...modelSelection, thinkingMode: 'none' },
+    });
+    bunExpect(preview.actions).toMatchObject([{
+      actionId: 'write', agentId: reviewer.agentId, ...modelSelection, permissionMode: 'bypassPermissions',
+      executorId: request.target.executorId, projectPath: canonicalProject,
+    }]);
     await expect(summary.locator('[data-workflow-preview-permission="bypassPermissions"]')).toBeVisible();
     await summary.locator('summary').filter({ hasText: 'write' }).click();
     await expect(summary.locator('[data-workflow-step-kind]')).toBeVisible();
@@ -190,7 +317,12 @@ workflow(name="Synthetic bypass consent", run=run)
     await expect(consent).toHaveCount(0);
     bunExpect((await runs()).runs).toHaveLength(0);
     bunExpect(integration.fakeProviders.openAi.requests()).toHaveLength(0);
-    const run = await startSavedRun(launch, 'Run with bypass');
+    const [start, run] = await Promise.all([
+      page.waitForRequest(request => request.method() === 'POST'
+        && new URL(request.url()).pathname === '/api/v1/workflows/runs'),
+      startSavedRun(launch, 'Run with bypass'),
+    ]);
+    bunExpect(start.postDataJSON()).toMatchObject({ target: request.target, previewDigest: preview.previewDigest });
     await expect(run.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'completed', { timeout: 20_000 });
     await expect(run.getByRole('heading', { level: 2, name: 'Synthetic bypass consent', exact: true })).toBeVisible();
     const listed = (await runs()).runs;
@@ -198,6 +330,11 @@ workflow(name="Synthetic bypass consent", run=run)
     bunExpect(listed[0]).toMatchObject({ published: { revision: 1 }, name: 'Synthetic bypass consent' });
     const detail = await integration.client.get<WorkflowRunDetail>(
       `/api/v1/workflows/runs/detail?runId=${encodeURIComponent(listed[0].runId)}`);
+    const chatId = detail.trace[0]?.attempts[0]?.chatId;
+    if (!chatId) throw new Error('Missing workflow agent chat');
+    const snapshot = await integration.client.getChatSnapshot(chatId, 0);
+    bunExpect(effectiveExecutorId(snapshot.chat.executorId)).toBe(request.target.executorId);
+    bunExpect(snapshot.chat).toMatchObject({ projectPath: canonicalProject, agentId: reviewer.agentId, ...modelSelection });
     const requests = integration.fakeProviders.openAi.requests();
     bunExpect(requests).toMatchObject([{ body: { model: reviewer.provider.model } }]);
     bunExpect(requests[0]?.lastUserText).toContain(prompt);
@@ -223,13 +360,15 @@ for (const response of ['Script only', 'text plus Script']) {
         });
         await client.waitForTurnTerminal(target, turn.turnId);
         const source = await saveWorkflowSource(client, {
-          ...singleFileWorkflowBundle(`reader = agent(name="read", prompt="Synthetic context request")
-async def run(wf, inputs):
-    return (await wf.run(reader, {}))["text"]
+          ...singleFileWorkflowBundle(`async def run(wf, inputs):
+    return (await wf.start_chat_blocking("Synthetic context request", name="read"))["text"]
 workflow(name="Synthetic approval", run=run)`),
           runDefaults: {
-            agentId: agent.agentId, model: agent.provider.model, permissionMode: 'default',
-            apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
+            permissionMode: 'default',
+            modelSpec: {
+              kind: 'model', executorId: client.executorId, thinkingMode: null, agentId: agent.agentId, model: agent.provider.model,
+              apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
+            },
           },
         });
         const held = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic context request') });

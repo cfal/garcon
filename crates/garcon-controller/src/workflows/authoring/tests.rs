@@ -24,6 +24,8 @@ impl WorkflowEvaluator for RecordingEvaluator {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
+        _: Option<garcon_contract::workflows::WorkflowTarget>,
+        _: Option<&garcon_contract::workflows::WorkflowData>,
         _: &Interrupt,
     ) -> WorkflowValidateResponse {
         self.seen

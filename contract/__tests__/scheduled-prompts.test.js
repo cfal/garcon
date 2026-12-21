@@ -364,3 +364,32 @@ it('keeps workflow restrictions distinct from otherwise identical ordinary tasks
     expect(normalizeScheduledPromptsDetails({ snapshot, workflowPromptIds })).toBeNull();
   }
 });
+
+it('round-trips scheduled workflow model selections and rejects invalid overrides', () => {
+  const route = { executorId: 'remote', projectPath: '/project', agentId: 'agent' };
+  const schedule = {
+    type: 'published-workflow', definitionId: 'workflow', revision: 1, remainingFirings: 2,
+    inputs: { reviewer: { agentId: 'review', model: 'other' } }, budget: {},
+  };
+  const modelSpec = {
+    kind: 'model', executorId: 'remote', agentId: 'agent', model: 'm',
+    apiProviderId: 'p', modelEndpointId: 'e', thinkingMode: 'high',
+  };
+  const projectSpec = { kind: 'project', executorId: 'remote', projectPath: '/project' };
+  for (const target of [route, { ...route, modelSpec }, { ...route, modelSpec, projectSpec }]) {
+    const wire = { ...schedule, target };
+    const decoded = normalizeScheduledPromptTarget(JSON.parse(JSON.stringify(wire)));
+    expect(decoded).toStrictEqual(wire);
+    expect(JSON.parse(JSON.stringify(decoded))).toStrictEqual(wire);
+  }
+  for (const override of [
+    { modelSelection: { model: 'm' } }, { modelSpec: null }, { projectSpec: {} },
+    { modelSpec: { ...modelSpec, apiProviderId: null } },
+    { modelSpec: { ...modelSpec, agentId: 'other' } },
+    { modelSpec: { ...modelSpec, executorId: 'local' } },
+    { projectSpec: { ...projectSpec, executorId: 'local' } },
+    { projectSpec: { ...projectSpec, projectPath: '/other' } },
+  ]) {
+    expect(normalizeScheduledPromptTarget({ ...schedule, target: { ...route, ...override } })).toBeNull();
+  }
+});

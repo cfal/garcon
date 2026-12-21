@@ -9,10 +9,10 @@ import { Deferred, withTimeout } from '../../support/deferred.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { singleFileWorkflowBundle, startWorkflowWithoutBypass } from '../../support/workflow-runs.js';
 import {
-  REVIEW_LOOP_NODES, configureLaunch, editorSurface, expectGraphNotPainted, expectServedWebBuild, hitsOutsideGraph,
-  mockWorkflowAuthoring, openLiveRunById, openNewWorkflow, openWorkflowLibrary, openWorkspace,
-  panGraph, paintedGraph, refreshLaunchPreview, runSimulation, runSurface, saveLibraryCopy, savedRow, selectTab,
-  selectedNode, showSimulationPane, sourceContent, tabFor, typeIntoSource,
+  REVIEW_LOOP_NODES, WORKFLOW_CONTROLLER_CAPABILITIES, configureLaunch, editorSurface, expectGraphNotPainted, expectServedWebBuild,
+  hitsOutsideGraph, mockWorkflowAuthoring, openLiveRunById, openNewWorkflow, openWorkflowLibrary, openWorkspace, panGraph,
+  paintedGraph, refreshLaunchPreview, runSimulation, runSurface, saveLibraryCopy, savedRow, selectFieldExecutor, selectTab, selectedNode,
+  showSimulationPane, sourceContent, tabFor, typeIntoSource,
 } from '../../support/workflow-browser.js';
 
 test('a new workflow draft mounts its source editor on first open', async () => {
@@ -55,9 +55,14 @@ test('More actions opens the Workflows Library with its actions and catalog with
     }
     await row.getByRole('button', { name: 'Edit', exact: true }).click();
     const editor = page.locator('[data-workflow-editor-surface]');
-    await editor.getByRole('button', { name: 'Run defaults' }).click();
+    await editor.getByRole('button', { name: 'Run defaults', exact: true }).click();
     const defaults = page.getByRole('dialog', { name: 'Run defaults', exact: true });
-    await defaults.getByRole('button', { name: 'Use launch agent', exact: true }).click();
+    const executorId = integration.client.executorId;
+    const modelField = defaults.locator('[data-workflow-model-input]');
+    await selectFieldExecutor(modelField, executorId);
+    const trigger = modelField.locator('[data-slot="model-selector-trigger"]');
+    await expect(trigger).toContainText('Choose a model');
+    await trigger.click();
     const picker = page.locator('[data-slot="model-selector-columns"]');
     await picker.getByRole('button', { name: /^Codex\b/ }).click();
     const model = picker.getByRole('option').first();
@@ -65,7 +70,7 @@ test('More actions opens the Workflows Library with its actions and catalog with
     await model.click();
     await picker.getByRole('button', { name: /^Default Provider default effort/ }).click();
     await expect(picker).toBeHidden();
-    await expect(defaults.locator('[data-slot="model-selector-trigger"]')).toContainText(label);
+    await expect(trigger).toContainText(label);
     await defaults.getByLabel('Garcon Script restriction').selectOption('off');
     await defaults.getByRole('button', { name: 'Done', exact: true }).click();
     await expect(editor.locator('[data-workflow-validation-status]')).toHaveText('No problems');
@@ -85,11 +90,15 @@ test('More actions opens the Workflows Library with its actions and catalog with
     expect(copy.revision).toBe(1);
     expect(copy.bundleDigest).toBe(updated.bundleDigest);
     const { bundle } = await integration.client.get<{ bundle: WorkflowBundle }>(`/api/v1/workflows/bundles?digest=${copy.bundleDigest}`);
-    expect(bundle.runDefaults).toMatchObject({ agentId: 'codex', model: expect.any(String), scriptPermissions: { mode: 'off' } });
+    expect(bundle.runDefaults).toMatchObject({
+      modelSpec: { kind: 'model', executorId, agentId: 'codex', model: expect.any(String) },
+      scriptPermissions: { mode: 'off' },
+    });
     expect(bundle.files['main.py']).toContain('Synthetic library entry');
     await savedRow(library, copy.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();
-    await editor.getByRole('button', { name: 'Run defaults' }).click();
-    await expect(defaults.locator('[data-slot="model-selector-trigger"]')).toContainText(label);
+    await editor.getByRole('button', { name: 'Run defaults', exact: true }).click();
+    await expect(trigger).toContainText(label);
+    if (executorId !== 'local') await expect(modelField.getByRole('combobox', { name: 'Executor', exact: true })).toHaveValue(executorId);
     await expect(defaults.getByLabel('Garcon Script restriction')).toHaveValue('off');
     assertNoBrowserErrors();
   });
@@ -104,13 +113,14 @@ test('a closed library drops pending Duplicate and controller previews never sta
     const simple = await publish('Controller only', `async def run(wf, inputs):
     return "synthetic"
 workflow(name="Controller only", run=run)`);
-    const dynamic = await publish('Dynamic target', `async def run(wf, inputs):
-    return await wf.send_message(inputs["recipient"], "Synthetic delivery")
-workflow(name="Dynamic target", inputs={"recipient": "text"}, run=run)`);
+    const inputOnly = await publish('Input only', `async def run(wf, inputs):
+    return "Synthetic delivery for " + inputs["recipient"]
+workflow(name="Input only", inputs={"recipient": "text"}, run=run)`);
     await openWorkspace(page, integration);
     const { sessions } = await integration.client.listChats();
     expect(sessions).toHaveLength(1);
-    const recipient = sessions[0].id;
+    const chatIds = sessions.map(session => session.id);
+    const recipient = 'Synthetic recipient';
     const mutations: string[] = [];
     const previews: WorkflowPreviewRequest[] = [];
     page.on('request', request => {
@@ -140,7 +150,7 @@ workflow(name="Dynamic target", inputs={"recipient": "text"}, run=run)`);
       await page.keyboard.press('Escape');
       await expect(library).toHaveCount(0);
       await openWorkflowLibrary(page);
-      await expect(savedRow(library, dynamic.definitionId)).toBeVisible();
+      await expect(savedRow(library, inputOnly.definitionId)).toBeVisible();
     } finally {
       release.resolve();
     }
@@ -148,33 +158,31 @@ workflow(name="Dynamic target", inputs={"recipient": "text"}, run=run)`);
     await expect(page.getByRole('dialog', { name: 'Duplicate', exact: true })).toHaveCount(0);
     await expect(page.locator('[data-workflow-launch]')).toHaveCount(0);
     expect(previews).toEqual([]);
-    for (const definition of [dynamic, simple]) {
+    for (const definition of [inputOnly, simple]) {
       phase(`checking the workspace catalog for ${definition.name}`);
       await savedRow(library, definition.definitionId).getByRole('button', { name: 'Run', exact: true }).click();
       const launch = page.getByRole('dialog', { name: `Run ${definition.name}`, exact: true });
-      if (definition === dynamic) await launch.locator('[data-workflow-launch-inputs] input').fill(recipient);
-      const target = { executorId: integration.client.executorId, projectPath: integration.executionDirs.project, agentId: 'shell' };
-      const summary = await configureLaunch(launch, target);
+      if (definition === inputOnly) await launch.getByRole('textbox', { name: /^recipient\b/ }).fill(recipient);
+      const summary = await configureLaunch(launch, { projectPath: '' });
+      await expect(launch.locator('[data-workflow-launch-executor], [data-workflow-launch-folder]')).toHaveCount(0);
       const { request, preview } = await refreshLaunchPreview(launch);
-      expect(request.target).toEqual(target);
+      expect(request.target).toEqual({ executorId: integration.client.executorId, projectPath: '', agentId: '' });
       expect(request.source).toEqual({ published: { definitionId: definition.definitionId, revision: definition.revision } });
-      expect(request.inputs).toEqual(definition === dynamic ? { recipient } : {});
+      expect(request.inputs).toEqual(definition === inputOnly ? { recipient } : {});
       expect(preview.actions).toEqual([]);
       expect(preview.controllerActions.scope).toBe('workspace');
-      expect([...preview.controllerActions.capabilities].sort()).toEqual([
-        'listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'sendMessage',
-        'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt',
-      ].sort());
+      expect(preview.controllerActions.capabilities).toHaveLength(WORKFLOW_CONTROLLER_CAPABILITIES.length);
+      expect([...preview.controllerActions.capabilities].sort()).toEqual([...WORKFLOW_CONTROLLER_CAPABILITIES].sort());
       const access = summary.locator('[data-workflow-controller-actions]');
       const disclosure = access.locator('summary');
       await expect(disclosure).toBeVisible();
-      await expect(disclosure).toHaveText('Can read, message and stop chats, manage tickets and schedule prompts across the workspace');
+      await expect(disclosure).not.toContainText('message');
       await disclosure.click();
       await expect(access.getByText('The workflow can choose chats on any executor and workspace tickets as it runs.')).toBeVisible();
       const capabilities = access.getByRole('listitem');
-      await expect(capabilities).toHaveCount(10);
+      await expect(capabilities).toHaveCount(WORKFLOW_CONTROLLER_CAPABILITIES.length);
       expect((await capabilities.allTextContents()).sort()).toEqual([
-        'List chats', 'Capture checkpoint', 'Search transcripts', 'Read chat', 'Send message', 'Resume chat',
+        'List chats', 'Capture checkpoint', 'Search transcripts', 'Read chat', 'Resume chat',
         'Stop chat', 'List and read tickets and their history', 'Write ticket', 'Schedule prompt',
       ].sort());
       await expect(launch.locator('[data-workflow-start]')).toBeEnabled();
@@ -183,7 +191,7 @@ workflow(name="Dynamic target", inputs={"recipient": "text"}, run=run)`);
       await expect(page.getByRole('dialog', { name: 'Duplicate', exact: true })).toHaveCount(0);
     }
     expect((await integration.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toEqual([]);
-    expect((await integration.client.listChats()).sessions.map(session => session.id)).toEqual([recipient]);
+    expect((await integration.client.listChats()).sessions.map(session => session.id)).toEqual(chatIds);
     expect(mutations).toEqual([]);
     assertNoBrowserErrors();
   });
@@ -228,10 +236,26 @@ test('the modal preserves draft text and resizes the simulation graph before sta
     await expect(simulation).toHaveAttribute('data-workflow-simulation-layout', 'stacked');
     await expect(separator).toBeHidden();
     await expect(graph).toBeVisible();
-    const controls = simulation.locator('[data-workflow-simulation-controls]');
-    const graphBox = (await graph.boundingBox())!;
-    const controlsBox = (await controls.boundingBox())!;
-    expect(controlsBox.y).toBeGreaterThanOrEqual(graphBox.y + graphBox.height - 1);
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => simulation.evaluate((root, expectedWidth) => {
+        const board = root.querySelector('[data-workflow-simulation-graph]');
+        const viewport = board?.querySelector('[data-workflow-graph]')?.getBoundingClientRect();
+        const toolbar = board?.querySelector('button[aria-label="Zoom in"]')?.parentElement;
+        const controls = root.querySelector('[data-workflow-simulation-controls]')?.getBoundingClientRect();
+        if (!board || !viewport || !toolbar || !controls) return null;
+        const bounds = board.getBoundingClientRect();
+        const bar = toolbar.getBoundingClientRect();
+        const buttons = Array.from(toolbar.querySelectorAll('button'), button => button.getBoundingClientRect());
+        return {
+          width: window.innerWidth,
+          stacked: root.getAttribute('data-workflow-simulation-layout') === 'stacked',
+          fits: bounds.width <= expectedWidth && viewport.width > 0 && viewport.height > 0,
+          separate: viewport.bottom <= bar.top && bar.bottom <= bounds.bottom && bounds.bottom <= controls.top + 1,
+          touchTargets: buttons.filter(rect => rect.width >= 44 && rect.height >= 44).length,
+        };
+      }, width)).toEqual({ width, stacked: true, fits: true, separate: true, touchTargets: 3 });
+    }
     expect(await modal.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
     await draft.getByRole('tab', { name: 'Editor', exact: true }).click();
     await expect(sourceContent(draft)).toContainText('synthetic');
@@ -295,9 +319,8 @@ test('the real validate and simulate routes paint the starter trace and hide it 
   });
 }, 180_000);
 
-const CHOICE_SOURCE = `check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" }, { "id": "no" } ])
-async def run(wf, inputs):
-    return (await wf.ask(check, {}))["choice"]
+const CHOICE_SOURCE = `async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}]))["choice"]
 workflow(name="Synthetic live choice", run=run)
 `;
 
@@ -354,7 +377,7 @@ test('the real workflow service shows a waiting live decision that hides with it
 const IMPORTED_SOURCE = {
   entry: 'flows/main.py', semanticsVersion: WORKFLOW_SEMANTICS,
   files: {
-    'flows/main.py': 'check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" } ])\nasync def run(wf, inputs):\n    return (await wf.ask(check, {}))["choice"]\nworkflow(name="Imported synthetic", run=run)\n',
+    'flows/main.py': 'async def run(wf, inputs):\n    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}]))["choice"]\nworkflow(name="Imported synthetic", run=run)\n',
     'flows/lib/helper.py': '﻿# synthetic helper\r\ngreeting = "café \u{1F600}"\r\n',
     'flows/prompts/draft.md': 'Line with "quotes", a tab\tand \\ backslashes.\n',
   },
@@ -438,7 +461,7 @@ test('workflow source import and export round-trip exact bytes into independent 
 const CRLF_SOURCE = {
   entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
   files: {
-    'main.py': 'check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" } ])\r\nasync def run(wf, inputs):\r\n    return (await wf.ask(check, {}))["choice"]\r\nworkflow(name="Synthetic CRLF", run=run)\r\n',
+    'main.py': 'async def run(wf, inputs):\r\n    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}]))["choice"]\r\nworkflow(name="Synthetic CRLF", run=run)\r\n',
     'lib/helper.py': '﻿# synthetic helper\r\ngreeting = "test"\r\n',
   },
 };

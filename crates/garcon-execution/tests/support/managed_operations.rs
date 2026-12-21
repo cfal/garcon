@@ -280,6 +280,7 @@ struct Harness {
     chats: Rc<ChatRegistry>,
     commands: Rc<ForkCommands>,
     observer: Rc<ManagedTurnObserver>,
+    transcripts: Rc<TranscriptLedgerService>,
     lock: Rc<KeyedLock>,
 }
 
@@ -487,11 +488,8 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
             new_ownership_epoch: Some(Rc::new(|| "child-epoch".into())),
         }),
     });
-    let observer = ManagedTurnObserver::new(
-        chats.clone(),
-        Rc::new(TranscriptLedgerService::new(store, Default::default())),
-        queue.as_ref(),
-    );
+    let transcripts = Rc::new(TranscriptLedgerService::new(store, Default::default()));
+    let observer = ManagedTurnObserver::new(chats.clone(), transcripts.clone(), queue.as_ref());
     Harness {
         queue,
         ports,
@@ -501,6 +499,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         chats,
         commands,
         observer,
+        transcripts,
         lock,
     }
 }
@@ -1262,3 +1261,187 @@ async fn a_lost_fork_copy_is_copy_only_uncertainty_and_a_retry_creates_no_child(
 
 #[path = "managed_operations/browser_fork.rs"]
 mod browser_fork;
+
+#[tokio::test]
+async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
+    use garcon_execution::workflow_control::WorkflowResumeOptions;
+    use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+    LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "idle",
+                "checked-not-steerable",
+                "checked-unknown",
+                "held-queued-steer",
+                "held-control-capture",
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), scenario).await;
+                let (_executor_root, executors, _) =
+                    garcon_remote_client::executor_manager_fixture::fixture().await;
+                let controls = WorkflowChatControls::new(
+                    harness.commands.session.clone(),
+                    harness.queue.clone(),
+                    executors,
+                    harness.commands.fork.ownership.clone(),
+                );
+                let fence = WorkflowControlFence {
+                    deadline: 1000.0,
+                    signal: CancellationToken::new(),
+                    is_current: Rc::new(|| true),
+                };
+                let target = controls
+                    .capture_conversational_target(id(SOURCE), &fence)
+                    .await
+                    .unwrap();
+                let producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+                let active = (scenario != "idle").then(|| {
+                    harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+                    harness
+                        .queue
+                        .reserve_direct_turn(&id(SOURCE), &child_turn())
+                        .unwrap()
+                });
+                let submitting = controls.resume_observed(
+                    WorkflowControlIdentity {
+                        run_id: "run-00000000000000000000000000000001".into(),
+                        operation_id: "synthetic-operation".into(),
+                        attempt: 1,
+                        approved_by: "browser:local".into(),
+                    },
+                    target,
+                    "Synthetic prompt".into(),
+                    fence,
+                    WorkflowResumeOptions {
+                        turn_id: "reserved".into(),
+                        allow_steer: true,
+                        approved_bypass: false,
+                    },
+                );
+                let replacing = async {
+                    if scenario == "held-queued-steer" {
+                        harness.ports.steer_entered.notified().await;
+                        producer
+                            .sink()
+                            .publish(AgentProducerEvent::RunEnded {
+                                run_id: TURN.into(),
+                                outcome: AgentRunOutcome::Interrupted,
+                                working_directory: None,
+                            })
+                            .unwrap();
+                        harness.transcripts.drain_commit_notifications().await;
+                        harness.ports.steer_released.notify_one();
+                    }
+                    if scenario == "held-control-capture" {
+                        harness.ports.capture_entered.notified().await;
+                        harness
+                            .queue
+                            .release_direct_turn(active.as_ref().unwrap())
+                            .await
+                            .unwrap();
+                        let replacement = harness
+                            .queue
+                            .reserve_direct_turn(&id(SOURCE), &identity("replacement"))
+                            .unwrap();
+                        harness.ports.capture_released.notify_one();
+                        Some(replacement)
+                    } else {
+                        None
+                    }
+                };
+                let (result, replacement) = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(submitting, replacing)
+                })
+                .await
+                .unwrap();
+                match scenario {
+                    "checked-not-steerable" | "held-control-capture" => {
+                        assert!(matches!(result, Err(ManagedDispatchError::Refused(_))));
+                        assert!(
+                            !harness
+                                .ports
+                                .effects
+                                .borrow()
+                                .iter()
+                                .any(|e| e[0] == "steer")
+                        );
+                    }
+                    "checked-unknown" => {
+                        assert!(matches!(result, Err(ManagedDispatchError::Uncertain(_))))
+                    }
+                    _ => {
+                        let mut receipt = result.unwrap();
+                        assert!(!receipt.uncertain_start);
+                        assert_eq!(receipt.steered, active.is_some());
+                        assert_eq!(
+                            receipt.turn.turn_id,
+                            if receipt.steered { TURN } else { "reserved" }
+                        );
+                        assert_eq!(receipt.watch.key(), &receipt.turn);
+                        if receipt.steered {
+                            assert!(matches!(
+                                receipt.watch.next().await,
+                                Some(ManagedTurnEvent::Settled {
+                                    evidence: ManagedTurnEvidence::Interrupted
+                                })
+                            ));
+                        }
+                        drop(receipt);
+                    }
+                }
+                let control = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert!(control.entries.is_empty() && control.control_entries.is_empty());
+                if let Some(owner) = replacement.or(active) {
+                    assert!(harness.queue.owns_execution(SOURCE));
+                    harness.queue.release_direct_turn(&owner).await.unwrap();
+                }
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn exact_stop_captures_the_core_interruption_before_the_abort_returns() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "suppressed-drain").await;
+            let _producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+            let turn = child_turn();
+            let _reservation = harness
+                .queue
+                .reserve_direct_turn(&id(SOURCE), &turn)
+                .unwrap();
+            let mut watch = harness
+                .observer
+                .watch_passive(ManagedTurnKey {
+                    chat_id: id(SOURCE),
+                    turn_id: TURN.into(),
+                })
+                .unwrap();
+            harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+            let interrupt = async {
+                harness.ports.aborting.notified().await;
+                harness.transcripts.interrupt_run(SOURCE).unwrap().unwrap();
+                harness.transcripts.drain_commit_notifications().await;
+                harness.ports.abort.notify_one();
+            };
+            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(harness.queue.stop_exact_turn(SOURCE, &turn), interrupt)
+            })
+            .await
+            .unwrap();
+            assert_eq!(outcome.unwrap(), ManagedStopOutcome::InterruptRequested);
+            assert!(matches!(
+                watch.next().await,
+                Some(ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Interrupted
+                })
+            ));
+        })
+        .await;
+}

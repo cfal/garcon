@@ -114,8 +114,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         if parsed.workflow_runs.iter().any(|(id, run)| {
             sessions.contains_key(id.as_str())
                 || run.definition_id.is_empty()
-                || run.project_path.is_empty()
-                || run.executor_id.is_empty()
+                || (!run.project_path.is_empty() && run.executor_id.is_empty())
         }) {
             return Err(invalid("Invalid workflow run identity"));
         }

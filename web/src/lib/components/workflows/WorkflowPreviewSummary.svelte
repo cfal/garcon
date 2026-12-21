@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { agentLabelFor } from '$lib/agents/agent-labels.js';
 	import { UNLIMITED_LAUNCHES } from '$lib/workflows/launch/workflow-launch-limit.js';
 	import { permissionLabel } from './workflow-permission-label.js';
 	import type { WorkflowControllerCapability, WorkflowPreviewResponse } from '$shared/workflow-types';
@@ -23,7 +24,6 @@
 		captureCheckpoint: m.workflow_workspace_capture_checkpoint,
 		searchTranscripts: m.workflow_workspace_search_transcripts,
 		readChat: m.workflow_workspace_read_chat,
-		sendMessage: m.workflow_workspace_send_message,
 		resumeAgent: m.workflow_workspace_resume_agent,
 		stopAgent: m.workflow_workspace_stop_agent,
 		ticketRead: m.workflow_controller_ticket_read,
@@ -50,17 +50,24 @@
 		</details>
 	{/if}
 	{#if preview.actions.length}<h3 class="font-semibold">{m.workflow_preview_actions()}</h3>{/if}
-	<ul class="divide-y divide-border">
+	<ul class="@container/steps divide-y divide-border">
 		{#each preview.actions as action (action.actionId)}
 			<li>
 				<details>
 					<summary class="cursor-pointer list-none rounded-sm py-2 focus-visible:ring-2 focus-visible:ring-ring">
-						<span class="grid grid-cols-[minmax(0,1fr)_minmax(0,1fr)] items-center gap-x-2 gap-y-1 sm:grid-cols-[2fr_1fr_1fr]">
-							<span class="font-medium max-sm:col-span-2">› {action.actionId}</span>
-							<span>{action.kind === 'user_decision' ? m.workflow_preview_you() : action.agentId ?? operationKindLabel(action.kind)}</span>
-							<span data-workflow-preview-permission={action.permissionMode ?? ''}>
+						<span class="grid grid-cols-[minmax(0,1fr)_fit-content(65%)] items-center gap-x-3 gap-y-1 @lg/steps:grid-cols-[minmax(0,1fr)_minmax(0,2fr)_fit-content(35%)]">
+							<span class="font-medium">› {action.actionId}</span>
+							<span class="col-span-full min-w-0 @lg/steps:col-span-1">
+								{action.kind === 'user_decision' ? m.workflow_preview_you() : action.agentId ? agentLabelFor(action.agentId) : operationKindLabel(action.kind)}
+								{#if action.dynamicModel}<span class="block">{m.workflow_preview_model({ model: m.workflow_chosen_later() })}</span>{/if}
+								{#if action.dynamicProject}<span class="block">{m.workflow_project_later()}</span>{/if}
+								{#if action.kind === 'agent' && action.model && !action.dynamicModel}
+									<span class="block text-muted-foreground">{action.model}</span>
+								{/if}
+							</span>
+							<span class="col-start-2 row-start-1 min-w-0 justify-self-end @lg/steps:col-start-3" data-workflow-preview-permission={action.permissionMode ?? ''}>
 								{#if action.permissionMode}
-									<span class="rounded bg-muted px-1.5 py-0.5 font-medium text-foreground">{permissionLabel(action.permissionMode)}</span>
+									<span class="block rounded bg-muted px-1.5 py-0.5 text-center font-medium text-foreground">{permissionLabel(action.permissionMode)}</span>
 									{#if action.inherited.includes('permissionMode')}<span class="sr-only"> {m.workflow_preview_inherited()}</span>{/if}
 								{/if}
 							</span>

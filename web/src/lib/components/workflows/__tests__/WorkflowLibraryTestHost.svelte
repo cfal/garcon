@@ -1,7 +1,9 @@
 <script lang="ts">
+	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import { untrack } from 'svelte';
 	import {
 		setAppShell,
+		setRemoteSettings,
 		setExecutors,
 		setModelCatalog,
 		setNotifications,
@@ -57,6 +59,7 @@
 		setNotifications(notifications);
 		setAppShell(appShell);
 		setScheduledPrompts(schedules);
+		setRemoteSettings(createRemoteSettingsStore());
 		setExecutors(executors);
 		setModelCatalog(modelCatalog ?? new ModelCatalogStore());
 		setWorkspaceContext(workspaceContext);

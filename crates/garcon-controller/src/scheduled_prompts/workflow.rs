@@ -47,6 +47,16 @@ impl WorkflowDispatch {
     }
 }
 
+fn scheduled_launch(config: WorkflowScheduleConfig) -> TriggeredWorkflowPreview {
+    TriggeredWorkflowPreview {
+        definition_id: config.definition_id,
+        revision: config.revision,
+        target: config.target,
+        inputs: config.inputs,
+        budget: config.budget,
+    }
+}
+
 fn start_identity(
     grant: &WorkflowScheduleGrant,
     schedule_id: String,
@@ -97,16 +107,7 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
         signal: &CancellationToken,
     ) -> ExecutorResult<WorkflowPreviewResponse> {
         self.service()?
-            .preview_triggered(
-                TriggeredWorkflowPreview {
-                    definition_id: config.definition_id.clone(),
-                    revision: config.revision,
-                    target: config.target.clone(),
-                    inputs: config.inputs.clone(),
-                    budget: config.budget.clone(),
-                },
-                signal,
-            )
+            .preview_triggered(scheduled_launch(config.clone()), signal)
             .await
     }
 
@@ -125,13 +126,7 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
                 TriggeredWorkflowStart {
                     actor: grant.actor,
                     actor_username: grant.username,
-                    launch: TriggeredWorkflowPreview {
-                        definition_id: config.definition_id,
-                        revision: config.revision,
-                        target: config.target,
-                        inputs: config.inputs,
-                        budget: config.budget,
-                    },
+                    launch: scheduled_launch(config),
                     preview_digest: grant.plan_digest,
                     origin,
                     receipt,
@@ -177,5 +172,50 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
         self.service()?
             .retain_definition_head(config.definition_id.clone(), config.revision, signal)
             .await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::workflows::WorkflowValidateRequest;
+
+    #[test]
+    fn scheduled_route_reaches_inherited_action_settings() {
+        garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
+        let config: WorkflowScheduleConfig = serde_json::from_value(json!({
+            "definitionId":"example","revision":1,"inputs":{},"budget":{"maxLaunches":1},
+            "schedule":{"type":"once","runAtUtc":"2030-01-01T09:00:00.000Z"},"maxFirings":1,
+            "target":{
+                "executorId":"remote","agentId":"agent-a","projectPath":"/project",
+                "modelSpec":{"kind":"model","executorId":"remote","agentId":"agent-a",
+                    "model":"chosen","apiProviderId":"provider-a","modelEndpointId":"endpoint-a","thinkingMode":"high"},
+                "projectSpec":{"kind":"project","executorId":"remote","projectPath":"/project"}
+            }
+        })).unwrap();
+        let launch = scheduled_launch(
+            garcon_js::json::from_slice(&serde_json::to_vec(&config).unwrap()).unwrap(),
+        );
+        let request: WorkflowValidateRequest = serde_json::from_value(json!({
+            "draftRevision":1,"bundle":{
+                "entry":"main.py","semanticsVersion":garcon_workflows::SEMANTICS_VERSION,
+                "files":{"main.py":"async def run(wf, inputs):\n    return await wf.start_chat_blocking('Draft', name='write')\nworkflow(name='Example', run=run)\n"}
+            }
+        })).unwrap();
+        let validated = garcon_workflows::validate_for_target(
+            &request,
+            Some(launch.target),
+            Some(&launch.inputs),
+            &garcon_workflows::Interrupt::new(),
+        );
+        let program = validated.program.unwrap();
+        let settings = &program.actions[0].settings;
+        assert_eq!(settings.executor_id.as_deref(), Some("remote"));
+        assert_eq!(settings.project_path.as_deref(), Some("/project"));
+        assert_eq!(settings.agent_id.as_deref(), Some("agent-a"));
+        assert_eq!(settings.model.as_deref(), Some("chosen"));
+        assert_eq!(settings.api_provider_id.as_deref(), Some("provider-a"));
+        assert_eq!(settings.model_endpoint_id.as_deref(), Some("endpoint-a"));
+        assert_eq!(json!(settings.thinking_mode), "high");
     }
 }

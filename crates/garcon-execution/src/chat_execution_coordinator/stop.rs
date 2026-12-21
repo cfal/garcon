@@ -260,6 +260,11 @@ impl ChatExecutionCoordinator {
                 let _ = running.wait().await;
                 continue;
             }
+            if let Some(run) = turn.turn_id.as_deref()
+                && let Some(observer) = self.managed_observer()
+            {
+                observer.note_exact_stop(chat_id, run);
+            }
             let outcome = self
                 .request_stop(chat_id, ChatStopIntent::Stop)
                 .wait()
