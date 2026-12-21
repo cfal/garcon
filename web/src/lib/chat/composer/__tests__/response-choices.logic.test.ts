@@ -270,6 +270,29 @@ describe('formatResponseChoiceAnswers', () => {
 it.each(['Which files changed?', 'Which tests failed?', 'Which packages were updated?'])('keeps informational reports as text: %s', (prompt) => {
 	expect(parseChoiceSet(`${prompt}\n- package.json\n- src/main.ts`)).toBeNull();
 });
+it.each([
+	"Here's the plan:\n1. Refactor the parser\n2. Add tests\n\nShall I proceed?",
+	'I made these changes:\n- Updated styling\n- Added tests\n\nWould you like me to commit them?',
+	'Failing tests:\n- auth.test.ts\n- db.test.ts\n\nShould I fix them now?',
+	'Next steps:\n1. Refactor the parser\n2. Add tests\n\nDo you want me to start?',
+	'Summary:\n- Updated styling\n- Added tests\n\nIf that looks right, shall I open the PR?',
+	'I made these changes:\n- Updated styling\n- Added tests\n\nWould you like me to commit them, or keep going?',
+	"Here's the plan:\n1. Refactor the parser\n2. Add tests\n\nHow would you like to proceed?",
+	"Here's the plan:\n1. Refactor the parser\n2. Add tests\n\nWhat do you think?",
+	"Here's the plan:\n1. Refactor the parser\n2. Add tests\n\nWhat would you like me to do next?",
+	'Shall I proceed with the following?\n1. Refactor the parser\n2. Add tests',
+	'Do you want any of these features?\n- Search\n- Export',
+])('keeps a list followed or led by a yes/no or open question as text: %s', (content) => {
+	expect(parseChoiceSet(content)).toBeNull();
+});
+it.each([
+	['Should we use Postgres or SQLite?\n- Postgres\n- SQLite', 'Should we use Postgres or SQLite?'],
+	['Available databases:\n- Postgres\n- SQLite\n\nWould you prefer Postgres or SQLite?', 'Would you prefer Postgres or SQLite?'],
+	['I can fix these:\n- auth.test.ts\n- db.test.ts\n\nWhich of these should I fix first?', 'Which of these should I fix first?'],
+	['What would you like me to do next?\n1. Refactor the parser\n2. Add tests', 'What would you like me to do next?'],
+])('keeps explicit choices, including yes/no questions that name the options: %s', (content, prompt) => {
+	expect(parseChoiceSet(content)?.questions[0].prompt).toBe(prompt);
+});
 it.each(['Select all that apply.', 'Choose one or more.', 'Pick multiple options.'])('reads a selection directive before the prompt: %s', (directive) => {
 	expect(parseChoiceSet(`${directive}\nWhich features do you want?\n- Search\n- Export`)?.questions[0].allowMultiple).toBe(true);
 });

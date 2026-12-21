@@ -65,10 +65,43 @@ function isChoicePrompt(value: string): boolean {
 	if (/\b(?:steps|instructions|commands)\b/i.test(value)) return false;
 	return (
 		/[?？]$/.test(value) &&
-		/\b(?:prefer|choose|select|pick|would you like|do you want|should (?:I|we)|shall (?:I|we)|what would you|what do you|how would you (?:most )?like)\b/i.test(
+		/\b(?:prefer|choose|select|pick|would you like|do you want|should (?:I|we)|shall (?:I|we)|how would you (?:most )?like)\b/i.test(
 			value,
 		)
 	);
+}
+
+const YES_NO_CLAUSE =
+	/^(?:(?:ok(?:ay)?|so|then|great|alright|also|and|or|but|now|if so|otherwise)\s+)*(?:shall|should|would|will|do|does|did|can|could|may|might|is|are|was|were|have|has|want)\b/i;
+
+function optionKey(label: string): string {
+	return label.split(/\s+[—–-]\s+|\s*\(|:\s/)[0].trim().toLowerCase();
+}
+
+function namesOptions(prompt: string, choices: readonly ChoiceLine[]): boolean {
+	const lower = prompt.toLowerCase();
+	const named = choices.filter((choice) => {
+		const key = optionKey(choice.label);
+		return key.length > 1 && lower.includes(key);
+	});
+	return /\bor\b/i.test(prompt) && named.length >= 2;
+}
+
+function isYesNoQuestion(prompt: string): boolean {
+	if (!/[?？]$/.test(prompt) || /\b(?:which|one of|either)\b/i.test(prompt)) return false;
+	return prompt
+		.split(/[,;:.!?？—–]+/)
+		.map((clause) => clause.trim())
+		.some((clause) => YES_NO_CLAUSE.test(clause));
+}
+
+function referencesChoiceList(prompt: string): boolean {
+	return /\b(?:which|one of|either|options?|choices?|these|those|above|prefer|choose|select|pick)\b/i.test(prompt);
+}
+
+function hasExplicitChoiceIntent(prompt: NearbyPrompt, block: ChoiceBlock): boolean {
+	if (isYesNoQuestion(prompt.prompt) && !namesOptions(prompt.prompt, block.choices)) return false;
+	return prompt.index < block.start || referencesChoiceList(prompt.prompt);
 }
 
 export function isResponseChoiceReminder(content: string): boolean {
@@ -197,7 +230,7 @@ export function parseResponseChoices(content: string): ResponseChoiceSet | null 
 		const nextPrompt = leading[index + 1];
 		const afterBoundary = nextPrompt ? selectionCueStart(lines, nextPrompt.index, block.end + 1) : lines.length;
 		const prompt = adjacentPrompt(lines, block, leading[index], afterBoundary);
-		if (!prompt) continue;
+		if (!prompt || !hasExplicitChoiceIntent(prompt, block)) continue;
 		const cueStart = selectionCueStart(lines, Math.min(prompt.index, block.start), index ? blocks[index - 1].end + 1 : 0);
 		const cues = lines.slice(cueStart, afterBoundary).filter((_line, offset) => !block.indices.includes(cueStart + offset)).join('\n');
 		if (hasResponseChoiceLimit(cues)) continue;
