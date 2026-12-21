@@ -15,7 +15,13 @@ import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertio
 
 test.each([
   ['claude-opus-5-6', 'Opus 5.6'],
+  ['claude-opus-5-6[1000k]', 'Opus 5.6 (1M)'],
+  ['claude-opus-5-5', 'Opus 5.5'],
   ['claude-sonnet-5-6', 'Sonnet 5.6'],
+  ['claude-sonnet-5-6[1000k]', 'Sonnet 5.6 (1M)'],
+  ['claude-sonnet-5-5', 'Sonnet 5.5'],
+  ['claude-haiku-5-5', 'Haiku 5.5'],
+  ['claude-fable-5-2', 'Fable 5.2'],
 ])('Claude offers %s and sends its exact ID to the model', async (model, label) => {
   const environment = await startScriptedClaudeTestEnvironment();
   try {
@@ -35,7 +41,7 @@ test.each([
         model,
       });
       await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor });
-      expect(environment.model.requests().map(request => request.body.model)).toEqual([model]);
+      expect(environment.model.requests().map(request => request.body.model)).toEqual([model.split('[')[0]]);
       environment.model.assertSettled();
     }, { serverEnvironment: environment.serverEnvironment });
   } finally {

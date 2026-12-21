@@ -32,24 +32,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -962,24 +1022,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -1996,24 +2116,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -2673,24 +2853,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -3603,24 +3843,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -3755,24 +4055,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -4705,24 +5065,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -4937,24 +5357,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -5867,24 +6347,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -6825,24 +7365,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -7817,24 +8417,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -8934,24 +9594,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -10083,24 +10803,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -11012,24 +11792,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -12052,24 +12892,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -13022,24 +13922,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -14130,24 +15090,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -16032,24 +17052,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -17887,24 +18967,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -18889,24 +20029,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19021,24 +20221,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19153,24 +20413,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19285,24 +20605,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19417,24 +20797,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19815,24 +21255,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -20785,24 +22285,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -22055,24 +23615,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -22995,24 +24615,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -23999,24 +25679,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -24929,24 +26669,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -25859,24 +27659,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -26789,24 +28649,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -27719,24 +29639,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -28946,24 +30926,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -29916,24 +31956,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -30992,24 +33092,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -31962,24 +34122,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -33233,24 +35453,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -34198,24 +36478,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -35601,24 +37941,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -36571,24 +38971,84 @@
                   "label": "Claude",
                   "models": [
                     {
-                      "label": "Opus",
+                      "label": "Opus (Default)",
                       "supportsImages": true,
                       "value": "opus"
                     },
                     {
-                      "label": "Sonnet",
+                      "label": "Opus 5.6",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6"
+                    },
+                    {
+                      "label": "Opus 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-6[1000k]"
+                    },
+                    {
+                      "label": "Opus 5.5",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5"
+                    },
+                    {
+                      "label": "Opus 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-opus-5-5[1000k]"
+                    },
+                    {
+                      "label": "Sonnet (Default)",
                       "supportsImages": true,
                       "value": "sonnet"
                     },
                     {
-                      "label": "Haiku",
+                      "label": "Sonnet 5.6",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6"
+                    },
+                    {
+                      "label": "Sonnet 5.6 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-6[1000k]"
+                    },
+                    {
+                      "label": "Sonnet 5.5",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5"
+                    },
+                    {
+                      "label": "Sonnet 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-sonnet-5-5[1000k]"
+                    },
+                    {
+                      "label": "Haiku (Default)",
                       "supportsImages": true,
                       "value": "haiku"
                     },
                     {
-                      "label": "Fable",
+                      "label": "Haiku 5.5",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5"
+                    },
+                    {
+                      "label": "Haiku 5.5 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-haiku-5-5[1000k]"
+                    },
+                    {
+                      "label": "Fable (Default)",
                       "supportsImages": true,
                       "value": "fable"
+                    },
+                    {
+                      "label": "Fable 5.2",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2"
+                    },
+                    {
+                      "label": "Fable 5.2 (1M)",
+                      "supportsImages": true,
+                      "value": "claude-fable-5-2[1000k]"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -37591,24 +40051,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -38556,24 +41076,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,

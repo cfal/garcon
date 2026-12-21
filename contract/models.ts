@@ -6,12 +6,22 @@ export interface SharedModelOption {
 
 export const CLAUDE_MODELS = {
   OPTIONS: [
-    { value: 'opus', label: 'Opus', supportsImages: true },
-    { value: 'sonnet', label: 'Sonnet', supportsImages: true },
-    { value: 'haiku', label: 'Haiku', supportsImages: true },
-    { value: 'fable', label: 'Fable', supportsImages: true },
+    { value: 'opus', label: 'Opus (Default)', supportsImages: true },
     { value: 'claude-opus-5-6', label: 'Opus 5.6', supportsImages: true },
+    { value: 'claude-opus-5-6[1000k]', label: 'Opus 5.6 (1M)', supportsImages: true },
+    { value: 'claude-opus-5-5', label: 'Opus 5.5', supportsImages: true },
+    { value: 'claude-opus-5-5[1000k]', label: 'Opus 5.5 (1M)', supportsImages: true },
+    { value: 'sonnet', label: 'Sonnet (Default)', supportsImages: true },
     { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6', supportsImages: true },
+    { value: 'claude-sonnet-5-6[1000k]', label: 'Sonnet 5.6 (1M)', supportsImages: true },
+    { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', supportsImages: true },
+    { value: 'claude-sonnet-5-5[1000k]', label: 'Sonnet 5.5 (1M)', supportsImages: true },
+    { value: 'haiku', label: 'Haiku (Default)', supportsImages: true },
+    { value: 'claude-haiku-5-5', label: 'Haiku 5.5', supportsImages: true },
+    { value: 'claude-haiku-5-5[1000k]', label: 'Haiku 5.5 (1M)', supportsImages: true },
+    { value: 'fable', label: 'Fable (Default)', supportsImages: true },
+    { value: 'claude-fable-5-2', label: 'Fable 5.2', supportsImages: true },
+    { value: 'claude-fable-5-2[1000k]', label: 'Fable 5.2 (1M)', supportsImages: true },
   ] satisfies SharedModelOption[],
   DEFAULT: 'opus',
 };

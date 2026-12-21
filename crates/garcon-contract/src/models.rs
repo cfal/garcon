@@ -32,12 +32,22 @@ const fn model(
 
 pub const CLAUDE_MODELS: SharedModelOptions = SharedModelOptions {
     options: &[
-        model("opus", "Opus", true),
-        model("sonnet", "Sonnet", true),
-        model("haiku", "Haiku", true),
-        model("fable", "Fable", true),
+        model("opus", "Opus (Default)", true),
         model("claude-opus-5-6", "Opus 5.6", true),
+        model("claude-opus-5-6[1000k]", "Opus 5.6 (1M)", true),
+        model("claude-opus-5-5", "Opus 5.5", true),
+        model("claude-opus-5-5[1000k]", "Opus 5.5 (1M)", true),
+        model("sonnet", "Sonnet (Default)", true),
         model("claude-sonnet-5-6", "Sonnet 5.6", true),
+        model("claude-sonnet-5-6[1000k]", "Sonnet 5.6 (1M)", true),
+        model("claude-sonnet-5-5", "Sonnet 5.5", true),
+        model("claude-sonnet-5-5[1000k]", "Sonnet 5.5 (1M)", true),
+        model("haiku", "Haiku (Default)", true),
+        model("claude-haiku-5-5", "Haiku 5.5", true),
+        model("claude-haiku-5-5[1000k]", "Haiku 5.5 (1M)", true),
+        model("fable", "Fable (Default)", true),
+        model("claude-fable-5-2", "Fable 5.2", true),
+        model("claude-fable-5-2[1000k]", "Fable 5.2 (1M)", true),
     ],
     default: "opus",
 };
