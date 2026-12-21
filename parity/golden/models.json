@@ -196,79 +196,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -1186,79 +1166,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -2308,79 +2268,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -3017,79 +2957,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -4219,79 +4139,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -5521,79 +5421,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -6511,79 +6391,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -7529,79 +7389,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -8581,79 +8421,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     },
                     {
                       "apiProviderId": "parity_catalog",
@@ -9758,79 +9578,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   },
                   {
                     "apiProviderId": "parity_catalog",
@@ -10967,79 +10767,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -11956,79 +11736,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -13056,79 +12816,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -14086,79 +13826,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -15254,79 +14974,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -17412,79 +17112,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -19131,79 +18811,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -21419,79 +21079,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -22449,79 +22089,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -24779,79 +24399,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -25843,79 +25443,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -26833,79 +26413,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -27823,79 +27383,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -28813,79 +28353,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -29803,79 +29323,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -31090,79 +30590,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -32120,79 +31600,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -33256,79 +32716,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -34286,79 +33726,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -35617,79 +35037,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -36642,79 +36042,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -38105,79 +37485,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -39135,79 +38495,59 @@
                   "label": "Codex",
                   "models": [
                     {
-                      "label": "GPT-5.5",
-                      "supportsImages": true,
-                      "value": "gpt-5.5"
-                    },
-                    {
-                      "label": "GPT-6.3-Astra",
+                      "label": "6.3 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.3-astra"
                     },
                     {
-                      "label": "GPT-6.2-Sol",
+                      "label": "6.2 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.2-sol"
                     },
                     {
-                      "label": "GPT-6.2-Astra",
+                      "label": "6.2 Astra",
                       "supportsImages": true,
                       "value": "gpt-6.2-astra"
                     },
                     {
-                      "label": "GPT-6-Astra",
+                      "label": "6 Astra",
                       "supportsImages": true,
                       "value": "gpt-6-astra"
                     },
                     {
-                      "label": "GPT-6.1-Sol",
+                      "label": "6.1 Sol",
                       "supportsImages": true,
                       "value": "gpt-6.1-sol"
                     },
                     {
-                      "label": "GPT-6.1-Terra",
+                      "label": "6.1 Terra",
                       "supportsImages": true,
                       "value": "gpt-6.1-terra"
                     },
                     {
-                      "label": "GPT-6-Sol",
+                      "label": "6 Sol",
                       "supportsImages": true,
                       "value": "gpt-6-sol"
                     },
                     {
-                      "label": "GPT-6-Luna",
+                      "label": "6 Luna",
                       "supportsImages": true,
                       "value": "gpt-6-luna"
                     },
                     {
-                      "label": "GPT-5.6-Sol",
+                      "label": "5.6 Sol",
                       "supportsImages": true,
                       "value": "gpt-5.6-sol"
                     },
                     {
-                      "label": "GPT-5.6-Terra",
+                      "label": "5.6 Terra",
                       "supportsImages": true,
                       "value": "gpt-5.6-terra"
                     },
                     {
-                      "label": "GPT-5.6-Luna",
+                      "label": "5.6 Luna",
                       "supportsImages": true,
                       "value": "gpt-5.6-luna"
-                    },
-                    {
-                      "label": "GPT-5.4",
-                      "supportsImages": true,
-                      "value": "gpt-5.4"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex",
-                      "supportsImages": true,
-                      "value": "gpt-5.3-codex"
-                    },
-                    {
-                      "label": "GPT-5.3 Codex Spark",
-                      "supportsImages": false,
-                      "value": "gpt-5.3-codex-spark"
                     }
                   ],
                   "requiresStrictModelDiscovery": false,
@@ -40215,79 +39555,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -41240,79 +40560,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,

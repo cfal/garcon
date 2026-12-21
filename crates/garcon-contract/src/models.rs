@@ -79,21 +79,17 @@ pub fn is_codex_sol_model(model: Option<&str>) -> bool {
 
 pub const CODEX_MODELS: SharedModelOptions = SharedModelOptions {
     options: &[
-        model("gpt-5.5", "GPT-5.5", true),
-        model(GPT_6_3_ASTRA_MODEL, "GPT-6.3-Astra", true),
-        model(GPT_6_2_SOL_MODEL, "GPT-6.2-Sol", true),
-        model(GPT_6_2_ASTRA_MODEL, "GPT-6.2-Astra", true),
-        model(GPT_6_ASTRA_MODEL, "GPT-6-Astra", true),
-        model(GPT_6_1_SOL_MODEL, "GPT-6.1-Sol", true),
-        model(GPT_6_1_TERRA_MODEL, "GPT-6.1-Terra", true),
-        model(GPT_6_SOL_MODEL, "GPT-6-Sol", true),
-        model(GPT_6_LUNA_MODEL, "GPT-6-Luna", true),
-        model("gpt-5.6-sol", "GPT-5.6-Sol", true),
-        model("gpt-5.6-terra", "GPT-5.6-Terra", true),
-        model("gpt-5.6-luna", "GPT-5.6-Luna", true),
-        model("gpt-5.4", "GPT-5.4", true),
-        model("gpt-5.3-codex", "GPT-5.3 Codex", true),
-        model("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", false),
+        model(GPT_6_3_ASTRA_MODEL, "6.3 Astra", true),
+        model(GPT_6_2_SOL_MODEL, "6.2 Sol", true),
+        model(GPT_6_2_ASTRA_MODEL, "6.2 Astra", true),
+        model(GPT_6_ASTRA_MODEL, "6 Astra", true),
+        model(GPT_6_1_SOL_MODEL, "6.1 Sol", true),
+        model(GPT_6_1_TERRA_MODEL, "6.1 Terra", true),
+        model(GPT_6_SOL_MODEL, "6 Sol", true),
+        model(GPT_6_LUNA_MODEL, "6 Luna", true),
+        model("gpt-5.6-sol", "5.6 Sol", true),
+        model("gpt-5.6-terra", "5.6 Terra", true),
+        model("gpt-5.6-luna", "5.6 Luna", true),
     ],
     default: GPT_6_SOL_MODEL,
 };
@@ -200,9 +196,9 @@ mod tests {
     #[test]
     fn offers_codex_models_without_changing_the_default() {
         for (value, label) in [
-            ("gpt-6.3-astra", "GPT-6.3-Astra"),
-            ("gpt-6.2-sol", "GPT-6.2-Sol"),
-            ("gpt-6.2-astra", "GPT-6.2-Astra"),
+            ("gpt-6.3-astra", "6.3 Astra"),
+            ("gpt-6.2-sol", "6.2 Sol"),
+            ("gpt-6.2-astra", "6.2 Astra"),
         ] {
             assert_eq!(
                 CODEX_MODELS
