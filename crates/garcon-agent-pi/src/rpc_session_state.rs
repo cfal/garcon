@@ -30,13 +30,14 @@ pub(crate) enum PiTurnCompletion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PiTurnSettlement {
     Running,
+    AwaitingSettlement,
     Settled,
     RestartedAfterSettle,
 }
 
 impl PiTurnSettlement {
     pub(crate) fn observed(self) -> bool {
-        self != Self::Running
+        matches!(self, Self::Settled | Self::RestartedAfterSettle)
     }
 }
 

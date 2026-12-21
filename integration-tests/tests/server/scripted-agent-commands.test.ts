@@ -10,6 +10,7 @@ import { garconCommandResultContent } from '../../../contract/garcon-command-res
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
 import { CODEX_MODELS } from '../../../contract/models.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
@@ -138,7 +139,9 @@ describe('scripted provider agent commands', () => {
           }));
           const rejected = await childOutcome(fixture, source, 'rejected', cursor);
           expect(rejected).toMatchObject({ ref: 'blocked', reason: 'disabled' });
-          expect((await reply.requested).lastUserText).toBe(garconCommandResultContent(rejected));
+          const request = await withTimeout(reply.requested, 15_000, () =>
+            `Pi did not request the legacy rejection follow-up for ${source} (ref blocked). Model requests received: ${environment.model.requests().length}.`);
+          expect(request.lastUserText).toBe(garconCommandResultContent(rejected));
           const beforeReply = fixture.client.markEvents();
           reply.release();
           expect((await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex: beforeReply })).type).toBe('agent-run-finished');

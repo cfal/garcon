@@ -75,6 +75,10 @@ impl PiRpcRuntime {
                     self.publish_messages(session, &turn, [ChatMessage::Compaction(message)]);
                 }
             }
+            Some("turn_start") => Self::resume_steering(session),
+            Some("message_start") if event["message"]["role"] == "assistant" => {
+                Self::resume_steering(session)
+            }
             Some("message_end") => {
                 self.route_message_end(session, &event["message"], &timestamp)?
             }
@@ -94,6 +98,15 @@ impl PiRpcRuntime {
             _ => {}
         }
         Ok(())
+    }
+
+    fn resume_steering(session: &Session) {
+        if let Some(turn) = &session.borrow().turn {
+            let mut turn = turn.borrow_mut();
+            if turn.settlement == Settlement::AwaitingSettlement {
+                turn.settlement = Settlement::Running;
+            }
+        }
     }
 
     fn route_message_end(
@@ -120,6 +133,13 @@ impl PiRpcRuntime {
         if role == Some("assistant") {
             let mut turn = turn.borrow_mut();
             turn.final_response = pi_final_response(raw);
+            if turn.final_response.is_some()
+                && !raw["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|part| part["type"] == "toolCall"))
+            {
+                turn.settlement = Settlement::AwaitingSettlement;
+            }
             turn.failure_message = None;
         }
         if role == Some("user") {

@@ -321,7 +321,7 @@ impl PiRuntime for PiRpcRuntime {
         let active = turn.borrow();
         if state.state != SessionState::Active
             || active.stop_requested
-            || active.settlement.observed()
+            || active.settlement != Settlement::Running
             || state.pending_finish
             || state
                 .process

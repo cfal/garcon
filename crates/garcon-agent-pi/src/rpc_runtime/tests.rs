@@ -295,6 +295,62 @@ fn steer_request(
 }
 
 #[tokio::test]
+async fn final_output_closes_steering_before_settlement_until_pi_continues() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let runtime = runtime(root.path());
+            let session = steerable_session(&runtime).await;
+            let id = session.borrow().id.clone();
+            let output = json!({
+                "type": "message_end",
+                "message": {
+                    "role": "assistant",
+                    "stopReason": "stop",
+                    "content": [{"type": "text", "text": "Synthetic request"}]
+                }
+            });
+            runtime.route_event(&session, 0, &output).unwrap();
+            assert!(runtime.capture_steer_target(&id).is_none());
+            let custom = json!({
+                "role": "custom", "customType": "synthetic", "content": "Extension notice",
+                "display": true, "timestamp": 0
+            });
+            for kind in ["message_start", "message_end"] {
+                let event = json!({"type": kind, "message": custom});
+                runtime.route_event(&session, 0, &event).unwrap();
+                assert!(runtime.capture_steer_target(&id).is_none());
+            }
+            runtime
+                .route_event(&session, 0, &json!({"type": "turn_start"}))
+                .unwrap();
+            assert!(runtime.capture_steer_target(&id).is_some());
+
+            runtime.route_event(&session, 0, &output).unwrap();
+            let start = json!({"type": "message_start", "message": {"role": "assistant"}});
+            runtime.route_event(&session, 0, &start).unwrap();
+            assert!(runtime.capture_steer_target(&id).is_some());
+
+            let mut tool = output.clone();
+            let call = json!({
+                "type": "toolCall", "name": "bash", "id": "call", "arguments": {}
+            });
+            tool["message"]["content"]
+                .as_array_mut()
+                .unwrap()
+                .push(call);
+            runtime.route_event(&session, 0, &tool).unwrap();
+            assert!(runtime.capture_steer_target(&id).is_some());
+
+            runtime.route_event(&session, 0, &output).unwrap();
+            let settled = json!({"type": "agent_settled"});
+            runtime.route_event(&session, 0, &settled).unwrap();
+            assert!(session.borrow().turn.is_none());
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn starts_steering_preparation_before_the_caller_can_continue() {
     LocalSet::new()
         .run_until(async {

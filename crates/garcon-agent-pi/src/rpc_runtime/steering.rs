@@ -61,8 +61,15 @@ impl PiRpcRuntime {
         let Some(captured) = captured else {
             return Ok(rejected_pi_steer(Reason::NoActiveTurn, "No active Pi turn"));
         };
-        let validate =
-            || self.validate_steer_target(&request.chat_id, &request.agent_session_id, &captured);
+        let validate = || {
+            if captured.turn.borrow().settlement == Settlement::AwaitingSettlement {
+                return Some(rejected_pi_steer(
+                    Reason::TurnChanged,
+                    "Pi returned its final response before steering",
+                ));
+            }
+            self.validate_steer_target(&request.chat_id, &request.agent_session_id, &captured)
+        };
         if let Some(rejection) = validate() {
             return Ok(rejection);
         }
