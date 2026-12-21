@@ -6,10 +6,22 @@ export interface SharedModelOption {
 
 export const CLAUDE_MODELS = {
   OPTIONS: [
-    { value: 'opus', label: 'Opus', supportsImages: true },
-    { value: 'sonnet', label: 'Sonnet', supportsImages: true },
-    { value: 'haiku', label: 'Haiku', supportsImages: true },
-    { value: 'fable', label: 'Fable', supportsImages: true },
+    { value: 'opus', label: 'Opus (Default)', supportsImages: true },
+    { value: 'claude-opus-5-6', label: 'Opus 5.6', supportsImages: true },
+    { value: 'claude-opus-5-6[1000k]', label: 'Opus 5.6 (1M)', supportsImages: true },
+    { value: 'claude-opus-5-5', label: 'Opus 5.5', supportsImages: true },
+    { value: 'claude-opus-5-5[1000k]', label: 'Opus 5.5 (1M)', supportsImages: true },
+    { value: 'sonnet', label: 'Sonnet (Default)', supportsImages: true },
+    { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6', supportsImages: true },
+    { value: 'claude-sonnet-5-6[1000k]', label: 'Sonnet 5.6 (1M)', supportsImages: true },
+    { value: 'claude-sonnet-5-5', label: 'Sonnet 5.5', supportsImages: true },
+    { value: 'claude-sonnet-5-5[1000k]', label: 'Sonnet 5.5 (1M)', supportsImages: true },
+    { value: 'haiku', label: 'Haiku (Default)', supportsImages: true },
+    { value: 'claude-haiku-5-5', label: 'Haiku 5.5', supportsImages: true },
+    { value: 'claude-haiku-5-5[1000k]', label: 'Haiku 5.5 (1M)', supportsImages: true },
+    { value: 'fable', label: 'Fable (Default)', supportsImages: true },
+    { value: 'claude-fable-5-2', label: 'Fable 5.2', supportsImages: true },
+    { value: 'claude-fable-5-2[1000k]', label: 'Fable 5.2 (1M)', supportsImages: true },
   ] satisfies SharedModelOption[],
   DEFAULT: 'opus',
 };
@@ -40,23 +52,19 @@ export function isCodexSolModel(model: string | undefined): boolean {
 
 export const CODEX_MODELS = {
   OPTIONS: [
-    { value: 'gpt-5.5', label: 'GPT-5.5', supportsImages: true },
-    { value: GPT_6_3_ASTRA_MODEL, label: 'GPT-6.3-Astra', supportsImages: true },
-    { value: GPT_6_2_SOL_MODEL, label: 'GPT-6.2-Sol', supportsImages: true },
-    { value: GPT_6_2_ASTRA_MODEL, label: 'GPT-6.2-Astra', supportsImages: true },
-    { value: GPT_6_ASTRA_MODEL, label: 'GPT-6-Astra', supportsImages: true },
-    { value: GPT_6_1_SOL_MODEL, label: 'GPT-6.1-Sol', supportsImages: true },
-    { value: GPT_6_1_TERRA_MODEL, label: 'GPT-6.1-Terra', supportsImages: true },
-    { value: GPT_6_SOL_MODEL, label: 'GPT-6-Sol', supportsImages: true },
-    { value: GPT_6_LUNA_MODEL, label: 'GPT-6-Luna', supportsImages: true },
-    { value: 'gpt-5.6-sol', label: 'GPT-5.6-Sol', supportsImages: true },
-    { value: 'gpt-5.6-terra', label: 'GPT-5.6-Terra', supportsImages: true },
-    { value: 'gpt-5.6-luna', label: 'GPT-5.6-Luna', supportsImages: true },
-    { value: 'gpt-5.4', label: 'GPT-5.4', supportsImages: true },
-    { value: 'gpt-5.3-codex', label: 'GPT-5.3 Codex', supportsImages: true },
-    { value: 'gpt-5.3-codex-spark', label: 'GPT-5.3 Codex Spark', supportsImages: false },
+    { value: GPT_6_3_ASTRA_MODEL, label: 'GPT 6.3 Astra', supportsImages: true },
+    { value: GPT_6_2_SOL_MODEL, label: 'GPT 6.2 Sol', supportsImages: true },
+    { value: GPT_6_2_ASTRA_MODEL, label: 'GPT 6.2 Astra', supportsImages: true },
+    { value: GPT_6_ASTRA_MODEL, label: 'GPT 6 Astra', supportsImages: true },
+    { value: GPT_6_1_SOL_MODEL, label: 'GPT 6.1 Sol', supportsImages: true },
+    { value: GPT_6_1_TERRA_MODEL, label: 'GPT 6.1 Terra', supportsImages: true },
+    { value: GPT_6_SOL_MODEL, label: 'GPT 6 Sol', supportsImages: true },
+    { value: GPT_6_LUNA_MODEL, label: 'GPT 6 Luna', supportsImages: true },
+    { value: 'gpt-5.6-sol', label: 'GPT 5.6 Sol', supportsImages: true },
+    { value: 'gpt-5.6-terra', label: 'GPT 5.6 Terra', supportsImages: true },
+    { value: 'gpt-5.6-luna', label: 'GPT 5.6 Luna', supportsImages: true },
   ] satisfies SharedModelOption[],
-  DEFAULT: GPT_6_SOL_MODEL,
+  DEFAULT: GPT_6_2_SOL_MODEL,
 };
 
 export const AMP_MODELS = {

@@ -4,7 +4,7 @@ use garcon_js::Number;
 use indexmap::IndexMap;
 use serde::Serialize;
 
-pub const USAGE_PRICING_AS_OF: &str = "2026-12-11";
+pub const USAGE_PRICING_AS_OF: &str = "2026-12-21";
 
 #[derive(Debug, Clone, Copy, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -153,11 +153,13 @@ pub static MODEL_PRICES: LazyLock<IndexMap<&'static str, ModelPrice>> = LazyLock
         open_ai_with_long_context(open_ai_rates(input, output, read, Some(write)), 2.0)
     };
     IndexMap::from([
+        ("claude-fable-5-2", claude(8.0, 40.0, 0.2)),
         ("claude-fable-5-1", claude(10.0, 50.0, 0.25)),
         ("claude-mythos-5-1", claude(10.0, 50.0, 0.25)),
         ("claude-fable-5", claude(10.0, 50.0, 1.0)),
         ("claude-mythos-5", claude(10.0, 50.0, 1.0)),
         ("claude-mythos-preview", claude(10.0, 50.0, 1.0)),
+        ("claude-opus-5-6", claude_fast(4.0, 20.0, 0.2)),
         ("claude-opus-5-5", claude_fast(4.0, 20.0, 0.2)),
         ("claude-opus-5", claude_fast(5.0, 25.0, 0.5)),
         ("claude-opus-4-8", claude_fast(5.0, 25.0, 0.5)),
@@ -167,6 +169,7 @@ pub static MODEL_PRICES: LazyLock<IndexMap<&'static str, ModelPrice>> = LazyLock
         ("claude-opus-4-1", claude(15.0, 75.0, 1.5)),
         ("claude-opus-4", claude(15.0, 75.0, 1.5)),
         ("claude-opus-4-0", claude(15.0, 75.0, 1.5)),
+        ("claude-sonnet-5-6", claude(2.0, 10.0, 0.1)),
         ("claude-sonnet-5-5", claude(2.0, 10.0, 0.1)),
         ("claude-sonnet-5", claude(2.0, 10.0, 0.2)),
         ("claude-sonnet-4-6", claude(3.0, 15.0, 0.3)),

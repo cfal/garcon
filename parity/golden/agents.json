@@ -31,24 +31,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -115,7 +175,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -126,7 +186,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -135,79 +195,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "GPT 6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "GPT 6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "GPT 6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "GPT 6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "GPT 6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "GPT 6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "GPT 6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "GPT 6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "GPT 5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "GPT 5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "GPT 5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -956,24 +996,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -1040,7 +1140,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -1051,7 +1151,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -1060,79 +1160,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "GPT 6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "GPT 6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "GPT 6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "GPT 6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "GPT 6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "GPT 6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "GPT 6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "GPT 6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "GPT 5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "GPT 5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "GPT 5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -3385,7 +3465,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "14943",
+          "content-length": "15634",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -3447,24 +3527,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -3531,7 +3671,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -3542,7 +3682,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -3551,79 +3691,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "GPT 6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "GPT 6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "GPT 6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "GPT 6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "GPT 6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "GPT 6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "GPT 6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "GPT 6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "GPT 5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "GPT 5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "GPT 5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -4412,24 +4532,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -4496,7 +4676,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -4507,7 +4687,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -4516,79 +4696,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "GPT 6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "GPT 6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "GPT 6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "GPT 6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "GPT 6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "GPT 6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "GPT 6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "GPT 6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "GPT 5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "GPT 5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "GPT 5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -5366,7 +5526,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "14943",
+          "content-length": "15634",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -5512,24 +5672,84 @@
                 "label": "Claude",
                 "models": [
                   {
-                    "label": "Opus",
+                    "label": "Opus (Default)",
                     "supportsImages": true,
                     "value": "opus"
                   },
                   {
-                    "label": "Sonnet",
+                    "label": "Opus 5.6",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6"
+                  },
+                  {
+                    "label": "Opus 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-6[1000k]"
+                  },
+                  {
+                    "label": "Opus 5.5",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5"
+                  },
+                  {
+                    "label": "Opus 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-opus-5-5[1000k]"
+                  },
+                  {
+                    "label": "Sonnet (Default)",
                     "supportsImages": true,
                     "value": "sonnet"
                   },
                   {
-                    "label": "Haiku",
+                    "label": "Sonnet 5.6",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6"
+                  },
+                  {
+                    "label": "Sonnet 5.6 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-6[1000k]"
+                  },
+                  {
+                    "label": "Sonnet 5.5",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5"
+                  },
+                  {
+                    "label": "Sonnet 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-sonnet-5-5[1000k]"
+                  },
+                  {
+                    "label": "Haiku (Default)",
                     "supportsImages": true,
                     "value": "haiku"
                   },
                   {
-                    "label": "Fable",
+                    "label": "Haiku 5.5",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5"
+                  },
+                  {
+                    "label": "Haiku 5.5 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-haiku-5-5[1000k]"
+                  },
+                  {
+                    "label": "Fable (Default)",
                     "supportsImages": true,
                     "value": "fable"
+                  },
+                  {
+                    "label": "Fable 5.2",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2"
+                  },
+                  {
+                    "label": "Fable 5.2 (1M)",
+                    "supportsImages": true,
+                    "value": "claude-fable-5-2[1000k]"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,
@@ -5596,7 +5816,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -5607,7 +5827,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -5616,79 +5836,59 @@
                 "label": "Codex",
                 "models": [
                   {
-                    "label": "GPT-5.5",
-                    "supportsImages": true,
-                    "value": "gpt-5.5"
-                  },
-                  {
-                    "label": "GPT-6.3-Astra",
+                    "label": "GPT 6.3 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.3-astra"
                   },
                   {
-                    "label": "GPT-6.2-Sol",
+                    "label": "GPT 6.2 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.2-sol"
                   },
                   {
-                    "label": "GPT-6.2-Astra",
+                    "label": "GPT 6.2 Astra",
                     "supportsImages": true,
                     "value": "gpt-6.2-astra"
                   },
                   {
-                    "label": "GPT-6-Astra",
+                    "label": "GPT 6 Astra",
                     "supportsImages": true,
                     "value": "gpt-6-astra"
                   },
                   {
-                    "label": "GPT-6.1-Sol",
+                    "label": "GPT 6.1 Sol",
                     "supportsImages": true,
                     "value": "gpt-6.1-sol"
                   },
                   {
-                    "label": "GPT-6.1-Terra",
+                    "label": "GPT 6.1 Terra",
                     "supportsImages": true,
                     "value": "gpt-6.1-terra"
                   },
                   {
-                    "label": "GPT-6-Sol",
+                    "label": "GPT 6 Sol",
                     "supportsImages": true,
                     "value": "gpt-6-sol"
                   },
                   {
-                    "label": "GPT-6-Luna",
+                    "label": "GPT 6 Luna",
                     "supportsImages": true,
                     "value": "gpt-6-luna"
                   },
                   {
-                    "label": "GPT-5.6-Sol",
+                    "label": "GPT 5.6 Sol",
                     "supportsImages": true,
                     "value": "gpt-5.6-sol"
                   },
                   {
-                    "label": "GPT-5.6-Terra",
+                    "label": "GPT 5.6 Terra",
                     "supportsImages": true,
                     "value": "gpt-5.6-terra"
                   },
                   {
-                    "label": "GPT-5.6-Luna",
+                    "label": "GPT 5.6 Luna",
                     "supportsImages": true,
                     "value": "gpt-5.6-luna"
-                  },
-                  {
-                    "label": "GPT-5.4",
-                    "supportsImages": true,
-                    "value": "gpt-5.4"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex",
-                    "supportsImages": true,
-                    "value": "gpt-5.3-codex"
-                  },
-                  {
-                    "label": "GPT-5.3 Codex Spark",
-                    "supportsImages": false,
-                    "value": "gpt-5.3-codex-spark"
                   }
                 ],
                 "requiresStrictModelDiscovery": false,

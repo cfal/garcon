@@ -32,10 +32,22 @@ const fn model(
 
 pub const CLAUDE_MODELS: SharedModelOptions = SharedModelOptions {
     options: &[
-        model("opus", "Opus", true),
-        model("sonnet", "Sonnet", true),
-        model("haiku", "Haiku", true),
-        model("fable", "Fable", true),
+        model("opus", "Opus (Default)", true),
+        model("claude-opus-5-6", "Opus 5.6", true),
+        model("claude-opus-5-6[1000k]", "Opus 5.6 (1M)", true),
+        model("claude-opus-5-5", "Opus 5.5", true),
+        model("claude-opus-5-5[1000k]", "Opus 5.5 (1M)", true),
+        model("sonnet", "Sonnet (Default)", true),
+        model("claude-sonnet-5-6", "Sonnet 5.6", true),
+        model("claude-sonnet-5-6[1000k]", "Sonnet 5.6 (1M)", true),
+        model("claude-sonnet-5-5", "Sonnet 5.5", true),
+        model("claude-sonnet-5-5[1000k]", "Sonnet 5.5 (1M)", true),
+        model("haiku", "Haiku (Default)", true),
+        model("claude-haiku-5-5", "Haiku 5.5", true),
+        model("claude-haiku-5-5[1000k]", "Haiku 5.5 (1M)", true),
+        model("fable", "Fable (Default)", true),
+        model("claude-fable-5-2", "Fable 5.2", true),
+        model("claude-fable-5-2[1000k]", "Fable 5.2 (1M)", true),
     ],
     default: "opus",
 };
@@ -67,23 +79,19 @@ pub fn is_codex_sol_model(model: Option<&str>) -> bool {
 
 pub const CODEX_MODELS: SharedModelOptions = SharedModelOptions {
     options: &[
-        model("gpt-5.5", "GPT-5.5", true),
-        model(GPT_6_3_ASTRA_MODEL, "GPT-6.3-Astra", true),
-        model(GPT_6_2_SOL_MODEL, "GPT-6.2-Sol", true),
-        model(GPT_6_2_ASTRA_MODEL, "GPT-6.2-Astra", true),
-        model(GPT_6_ASTRA_MODEL, "GPT-6-Astra", true),
-        model(GPT_6_1_SOL_MODEL, "GPT-6.1-Sol", true),
-        model(GPT_6_1_TERRA_MODEL, "GPT-6.1-Terra", true),
-        model(GPT_6_SOL_MODEL, "GPT-6-Sol", true),
-        model(GPT_6_LUNA_MODEL, "GPT-6-Luna", true),
-        model("gpt-5.6-sol", "GPT-5.6-Sol", true),
-        model("gpt-5.6-terra", "GPT-5.6-Terra", true),
-        model("gpt-5.6-luna", "GPT-5.6-Luna", true),
-        model("gpt-5.4", "GPT-5.4", true),
-        model("gpt-5.3-codex", "GPT-5.3 Codex", true),
-        model("gpt-5.3-codex-spark", "GPT-5.3 Codex Spark", false),
+        model(GPT_6_3_ASTRA_MODEL, "GPT 6.3 Astra", true),
+        model(GPT_6_2_SOL_MODEL, "GPT 6.2 Sol", true),
+        model(GPT_6_2_ASTRA_MODEL, "GPT 6.2 Astra", true),
+        model(GPT_6_ASTRA_MODEL, "GPT 6 Astra", true),
+        model(GPT_6_1_SOL_MODEL, "GPT 6.1 Sol", true),
+        model(GPT_6_1_TERRA_MODEL, "GPT 6.1 Terra", true),
+        model(GPT_6_SOL_MODEL, "GPT 6 Sol", true),
+        model(GPT_6_LUNA_MODEL, "GPT 6 Luna", true),
+        model("gpt-5.6-sol", "GPT 5.6 Sol", true),
+        model("gpt-5.6-terra", "GPT 5.6 Terra", true),
+        model("gpt-5.6-luna", "GPT 5.6 Luna", true),
     ],
-    default: GPT_6_SOL_MODEL,
+    default: GPT_6_2_SOL_MODEL,
 };
 
 pub const AMP_MODELS: SharedModelOptions = SharedModelOptions {
@@ -186,11 +194,11 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offers_codex_models_without_changing_the_default() {
+    fn offers_codex_models_with_gpt_6_2_sol_as_the_default() {
         for (value, label) in [
-            ("gpt-6.3-astra", "GPT-6.3-Astra"),
-            ("gpt-6.2-sol", "GPT-6.2-Sol"),
-            ("gpt-6.2-astra", "GPT-6.2-Astra"),
+            ("gpt-6.3-astra", "GPT 6.3 Astra"),
+            ("gpt-6.2-sol", "GPT 6.2 Sol"),
+            ("gpt-6.2-astra", "GPT 6.2 Astra"),
         ] {
             assert_eq!(
                 CODEX_MODELS
@@ -200,7 +208,7 @@ mod tests {
                 Some(&model(value, label, true))
             );
         }
-        assert_eq!(CODEX_MODELS.default, "gpt-6-sol");
+        assert_eq!(CODEX_MODELS.default, "gpt-6.2-sol");
     }
 
     #[test]
