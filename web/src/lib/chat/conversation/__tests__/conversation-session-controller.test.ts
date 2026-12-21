@@ -7739,7 +7739,7 @@ describe('literal response choices share session admission', () => {
 		deps.composerState.inputText = 'Keep my draft';
 		const attachment = new File(['generic'], 'generic.txt');
 		deps.composerState.images = [attachment];
-		controller.handleModelChange('opus');
+		controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 		const { send } = choice(controller);
 		const submission = send();
 		expect(controller.isDirectAdmissionPending('chat-1')).toBe(true);
@@ -7760,7 +7760,7 @@ describe('literal response choices share session admission', () => {
 		const previous = new ConversationSessionController(deps);
 		const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
 		mockUpdateChatModel.mockReturnValueOnce(pending.promise);
-		previous.handleModelChange('opus');
+		previous.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 		const current = new ConversationSessionController(deps);
 		const submission = choice(current).send();
 		expect(current.isDirectAdmissionPending('chat-1')).toBe(true);
@@ -7826,7 +7826,7 @@ describe('literal response choices share session admission', () => {
 		const controller = new ConversationSessionController(deps);
 		const pending = deferred<Awaited<ReturnType<typeof updateChatModel>>>();
 		mockUpdateChatModel.mockReturnValueOnce(pending.promise);
-		controller.handleModelChange('opus');
+		controller.handleModelSelectionChange({ agentId: 'claude', modelValue: 'opus' });
 		const { send, transcript } = choice(controller);
 		const submission = send();
 		if (change === 'view') transcript.transcriptViewId = 'replacement';
