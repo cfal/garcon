@@ -540,6 +540,13 @@ async fn confirms_settings_when_notification_precedes_the_rpc_response() {
                     Ok(())
                 }
             }));
+            let matching = CodexThreadConfiguration {
+                model: "m".into(),
+                permission_mode: PermissionMode::Default,
+                thinking_mode: Some(ThinkingMode::Medium),
+            };
+            source.update(&matching).await.unwrap();
+            assert!(source.provider_owns_effort());
             let target = settings_target();
             let result = source.update(&target);
             assert!(source.has_pending_configuration());
