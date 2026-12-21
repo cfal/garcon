@@ -348,6 +348,7 @@ fn strictly_decodes_every_published_error_discriminator() {
         "apiKeySpendLimitExceeded",
         "projectSpendLimitExceeded",
         "organizationSpendLimitExceeded",
+        "gatewaySpendLimitExceeded",
     ] {
         assert!(errors.contains(&json!(kind)), "{kind}");
     }
@@ -386,14 +387,14 @@ fn paginated_turns_keep_the_native_id_separate_from_the_client_id_and_metadata_c
     let defs = &SCHEMAS.0;
     assert_eq!(
         defs["ThreadTurnsListResponse"]["properties"]["data"]["items"]["$ref"],
-        "#/definitions/ThreadTurnsListTurn"
+        "#/definitions/ThreadListTurn"
     );
-    let shell = &defs["ThreadTurnsListTurn"]["properties"];
+    let shell = &defs["ThreadListTurn"]["properties"];
     assert_eq!(shell["clientTurnId"]["type"], json!(["string", "null"]));
     let mut page = json!({"data":[{
         "id":"native-turn","items":[],"status":"completed","itemsView":"notLoaded",
         "metadata":{"data":[],"nextCursor":"metadata-only"}
-    }],"nextCursor":"turn-page","backwardsCursor":null});
+    }],"nextCursor":"turn-page","backwardsCursor":null,"itemsRevision":"revision-only"});
     for value in [None, Some(Value::Null), Some(json!("client-turn"))] {
         if let Some(value) = &value {
             page["data"][0]["clientTurnId"] = value.clone();
@@ -511,9 +512,15 @@ fn preserves_inline_and_file_backed_function_audio_outputs() {
 #[test]
 fn requires_complete_history_item_output_instead_of_importing_deferred_placeholders() {
     assert_eq!(
-        SCHEMAS.0["ThreadItemEntry"]["properties"]["outputDeferred"]["type"],
+        SCHEMAS.0["ThreadItemsListResponse"]["properties"]["data"]["items"]["$ref"],
+        "#/definitions/ThreadListEntry"
+    );
+    assert_eq!(
+        SCHEMAS.0["ThreadListEntry"]["properties"]["outputDeferred"]["type"],
         "boolean"
     );
+    let image = json!({"type":"image","imageRef":{"turnId":"synthetic-turn","itemId":"synthetic-userMessage","index":0}});
+    assert_invalid_item(item("userMessage", json!({"content":[image]})), "imageRef");
     let input = item("contextCompaction", json!({}));
     let entry =
         |deferred| json!({"turnId":"synthetic-turn","item":input,"outputDeferred":deferred});

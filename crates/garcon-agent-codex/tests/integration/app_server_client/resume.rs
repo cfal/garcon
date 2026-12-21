@@ -555,6 +555,44 @@ async fn resume_reconciles_a_missing_path_and_reuses_the_writer_for_compaction()
 }
 
 #[tokio::test]
+async fn fresh_compaction_keeps_provider_owned_effort() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Rc::new(Fixture::new(FIXTURE));
+            let root = fixture._directory.path();
+            let factory = {
+                let fixture = fixture.clone();
+                Rc::new(move |_, _: Option<&CodexProviderConfig>, _| {
+                    Ok(CodexAppServerClient::new(fixture.options("managed-resume")))
+                })
+            };
+            let runtime = CodexAppServerRuntime::new(CodexAppServerRuntimeOptions::new(
+                factory,
+                Rc::new(|| "synthetic-occurrence".into()),
+            ));
+            let (mut execution, mut events) = request(root, "compact");
+            let defaults = execution.thread_configuration();
+            execution.thinking_mode = Some(ThinkingMode::Low);
+            runtime
+                .compact(CodexResumeRequest {
+                    execution,
+                    agent_session_id: "thread".into(),
+                    native_path: None,
+                })
+                .await
+                .unwrap();
+            completed(&mut events, "compact").await;
+            runtime
+                .update_session_settings("thread", None, &defaults)
+                .await
+                .unwrap();
+            assert_eq!(runtime.source_endpoint_id("thread"), Some(None));
+            runtime.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn retained_resume_reserves_the_writer_before_yielding() {
     assert_retained_operation_reserves_the_writer("resume", false).await;
 }

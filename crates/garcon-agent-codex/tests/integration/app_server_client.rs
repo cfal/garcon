@@ -540,6 +540,13 @@ async fn confirms_settings_when_notification_precedes_the_rpc_response() {
                     Ok(())
                 }
             }));
+            let matching = CodexThreadConfiguration {
+                model: "m".into(),
+                permission_mode: PermissionMode::Default,
+                thinking_mode: Some(ThinkingMode::Medium),
+            };
+            source.update(&matching).await.unwrap();
+            assert!(source.provider_owns_effort());
             let target = settings_target();
             let result = source.update(&target);
             assert!(source.has_pending_configuration());
@@ -1023,7 +1030,7 @@ async fn speaks_to_the_original_integration_fake_app_server() {
             let fixture = Fixture::new(INTEGRATION_FIXTURE);
             let client = CodexAppServerClient::new(fixture.options(""));
             let initialized = client.connect().await.unwrap();
-            assert_eq!(initialized["userAgent"], "garcon/0.177.1 (synthetic)");
+            assert_eq!(initialized["userAgent"], "garcon/0.179.0 (synthetic)");
             let threads = client
                 .request("thread/loaded/list", Some(&json!({})), None)
                 .await

@@ -61,7 +61,9 @@ impl CodexAppServerRuntime {
         let mut opening = None;
         let mut active = None;
         let result = async {
-            let source = self.resume_session(&mut request, &mut opening).await?;
+            let source = self
+                .resume_session(&mut request, action, &mut opening)
+                .await?;
             active = Some(source.clone());
             let events = opening.as_ref().map(|(_, events)| events);
             match action {
@@ -182,6 +184,7 @@ impl CodexAppServerRuntime {
     async fn resume_session(
         &self,
         request: &mut CodexResumeRequest,
+        action: ResumeAction,
         opening: &mut Option<OpeningClient>,
     ) -> ExecutorResult<Rc<CodexSessionSource>> {
         let thread_id = request.agent_session_id.clone();
@@ -309,6 +312,9 @@ impl CodexAppServerRuntime {
         );
         let resumed = client.request("thread/resume", Some(&params), None).await?;
         request.execution.assert_open()?;
+        if action == ResumeAction::Compaction {
+            request.execution.thinking_mode = None;
+        }
         self.activate_session(
             &request.execution,
             client,

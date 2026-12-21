@@ -28,6 +28,8 @@ export type CodexScriptedFault =
   | {
       readonly kind: 'http-error';
       readonly status: number;
+      readonly type?: string;
+      readonly code?: string;
       readonly message: string;
       readonly headers?: Readonly<Record<string, string>>;
     }
@@ -447,7 +449,7 @@ export class FakeCodexModel {
         return heldSseResponse(turnEvents(turn.items, `resp_fake_${recorded.id}`), turn.gate);
       }
       if (turn.kind === 'http-error') {
-        return Response.json({ error: { message: turn.message } }, {
+        return Response.json({ error: { message: turn.message, type: turn.type, code: turn.code } }, {
           status: turn.status,
           headers: turn.headers,
         });

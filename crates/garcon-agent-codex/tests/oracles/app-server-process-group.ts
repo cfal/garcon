@@ -29,7 +29,7 @@ if (role === 'member' || role === 'detached') {
     if (mode === 'rejected' || mode === 'active' || mode === 'other' || mode === 'incompatible') {
       const { id, method } = JSON.parse(line) as { id?: number; method: string };
       if (method === 'initialize') {
-        const userAgent = mode === 'incompatible' ? 'codex/0.1.0' : 'codex/0.177.1';
+        const userAgent = mode === 'incompatible' ? 'codex/0.1.0' : 'codex/0.179.0';
         console.log(JSON.stringify({ id, result: { userAgent } }));
       } else if (method === 'thread/start') {
         if (mode === 'rejected') {

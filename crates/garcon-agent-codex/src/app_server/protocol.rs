@@ -164,6 +164,7 @@ const CODEX_ERROR_INFO_STRINGS: &[&str] = &[
     "apiKeySpendLimitExceeded",
     "projectSpendLimitExceeded",
     "organizationSpendLimitExceeded",
+    "gatewaySpendLimitExceeded",
     "rateLimitExceeded",
     "flexUnavailable",
     "serverOverloaded",
@@ -418,7 +419,11 @@ fn validate_codex_thread_item(
     }
     match kind {
         Kind::UserMessage => {
-            array("content")?;
+            for part in array("content")? {
+                if part["type"] == "image" && part.get("imageRef").is_some() {
+                    return Err(invalid(format!("{label} imageRef: full image required")));
+                }
+            }
             optional_string("clientId")?;
         }
         Kind::HookPrompt => {
