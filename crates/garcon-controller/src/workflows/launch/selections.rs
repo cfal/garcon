@@ -103,34 +103,12 @@ pub(crate) fn resume_settings(chat: &ChatRegistryEntry) -> WorkflowSettings {
     }
 }
 
-pub(super) fn covers(approved: &WorkflowSettings, current: &WorkflowSettings) -> bool {
-    if current.dynamic_model
-        || current.dynamic_project
-        || current.executor_id.is_none()
-        || current.project_path.is_none()
-        || current.agent_id.is_none()
-        || current.model.is_none()
-        || current.api_provider_id.is_some() && current.provider_revision.is_none()
-    {
-        return false;
-    }
-    let mut scope = approved.clone();
-    if let (Some(limit), Some(request)) =
-        (&approved.script_permissions, &current.script_permissions)
-    {
-        scope.script_permissions = Some(limit.intersect(request));
-    }
-    &scope == current
-}
-
 pub(crate) fn resume_bypass_allowed(
     scheduled: bool,
     owned: Option<&WorkflowSettings>,
     current: &WorkflowSettings,
 ) -> bool {
-    !scheduled
-        && current.permission_mode.is_some_and(|mode| mode.is_bypass())
-        && owned.is_some_and(|scope| covers(scope, current))
+    !scheduled && owned.is_some_and(|scope| scope.covers_bypass(current))
 }
 
 async fn validate_model(

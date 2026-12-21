@@ -28,20 +28,6 @@ fn resume_prompt(data: &WorkflowData) -> Option<String> {
     Some(prompt)
 }
 
-fn retry_allowed(original: &WorkflowSettings, current: &WorkflowSettings) -> bool {
-    let mut ceiling = original.clone();
-    if let (Some(limit), Some(request)) =
-        (&original.script_permissions, &current.script_permissions)
-    {
-        let requested = request.intersect(request);
-        if limit.intersect(&requested) != requested {
-            return false;
-        }
-        ceiling.script_permissions = Some(request.clone());
-    }
-    &ceiling == current
-}
-
 #[derive(Debug, Default, PartialEq, Eq)]
 struct ResumePolicy {
     idle_only: bool,
@@ -94,7 +80,7 @@ fn retry_policy(
     if let Some(saved) = original {
         let mut captured = settings.clone();
         captured.provider_revision = saved.provider_revision;
-        if !retry_allowed(saved, &captured) {
+        if !saved.same_destination_within_permissions(&captured) {
             return None;
         }
     }

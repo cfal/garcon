@@ -879,6 +879,54 @@ async fn prospective_selection_never_authorizes_a_missing_working_directory() {
     );
 }
 
+#[test]
+fn owned_bypass_accepts_sparse_custom_rules_only_within_the_original_scope() {
+    let owned = WorkflowSettings {
+        executor_id: Some("local".into()),
+        project_path: Some("/project".into()),
+        agent_id: Some("agent".into()),
+        model: Some("model".into()),
+        permission_mode: Some(PermissionMode::BypassPermissions),
+        script_permissions: Some(
+            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
+                .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let narrower = WorkflowSettings {
+        script_permissions: Some(
+            serde_json::from_value(
+                json!({"mode":"custom","rules":{"write_tickets":"deny","read_tickets":"deny"}}),
+            )
+            .unwrap(),
+        ),
+        ..owned.clone()
+    };
+    assert!(resume_bypass_allowed(false, Some(&owned), &owned));
+    assert!(resume_bypass_allowed(false, Some(&owned), &narrower));
+    assert!(!resume_bypass_allowed(false, Some(&narrower), &owned));
+    for invalid in [
+        WorkflowSettings {
+            dynamic_project: true,
+            ..owned.clone()
+        },
+        WorkflowSettings {
+            dynamic_model: true,
+            ..owned.clone()
+        },
+        WorkflowSettings {
+            api_provider_id: Some("provider".into()),
+            ..owned.clone()
+        },
+        WorkflowSettings {
+            model: None,
+            ..owned.clone()
+        },
+    ] {
+        assert!(!resume_bypass_allowed(false, Some(&invalid), &invalid));
+    }
+}
+
 #[tokio::test]
 async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse() {
     let context = Rc::new(FakeContext::new());
@@ -890,6 +938,9 @@ async fn dynamic_bypass_requires_a_concrete_manual_scope_and_checks_every_reuse(
     step.settings.dynamic_model = true;
     step.settings.dynamic_project = true;
     step.settings.permission_mode = Some(PermissionMode::BypassPermissions);
+    step.settings.script_permissions = Some(
+        serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}})).unwrap(),
+    );
     run.program.actions = vec![step.clone()];
     run.program.inputs.clear();
     let plan = plan_launch(

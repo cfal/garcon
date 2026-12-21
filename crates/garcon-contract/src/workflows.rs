@@ -21,8 +21,9 @@ pub use record_validation::{
     validate_workflow_decision, workflow_decision_choice, workflow_record_errors,
 };
 pub use records::{
-    WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec, WorkflowTurnKind,
-    WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus,
+    WorkflowDelivery, WorkflowFieldType, WorkflowModelSpec, WorkflowProjectSpec,
+    WorkflowTurnDisposition, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
+    WorkflowTurnStatus,
 };
 pub use sidebar::{
     SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarOrders, WorkflowSidebarResponse,
@@ -363,6 +364,35 @@ pub struct WorkflowSettings {
     pub model_endpoint_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<ScriptPermissions>,
+}
+
+impl WorkflowSettings {
+    pub fn same_destination_within_permissions(&self, current: &Self) -> bool {
+        let mut ceiling = self.clone();
+        if let (Some(limit), Some(request)) =
+            (&self.script_permissions, &current.script_permissions)
+        {
+            if !limit.covers(request) {
+                return false;
+            }
+            ceiling.script_permissions = Some(request.clone());
+        }
+        &ceiling == current
+    }
+
+    pub fn covers_bypass(&self, current: &Self) -> bool {
+        current
+            .permission_mode
+            .is_some_and(PermissionMode::is_bypass)
+            && !current.dynamic_model
+            && !current.dynamic_project
+            && current.executor_id.is_some()
+            && current.project_path.is_some()
+            && current.agent_id.is_some()
+            && current.model.is_some()
+            && (current.api_provider_id.is_none() || current.provider_revision.is_some())
+            && self.same_destination_within_permissions(current)
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1246,6 +1276,23 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn turn_disposition_covers_every_status_and_check_mode() {
+        use WorkflowTurnDisposition::{Failed, Return, Unknown};
+        use WorkflowTurnStatus as Status;
+
+        for (status, unchecked, checked) in [
+            (Status::Running, Return, Return),
+            (Status::Completed, Return, Return),
+            (Status::Failed, Return, Failed),
+            (Status::Interrupted, Return, Failed),
+            (Status::Unknown, Return, Unknown),
+        ] {
+            assert_eq!(status.disposition(false), unchecked, "unchecked {status:?}");
+            assert_eq!(status.disposition(true), checked, "checked {status:?}");
+        }
+    }
 
     #[test]
     fn workflow_target_accepts_model_spec_and_rejects_legacy_selection() {

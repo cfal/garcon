@@ -1964,10 +1964,18 @@ workflow(name="Resume", run=run)
         );
         let run = simulate(&scenario);
         let mut prefix = ReplayPrefix::default();
-        for observation in [failed.clone(), refused.clone()] {
+        for (observation, expected_turn) in
+            [(failed.clone(), Some("first")), (refused.clone(), None)]
+        {
+            let attempt = live_step(&scenario, &mut prefix, "resume", observation, None);
+            assert_eq!(attempt.status, EvaluationStatus::Failed);
             assert_eq!(
-                live_step(&scenario, &mut prefix, "resume", observation, None).status,
-                EvaluationStatus::Failed
+                attempt.operations[0]
+                    .trace
+                    .turn
+                    .as_ref()
+                    .map(|result| result.turn_id()),
+                expected_turn
             );
         }
         let replayed = live_step(&scenario, &mut prefix, "resume", retried, None);
@@ -1978,6 +1986,91 @@ workflow(name="Resume", run=run)
                 assert_eq!(evaluation.applied, 2);
             } else {
                 assert_eq!(evaluation.result, Some(json!("started")));
+            }
+        }
+    }
+}
+
+#[test]
+fn blocking_resume_reconciles_only_the_uncertain_retry_turn() {
+    let source = r#"
+async def run(wf, inputs):
+    result = await wf.resume_chat_blocking("1700000000000001", "Continue", allow_steer=True, name="resume")
+    return result["turn_id"]
+
+workflow(name="Resume", run=run)
+"#;
+    let chat = "1700000000000001";
+    let failed = json!({"turn":{"result":{"kind":"chat","chatId":chat,"turnId":"first","delivery":"started",
+        "status":"failed","text":null,"checkpoint":null,"error":"Failed"}}});
+    let mut identified = failed.clone();
+    identified["turn"]["result"]["status"] = json!("unknown");
+    identified["turn"]["result"]["turnId"] = json!("second");
+    for (uncertain, turn, delivery, expected) in [
+        (
+            unknown("Delivery uncertain"),
+            "second",
+            "started",
+            EvaluationStatus::Completed,
+        ),
+        (
+            unknown("Delivery uncertain"),
+            "second",
+            "steered",
+            EvaluationStatus::Invalid,
+        ),
+        (
+            identified.clone(),
+            "second",
+            "started",
+            EvaluationStatus::Completed,
+        ),
+        (identified, "other", "started", EvaluationStatus::Invalid),
+    ] {
+        let mut completed = completed_chat(chat, turn, "answer", None);
+        completed["turn"]["result"]["delivery"] = json!(delivery);
+        let scenario = request(
+            source,
+            json!({}),
+            json!([
+                fixture(&[], "resume", 1, failed.clone()),
+                fixture(&[], "resume", 1, uncertain.clone()),
+                fixture(&[], "resume", 1, completed.clone())
+            ]),
+        );
+        let run = simulate(&scenario);
+        let mut prefix = ReplayPrefix::default();
+        assert_eq!(
+            live_step(&scenario, &mut prefix, "resume", failed.clone(), None).status,
+            EvaluationStatus::Failed
+        );
+        let expected_turn = uncertain.get("turn").map(|_| "second");
+        let pending = live_step(&scenario, &mut prefix, "resume", uncertain, None);
+        let mut partial = scenario.clone();
+        partial.scenario.truncate(2);
+        let simulated = simulate(&partial);
+        for evaluation in [&pending, &simulated.evaluation] {
+            assert_eq!(evaluation.status, EvaluationStatus::Unknown);
+            let trace = &evaluation.operations[0].trace;
+            assert_eq!(trace.attempts.last().unwrap().number, 2);
+            assert_eq!(
+                trace.turn.as_ref().map(|result| result.turn_id()),
+                expected_turn
+            );
+        }
+        let replayed = live_step(&scenario, &mut prefix, "resume", completed, None);
+        for evaluation in [&run.evaluation, &replayed] {
+            assert_eq!(evaluation.status, expected);
+            if expected == EvaluationStatus::Invalid {
+                assert_eq!(evaluation.applied, 2);
+                assert_eq!(evaluation.diagnostics[0].code, "observation-rejected");
+            } else {
+                assert_eq!(evaluation.result, Some(json!("second")));
+                let attempts = &evaluation.operations[0].trace.attempts;
+                assert_eq!(attempts.len(), 2);
+                assert_eq!(attempts[0].status, WorkflowOperationStatus::Failed);
+                assert_eq!(attempts[1].number, 2);
+                assert_eq!(attempts[1].status, WorkflowOperationStatus::Completed);
             }
         }
     }

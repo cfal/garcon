@@ -8,8 +8,8 @@ use garcon_base::log::Logger;
 use garcon_contract::{
     command_output::CommandCapture,
     workflows::{
-        WorkflowData, WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
-        WorkflowTurnStatus as Status,
+        WorkflowData, WorkflowDelivery, WorkflowTurnDisposition, WorkflowTurnKind,
+        WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus as Status,
     },
 };
 use garcon_execution::managed_operation::{
@@ -149,15 +149,12 @@ fn success(value: &impl serde::Serialize) -> AttemptOutcome {
 }
 
 fn read_result(result: &WorkflowTurnResult, check: bool) -> AttemptOutcome {
-    if check {
-        let message = result.error().unwrap_or("The turn did not complete.");
-        match result.status() {
-            Status::Failed | Status::Interrupted => return failed(message),
-            Status::Unknown => return unknown(message),
-            _ => {}
-        }
+    let message = result.error().unwrap_or("The turn did not complete.");
+    match result.status().disposition(check) {
+        WorkflowTurnDisposition::Return => success(result),
+        WorkflowTurnDisposition::Failed => failed(message),
+        WorkflowTurnDisposition::Unknown => unknown(message),
     }
-    success(result)
 }
 
 pub(super) struct SubmissionWatch {
@@ -229,11 +226,10 @@ impl WorkflowDriver {
             return;
         }
         if !blocking {
-            let outcome = success(&receipt);
-            if !reconciled {
-                self.settle(watched, outcome).await;
-            } else if let AttemptOutcome::Settled { settlement } = outcome {
-                self.reconcile(watched, settlement).await;
+            if reconciled {
+                self.wake(&watched.run_id);
+            } else {
+                self.settle(watched, success(&receipt)).await;
             }
         }
         let mut uncertain = false;
@@ -270,12 +266,12 @@ impl WorkflowDriver {
                     &key,
                     || async {
                         let result = self.save_evidence(watched, &receipt, evidence).await;
-                        if blocking {
-                            let outcome = read_result(&result, check);
-                            if !uncertain && !reconciled {
-                                self.settle(watched, outcome).await;
-                            } else if (check || reconciled)
-                                && let AttemptOutcome::Settled { settlement } = outcome
+                        if blocking && !uncertain {
+                            if !reconciled {
+                                self.settle(watched, read_result(&result, check)).await;
+                            } else if result.status() == Status::Unknown
+                                && let AttemptOutcome::Settled { settlement } =
+                                    read_result(&result, check)
                             {
                                 self.reconcile(watched, settlement).await;
                             }
@@ -511,16 +507,17 @@ mod tests {
                 _ => snapshot(&receipt, status, Some("synthetic failure")),
             };
             for check in [true, false] {
-                let returned = matches!(
-                    read_result(&result, check),
-                    AttemptOutcome::Settled {
-                        settlement: Settlement::Succeeded { .. }
-                    }
-                );
-                assert_eq!(
-                    returned,
-                    !check || matches!(status, Status::Completed | Status::Running)
-                );
+                let expected = match (status, check) {
+                    (Status::Unknown, true) => unknown("synthetic failure"),
+                    (Status::Failed | Status::Interrupted, true) => failed("synthetic failure"),
+                    _ => AttemptOutcome::Settled {
+                        settlement: Settlement::Succeeded {
+                            result: serde_json::to_value(&result).unwrap(),
+                            checkpoint: None,
+                        },
+                    },
+                };
+                assert_eq!(read_result(&result, check), expected);
             }
         }
     }

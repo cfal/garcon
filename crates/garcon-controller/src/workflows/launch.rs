@@ -782,7 +782,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
                 let late = check
                     .approved_scopes
                     .iter()
-                    .any(|scope| selections::covers(scope, &settings));
+                    .any(|scope| scope.covers_bypass(&settings));
                 if !late {
                     let previewed = if batch.snapshot.consent.bypass_confirmed {
                         let plan =
@@ -790,7 +790,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
                         plan.preview
                             .actions
                             .iter()
-                            .any(|item| selections::covers(&item.settings, &settings))
+                            .any(|item| item.settings.covers_bypass(&settings))
                     } else {
                         false
                     };

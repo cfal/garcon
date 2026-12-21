@@ -5,6 +5,38 @@ use ScriptPermissionKey as Key;
 use ScriptPermissionValue::{Allow, Ask, Deny};
 
 #[test]
+fn restriction_coverage_matches_normalized_intersection() {
+    let custom = |rules| ScriptPermissions {
+        mode: ScriptPermissionMode::Custom,
+        rules: Some(rules),
+    };
+    let policies = [
+        ScriptPermissions::OFF,
+        ScriptPermissions::default(),
+        custom(BTreeMap::new()),
+        custom(BTreeMap::from([(Key::WriteTickets, Allow)])),
+        custom(BTreeMap::from([(Key::WriteTickets, Ask)])),
+        custom(BTreeMap::from([(Key::WriteTickets, Deny)])),
+        custom(BTreeMap::from([
+            (Key::WriteTickets, Ask),
+            (Key::ReadChat, Deny),
+        ])),
+        custom(Key::ALL.into_iter().map(|key| (key, Allow)).collect()),
+        custom(Key::ALL.into_iter().map(|key| (key, Deny)).collect()),
+    ];
+    for request in &policies {
+        let normalized = request.intersect(request);
+        for limit in &policies {
+            assert_eq!(
+                limit.covers(request),
+                limit.intersect(&normalized) == normalized,
+                "limit {limit:?}, request {request:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn executor_rules_require_complete_supported_choices() {
     let mut data = to_value(ExecutorScriptRules::standard()).unwrap();
     assert_eq!(

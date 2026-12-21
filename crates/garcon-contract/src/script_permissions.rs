@@ -219,6 +219,17 @@ impl ScriptPermissions {
             .unwrap_or(ScriptPermissionValue::Allow)
     }
 
+    pub fn covers(&self, request: &Self) -> bool {
+        use ScriptPermissionMode::{Custom, Executor, Off};
+        match (self.mode, request.mode) {
+            (_, Off) | (Executor, _) => true,
+            (Off, _) | (_, Executor) => false,
+            (Custom, Custom) => ScriptPermissionKey::ALL
+                .into_iter()
+                .all(|key| self.ceiling(key) >= request.ceiling(key)),
+        }
+    }
+
     pub fn intersect(&self, other: &Self) -> Self {
         if self.mode == ScriptPermissionMode::Off || other.mode == ScriptPermissionMode::Off {
             return Self::OFF;

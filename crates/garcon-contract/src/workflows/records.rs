@@ -164,6 +164,23 @@ pub enum WorkflowTurnStatus {
     Unknown,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WorkflowTurnDisposition {
+    Return,
+    Failed,
+    Unknown,
+}
+
+impl WorkflowTurnStatus {
+    pub const fn disposition(self, check: bool) -> WorkflowTurnDisposition {
+        match (self, check) {
+            (_, false) | (Self::Running | Self::Completed, true) => WorkflowTurnDisposition::Return,
+            (Self::Failed | Self::Interrupted, true) => WorkflowTurnDisposition::Failed,
+            (Self::Unknown, true) => WorkflowTurnDisposition::Unknown,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WorkflowTurnReceipt {

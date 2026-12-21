@@ -192,6 +192,11 @@ struct Group {
     joined: bool,
 }
 
+struct ObservedTurn {
+    attempt: u32,
+    result: WorkflowTurnResult,
+}
+
 struct Op {
     key: OperationKey,
     id: String,
@@ -206,7 +211,7 @@ struct Op {
     result: Option<Value>,
     checkpoint: Option<Checkpoint>,
     receipt: Option<WorkflowTurnReceipt>,
-    turn: Option<WorkflowTurnResult>,
+    turn: Option<ObservedTurn>,
     items: BTreeMap<String, WorkflowData>,
     closed: bool,
     delivery: Option<usize>,
@@ -878,7 +883,7 @@ impl Engine {
                 || op
                     .turn
                     .as_ref()
-                    .is_some_and(|t| t.delivery() == WorkflowDelivery::Steered))
+                    .is_some_and(|turn| turn.result.delivery() == WorkflowDelivery::Steered))
         {
             return Vec::new();
         }
@@ -1615,6 +1620,10 @@ impl Engine {
                     status: op.status,
                     data: op.request.data.clone(),
                     result: op.result,
+                    turn: op
+                        .turn
+                        .filter(|turn| op.attempts.last().is_some_and(|a| a.number == turn.attempt))
+                        .map(|turn| turn.result),
                     attempts: op.attempts,
                     causes: op.causes,
                     fork_from: op
@@ -1624,7 +1633,6 @@ impl Engine {
                         .map(|checkpoint| self.domain.operation_id(&checkpoint.operation)),
                     source: op.source,
                     receipt: op.receipt,
-                    turn: op.turn,
                     resolved_settings: None,
                 };
                 EvaluatedOperation {

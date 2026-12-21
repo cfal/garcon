@@ -13,7 +13,7 @@ fn resume_routes_match_the_original_non_bypass_attempt() {
         script_permissions: Some(ScriptPermissions::OFF),
         ..Default::default()
     };
-    assert!(retry_allowed(&original, &original));
+    assert!(original.same_destination_within_permissions(&original));
     for changed in [
         WorkflowSettings {
             model: Some("second".into()),
@@ -32,7 +32,7 @@ fn resume_routes_match_the_original_non_bypass_attempt() {
             ..original.clone()
         },
     ] {
-        assert!(!retry_allowed(&original, &changed));
+        assert!(!original.same_destination_within_permissions(&changed));
     }
     let broader = WorkflowSettings {
         script_permissions: Some(serde_json::from_value(json!({"mode":"executor"})).unwrap()),
@@ -44,10 +44,58 @@ fn resume_routes_match_the_original_non_bypass_attempt() {
         ),
         ..original.clone()
     };
-    assert!(retry_allowed(&custom, &custom));
-    assert!(retry_allowed(&broader, &custom));
-    assert!(!retry_allowed(&original, &broader));
-    assert!(retry_allowed(&broader, &original));
+    assert!(custom.same_destination_within_permissions(&custom));
+    assert!(broader.same_destination_within_permissions(&custom));
+    assert!(!original.same_destination_within_permissions(&broader));
+    assert!(broader.same_destination_within_permissions(&original));
+}
+
+#[test]
+fn matching_retry_settings_require_concrete_bypass_for_approval() {
+    let mut settings = WorkflowSettings {
+        executor_id: Some("local".into()),
+        project_path: Some("/project".into()),
+        agent_id: Some("agent".into()),
+        model: Some("model".into()),
+        ..Default::default()
+    };
+    for mode in [None, Some(PermissionMode::Default)] {
+        settings.permission_mode = mode;
+        assert!(settings.same_destination_within_permissions(&settings));
+        assert!(!settings.covers_bypass(&settings));
+    }
+    settings.permission_mode = Some(PermissionMode::BypassPermissions);
+    assert!(settings.covers_bypass(&settings));
+    settings.project_path = None;
+    assert!(settings.same_destination_within_permissions(&settings));
+    assert!(!settings.covers_bypass(&settings));
+}
+
+#[test]
+fn retries_preserve_sparse_restrictions_and_policy_presence() {
+    let original = WorkflowSettings {
+        script_permissions: Some(
+            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
+                .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let narrower = WorkflowSettings {
+        script_permissions: Some(
+            serde_json::from_value(
+                json!({"mode":"custom","rules":{"write_tickets":"deny","read_tickets":"deny"}}),
+            )
+            .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let absent = WorkflowSettings::default();
+    assert!(original.same_destination_within_permissions(&original));
+    assert!(original.same_destination_within_permissions(&narrower));
+    assert!(!narrower.same_destination_within_permissions(&original));
+    assert!(!original.same_destination_within_permissions(&absent));
+    assert!(!absent.same_destination_within_permissions(&original));
+    assert!(absent.same_destination_within_permissions(&absent));
 }
 
 #[test]

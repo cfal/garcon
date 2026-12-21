@@ -49,7 +49,7 @@ impl WorkflowJournal {
             Class::Lifecycle,
             Vec::new(),
             move |db, changes, now| {
-                turns::confirm(db, &attempt, &receipt, now)?;
+                turns::confirm(db, changes, &attempt, &receipt, now)?;
                 changes.mark_run(&run_id);
                 Ok(())
             },

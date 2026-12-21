@@ -1,8 +1,8 @@
 use super::super::limits::{MAX_PAYLOAD_BYTES, MAX_RUN_TURN_OBSERVATIONS, MAX_TURN_EVIDENCE_BYTES};
 use super::*;
 use garcon_contract::workflows::{
-    WorkflowDelivery, WorkflowSettings, WorkflowTurnKind, WorkflowTurnReceipt as Receipt,
-    WorkflowTurnResult as ResultRecord, WorkflowTurnStatus,
+    WorkflowDelivery, WorkflowSettings, WorkflowTurnDisposition as Disposition, WorkflowTurnKind,
+    WorkflowTurnReceipt as Receipt, WorkflowTurnResult as ResultRecord, WorkflowTurnStatus,
 };
 
 type Key<'a> = (&'a str, &'a str, u32);
@@ -102,7 +102,13 @@ pub(crate) fn owned(db: &Connection, chat: &str) -> FaultResult<Option<WorkflowS
         .optional()?)
 }
 
-pub(crate) fn confirm(db: &Connection, a: &AttemptRef, r: &Receipt, now: &str) -> FaultResult<()> {
+pub(crate) fn confirm(
+    db: &Connection,
+    changes: &mut Changes,
+    a: &AttemptRef,
+    r: &Receipt,
+    now: &str,
+) -> FaultResult<()> {
     let (linked, res) = attempt_reservation(db, key(a))?;
     let kind = operation_state(db, &a.run_id, &a.operation_id)?.kind;
     validation::id("turnId", &r.turn_id)?;
@@ -171,7 +177,7 @@ pub(crate) fn confirm(db: &Connection, a: &AttemptRef, r: &Receipt, now: &str) -
     ) {
         detach(db, &a.run_id, status, now)?;
     }
-    Ok(())
+    reconcile_observation(db, changes, key(a), now)
 }
 
 pub(crate) fn detach(db: &Connection, run: &str, status: RunStatus, now: &str) -> FaultResult<()> {
@@ -283,6 +289,7 @@ pub(crate) fn save(
     if let Some(saved) = read(db, r)?
         && saved.status() != WorkflowTurnStatus::Unknown
     {
+        reconcile_observation(db, changes, (run, &op, n), now)?;
         return Ok(saved);
     }
     if let ResultRecord::Chat {
@@ -326,18 +333,26 @@ pub(crate) fn save(
             "UPDATE execution_state SET settled_turn_bytes=settled_turn_bytes+? WHERE id=?",
             params![Int(encoded.len() as u64), run],
         )?;
-        reconcile_reads(db, changes, run, r, now)?;
+        reconcile_observations(db, changes, run, r, now)?;
     }
     Ok(result)
 }
 
-fn reconcile_reads(
+fn reconcile_observations(
     db: &Connection,
     changes: &mut Changes,
     run: &str,
     receipt: &Receipt,
     now: &str,
 ) -> FaultResult<()> {
+    let subscribers = rows(
+        db,
+        "SELECT operation_id,number FROM workflow_attempts INDEXED BY turn_subscribers
+         WHERE chat_id=? AND accepted_turn=? AND status='unknown' AND late_outcome_json IS NULL
+         ORDER BY sequence",
+        [&receipt.chat_id, &receipt.turn_id],
+        |row| Ok((row.get::<_, String>(0)?, row.get::<_, u32>(1)?)),
+    )?;
     let reads=rows(db,
         "SELECT o.id,a.number FROM workflow_operations o
          JOIN workflow_attempts a ON a.run_id=o.run_id AND a.operation_id=o.id AND a.number=o.attempts
@@ -350,38 +365,107 @@ fn reconcile_reads(
         params![run,receipt.chat_id,receipt.turn_id],
         |row|Ok((row.get::<_,String>(0)?,row.get::<_,u32>(1)?))
     )?;
-    for (operation_id, attempt) in reads {
-        let reader = read_receipt(db, (run, &operation_id, attempt))?;
-        let Some(result) = read(db, &reader)? else {
-            continue;
+    for (operation_id, attempt) in subscribers.into_iter().chain(reads) {
+        reconcile_observation(db, changes, (run, &operation_id, attempt), now)?;
+    }
+    Ok(())
+}
+
+fn reconcile_observation(
+    db: &Connection,
+    changes: &mut Changes,
+    k: Key<'_>,
+    now: &str,
+) -> FaultResult<()> {
+    let Some((kind, data)) = db
+        .prepare_cached(
+            "SELECT o.kind,o.data_json FROM workflow_attempts a JOIN workflow_operations o
+         ON o.run_id=a.run_id AND o.id=a.operation_id AND o.attempts=a.number
+         WHERE a.run_id=? AND a.operation_id=? AND a.number=?
+           AND a.status='unknown' AND a.late_outcome_json IS NULL",
+        )?
+        .query_row(k, |row| {
+            Ok((
+                read_operation_kind(row, 0)?,
+                json_column::<WorkflowData>(row, 1)?,
+            ))
+        })
+        .optional()?
+    else {
+        return Ok(());
+    };
+    let outcome = if admission(kind, &data) {
+        let Some(receipt) = confirmed(db, k)? else {
+            return Ok(());
         };
-        let settlement = match result.status() {
-            WorkflowTurnStatus::Completed => Settlement::Succeeded {
-                result: serde_json::to_value(result)?,
-                checkpoint: None,
-            },
-            WorkflowTurnStatus::Failed | WorkflowTurnStatus::Interrupted => Settlement::Failed {
-                reason: result
-                    .error()
-                    .filter(|message| validation::reason(message).is_ok())
-                    .unwrap_or("The turn did not complete.")
-                    .to_owned(),
-            },
-            WorkflowTurnStatus::Running | WorkflowTurnStatus::Unknown => continue,
+        admission_outcome(receipt)?
+    } else {
+        let Some(result) = observation(db, k, kind)? else {
+            return Ok(());
         };
+        if result.status() == WorkflowTurnStatus::Unknown {
+            return Ok(());
+        }
+        turn_outcome(result, &data)?
+    };
+    if let AttemptOutcome::Settled { settlement } = outcome {
         reconcile(
             db,
             changes,
             &ReconcileRequest {
-                run_id: run.to_owned(),
-                operation_id,
-                attempt,
+                run_id: k.0.into(),
+                operation_id: k.1.into(),
+                attempt: k.2,
                 settlement,
             },
             now,
         )?;
     }
     Ok(())
+}
+
+fn admission(kind: WorkflowOperationKind, data: &WorkflowData) -> bool {
+    kind == WorkflowOperationKind::StartAgent
+        || (kind == WorkflowOperationKind::ResumeAgent
+            && data.get("blocking") != Some(&serde_json::Value::Bool(true)))
+}
+
+fn admission_outcome(receipt: Receipt) -> FaultResult<AttemptOutcome> {
+    Ok(AttemptOutcome::Settled {
+        settlement: Settlement::Succeeded {
+            result: serde_json::to_value(receipt)?,
+            checkpoint: None,
+        },
+    })
+}
+
+fn checked(data: &WorkflowData) -> bool {
+    data.get("check") != Some(&serde_json::Value::Bool(false))
+}
+
+fn turn_outcome(result: ResultRecord, data: &WorkflowData) -> FaultResult<AttemptOutcome> {
+    let reason = || {
+        result
+            .error()
+            .filter(|message| validation::reason(message).is_ok())
+            .unwrap_or("The turn did not complete.")
+            .to_owned()
+    };
+    let settlement = match result.status().disposition(checked(data)) {
+        Disposition::Return => Settlement::Succeeded {
+            result: serde_json::to_value(&result)?,
+            checkpoint: None,
+        },
+        Disposition::Failed => Settlement::Failed { reason: reason() },
+        Disposition::Unknown => return Ok(AttemptOutcome::Unknown { reason: reason() }),
+    };
+    Ok(AttemptOutcome::Settled { settlement })
+}
+
+fn operation_data(db: &Connection, k: Key<'_>) -> FaultResult<WorkflowData> {
+    Ok(db
+        .prepare_cached("SELECT data_json FROM workflow_operations WHERE run_id=? AND id=?")?
+        .query_row([k.0, k.1], |row| json_column(row, 0))?)
 }
 
 pub(crate) fn recover(db: &Connection) -> FaultResult<()> {
@@ -454,6 +538,40 @@ pub(super) fn observation(
     }
 }
 
+fn has_covering_approval(db: &Connection, requested: &WorkflowSettings) -> FaultResult<bool> {
+    let mut statement = db.prepare_cached("SELECT settings FROM bypass_scopes WHERE approved=1")?;
+    let mut grants = statement.query([])?;
+    while let Some(row) = grants.next()? {
+        let approved: WorkflowSettings = json_column(row, 0)?;
+        if approved.covers_bypass(requested) {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+fn clear_covered_requests(db: &Connection, approved: &WorkflowSettings) -> FaultResult<()> {
+    db.execute(
+        "DELETE FROM bypass_scopes WHERE approved=0 AND settings=?",
+        [serde_json::to_string(approved)?],
+    )?;
+    let mut statement =
+        db.prepare_cached("SELECT operation_id,settings FROM bypass_scopes WHERE approved=0")?;
+    let mut pending = statement.query([])?;
+    let mut covered = Vec::new();
+    while let Some(row) = pending.next()? {
+        if approved.covers_bypass(&json_column(row, 1)?) {
+            covered.push(row.get::<_, String>(0)?);
+        }
+    }
+    let mut remove =
+        db.prepare_cached("DELETE FROM bypass_scopes WHERE approved=0 AND operation_id=?")?;
+    for id in covered {
+        remove.execute([id])?;
+    }
+    Ok(())
+}
+
 pub(crate) fn request(
     db: &Connection,
     run: &str,
@@ -474,9 +592,12 @@ pub(crate) fn request(
     }
     let settings = validation::payload("settings", s)?;
     if db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM bypass_scopes WHERE settings=? AND (approved=1 OR operation_id=?))",
-        params![settings,op],|row|row.get::<_,bool>(0)
-    )? {
+        "SELECT EXISTS(SELECT 1 FROM bypass_scopes
+         WHERE settings=? AND (approved=1 OR operation_id=?))",
+        params![settings, op],
+        |row| row.get::<_, bool>(0),
+    )? || has_covering_approval(db, s)?
+    {
         return Ok(());
     }
     if db.execute(
@@ -513,10 +634,7 @@ pub(super) fn approve(db: &Connection, req: &DecideRequest, now: &str) -> FaultR
     if req.bypass_settings.as_ref() != Some(&settings) {
         return Err(conflict("The bypass settings changed."));
     }
-    db.execute(
-        "DELETE FROM bypass_scopes WHERE approved=0 AND settings=?",
-        [serde_json::to_string(&settings)?],
-    )?;
+    clear_covered_requests(db, &settings)?;
     let (sequence, version) = append_event(
         db,
         &req.run_id,
@@ -563,7 +681,18 @@ pub(super) fn validate_success(
     }
     let result: ResultRecord = serde_json::from_value(value.clone())
         .map_err(|_| invalid("Expected a typed turn result."))?;
-    if kind == WorkflowOperationKind::GetTurn && result.status() == WorkflowTurnStatus::Running {
+    let data = operation_data(db, k)?;
+    if !result.is_valid() || result.status().disposition(checked(&data)) != Disposition::Return {
+        return Err(invalid(
+            "Turn result cannot settle this operation successfully.",
+        ));
+    }
+    if result.status() == WorkflowTurnStatus::Running {
+        if kind != WorkflowOperationKind::GetTurn
+            || data.get("wait") != Some(&serde_json::Value::Bool(false))
+        {
+            return Err(invalid("Only a nonwaiting read may return a running turn."));
+        }
         let receipt = read_receipt(db, k)?;
         identity(db, &receipt)?;
         if result.matches_receipt(&receipt) {
@@ -620,45 +749,14 @@ pub(crate) fn recover_attempt(
     let Some(receipt) = confirmed(db, k)? else {
         return Ok(false);
     };
-    let data: WorkflowData = db.query_row(
-        "SELECT data_json FROM workflow_operations WHERE id=?",
-        [k.1],
-        |r| json_column(r, 0),
-    )?;
-    let admission = kind == WorkflowOperationKind::StartAgent
-        || (kind == WorkflowOperationKind::ResumeAgent
-            && data.get("blocking") != Some(&serde_json::Value::Bool(true)));
-    let outcome = if admission {
-        AttemptOutcome::Settled {
-            settlement: Settlement::Succeeded {
-                result: serde_json::to_value(receipt)?,
-                checkpoint: None,
-            },
-        }
+    let data = operation_data(db, k)?;
+    let outcome = if admission(kind, &data) {
+        admission_outcome(receipt)?
     } else {
         let Some(result) = read(db, &receipt)? else {
             return Ok(false);
         };
-        let reason = result
-            .error()
-            .unwrap_or("Turn outcome unavailable.")
-            .to_owned();
-        if data.get("check") == Some(&serde_json::Value::Bool(false))
-            || result.status() == WorkflowTurnStatus::Completed
-        {
-            AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded {
-                    result: serde_json::to_value(result)?,
-                    checkpoint: None,
-                },
-            }
-        } else if result.status() == WorkflowTurnStatus::Unknown {
-            AttemptOutcome::Unknown { reason }
-        } else {
-            AttemptOutcome::Settled {
-                settlement: Settlement::Failed { reason },
-            }
-        }
+        turn_outcome(result, &data)?
     };
     settle(
         db,

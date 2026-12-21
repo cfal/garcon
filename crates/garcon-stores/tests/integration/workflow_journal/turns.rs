@@ -664,6 +664,97 @@ fn approval_clears_identical_pending_scopes_and_covers_late_requests_only_in_tha
 }
 
 #[test]
+fn bypass_approval_covers_narrower_requests_before_and_after_the_grant() {
+    use garcon_contract::{chat_modes::PermissionMode, script_permissions::ScriptPermissions};
+
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(5);
+    let ops: Vec<_> = (0..5)
+        .map(|n| operation(&[], n, "write", WorkflowOperationKind::Agent))
+        .collect();
+    h.commit(ops.clone());
+    let scope = WorkflowSettings {
+        executor_id: Some("remote-a".into()),
+        agent_id: Some("agent-a".into()),
+        project_path: Some("/project".into()),
+        model: Some("model-a".into()),
+        permission_mode: Some(PermissionMode::BypassPermissions),
+        script_permissions: Some(
+            serde_json::from_value(json!({"mode":"custom","rules":{"write_tickets":"deny"}}))
+                .unwrap(),
+        ),
+        ..Default::default()
+    };
+    let narrower = WorkflowSettings {
+        script_permissions: Some(ScriptPermissions::OFF),
+        ..scope.clone()
+    };
+    let broader = WorkflowSettings {
+        script_permissions: Some(ScriptPermissions::default()),
+        ..scope.clone()
+    };
+    let elsewhere = WorkflowSettings {
+        project_path: Some("/other".into()),
+        ..narrower.clone()
+    };
+    let request = |index: usize, settings: &WorkflowSettings| {
+        h.block(
+            h.journal
+                .request_bypass(RUN.into(), ops[index].id.clone(), settings.clone()),
+        )
+        .unwrap()
+    };
+    let approve = |index: usize, settings: &WorkflowSettings| {
+        h.block(h.journal.decide(DecideRequest {
+            selections: Vec::new(),
+            receipt: receipt(&format!("approve-{index}")),
+            operation_id: ops[index].id.clone(),
+            run_id: RUN.into(),
+            approve_bypass: true,
+            bypass_settings: Some(settings.clone()),
+            choice_id: String::new(),
+            fields: BTreeMap::new(),
+        }))
+    };
+    let detail = || h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    request(0, &scope);
+    request(1, &narrower);
+    request(2, &broader);
+    request(3, &elsewhere);
+    assert_eq!(
+        kind(approve(0, &narrower)),
+        WorkflowStoreErrorKind::Conflict
+    );
+    assert_eq!(detail().summary.attention.awaiting_decision, 4);
+    approve(0, &scope).unwrap();
+    assert_eq!(detail().summary.attention.awaiting_decision, 2);
+    request(4, &narrower);
+    for index in [1, 4] {
+        assert_eq!(
+            kind(approve(index, &narrower)),
+            WorkflowStoreErrorKind::Conflict
+        );
+    }
+    let after = detail();
+    assert_eq!(after.approved_scopes, vec![scope]);
+    assert_eq!(
+        after.pending_bypass,
+        BTreeMap::from([(ops[2].id.clone(), broader), (ops[3].id.clone(), elsewhere)])
+    );
+    assert_eq!(after.summary.attention.awaiting_decision, 2);
+    assert!(matches!(
+        h.claim(&ops[1].id, "earlier"),
+        ClaimOutcome::Claimed { .. }
+    ));
+    assert!(matches!(
+        h.claim(&ops[4].id, "later"),
+        ClaimOutcome::Claimed { .. }
+    ));
+    h.close();
+}
+
+#[test]
 fn decision_pins_selection_references_once_and_conflicts_roll_back() {
     use garcon_contract::workflows::{WorkflowModelSpec, WorkflowProjectSpec};
     use garcon_stores::workflows::records::SelectionBinding;
@@ -1219,5 +1310,317 @@ fn only_unreserved_resume_can_complete_the_captured_provider_revision() {
         kind(h.block(h.journal.save_settings(attempt, resolved))),
         WorkflowStoreErrorKind::Conflict
     );
+    h.close();
+}
+
+#[test]
+fn late_blocking_completion_survives_reopen() {
+    reopen_after_late_evidence(Status::Completed);
+}
+
+#[test]
+fn stopped_blocking_interruption_survives_reopen() {
+    reopen_after_late_evidence(Status::Interrupted);
+}
+
+fn reopen_after_late_evidence(status: Status) {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(1);
+    let op = agent(0, "write");
+    h.commit(vec![op.clone()]);
+    let r = accepted(&h, &op, "a", Delivery::Started);
+    h.block(
+        h.journal
+            .save_turn(RUN.into(), r.clone(), result(&r, Status::Unknown), None),
+    )
+    .unwrap();
+    h.settle(
+        &op.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "unconfirmed".into(),
+        },
+    );
+    if status == Status::Interrupted {
+        h.block(h.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    }
+    let saved = result(&r, status);
+    h.block(
+        h.journal
+            .save_turn(RUN.into(), r.clone(), saved.clone(), None),
+    )
+    .unwrap();
+    h.close();
+    let h = Harness::open(workspace.path());
+    let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    assert_eq!(detail.outstanding.unknown_attempts, 0);
+    let linked = linked(&h, &op);
+    assert_eq!(linked.attempts.len(), 1);
+    assert_eq!(linked.attempts[0].turn.as_ref(), Some(&saved));
+    if status == Status::Interrupted {
+        assert_eq!(detail.summary.status, RunStatus::Stopped);
+        assert!(detail.outstanding.can_archive);
+        assert_eq!(linked.record.status, WorkflowOperationStatus::Failed);
+    } else {
+        assert!(
+            matches!(linked.result.unwrap().event,JournalEventKind::Succeeded{result,reconciled:true,..} if result==json!(saved))
+        );
+    }
+    let before = h.journal.revision();
+    h.block(h.journal.save_turn(RUN.into(), r, saved, None))
+        .unwrap();
+    assert_eq!(h.journal.revision(), before);
+    h.close();
+}
+
+#[test]
+fn late_steer_confirmation_uses_shared_outcome() {
+    for evidence_first in [true, false] {
+        let workspace = tempfile::tempdir().unwrap();
+        let h = Harness::open(workspace.path());
+        h.start(2);
+        let start = operation(&[], 0, "start", WorkflowOperationKind::StartAgent);
+        let mut steer = operation(&[], 1, "guide", WorkflowOperationKind::ResumeAgent);
+        steer.data.insert("blocking".into(), json!(true));
+        steer.data.insert("check".into(), json!(false));
+        h.commit(vec![start.clone(), steer.clone()]);
+        let a = accepted(&h, &start, "a", Delivery::Started);
+        h.settle(&start.id, 1, success(&a));
+        let mut reservation = reservation("guide");
+        reservation.chat_id = Some(a.chat_id.clone());
+        let ClaimOutcome::Claimed { attempt } = h
+            .block(h.journal.claim(ClaimRequest {
+                run_id: RUN.into(),
+                operation_id: steer.id.clone(),
+                reservation,
+            }))
+            .unwrap()
+        else {
+            panic!("claim")
+        };
+        h.block(h.journal.reserve_turn(attempt.clone())).unwrap();
+        h.settle(
+            &steer.id,
+            1,
+            AttemptOutcome::Unknown {
+                reason: "delivery uncertain".into(),
+            },
+        );
+        let save = || {
+            h.block(
+                h.journal
+                    .save_turn(RUN.into(), a.clone(), result(&a, Status::Failed), None),
+            )
+            .unwrap()
+        };
+        if evidence_first {
+            save();
+        }
+        let b = TurnReceipt {
+            receipt_id: attempt.reservation.request_id.clone(),
+            delivery: Delivery::Steered,
+            ..a.clone()
+        };
+        h.block(h.journal.confirm_link(ConfirmLinkRequest {
+            run_id: RUN.into(),
+            operation_id: steer.id.clone(),
+            attempt: 1,
+            chat_id: b.chat_id.clone(),
+        }))
+        .unwrap();
+        h.block(h.journal.confirm_turn(attempt, b.clone())).unwrap();
+        if !evidence_first {
+            save();
+        }
+        h.close();
+        let h = Harness::open(workspace.path());
+        let expected = result(&b, Status::Failed);
+        assert!(
+            matches!(linked(&h,&steer).result.unwrap().event,JournalEventKind::Succeeded{result,reconciled:true,..} if result==json!(expected))
+        );
+        assert!(
+            matches!(linked(&h,&start).result.unwrap().event,JournalEventKind::Succeeded{result,..} if result==json!(a))
+        );
+        h.close();
+    }
+}
+
+#[test]
+fn waiting_reads_reject_running_and_checked_failures() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(1);
+    let op = operation(&[], 0, "start", WorkflowOperationKind::StartAgent);
+    h.commit(vec![op.clone()]);
+    let r = accepted(&h, &op, "a", Delivery::Started);
+    h.settle(&op.id, 1, success(&r));
+    let read = read_operation(1, &r, true);
+    h.commit(vec![read.clone()]);
+    let attempt = h
+        .block(h.journal.claim_read(RUN.into(), read.id.clone()))
+        .unwrap();
+    for status in [Status::Running, Status::Unknown, Status::Failed] {
+        let turn = result(&r, status);
+        if status != Status::Running {
+            h.block(
+                h.journal
+                    .save_turn(RUN.into(), r.clone(), turn.clone(), None),
+            )
+            .unwrap();
+        }
+        let settled = h.block(h.journal.settle(SettleRequest {
+            run_id: RUN.into(),
+            operation_id: read.id.clone(),
+            attempt,
+            outcome: success(&turn),
+        }));
+        assert_eq!(kind(settled), WorkflowStoreErrorKind::Invalid);
+    }
+    h.settle(&read.id, attempt, failed());
+    h.close();
+}
+
+#[test]
+fn restart_bounds_checked_reasons_and_retains_unchecked_errors() {
+    use garcon_stores::workflows::limits::MAX_REASON_BYTES;
+    for status in [Status::Failed, Status::Interrupted, Status::Unknown] {
+        for check in [true, false] {
+            let workspace = tempfile::tempdir().unwrap();
+            let h = Harness::open(workspace.path());
+            h.start(1);
+            let mut op = agent(0, "write");
+            op.data.insert("check".into(), json!(check));
+            h.commit(vec![op.clone()]);
+            let r = accepted(&h, &op, "a", Delivery::Started);
+            let mut saved = result(&r, status);
+            let Turn::Chat { error, .. } = &mut saved else {
+                unreachable!()
+            };
+            *error = Some("é".repeat(MAX_REASON_BYTES / 2 + 1));
+            h.block(h.journal.save_turn(RUN.into(), r, saved.clone(), None))
+                .unwrap();
+            h.close();
+            let h = Harness::open(workspace.path());
+            let op = linked(&h, &op);
+            assert_eq!(op.attempts[0].turn.as_ref(), Some(&saved));
+            if check {
+                assert!(op.attempts[0].reason.as_ref().unwrap().len() <= MAX_REASON_BYTES);
+                assert_eq!(
+                    op.record.status,
+                    if status == Status::Unknown {
+                        WorkflowOperationStatus::Unknown
+                    } else {
+                        WorkflowOperationStatus::Failed
+                    }
+                );
+            } else {
+                assert!(
+                    matches!(op.result.unwrap().event,JournalEventKind::Succeeded{result,..} if result==json!(saved))
+                );
+            }
+            h.close();
+        }
+    }
+}
+
+#[test]
+fn late_nonblocking_confirmation_survives_reopen() {
+    for (kind, delivery) in [
+        (WorkflowOperationKind::StartAgent, Delivery::Started),
+        (WorkflowOperationKind::ResumeAgent, Delivery::Started),
+        (WorkflowOperationKind::ResumeAgent, Delivery::Steered),
+    ] {
+        reopen_after_late_admission(kind, delivery, RunStatus::Active);
+    }
+}
+
+#[test]
+fn stopped_late_nonblocking_confirmation_preserves_fences() {
+    for kind in [
+        WorkflowOperationKind::StartAgent,
+        WorkflowOperationKind::ResumeAgent,
+    ] {
+        reopen_after_late_admission(kind, Delivery::Started, RunStatus::Stopped);
+    }
+}
+
+fn reopen_after_late_admission(kind: WorkflowOperationKind, delivery: Delivery, status: RunStatus) {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(1);
+    let op = operation(&[], 0, "write", kind);
+    h.commit(vec![op.clone()]);
+    let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, "a") else {
+        panic!("claim")
+    };
+    h.block(h.journal.reserve_turn(attempt.clone())).unwrap();
+    h.settle(
+        &op.id,
+        1,
+        AttemptOutcome::Unknown {
+            reason: "delivery uncertain".into(),
+        },
+    );
+    if status == RunStatus::Stopped {
+        h.block(h.journal.stop(StopRequest {
+            receipt: receipt("stop"),
+            run_id: RUN.into(),
+        }))
+        .unwrap();
+    }
+    let r = TurnReceipt {
+        receipt_id: attempt.reservation.request_id.clone(),
+        chat_id: "chat-a".into(),
+        turn_id: match delivery {
+            Delivery::Started => attempt.reservation.turn_id.clone(),
+            Delivery::Steered => "existing-turn".into(),
+        },
+        delivery,
+        kind: WorkflowTurnKind::Chat,
+    };
+    h.block(h.journal.confirm_link(ConfirmLinkRequest {
+        run_id: RUN.into(),
+        operation_id: op.id.clone(),
+        attempt: 1,
+        chat_id: r.chat_id.clone(),
+    }))
+    .unwrap();
+    h.block(h.journal.confirm_turn(attempt.clone(), r.clone()))
+        .unwrap();
+    let replay = h.block(h.journal.events(RUN.into(), None)).unwrap();
+    h.close();
+
+    let h = Harness::open(workspace.path());
+    assert!(h.opened.recovered.is_empty());
+    let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    assert_eq!(detail.summary.status, status);
+    assert_eq!(detail.summary.budget.launches_used, 1);
+    let saved = linked(&h, &op);
+    assert_eq!(saved.attempts.len(), 1);
+    assert_eq!(saved.attempts[0].receipt.as_ref(), Some(&r));
+    if status == RunStatus::Stopped && kind == WorkflowOperationKind::StartAgent {
+        assert_eq!(saved.attempts[0].late_outcome, Some(success(&r)));
+    } else {
+        assert_eq!(saved.record.status, WorkflowOperationStatus::Completed);
+        assert!(
+            matches!(saved.result.unwrap().event, JournalEventKind::Succeeded { result, reconciled: true, .. } if result == json!(r))
+        );
+    }
+    assert_eq!(replay.events.iter().filter(|event| matches!(&event.event, JournalEventKind::TurnConfirmed {receipt, ..} if receipt == &r)).count(), 1);
+    h.block(h.journal.confirm_turn(attempt, r.clone())).unwrap();
+    h.block(
+        h.journal
+            .save_turn(RUN.into(), r.clone(), result(&r, Status::Interrupted), None),
+    )
+    .unwrap();
+    assert_eq!(h.block(h.journal.events(RUN.into(), None)).unwrap(), replay);
+    let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    assert_eq!(detail.summary.status, status);
+    assert_eq!(detail.outstanding.unknown_attempts, 0);
     h.close();
 }

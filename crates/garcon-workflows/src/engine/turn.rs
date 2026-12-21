@@ -1,5 +1,6 @@
 use super::*;
 use garcon_contract::workflow_workspace::WorkflowChatAddress;
+use garcon_contract::workflows::WorkflowTurnDisposition;
 
 impl Engine {
     fn validate_submission(
@@ -29,10 +30,9 @@ impl Engine {
             || (resume && op.request.data.get("chat_id").and_then(Value::as_str) != Some(chat))
             || (delivery == WorkflowDelivery::Steered
                 && (!resume
-                    || op
-                        .turn
-                        .as_ref()
-                        .is_some_and(|previous| previous.delivery() == WorkflowDelivery::Started)
+                    || op.turn.as_ref().is_some_and(|previous| {
+                        previous.result.delivery() == WorkflowDelivery::Started
+                    })
                     || op.request.data.get("allow_steer") != Some(&Value::Bool(true))))
             || entry
                 .agent_chat_id
@@ -91,7 +91,11 @@ impl Engine {
             return Err(invalid());
         }
         if op.status == WorkflowOperationStatus::Unknown
-            && let Some(previous) = &op.turn
+            && let Some(ObservedTurn {
+                attempt,
+                result: previous,
+            }) = &op.turn
+            && *attempt == entry.attempt
             && (previous.chat_id() != result.chat_id()
                 || previous.turn_id() != result.turn_id()
                 || previous.kind() != result.kind()
@@ -134,14 +138,19 @@ impl Engine {
         let checked = data.get("check") != Some(&Value::Bool(false));
         let mut value = crate::records::python(json!(result));
         let id = op.id.clone();
-        if let Some(past) = self.ops.iter().filter_map(|o| o.turn.as_ref()).find(|t| {
-            t.chat_id() == result.chat_id()
-                && t.turn_id() == result.turn_id()
-                && !matches!(
-                    t.status(),
-                    WorkflowTurnStatus::Running | WorkflowTurnStatus::Unknown
-                )
-        }) {
+        if let Some(past) = self
+            .ops
+            .iter()
+            .filter_map(|o| o.turn.as_ref().map(|turn| &turn.result))
+            .find(|t| {
+                t.chat_id() == result.chat_id()
+                    && t.turn_id() == result.turn_id()
+                    && !matches!(
+                        t.status(),
+                        WorkflowTurnStatus::Running | WorkflowTurnStatus::Unknown
+                    )
+            })
+        {
             let mut previous = crate::records::python(json!(past));
             previous["delivery"] = value["delivery"].clone();
             if previous != value {
@@ -154,14 +163,22 @@ impl Engine {
             return Ok(());
         }
         self.issue_turn(result.chat_id(), result.turn_id());
-        self.ops[index].turn = Some(result.clone());
-        if checked && let Some(message) = result.error() {
-            let problem = if status == WorkflowTurnStatus::Unknown {
-                WorkflowOperationStatus::Unknown
-            } else {
-                WorkflowOperationStatus::Failed
-            };
-            self.settle_problem(index, entry.attempt, problem, message);
+        self.ops[index].turn = Some(ObservedTurn {
+            attempt: entry.attempt,
+            result: result.clone(),
+        });
+        let problem = match status.disposition(checked) {
+            WorkflowTurnDisposition::Return => None,
+            WorkflowTurnDisposition::Failed => Some(WorkflowOperationStatus::Failed),
+            WorkflowTurnDisposition::Unknown => Some(WorkflowOperationStatus::Unknown),
+        };
+        if let Some(problem) = problem {
+            self.settle_problem(
+                index,
+                entry.attempt,
+                problem,
+                result.error().ok_or_else(invalid)?,
+            );
             return Ok(());
         }
         if let Some(reference) = point {
