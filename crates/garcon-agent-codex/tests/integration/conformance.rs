@@ -104,7 +104,7 @@ async fn defaults_new_and_generated_codex_work_to_gpt_6_2_sol() {
     assert!(snapshot.models.into_iter().any(|model| {
         serde_json::to_value(model).unwrap()
             == json!({
-                "value": "gpt-6.1-terra", "label": "6.1 Terra", "supportsImages": true,
+                "value": "gpt-6.1-terra", "label": "GPT 6.1 Terra", "supportsImages": true,
             })
     }));
 }
