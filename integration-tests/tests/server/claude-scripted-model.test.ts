@@ -1,4 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
+import { join } from 'node:path';
 import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from '../../support/anthropic-test-contract.js';
 import {
@@ -7,6 +8,7 @@ import {
   userContents,
 } from '../../support/chat-assertions.js';
 import {
+  claudeModelInputText,
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
@@ -88,6 +90,41 @@ describe('Claude against a scripted model', () => {
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
+    });
+  });
+
+  test('loads user instructions only from CLAUDE_CONFIG_DIR on the selected executor', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const requestStart = model.markRequests();
+    const reply = 'Selected instructions received.';
+    model.scriptTurn([claudeText(reply)]);
+
+    await withIntegrationFixture('claude-config-dir', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const turn = await fixture.client.startChat(liveClaudeStartRequest({
+        chatId,
+        projectPath: fixture.dirs.project,
+        command: 'Confirm the active instructions.',
+      }));
+      await waitForVisibleResponse({
+        fixture, chatId, turnId: turn.turnId, marker: reply, afterIndex: cursor,
+      });
+
+      const requests = model.requestsSince(requestStart);
+      expect(requests).toHaveLength(1);
+      const input = claudeModelInputText(requests[0]);
+      expect(input).toContain('SYNTHETIC_SELECTED_INSTRUCTIONS');
+      expect(input).not.toContain('SYNTHETIC_DEFAULT_INSTRUCTIONS');
+      model.assertSettled();
+    }, {
+      serverEnvironment,
+      resolveServerEnvironment: ({ root, home }) => ({ HOME: root, CLAUDE_CONFIG_DIR: join(home, 'selected') }),
+      prepareWorkspace: async ({ root, home }) => {
+        await Bun.write(join(home, 'selected', 'CLAUDE.md'), 'SYNTHETIC_SELECTED_INSTRUCTIONS');
+        await Bun.write(join(root, '.claude', 'CLAUDE.md'), 'SYNTHETIC_DEFAULT_INSTRUCTIONS');
+      },
     });
   });
 
