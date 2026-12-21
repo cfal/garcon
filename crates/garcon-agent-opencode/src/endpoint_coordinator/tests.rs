@@ -89,7 +89,7 @@ async fn protected_fork_reserves_its_lease_before_a_later_transition() {
                                 message_id: None,
                                 signal: None,
                             },
-                            |request| async move {
+                            |_, request| async move {
                                 assert_eq!(request.operation, OpenCodeRequest::SessionFork);
                                 held_fork.await?;
                                 Ok(OpenCodeSdkResult::success(json!({"id": "forked"}), 200))
@@ -113,7 +113,7 @@ async fn protected_fork_reserves_its_lease_before_a_later_transition() {
             assert_eq!(*order.borrow(), ["fork lease", "later transition"]);
             assert!(!coordinator.idle(), "the fork reply is still held");
             release_fork.send(()).unwrap();
-            assert_eq!(fork.await.unwrap(), "forked");
+            assert_eq!(fork.await.unwrap().id, "forked");
         })
         .await;
 }
@@ -224,7 +224,7 @@ async fn a_cancelled_fork_uses_the_original_client_to_remove_the_late_created_se
                                 message_id: Some("anchor".to_owned()),
                                 signal: Some(caller),
                             },
-                            |request| async move {
+                            |_, request| async move {
                                 assert_eq!(request.operation, OpenCodeRequest::SessionFork);
                                 assert!(request.control.signal.is_none());
                                 assert!(matches!(
