@@ -36,6 +36,8 @@ pub const CLAUDE_MODELS: SharedModelOptions = SharedModelOptions {
         model("sonnet", "Sonnet", true),
         model("haiku", "Haiku", true),
         model("fable", "Fable", true),
+        model("claude-opus-5-6", "Opus 5.6", true),
+        model("claude-sonnet-5-6", "Sonnet 5.6", true),
     ],
     default: "opus",
 };

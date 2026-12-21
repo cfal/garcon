@@ -10,6 +10,8 @@ export const CLAUDE_MODELS = {
     { value: 'sonnet', label: 'Sonnet', supportsImages: true },
     { value: 'haiku', label: 'Haiku', supportsImages: true },
     { value: 'fable', label: 'Fable', supportsImages: true },
+    { value: 'claude-opus-5-6', label: 'Opus 5.6', supportsImages: true },
+    { value: 'claude-sonnet-5-6', label: 'Sonnet 5.6', supportsImages: true },
   ] satisfies SharedModelOption[],
   DEFAULT: 'opus',
 };
