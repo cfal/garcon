@@ -564,14 +564,13 @@ export class ConversationSessionController {
 		const catalog = deps.modelCatalogForExecutor(executorId);
 		const agent = catalog.getAgent(selection.agentId ?? '');
 		if (commandTarget !== 'controller') {
-			const blocked = this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId);
 			const targetReady =
 				agent &&
 				deps.canSubmitToExecutor(executorId) &&
 				isCustomProviderSelectionAvailable(catalog, selection);
 			const inheritsQueuedOwner =
 				commandTarget === null && isSelected && this.inheritsQueuedOwner(chatId);
-			if (blocked || (!targetReady && !inheritsQueuedOwner)) {
+			if (this.restoringQueuedSettings(chatId) || (!targetReady && !inheritsQueuedOwner)) {
 				return isDraft && source === 'automatic-start'
 					? rejectUnavailableDraftStart(deps, chatId)
 					: 'no-op';
@@ -781,7 +780,6 @@ export class ConversationSessionController {
 		if (selected.status === 'running' && isControllerSlashCommand(text, agent.executionPolicy))
 			return this.submitForChat(chatId);
 		if (
-			this.recovery.missing(chatId) ||
 			!deps.canSubmitToExecutor(deps.agentState.executorId) ||
 			!isCustomProviderSelectionAvailable(
 				deps.modelCatalogForExecutor(deps.agentState.executorId),

@@ -7,14 +7,7 @@ import {
 } from '$lib/executors/executor-service-notice.js';
 import type { ProjectResolutionSnapshot } from '$lib/workspace/project-resolution-store.svelte.js';
 
-export interface MissingSessionNotice {
-	readonly kind: 'session-missing';
-	readonly retry: () => void;
-	readonly recover?: () => void;
-}
-
 export type ComposerAvailabilityNotice =
-	| MissingSessionNotice
 	| ExecutorAvailabilityNotice
 	| {
 			readonly kind: 'project-unavailable';

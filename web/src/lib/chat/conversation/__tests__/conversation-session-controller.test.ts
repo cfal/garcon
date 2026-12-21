@@ -1285,10 +1285,8 @@ describe('ConversationSessionController', () => {
 		recovery.menuAction('chat-1')?.();
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(false);
 		expect(recovery.confirming).toBe(true);
 		await recovery.check('chat-1', 'view');
 		expect(recovery.confirming).toBe(false);
@@ -1296,45 +1294,16 @@ describe('ConversationSessionController', () => {
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
-	it('keeps confirmed absence through unknown checks only for the same binding', async () => {
-		const { recovery } = createRecoveryFixture();
-		mockNativeSessionStatus
-			.mockResolvedValueOnce({ availability: 'unknown', binding })
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({ availability: 'unknown', binding: { ...binding } })
-			.mockResolvedValueOnce({ availability: 'present', binding })
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({
-				availability: 'unknown',
-				binding: { ...binding, sessionOrdinal: 8 },
-			});
-		const check = async () => {
-			await recovery.check('chat-1', 'view');
-			return recovery.missing('chat-1');
-		};
-		expect(await check()).toBe(false);
-		expect(recovery.menuAction('chat-1')).toBeDefined();
-		expect(await check()).toBe(true);
-		recovery.menuAction('chat-1')?.();
-		expect(await check()).toBe(true);
-		expect(recovery.confirming).toBe(true);
-		expect(await check()).toBe(false);
-		expect(await check()).toBe(true);
-		expect(await check()).toBe(false);
-		expect(recovery.confirming).toBe(false);
-		expect(freshSession).not.toHaveBeenCalled();
-	});
-
-	it('ignores a missing session immediately on selection or owner change', async () => {
+	it('withdraws manual recovery immediately on selection or owner change', async () => {
 		const { deps, recovery } = createRecoveryFixture();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
 		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
+		expect(recovery.menuAction('chat-1')).toBeDefined();
 		deps.sessions.selectedChatId = 'chat-2';
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		deps.sessions.selectedChatId = 'chat-1';
 		deps.sessions.byId['chat-1'].agentOwnershipEpoch = 'epoch-2';
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 	});
 
 	it('dismisses a confirmation permanently when a queued pause interrupts eligibility', async () => {
@@ -1355,7 +1324,7 @@ describe('ConversationSessionController', () => {
 		expect(freshSession).not.toHaveBeenCalled();
 	});
 
-	it('commits one inline recovery and reconciles the same chat without sending the draft', async () => {
+	it('commits confirmed recovery once and reconciles the same chat without sending the draft', async () => {
 		const { deps, recovery } = createRecoveryFixture();
 		const pending = deferred<AgentHandoffCommandResponse>();
 		mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
@@ -1363,10 +1332,10 @@ describe('ConversationSessionController', () => {
 		deps.composerState.inputText = 'Synthetic unsent draft';
 		const images = deps.composerState.images;
 		await recovery.check('chat-1', 'view');
-		const recover = recovery.inlineAction('chat-1');
-		expect(recover).toBeDefined();
-		recover?.();
-		recover?.();
+		recovery.menuAction('chat-1')?.();
+		expect(freshSession).not.toHaveBeenCalled();
+		recovery.confirm();
+		recovery.confirm();
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
 		expect(freshSession).toHaveBeenCalledOnce();
@@ -1382,7 +1351,7 @@ describe('ConversationSessionController', () => {
 		);
 		expect(deps.sessions.byId['chat-1'].agentOwnershipEpoch).toBe('epoch-2');
 		expect(nativeSessionStatus).toHaveBeenCalledOnce();
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		expect(deps.composerState.inputText).toBe('Synthetic unsent draft');
 		expect(deps.composerState.images).toBe(images);
 		expect(mockRunChat).not.toHaveBeenCalled();
@@ -1397,7 +1366,8 @@ describe('ConversationSessionController', () => {
 			.mockResolvedValueOnce({ availability: 'present', binding });
 		mockFreshSession.mockReturnValueOnce(pending.promise);
 		await recovery.check('chat-1', 'view');
-		recovery.inlineAction('chat-1')?.();
+		recovery.menuAction('chat-1')?.();
+		recovery.confirm();
 		expect(controller.isDirectAdmissionPending('chat-1')).toBe(true);
 		recovery.clear();
 		expect(recovery.target('view', executors)).toBeNull();
@@ -1413,7 +1383,6 @@ describe('ConversationSessionController', () => {
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
 		expect(recovery.menuAction('chat-1')).toBeDefined();
-		expect(recovery.missing('chat-1')).toBe(false);
 	});
 
 	it('requires confirmation for manual recovery and rejects stale confirmations', async () => {
@@ -1450,7 +1419,7 @@ describe('ConversationSessionController', () => {
 		await stale;
 		await recovery.check('chat-1', 'view');
 		expect(nativeSessionStatus).toHaveBeenCalledTimes(2);
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 		pending.reject(new Error('Synthetic connection failure'));
 		await vi.waitFor(() => expect(nativeSessionStatus).toHaveBeenCalledTimes(3));
 		expect(recovery.menuAction('chat-1')).toBeUndefined();
@@ -1460,24 +1429,36 @@ describe('ConversationSessionController', () => {
 		expect(mockRunChat).not.toHaveBeenCalled();
 	});
 
-	it('blocks ordinary and preferred sends until retry without changing the draft', async () => {
-		const { deps, controller, recovery } = createRecoveryFixture();
-		mockNativeSessionStatus
-			.mockResolvedValueOnce({ availability: 'missing', binding })
-			.mockResolvedValueOnce({ availability: 'present', binding });
-		deps.composerState.inputText = 'Synthetic pending input';
-		const images = deps.composerState.images;
-		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(true);
-		expect(await controller.submitForChat('chat-1')).toBe('no-op');
-		expect(await controller.submitComposerWithSteerPreference('chat-1')).toBe('no-op');
-		await recovery.check('chat-1', 'view');
-		expect(recovery.missing('chat-1')).toBe(false);
-		expect(deps.composerState.inputText).toBe('Synthetic pending input');
-		expect(deps.composerState.images).toBe(images);
-		expect(mockRunChat).not.toHaveBeenCalled();
-		expect(freshSession).not.toHaveBeenCalled();
-	});
+	it.each(['submitForChat', 'submitComposerWithSteerPreference'] as const)(
+		'tries the existing session through %s when the native transcript was not found',
+		async (submit) => {
+			const { deps, controller, recovery } = createRecoveryFixture();
+			mockNativeSessionStatus.mockResolvedValueOnce({ availability: 'missing', binding });
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'req-1',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			deps.composerState.inputText = 'Synthetic pending input';
+			const images = deps.composerState.images;
+			await recovery.check('chat-1', 'view');
+			expect(recovery.menuAction('chat-1')).toBeDefined();
+			expect(deps.composerState.inputText).toBe('Synthetic pending input');
+			expect(deps.composerState.images).toBe(images);
+			expect(await controller[submit]('chat-1')).toBe('accepted');
+			expect(mockRunChat).toHaveBeenCalledOnce();
+			expect(mockRunChat.mock.calls[0][0]).toMatchObject({
+				chatId: 'chat-1',
+				command: 'Synthetic pending input',
+			});
+			expect(mockRunChat.mock.calls[0][0]).not.toHaveProperty('handoff');
+			expect(freshSession).not.toHaveBeenCalled();
+		},
+	);
 
 	it('cancels and discards a late session result when leaving the chat', async () => {
 		const { recovery } = createRecoveryFixture();
@@ -1488,7 +1469,7 @@ describe('ConversationSessionController', () => {
 		expect(mockNativeSessionStatus.mock.calls.at(-1)?.[1].aborted).toBe(true);
 		response.resolve({ availability: 'missing', binding });
 		await pending;
-		expect(recovery.missing('chat-1')).toBe(false);
+		expect(recovery.menuAction('chat-1')).toBeUndefined();
 	});
 
 	beforeEach(() => {

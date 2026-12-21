@@ -1,6 +1,6 @@
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
 import type { ResendCandidate } from '$shared/chat-view';
-import type { MissingSessionNotice, ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
+import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import type { JsonValue } from '$shared/json';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
@@ -18,7 +18,6 @@ export interface PromptComposerProps {
 	recallPrompts?: readonly RecallPrompt[];
 	recallIdentity?: string | null;
 	onExcludeResendCandidate?: (ordinal: number) => void;
-	missingSession?: MissingSessionNotice;
 	directAdmissionPending?: boolean;
 
 	pendingAgentSwitchLabel?: string | null;

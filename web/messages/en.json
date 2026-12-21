@@ -379,7 +379,6 @@
 	"chat_mermaid_viewer_title": "Mermaid diagram",
 	"chat_mermaid_viewer_viewport": "Mermaid diagram viewport; drag to pan, pinch or Control- or Command-wheel to zoom",
 	"chat_message_agent_switch": "Continued from {from} under {to}",
-	"chat_session_missing": "Agent session not found",
 	"chat_session_fresh": "Continue with fresh session",
 	"chat_session_detail": "Garcon carries saved history into the fresh session and may summarize long conversations. Agent-only context is lost.",
 	"chat_session_confirm": "Start a fresh session in this chat? This replaces the current session even if it still works. Saved history may be summarized and agent-only context will be lost.",

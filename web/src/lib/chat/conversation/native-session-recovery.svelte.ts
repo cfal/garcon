@@ -8,7 +8,6 @@ import { errorDetail } from './conversation-submission-helpers.js';
 interface CheckedSession {
 	chatId: string;
 	binding: NativeSessionBinding;
-	missing: boolean;
 }
 
 export class NativeSessionRecovery {
@@ -63,7 +62,7 @@ export class NativeSessionRecovery {
 		if (probe.signal.aborted || sessions.selectedChatId !== chatId) return;
 		this.#probe = null;
 		if (!status) return;
-		const { binding, availability } = status;
+		const { binding } = status;
 		if (
 			!binding ||
 			binding.agentOwnershipEpoch !== sessions.byId[chatId]?.agentOwnershipEpoch ||
@@ -78,8 +77,7 @@ export class NativeSessionRecovery {
 			previous.binding.transcriptViewId === viewId &&
 			previous.binding.sessionOrdinal === binding.sessionOrdinal;
 		if (!sameBinding) this.cancel();
-		const missing = availability === 'missing' || (availability === 'unknown' && sameBinding && previous.missing);
-		this.#current = { chatId, binding, missing };
+		this.#current = { chatId, binding };
 	}
 
 	#selected(chatId: string): CheckedSession | null {
@@ -88,10 +86,6 @@ export class NativeSessionRecovery {
 		if (current?.chatId !== chatId || sessions.selectedChatId !== chatId) return null;
 		if (sessions.byId[chatId]?.agentOwnershipEpoch !== current.binding.agentOwnershipEpoch) return null;
 		return current;
-	}
-
-	missing(chatId: string): boolean {
-		return this.#selected(chatId)?.missing === true;
 	}
 
 	#eligible(chatId: string): CheckedSession | null {
@@ -111,11 +105,6 @@ export class NativeSessionRecovery {
 		return () => {
 			if (this.#eligible(chatId) === session) this.#confirmationOpen = true;
 		};
-	}
-
-	inlineAction(chatId: string): (() => void) | undefined {
-		const session = this.#eligible(chatId);
-		if (session?.missing) return () => void this.#recover(session);
 	}
 
 	get confirming(): boolean {
