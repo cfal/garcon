@@ -1173,24 +1173,29 @@ for (const executionBackend of remoteBackendsForTrace()) {
       await withIntegrationFixture('remote-script-readiness-' + executionBackend, async fixture => {
         const { client, executionDirs, directAgents } = fixture;
         const { agentId, provider } = directAgents.openAi;
-        const intent = async (settings: string, operation: string): Promise<WorkflowPreviewRequest> => {
-          const bundle = singleFileWorkflowBundle(`child = agent(
-    name="child", prompt="Check the synthetic sample.",
-    model=${JSON.stringify(provider.model)}, api_provider_id=${JSON.stringify(provider.providerId)},
-    model_endpoint_id=${JSON.stringify(provider.endpointId)}, permission_mode="default",
-    ${settings}
-)
-async def run(wf, inputs):
-    return await wf.${operation}
+        const intent = async (
+          operation: 'start_chat_blocking' | 'collect_signals',
+          settings = '',
+        ): Promise<WorkflowPreviewRequest> => {
+          const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    return await wf.${operation}(
+        "Check the synthetic sample.", name="child", permission_mode="default",
+        model=create_model_spec(
+            executor_id=${JSON.stringify(client.executorId)}, agent_id=${JSON.stringify(agentId)},
+            model=${JSON.stringify(provider.model)}, provider_id=${JSON.stringify(provider.providerId)},
+            endpoint_id=${JSON.stringify(provider.endpointId)},
+        ),
+        ${settings}
+    )
 workflow(name="Remote readiness", run=run)`);
           return {
             source: await saveWorkflowSource(client, bundle, `Remote readiness ${operation} ${settings.length}`), inputs: {}, budget: { maxLaunches: 1 },
             target: { executorId: client.executorId, projectPath: executionDirs.project, agentId },
           };
         };
-        const scripted = await intent('script_permissions={"mode": "custom", "rules": {"chat_id": "allow"}}', 'run(child, {})');
-        const producer = await intent('signals={"finding": {"claim": "text"}}', 'collect_signals(child, "finding", {})');
-        const ordinary = await intent('', 'run(child, {})');
+        const scripted = await intent('start_chat_blocking', 'script_permissions={"mode": "custom", "rules": {"chat_id": "allow"}}');
+        const producer = await intent('collect_signals', 'signal="finding", schema={"claim": "text"}');
+        const ordinary = await intent('start_chat_blocking');
         const preview = (request: WorkflowPreviewRequest) =>
           client.post<WorkflowPreviewResponse>('/api/v1/workflows/preview', request);
         const available = async (request: WorkflowPreviewRequest) => {
