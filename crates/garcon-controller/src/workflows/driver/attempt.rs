@@ -278,20 +278,18 @@ impl WorkflowDriver {
             return;
         }
         let typed = prepared.signal.is_none() && prepared.kind != WorkflowOperationKind::Fork;
-        if let Err(error) = self
-            .deps
-            .journal
-            .save_launch_settings(
-                attempt.clone(),
-                settings,
-                prepared.launch.requested_project_path.clone(),
-            )
-            .await
-        {
-            self.settle(&watched, failed(&error.message)).await;
-            return;
-        }
-        if typed && let Err(error) = self.deps.journal.reserve_turn(attempt.clone()).await {
+        let journal = &self.deps.journal;
+        let requested_project_path = prepared.launch.requested_project_path.clone();
+        let preparation = if typed {
+            journal
+                .prepare_turn(attempt.clone(), settings, requested_project_path)
+                .await
+        } else {
+            journal
+                .save_launch_settings(attempt.clone(), settings, requested_project_path)
+                .await
+        };
+        if let Err(error) = preparation {
             self.settle(&watched, failed(&error.message)).await;
             return;
         }

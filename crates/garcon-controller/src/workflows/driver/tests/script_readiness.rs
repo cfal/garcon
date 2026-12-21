@@ -87,11 +87,11 @@ fn an_unused_signal_declaration_does_not_gate_an_ordinary_action() {
 #[test]
 fn sibling_preparation_probes_each_script_executor_once() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let source = scripted_siblings("");
         harness.start(&source, 64).await;
         harness.driver.wake(RUN);
-        harness.until_dispatched(64).await;
+        harness.until_wave(64, None).await;
         assert_eq!(harness.admission.probes.get(), 1);
         assert_eq!(harness.admission.confirmed.get(), 64);
         harness.close().await;
@@ -149,12 +149,12 @@ workflow(name="Mixed readiness", run=run)
 #[test]
 fn unavailable_scripts_do_not_consume_the_preparation_slots_of_an_ordinary_sibling() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let source = scripted_siblings(r#""z": ordinary_member"#);
         harness.start(&source, 65).await;
         harness.admission.script_down.set(true);
         harness.driver.wake(RUN);
-        harness.until_dispatched(1).await;
+        harness.until_wave(1, None).await;
         let first = harness.managed.dispatched(0);
         assert_eq!(first.command, "Plain draft.");
         assert_eq!(harness.managed.count(), 1);
@@ -169,7 +169,7 @@ fn unavailable_scripts_do_not_consume_the_preparation_slots_of_an_ordinary_sibli
             64
         );
         harness.admission.script_down.set(false);
-        harness.until_dispatched(65).await;
+        harness.until_wave(65, None).await;
         assert_eq!(
             (0..65)
                 .filter(|&index| harness.managed.dispatched(index).command == "Plain draft.")

@@ -1,6 +1,12 @@
-use super::super::{journal::turns, records::CheckpointCapture};
+use super::super::{errors::Fault, journal::turns, records::CheckpointCapture};
 use super::*;
 use garcon_contract::workflows::{WorkflowSettings, WorkflowTurnReceipt, WorkflowTurnResult};
+
+enum SettingsWrite {
+    Resume,
+    Launch(String),
+    PrepareTurn(String),
+}
 
 impl WorkflowJournal {
     pub async fn claim_read(&self, run_id: String, operation_id: String) -> WorkflowResult<u32> {
@@ -56,7 +62,8 @@ impl WorkflowJournal {
         attempt: AttemptRef,
         settings: WorkflowSettings,
     ) -> WorkflowResult<()> {
-        self.record_settings(attempt, settings, None).await
+        self.record_settings(attempt, settings, SettingsWrite::Resume)
+            .await
     }
 
     pub async fn save_launch_settings(
@@ -65,15 +72,33 @@ impl WorkflowJournal {
         settings: WorkflowSettings,
         requested_project_path: String,
     ) -> WorkflowResult<()> {
-        self.record_settings(attempt, settings, Some(requested_project_path))
-            .await
+        self.record_settings(
+            attempt,
+            settings,
+            SettingsWrite::Launch(requested_project_path),
+        )
+        .await
+    }
+
+    pub async fn prepare_turn(
+        &self,
+        attempt: AttemptRef,
+        settings: WorkflowSettings,
+        requested_project_path: String,
+    ) -> WorkflowResult<()> {
+        self.record_settings(
+            attempt,
+            settings,
+            SettingsWrite::PrepareTurn(requested_project_path),
+        )
+        .await
     }
 
     async fn record_settings(
         &self,
         attempt: AttemptRef,
         settings: WorkflowSettings,
-        requested_project_path: Option<String>,
+        write: SettingsWrite,
     ) -> WorkflowResult<()> {
         let run_id = attempt.run_id.clone();
         let leases = self.retain(Retained {
@@ -87,17 +112,30 @@ impl WorkflowJournal {
             leases,
             move |db, changes, _| {
                 turns::settings(db, &attempt, &settings)?;
-                if let Some(requested) = requested_project_path {
+                let prepare = matches!(write, SettingsWrite::PrepareTurn(_));
+                if let SettingsWrite::Launch(requested) | SettingsWrite::PrepareTurn(requested) =
+                    write
+                {
                     super::super::selections::bind_project(
                         db, changes, &run_id, &settings, requested,
                     )?;
                 }
                 turns::retain_settings(db, changes, &run_id, &settings)?;
                 changes.mark_run(&run_id);
-                Ok(())
+                if prepare {
+                    match turns::reserve(db, &attempt) {
+                        Err(Fault::Domain(error))
+                            if error.kind == WorkflowStoreErrorKind::LimitReached =>
+                        {
+                            return Ok(Err(error));
+                        }
+                        result => result?,
+                    }
+                }
+                Ok(Ok(()))
             },
         )
-        .await
+        .await?
     }
 
     pub async fn save_turn(

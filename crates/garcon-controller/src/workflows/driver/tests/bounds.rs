@@ -264,18 +264,12 @@ fn an_admission_change_discards_the_entire_batch_before_claiming() {
 #[test]
 fn a_funded_wide_frontier_launches_the_remainder_only_after_settlement() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let width = MAX_PREPARED_PER_PASS + 1;
         let budget = u32::try_from(width).unwrap();
         harness.start(&parallel_writers(width), budget).await;
         harness.driver.wake(RUN);
-        harness.until_dispatched(MAX_PREPARED_PER_PASS).await;
-        harness
-            .until_attempts("the first batch is confirmed", |attempts| {
-                attempts.len() == MAX_PREPARED_PER_PASS
-                    && attempts.iter().all(|attempt| attempt.chat_confirmed)
-            })
-            .await;
+        harness.until_wave(MAX_PREPARED_PER_PASS, None).await;
         until("the first admission pass is idle", || {
             harness.driver.state.borrow().passes.is_empty()
         })
@@ -291,23 +285,18 @@ fn a_funded_wide_frontier_launches_the_remainder_only_after_settlement() {
         assert_eq!(harness.admission.calls.get(), 2 * MAX_PREPARED_PER_PASS);
         assert_eq!(harness.run().await.summary.budget.launches_used, budget - 1);
 
-        harness
-            .managed
-            .succeed(&harness.managed.dispatched(0).turn, "Draft");
-        harness.until_dispatched(width).await;
+        let first = harness.managed.dispatched(0).turn;
+        harness.managed.succeed(&first, "Draft");
+        let attempts = harness.until_wave(width, Some(&first)).await;
         let last = harness.managed.dispatched(MAX_PREPARED_PER_PASS).turn;
-        harness
-            .until_attempts("the last operation is confirmed", |attempts| {
-                attempts.iter().any(|attempt| {
-                    attempt.operation_id == last_operation.id
-                        && attempt.chat_confirmed
-                        && attempt
-                            .reservation
-                            .as_ref()
-                            .is_some_and(|reservation| reservation.turn_id == last.turn_id)
-                })
-            })
-            .await;
+        assert!(attempts.iter().any(|attempt| {
+            attempt.operation_id == last_operation.id
+                && attempt.chat_confirmed
+                && attempt
+                    .reservation
+                    .as_ref()
+                    .is_some_and(|reservation| reservation.turn_id == last.turn_id)
+        }));
         for index in 1..width {
             harness
                 .managed

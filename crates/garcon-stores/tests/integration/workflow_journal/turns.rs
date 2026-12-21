@@ -430,28 +430,170 @@ fn abandon_detaches_recovery_but_retains_only_the_started_cancellation_target() 
 }
 
 #[test]
+fn preparing_a_turn_saves_settings_and_reserves_delivery_in_one_commit() {
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(1);
+    let op = agent(0, "write");
+    h.commit(vec![op.clone()]);
+    let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, "a") else {
+        panic!("claim")
+    };
+    let settings = WorkflowSettings {
+        executor_id: Some("remote-a".into()),
+        project_path: Some("/real/new".into()),
+        api_provider_id: Some("provider-b".into()),
+        ..Default::default()
+    };
+    let before = h.journal.revision();
+    h.block(
+        h.journal
+            .prepare_turn(attempt.clone(), settings.clone(), "/new".into()),
+    )
+    .unwrap();
+    assert_eq!(h.journal.revision(), before + 1);
+    assert_eq!(
+        linked(&h, &op).attempts[0].resolved_settings.as_ref(),
+        Some(&settings)
+    );
+    assert!(h.journal.references_api_provider("provider-b"));
+    h.block(h.journal.confirm_link(ConfirmLinkRequest {
+        run_id: RUN.into(),
+        operation_id: op.id.clone(),
+        attempt: attempt.number,
+        chat_id: "chat-a".into(),
+    }))
+    .unwrap();
+    h.block(h.journal.confirm_turn(
+        attempt,
+        TurnReceipt {
+            receipt_id: "request-a".into(),
+            chat_id: "chat-a".into(),
+            turn_id: "turn-a".into(),
+            delivery: Delivery::Started,
+            kind: WorkflowTurnKind::Chat,
+        },
+    ))
+    .unwrap();
+    h.close();
+}
+
+#[test]
+fn failed_turn_preparation_commit_rolls_back_settings_and_references() {
+    let workspace = tempfile::tempdir().unwrap();
+    let fail = Arc::new(AtomicBool::new(false));
+    let h = Harness::try_open(
+        workspace.path(),
+        WorkflowStoreOptions {
+            before_commit: Some(Box::new({
+                let fail = fail.clone();
+                move || {
+                    if fail.load(Ordering::SeqCst) {
+                        Err("synthetic disk failure".into())
+                    } else {
+                        Ok(())
+                    }
+                }
+            })),
+            ..WorkflowStoreOptions::default()
+        },
+        None,
+    )
+    .unwrap();
+    h.start(1);
+    let op = agent(0, "write");
+    h.commit(vec![op.clone()]);
+    let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, "a") else {
+        panic!("claim")
+    };
+    fail.store(true, Ordering::SeqCst);
+    let prepared = h.block(h.journal.prepare_turn(
+        attempt,
+        WorkflowSettings {
+            executor_id: Some("remote-a".into()),
+            api_provider_id: Some("provider-b".into()),
+            ..Default::default()
+        },
+        "/new".into(),
+    ));
+    assert_eq!(kind(prepared), WorkflowStoreErrorKind::Unavailable);
+    assert!(!h.journal.is_available());
+    h.close();
+    let h = Harness::open(workspace.path());
+    assert!(linked(&h, &op).attempts[0].resolved_settings.is_none());
+    assert!(!h.journal.references_api_provider("provider-b"));
+    h.close();
+}
+
+#[test]
 fn observation_capacity_is_reserved_before_delivery() {
-    use garcon_stores::workflows::limits::MAX_RUN_TURN_OBSERVATIONS;
+    use garcon_contract::workflows::WorkflowProjectSpec;
+    use garcon_stores::workflows::{limits::MAX_RUN_TURN_OBSERVATIONS, records::SelectionBinding};
     let workspace = tempfile::tempdir().unwrap();
     let h = Harness::open(workspace.path());
     let count = MAX_RUN_TURN_OBSERVATIONS as u32;
-    h.start(count + 1);
+    let spec = WorkflowProjectSpec {
+        executor_id: "remote-a".into(),
+        project_path: "/link/new".into(),
+    };
+    let mut launch = snapshot(count + 1);
+    launch.targets.selections = vec![SelectionBinding::Project {
+        spec: spec.clone(),
+        canonical_path: None,
+    }];
+    h.start_with(launch);
     let operations: Vec<_> = (0..=count)
         .map(|n| operation(&[], n, "write", WorkflowOperationKind::StartAgent))
         .collect();
     h.commit(operations.clone());
-    for (index, op) in operations.iter().enumerate() {
+    for (index, op) in operations[..MAX_RUN_TURN_OBSERVATIONS].iter().enumerate() {
         let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, &format!("submission-{index}"))
         else {
             panic!("claim")
         };
-        let reserved = h.block(h.journal.reserve_turn(attempt));
-        if index == MAX_RUN_TURN_OBSERVATIONS {
-            assert_eq!(kind(reserved), WorkflowStoreErrorKind::LimitReached);
-        } else {
-            reserved.unwrap();
-        }
+        h.block(h.journal.reserve_turn(attempt)).unwrap();
     }
+    let op = &operations[MAX_RUN_TURN_OBSERVATIONS];
+    let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, "extra") else {
+        panic!("claim")
+    };
+    assert_eq!(
+        kind(h.block(h.journal.reserve_turn(attempt.clone()))),
+        WorkflowStoreErrorKind::LimitReached
+    );
+    let settings = WorkflowSettings {
+        executor_id: Some(spec.executor_id.clone()),
+        project_path: Some("/real/new".into()),
+        api_provider_id: Some("provider-b".into()),
+        ..Default::default()
+    };
+    let before = h.journal.revision();
+    let prepared = h.block(h.journal.prepare_turn(
+        attempt,
+        settings.clone(),
+        spec.project_path.clone(),
+    ));
+    assert_eq!(kind(prepared), WorkflowStoreErrorKind::LimitReached);
+    assert_eq!(h.journal.revision(), before + 1);
+    assert!(h.journal.references_api_provider("provider-b"));
+    h.close();
+    let h = Harness::open(workspace.path());
+    assert_eq!(
+        linked(&h, op).attempts[0].resolved_settings.as_ref(),
+        Some(&settings)
+    );
+    assert!(h.journal.references_api_provider("provider-b"));
+    let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
+    assert!(
+        detail
+            .snapshot
+            .targets
+            .selections
+            .contains(&SelectionBinding::Project {
+                spec,
+                canonical_path: settings.project_path,
+            })
+    );
     h.close();
 }
 

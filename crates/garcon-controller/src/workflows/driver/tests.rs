@@ -1,5 +1,5 @@
 use std::{
-    cell::{Cell, RefCell},
+    cell::{Cell, OnceCell, RefCell},
     collections::{BTreeMap, BTreeSet, HashMap, VecDeque},
     future::Future,
     path::Path,
@@ -332,6 +332,7 @@ struct Hold {
 }
 
 pub(super) struct FakeManaged {
+    wave_observers: OnceCell<Rc<Cell<usize>>>,
     journal: Rc<WorkflowJournal>,
     replies: RefCell<VecDeque<Reply>>,
     hold: RefCell<Option<Hold>>,
@@ -505,19 +506,21 @@ impl FakeManaged {
         turn: &ManagedTurnKey,
         dispatched: Dispatched,
     ) -> Result<ManagedDispatch, ManagedDispatchError> {
-        let attempts = self
-            .journal
-            .attempts(RUN.into(), None)
-            .await
-            .map(|page| page.items)
-            .unwrap_or_default();
-        let claimed = attempts.iter().any(|attempt| {
-            attempt.status == AttemptStatus::Claimed
-                && attempt
-                    .reservation
-                    .as_ref()
-                    .is_some_and(|reservation| reservation.turn_id == turn.turn_id)
-        });
+        let claimed = self.wave_observers.get().is_none()
+            && self
+                .journal
+                .attempts(RUN.into(), None)
+                .await
+                .expect("read dispatch claims")
+                .items
+                .iter()
+                .any(|attempt| {
+                    attempt.status == AttemptStatus::Claimed
+                        && attempt
+                            .reservation
+                            .as_ref()
+                            .is_some_and(|reservation| reservation.turn_id == turn.turn_id)
+                });
         let fence = dispatched.fence.clone();
         let index = self.dispatched.borrow().len();
         self.dispatched.borrow_mut().push(Dispatched {
@@ -557,6 +560,7 @@ impl FakeManaged {
 }
 
 struct FakeEvents {
+    wave_observers: Option<Rc<Cell<usize>>>,
     events: mpsc::UnboundedReceiver<ManagedTurnEvent>,
     chat_id: String,
     watches: Rc<RefCell<HashMap<String, mpsc::UnboundedSender<ManagedTurnEvent>>>>,
@@ -572,6 +576,9 @@ impl Drop for FakeEvents {
 #[async_trait(?Send)]
 impl TurnEvents for FakeEvents {
     async fn next(&mut self) -> Option<ManagedTurnEvent> {
+        if let Some(observers) = self.wave_observers.take() {
+            observers.set(observers.get() + 1);
+        }
         let event = self.events.recv().await;
         if matches!(&event, Some(ManagedTurnEvent::SignalScript { .. })) {
             self.signal_scripts
@@ -628,6 +635,7 @@ impl ManagedExecution for FakeManaged {
         let (sender, receiver) = mpsc::unbounded_channel();
         watches.insert(turn.chat_id.to_string(), sender);
         Ok(Box::new(FakeEvents {
+            wave_observers: self.wave_observers.get().cloned(),
             events: receiver,
             chat_id: turn.chat_id.to_string(),
             watches: self.watches.clone(),
@@ -889,6 +897,7 @@ fn compose(
     clock: Rc<ManualClock>,
 ) -> Composed {
     let managed = Rc::new(FakeManaged {
+        wave_observers: OnceCell::new(),
         journal: journal.clone(),
         replies: RefCell::default(),
         hold: RefCell::default(),
@@ -952,6 +961,12 @@ fn compose(
 impl Harness {
     async fn open() -> Self {
         Self::open_with(None).await
+    }
+
+    async fn open_wide() -> Self {
+        let harness = Self::open().await;
+        harness.managed.wave_observers.set(Rc::default()).unwrap();
+        harness
     }
 
     async fn open_with(budget: Option<EvaluationBudget>) -> Self {
@@ -1122,6 +1137,82 @@ impl Harness {
             tokio::time::sleep(WAIT_STEP).await;
         }
         panic!("timed out waiting for {label}");
+    }
+
+    async fn until_wave(
+        &self,
+        expected: usize,
+        settled: Option<&ManagedTurnKey>,
+    ) -> Vec<AttemptRecord> {
+        use tokio::time::{Instant, timeout_at};
+
+        const STALL: Duration = Duration::from_secs(10);
+        const TOTAL: Duration = Duration::from_secs(90);
+        let observers = self.managed.wave_observers.get().expect("wide harness");
+        let start = Instant::now();
+        let deadline = start + TOTAL;
+        let mut last_progress = start;
+        let mut previous = (0, 0, 0, 0, 0);
+        loop {
+            let dispatched = self.managed.count();
+            let observed = observers.get();
+            let confirmed = self.admission.confirmed.get();
+            let now = Instant::now();
+            let checks = self.admission.calls.get();
+            let revision = self.journal.revision();
+            let progress = (checks, confirmed, dispatched, observed, revision);
+            if progress != previous {
+                last_progress = now;
+                previous = progress;
+            }
+            assert!(
+                now < deadline && now - last_progress < STALL,
+                "timed out waiting for {expected} starts after {:?}, journal revision {revision}, checks {checks}, admitted {confirmed}, dispatched {dispatched}, accepted {}, observers started {observed}, watches {}",
+                now - start,
+                self.managed.accepted.get(),
+                self.managed.watches.borrow().len()
+            );
+            if dispatched >= expected && observed >= expected {
+                break;
+            }
+            tokio::time::sleep(WAIT_STEP).await;
+        }
+        let attempts = timeout_at(deadline.min(last_progress + STALL), self.attempts())
+            .await
+            .unwrap_or_else(|_| panic!("timed out reading claims for {expected} starts"));
+        assert_eq!(attempts.len(), expected);
+        self.assert_wave_claims(&attempts, settled);
+        attempts
+    }
+
+    fn assert_wave_claims(&self, attempts: &[AttemptRecord], settled: Option<&ManagedTurnKey>) {
+        let dispatched = self.managed.dispatched.borrow();
+        assert_eq!(dispatched.len(), attempts.len());
+        let mut reservations = HashMap::new();
+        for attempt in attempts {
+            assert!(attempt.chat_confirmed);
+            let reservation = attempt.reservation.as_ref().expect("reserved launch");
+            let key = (
+                reservation.chat_id.as_deref().expect("reserved chat"),
+                reservation.turn_id.as_str(),
+            );
+            assert!(reservations.insert(key, attempt.status).is_none());
+        }
+        for dispatch in dispatched.iter() {
+            assert!(dispatch.watched);
+            let turn = &dispatch.turn;
+            let status = if settled == Some(turn) {
+                AttemptStatus::Succeeded
+            } else {
+                AttemptStatus::Claimed
+            };
+            assert_eq!(
+                reservations.remove(&(turn.chat_id.as_str(), turn.turn_id.as_str())),
+                Some(status),
+                "reservation for {turn:?}"
+            );
+        }
+        assert!(reservations.is_empty());
     }
 
     async fn until_dispatched(&self, count: usize) {
