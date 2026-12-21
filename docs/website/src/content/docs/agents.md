@@ -31,7 +31,7 @@ Context-window suffixes such as `[200k]` depend on the configured Claude version
 
 ## Codex
 
-Use Codex 0.177.1 or newer. Connect Codex in Providers on the intended executor. `GARCON_CODEX_CLI` overrides the native executable. Custom providers require a Responses-compatible endpoint. Discover reasoning and permission values from the catalog; not every model accepts every effort level.
+Use Codex 0.179.0 or newer. Connect Codex in Providers on the intended executor. `GARCON_CODEX_CLI` overrides the native executable. Custom providers require a Responses-compatible endpoint. Discover reasoning and permission values from the catalog; not every model accepts every effort level.
 
 Codex exposes native compaction through Garcon. A native-session reload reads that agent's stored session; it does not retrieve another machine's login or files.
 

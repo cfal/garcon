@@ -61,6 +61,7 @@ test('fails an incomplete Codex response once after its visible output and resum
 }, 120_000);
 
 test.each([
+  ['spend_limit_reached', 'gatewaySpendLimitExceeded', 'Contact the synthetic gateway administrator.'],
   ['model_not_found', 'modelNotFound', 'Synthetic deployment is unavailable.'],
   ['policy_capacity_unavailable', 'policyCapacityUnavailable',
     'Policy-restricted capacity is unavailable. Please try again later.'],
@@ -79,7 +80,9 @@ test.each([
       }));
       await waitForVisibleResponse({ fixture, chatId, turnId: initial.turnId, marker: first, afterIndex: initialCursor });
 
-      environment.model.scriptFault({ kind: 'stream-error', code, message });
+      environment.model.scriptFault(code === 'spend_limit_reached'
+        ? { kind: 'http-error', status: 429, type: 'usage_limit_reached', code, message }
+        : { kind: 'stream-error', code, message });
       const failureCursor = fixture.client.markEvents();
       const failed = await fixture.client.runChat(liveCodexRunRequest({ chatId, command: 'Fail this synthetic turn.' }));
       const terminal = await fixture.client.waitForTurnTerminal(chatId, failed.turnId, { afterIndex: failureCursor });
