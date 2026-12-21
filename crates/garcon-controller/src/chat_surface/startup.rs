@@ -71,7 +71,7 @@ use garcon_stores::{
     api_providers::service::ApiProviderService,
     chat_boards::{service::ChatBoardService, setup::initialize_chat_board_service},
     executors::config_store::ExecutorConfigStore,
-    preambles::{setup::install_opt_in_script_preamble, store::PreambleStore},
+    preambles::store::PreambleStore,
     settings::SettingsStore,
     tickets::setup::TicketRuntime,
 };
@@ -271,21 +271,6 @@ pub(crate) async fn start_chat_surface(
             return Err(error);
         }
     };
-    let settings = opened.storage.settings.clone();
-    let configured = settings
-        .script_policy()
-        .is_some_and(|policy| policy.master_enabled && policy.scripts_enabled);
-    if let Err(error) = install_opt_in_script_preamble(
-        &preambles,
-        clock.as_ref(),
-        configured,
-        Some(foundation.retain_executor_references.clone()),
-    )
-    .await
-    {
-        unwind_failed_execution(&foundation, &artifacts, &opened, workspace, logger.as_ref()).await;
-        return Err(error.into());
-    }
     let preambles = Rc::new(
         StoredPreambleSelection::new(preambles).with_script_guidance({
             let commands = Rc::downgrade(&agent_commands);
@@ -453,7 +438,6 @@ pub(crate) async fn start_chat_surface(
             transcripts: store.clone(),
             ledger: &ledger,
             wiring: &wiring,
-            chat_lock: opened.chat_mutation_lock.clone(),
             clock: clock.clone(),
             activities: script_activities.clone(),
         },
@@ -616,11 +600,6 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
-    pub(crate) fn inter_agent_messages(
-        &self,
-    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
-        self.agent_commands.inter_agent_messages()
-    }
     pub(crate) fn bind_agent_commands(
         &mut self,
         clock: Rc<dyn Clock>,

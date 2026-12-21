@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type { ChatScriptPolicySnapshot, ScriptDefaults } from '../../../contract/script-permissions.js';
-import { allowWorkspaceReads, directScriptRunner, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
+import { directScriptRunner, waitForApproval, prepareScriptWorkspace, scriptKeywords } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 
 type RunScript = (source: string, pending?: () => Promise<void>) => Promise<unknown>;
@@ -12,9 +12,6 @@ function withChatScripts(
 ) {
   return withIntegrationFixture(name, async fixture => {
     const { client, directAgents, executionDirs, fakeProviders } = fixture;
-    if (client.executorId !== 'local') {
-      await allowWorkspaceReads(fixture);
-    }
     const chatId = fixture.newChatId();
     const recipient = fixture.newChatId();
     const projectPath = executionDirs.project;
@@ -26,7 +23,7 @@ function withChatScripts(
     await exercise(fixture, chatId, recipient, run);
     expect(fakeProviders.openAiResponses.requests().map(request => request.lastUserText)).toEqual(['Synthetic recipient']);
   }, {
-    prepareControllerWorkspace: prepareScriptWorkspace(scriptDefaults, { allowWorkspaceReads: true }),
+    prepareControllerWorkspace: prepareScriptWorkspace(scriptDefaults, 'all-executors'),
   });
 }
 

@@ -1,57 +1,62 @@
-mod attention;
-mod links;
+pub(super) mod attention;
+pub(crate) mod links;
 #[cfg(test)]
 mod tests;
 
-use std::{
-    cmp::Ordering,
-    collections::{HashMap, HashSet},
-};
+use std::{cmp::Reverse, collections::HashMap};
 
-use garcon_contract::workflows::WorkflowRunOrigin;
 use rusqlite::{Connection, Row};
 use tokio_util::sync::CancellationToken;
 
 use super::{
-    codes::read_run_status,
     errors::{FaultResult, cancelled},
-    limits::MAX_LIVE_RUNS,
-    records::{RunAttention, SidebarRun, SidebarSnapshot},
-    store::{optional_json_column, rows, uint},
+    records::{SidebarRun, SidebarSnapshot},
+    store::{json_column, uint},
 };
 
-pub(super) const TERMINAL_SIDEBAR_LIMIT: usize = 50;
-
-const MAX_CACHED_RUNS: usize = MAX_LIVE_RUNS as usize + TERMINAL_SIDEBAR_LIMIT;
-
-pub(super) const LIVE_RUNS_SQL: &str = "SELECT id, name, status, definition_id, updated_at,
-       journal_version, origin_json
-     FROM workflow_runs INDEXED BY workflow_runs_live
-     WHERE status IN ('active','blocked') AND archived = 0
-     ORDER BY updated_at DESC, id ASC";
-
-pub(super) const TERMINAL_RUNS_SQL: &str = "SELECT id, name, status, definition_id, updated_at,
-       journal_version, origin_json
-     FROM workflow_runs INDEXED BY workflow_runs_sidebar_terminal
-     WHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')
-     ORDER BY updated_at DESC, id ASC
-     LIMIT ?";
+const HISTORY_PAGE_SIZE: usize = 256;
+const MAX_CACHED_RUNS: usize = 2 * HISTORY_PAGE_SIZE;
 
 #[derive(Default)]
 pub(crate) struct SidebarCache {
     revision: Option<u64>,
     entries: HashMap<String, CachedRun>,
+    next: Option<HistoryPosition>,
+}
+
+struct HistoryPosition {
+    offset: usize,
+    updated_at: String,
+    id: String,
 }
 
 struct CachedRun {
-    attention: RunAttention,
+    updated_at: String,
     links: links::RunLinkCandidates,
 }
 
 impl SidebarCache {
+    fn trim_history(&mut self) {
+        if self.entries.len() <= MAX_CACHED_RUNS {
+            return;
+        }
+        let mut order: Vec<_> = self
+            .entries
+            .iter()
+            .map(|(id, entry)| (Reverse(&entry.updated_at), id))
+            .collect();
+        let (Reverse(updated_at), id) = *order.select_nth_unstable(MAX_CACHED_RUNS).1;
+        let cutoff_time = updated_at.clone();
+        let cutoff_id = id.clone();
+        self.entries.retain(|id, entry| {
+            (Reverse(&entry.updated_at), id) < (Reverse(&cutoff_time), &cutoff_id)
+        });
+    }
+
     pub(crate) fn commit(&mut self, revision: u64, change: super::store::SidebarChange) {
         use super::store::SidebarChange;
 
+        self.next = None;
         let continuous = self
             .revision
             .is_some_and(|current| current.checked_add(1) == Some(revision));
@@ -66,39 +71,84 @@ impl SidebarCache {
     }
 }
 
-pub(crate) fn cached_sidebar_runs(
+const HISTORY_SQL: &str = "SELECT summary_json,links_json,unresolved FROM workflow_runs
+    ORDER BY updated_at DESC,id ASC LIMIT ? OFFSET ?";
+const CONTINUE_SQL: &str = "SELECT summary_json,links_json,unresolved,updated_at,id FROM workflow_runs
+    WHERE updated_at=?1 AND id>?2
+    UNION ALL SELECT summary_json,links_json,unresolved,updated_at,id FROM workflow_runs WHERE updated_at<?1
+    ORDER BY updated_at DESC,id ASC LIMIT ?3";
+
+pub(crate) fn history_page(
     db: &Connection,
     signal: &CancellationToken,
     cache: &mut SidebarCache,
+    offset: usize,
 ) -> FaultResult<SidebarSnapshot> {
     check_cancelled(signal)?;
-    let (revision, mut runs, has_more_terminal) = select_runs(db)?;
+    let limit = HISTORY_PAGE_SIZE as i64 + 1;
+    let revision = meta_revision(db)?;
+    check_cancelled(signal)?;
+    let mut statement;
+    let mut rows = match &cache.next {
+        Some(next) if next.offset == offset && cache.revision == Some(revision) => {
+            statement = db.prepare_cached(CONTINUE_SQL)?;
+            statement.query(rusqlite::params![next.updated_at, next.id, limit])?
+        }
+        _ => {
+            let start = i64::try_from(offset)
+                .map_err(|_| super::errors::invalid("Invalid sidebar offset."))?;
+            statement = db.prepare_cached(HISTORY_SQL)?;
+            statement.query([limit, start])?
+        }
+    };
+    let page = snapshot(&mut rows, signal, cache, offset, revision)?;
+    cache.next = page
+        .runs
+        .last()
+        .filter(|_| page.has_more_terminal)
+        .map(|last| HistoryPosition {
+            offset: offset + page.runs.len(),
+            updated_at: last.updated_at.clone(),
+            id: last.run_id.clone(),
+        });
+    Ok(page)
+}
+
+fn decode_links(row: &Row<'_>) -> rusqlite::Result<links::RunLinkCandidates> {
+    let mut links: links::RunLinkCandidates = json_column(row, 1)?;
+    links.has_unresolved_attempts = row.get(2)?;
+    Ok(links)
+}
+
+fn snapshot(
+    rows: &mut rusqlite::Rows<'_>,
+    signal: &CancellationToken,
+    cache: &mut SidebarCache,
+    offset: usize,
+    revision: u64,
+) -> FaultResult<SidebarSnapshot> {
     let cache_current = cache.revision == Some(revision);
-    let count = runs.len();
-    let mut reused = Vec::with_capacity(count);
-    let mut cached = Vec::with_capacity(count);
-    for run in &mut runs {
+    let mut runs = Vec::new();
+    let mut cached = Vec::new();
+    let mut fresh_links = Vec::new();
+    let mut more = false;
+    while let Some(row) = rows.next()? {
         check_cancelled(signal)?;
+        if runs.len() == HISTORY_PAGE_SIZE {
+            more = true;
+            break;
+        }
+        let run = read_sidebar_run(row)?;
         let entry = cache.entries.get(&run.run_id).filter(|_| cache_current);
-        run.attention = match entry {
-            Some(entry) => entry.attention,
-            None => attention::run_attention(db, &run.run_id)?,
-        };
-        reused.push(entry.is_some());
+        fresh_links.push(match entry {
+            Some(_) => links::RunLinkCandidates::default(),
+            None => decode_links(row)?,
+        });
         cached.push(entry);
+        runs.push(run);
     }
     check_cancelled(signal)?;
     let mut remaining_bytes = links::reserve_link_bytes(&runs)?;
-    let mut fresh_links: Vec<links::RunLinkCandidates> = (0..count)
-        .map(|_| links::RunLinkCandidates::default())
-        .collect();
-    for (index, run) in runs.iter().enumerate() {
-        check_cancelled(signal)?;
-        if !reused[index] {
-            fresh_links[index] = links::collect_run_links(db, signal, &run.run_id)?;
-        }
-    }
-    check_cancelled(signal)?;
     let candidates: Vec<&links::RunLinkCandidates> = cached
         .iter()
         .enumerate()
@@ -117,49 +167,29 @@ pub(crate) fn cached_sidebar_runs(
     if !cache_current {
         cache.entries.clear();
     }
-    let selected: HashSet<&str> = runs.iter().map(|run| run.run_id.as_str()).collect();
-    cache
-        .entries
-        .retain(|run_id, _| selected.contains(run_id.as_str()));
-    for (index, run) in runs.iter().enumerate() {
-        if reused[index] {
+    let capacity = MAX_CACHED_RUNS.saturating_sub(offset);
+    for (index, run) in runs.iter().take(capacity).enumerate() {
+        if let Some(entry) = cache.entries.get_mut(&run.run_id) {
+            if entry.updated_at != run.updated_at {
+                entry.updated_at.clone_from(&run.updated_at);
+            }
             continue;
         }
-        if cache.entries.len() >= MAX_CACHED_RUNS {
-            break;
-        }
-        let links = std::mem::take(&mut fresh_links[index]);
         cache.entries.insert(
             run.run_id.clone(),
             CachedRun {
-                attention: run.attention,
-                links,
+                updated_at: run.updated_at.clone(),
+                links: std::mem::take(&mut fresh_links[index]),
             },
         );
     }
+    cache.trim_history();
     cache.revision = Some(revision);
     Ok(SidebarSnapshot {
         revision,
         runs,
-        has_more_terminal,
+        has_more_terminal: more,
     })
-}
-
-fn select_runs(db: &Connection) -> FaultResult<(u64, Vec<SidebarRun>, bool)> {
-    let revision = meta_revision(db)?;
-    let live = rows(db, LIVE_RUNS_SQL, [], read_sidebar_run)?;
-    let mut terminal = rows(
-        db,
-        TERMINAL_RUNS_SQL,
-        [TERMINAL_SIDEBAR_LIMIT as i64 + 1],
-        read_sidebar_run,
-    )?;
-    let has_more_terminal = terminal.len() > TERMINAL_SIDEBAR_LIMIT;
-    if has_more_terminal {
-        terminal.truncate(TERMINAL_SIDEBAR_LIMIT);
-    }
-    let runs = merge_runs(live, terminal);
-    Ok((revision, runs, has_more_terminal))
 }
 
 pub(super) fn check_cancelled(signal: &CancellationToken) -> FaultResult<()> {
@@ -176,49 +206,19 @@ fn meta_revision(db: &Connection) -> FaultResult<u64> {
 }
 
 fn read_sidebar_run(row: &Row<'_>) -> rusqlite::Result<SidebarRun> {
-    let origin: Option<WorkflowRunOrigin> = optional_json_column(row, 6)?;
+    let summary: super::records::RunSummary = json_column(row, 0)?;
     Ok(SidebarRun {
-        run_id: row.get(0)?,
-        name: row.get(1)?,
-        status: read_run_status(row, 2)?,
-        origin: origin.unwrap_or_default(),
-        definition_id: row.get(3)?,
-        updated_at: row.get(4)?,
-        journal_version: uint(row, 5)?,
-        attention: RunAttention::default(),
+        is_archived: summary.archived_at.is_some(),
+        run_id: summary.id,
+        name: summary.name,
+        status: summary.status,
+        origin: summary.origin,
+        definition_id: summary.definition_id,
+        updated_at: summary.updated_at,
+        journal_version: summary.journal_version,
+        attention: summary.attention,
         has_unresolved_attempts: false,
         links: Vec::new(),
         links_truncated: false,
     })
-}
-
-fn merge_runs(live: Vec<SidebarRun>, terminal: Vec<SidebarRun>) -> Vec<SidebarRun> {
-    let mut merged = Vec::with_capacity(live.len() + terminal.len());
-    let mut live = live.into_iter().peekable();
-    let mut terminal = terminal.into_iter().peekable();
-    loop {
-        let take_live = match (live.peek(), terminal.peek()) {
-            (Some(a), Some(b)) => sidebar_precedes(a, b),
-            (Some(_), None) => true,
-            (None, Some(_)) => false,
-            (None, None) => break,
-        };
-        let next = if take_live {
-            live.next()
-        } else {
-            terminal.next()
-        };
-        if let Some(run) = next {
-            merged.push(run);
-        }
-    }
-    merged
-}
-
-fn sidebar_precedes(a: &SidebarRun, b: &SidebarRun) -> bool {
-    match a.updated_at.cmp(&b.updated_at) {
-        Ordering::Greater => true,
-        Ordering::Less => false,
-        Ordering::Equal => a.run_id < b.run_id,
-    }
 }

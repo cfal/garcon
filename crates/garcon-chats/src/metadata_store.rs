@@ -27,7 +27,7 @@ use garcon_base::{
     subscription::Subscription,
 };
 use garcon_contract::{
-    chat_activity::ChatRunOutcome,
+    chat_activity::{ChatActivityStatus, ChatRunOutcome},
     chat_id::ChatId,
     chat_types::{ChatMessage, ChatProcessingPhase},
 };
@@ -44,6 +44,7 @@ use crate::{
     ShutdownFlushPhase, ShutdownFlushProgress,
     carryover::segments::carry_over_revision,
     chat_activity_outcomes::{ActivityOutcomeAttempt, ChatActivityOutcomes},
+    chat_activity_status::project_chat_activity_status,
     debounced_save::DebouncedSave,
     registry_contracts::ChatRegistryEntry,
     store::{ChatRegistry, RegistryEvent},
@@ -122,8 +123,18 @@ pub trait MetadataOutcomeReader {
     ) -> Result<Option<ChatRunOutcome>, BoxError>;
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkflowMetadata {
+    pub updated_at: String,
+    pub journal_version: garcon_contract::js_safe_u64::JsSafeU64,
+    pub status: garcon_contract::workflows::WorkflowRunStatus,
+}
+
+#[derive(Default, Serialize)]
 pub struct MetadataSnapshot {
+    #[serde(rename = "workflowRuns", skip_serializing_if = "IndexMap::is_empty")]
+    workflows: IndexMap<ChatId, WorkflowMetadata>,
     version: u64,
     chats: IndexMap<String, ChatMetadata>,
 }
@@ -195,6 +206,7 @@ pub enum MetadataError {
 }
 
 pub struct ValidatedMetadata {
+    pub(crate) workflows: Rc<IndexMap<ChatId, WorkflowMetadata>>,
     entries: Rc<IndexMap<String, ChatMetadata>>,
     validated: Rc<HashSet<String>>,
 }
@@ -215,12 +227,16 @@ impl ValidatedMetadata {
     }
 }
 
+type PendingScriptApproval = dyn Fn(&ChatId) -> bool;
+
 pub struct MetadataIndex {
     _registry_subscription: Subscription,
     registry: Rc<ChatRegistry>,
     transcripts: Rc<dyn MetadataTranscriptSource>,
     options: MetadataIndexOptions,
+    workflows: RefCell<Rc<IndexMap<ChatId, WorkflowMetadata>>>,
     outcomes: ChatActivityOutcomes,
+    pending_script_approval: RefCell<Box<PendingScriptApproval>>,
     entries: RefCell<Rc<IndexMap<String, ChatMetadata>>>,
     validated: RefCell<Rc<HashSet<String>>>,
     closed: Cell<bool>,
@@ -246,8 +262,12 @@ impl MetadataIndex {
                 None
             })
         });
-        let entries = load_persisted(options.path.as_deref()).await;
-        let mut entries = entries;
+        let MetadataSnapshot {
+            chats: mut entries,
+            mut workflows,
+            ..
+        } = load_persisted(options.path.as_deref()).await;
+        workflows.retain(|id, _| registry.snapshot().workflow_runs.contains_key(id));
         entries.retain(|id, _| registry.has_chat(id));
         let index = Rc::new_cyclic(|owner: &std::rc::Weak<Self>| {
             let weak = owner.clone();
@@ -268,7 +288,9 @@ impl MetadataIndex {
                 transcripts,
                 options,
                 outcomes,
+                pending_script_approval: RefCell::new(Box::new(|_| false)),
                 entries: RefCell::new(Rc::new(entries)),
+                workflows: RefCell::new(Rc::new(workflows)),
                 validated: RefCell::default(),
                 closed: Cell::new(false),
                 repair_waiters: RefCell::new(None),
@@ -282,12 +304,36 @@ impl MetadataIndex {
         index
     }
 
+    pub fn record_workflow(self: &Rc<Self>, id: &str, metadata: WorkflowMetadata) {
+        let snapshot = self.registry.snapshot();
+        let Some((id, _)) = snapshot.workflow_runs.get_key_value(id) else {
+            return;
+        };
+        if self.workflows.borrow().get(id).is_some_and(|previous| {
+            previous.journal_version > metadata.journal_version || previous == &metadata
+        }) {
+            return;
+        }
+        Rc::make_mut(&mut self.workflows.borrow_mut()).insert(id.clone(), metadata);
+        self.schedule_save();
+    }
+
+    pub fn remove_workflow(self: &Rc<Self>, id: &ChatId) {
+        if Rc::make_mut(&mut self.workflows.borrow_mut())
+            .shift_remove(id)
+            .is_some()
+        {
+            self.schedule_save();
+        }
+    }
+
     pub fn get_chat_metadata(&self, chat_id: &ChatId) -> Option<ChatMetadata> {
         self.validated_metadata().get(chat_id).cloned()
     }
 
     pub fn validated_metadata(&self) -> ValidatedMetadata {
         ValidatedMetadata {
+            workflows: self.workflows.borrow().clone(),
             entries: self.entries.borrow().clone(),
             validated: self.validated.borrow().clone(),
         }
@@ -296,6 +342,26 @@ impl MetadataIndex {
     pub fn invalidate_transcript_view(&self, chat_id: &ChatId) {
         Rc::make_mut(&mut self.validated.borrow_mut()).remove(chat_id.as_str());
         self.outcomes.invalidate_view(chat_id);
+    }
+
+    pub fn bind_pending_script_approval(&self, pending: impl Fn(&ChatId) -> bool + 'static) {
+        *self.pending_script_approval.borrow_mut() = Box::new(pending);
+    }
+
+    pub fn activity_status(
+        &self,
+        chat_id: &ChatId,
+        phase: Option<ChatProcessingPhase>,
+        pending_provider_action: bool,
+    ) -> Option<ChatActivityStatus> {
+        if (self.pending_script_approval.borrow())(chat_id) {
+            return Some(ChatActivityStatus::PendingUserAction);
+        }
+        project_chat_activity_status(
+            phase,
+            pending_provider_action,
+            self.get_run_outcome(chat_id),
+        )
     }
 
     pub fn get_run_outcome(&self, chat_id: &ChatId) -> Option<ChatRunOutcome> {
@@ -827,6 +893,7 @@ impl MetadataIndex {
         let snapshot = MetadataSnapshot {
             version: METADATA_VERSION,
             chats: self.entries.borrow().as_ref().clone(),
+            workflows: self.workflows.borrow().as_ref().clone(),
         };
         match shutdown {
             Some(progress) => {
@@ -855,9 +922,9 @@ fn warn(message: &str) {
     create_logger("chats:metadata-store").warn(message);
 }
 
-async fn load_persisted(path: Option<&Path>) -> IndexMap<String, ChatMetadata> {
+async fn load_persisted(path: Option<&Path>) -> MetadataSnapshot {
     let Some(path) = path else {
-        return IndexMap::new();
+        return MetadataSnapshot::default();
     };
     let raw = match tokio::fs::read(path).await {
         Ok(raw) => raw,
@@ -865,7 +932,7 @@ async fn load_persisted(path: Option<&Path>) -> IndexMap<String, ChatMetadata> {
             if error.kind() != io::ErrorKind::NotFound {
                 warn(&format!("metadata: failed to load chat metadata: {error}"));
             }
-            return IndexMap::new();
+            return MetadataSnapshot::default();
         }
     };
     repair_private_permissions(
@@ -879,14 +946,23 @@ async fn load_persisted(path: Option<&Path>) -> IndexMap<String, ChatMetadata> {
         Ok(parsed) => parsed,
         Err(error) => {
             warn(&format!("metadata: failed to load chat metadata: {error}"));
-            return IndexMap::new();
+            return MetadataSnapshot::default();
         }
     };
-    parsed
+    let chats = parsed
         .get("chats")
         .and_then(serde_json::Value::as_object)
         .into_iter()
         .flatten()
         .filter_map(|(id, raw)| normalize_persisted(id, raw).map(|entry| (id.clone(), entry)))
-        .collect()
+        .collect();
+    let workflows = parsed
+        .get("workflowRuns")
+        .and_then(|value| serde_json::from_value(value.clone()).ok())
+        .unwrap_or_default();
+    MetadataSnapshot {
+        version: METADATA_VERSION,
+        chats,
+        workflows,
+    }
 }

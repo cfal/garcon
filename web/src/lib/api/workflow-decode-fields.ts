@@ -140,17 +140,9 @@ export function liveChatId(value: unknown, path: string): string {
 	return id;
 }
 
-const runOriginKind = oneOf<WorkflowRunOriginKind>(['manual', 'schedule', 'pullRequest']);
+const runOriginKind = oneOf<WorkflowRunOriginKind>(['manual', 'schedule']);
 const manualOriginKeys = ['kind'] as const;
 const scheduleOriginKeys = ['kind', 'scheduleId', 'slotUtc'] as const;
-const pullRequestOriginKeys = [
-	'kind',
-	'triggerId',
-	'claimId',
-	'repoId',
-	'prNumber',
-	'observedHead',
-] as const;
 
 export function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
 	const source = record(value, path);
@@ -165,16 +157,6 @@ export function runOrigin(value: unknown, path: string): WorkflowRunOrigin {
 				kind,
 				scheduleId: text(source.scheduleId, `${path}.scheduleId`),
 				slotUtc: text(source.slotUtc, `${path}.slotUtc`),
-			};
-		case 'pullRequest':
-			rejectUnknownKeys(source, path, pullRequestOriginKeys);
-			return {
-				kind,
-				triggerId: text(source.triggerId, `${path}.triggerId`),
-				claimId: text(source.claimId, `${path}.claimId`),
-				repoId: text(source.repoId, `${path}.repoId`),
-				prNumber: u32(source.prNumber, `${path}.prNumber`),
-				observedHead: text(source.observedHead, `${path}.observedHead`),
 			};
 	}
 }

@@ -10,21 +10,18 @@ import { claudeModelInputText, claudeText } from '../../support/fake-claude-mode
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const entry = 'review.py';
-const source = `write = agent(name="write", prompt="Prepare the first draft.")
-fix = agent(name="fix",  prompt="Correct this draft.")
-review = user_decision(name="review", prompt="Ready?", choices=[
-  {"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}
-])
-async def run(wf, inputs):
-    draft = await wf.run(write)
+const source = `async def run(wf, inputs):
+    draft = await wf.start_chat_blocking("Prepare the first draft.", name="write")
     while True:
-        answer = await wf.ask(review, {"text": draft["text"]})
+        answer = await wf.ask("Ready?", choices=[
+            {"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}
+        ], name="review", data={"text": draft["text"]})
         if answer["choice"] == "approve":
             return draft["text"]
-        draft = await wf.fork(fix, draft["checkpoint"], {"feedback": answer["feedback"]})
+        draft = await wf.fork(draft["checkpoint"], "Correct this draft.", name="fix", data={"feedback": answer["feedback"]})
 workflow(name="Point-in-time revision", run=run)`;
 
 async function sidebarRun(fixture: IntegrationFixture, runId: string): Promise<WorkflowSidebarRun> {
@@ -50,7 +47,7 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       }
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
         inputs: {}, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath, agentId: 'claude' },
       };
@@ -137,13 +134,13 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       await expectSidebar('completed');
       expect(expectedLinks.map(link => link.chatId)).toEqual([...chats].reverse());
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
 }, 150_000);
 
-test('a workflow forks a journaled external checkpoint after later source input and controller restart', async () => {
+test('a workflow forks a journaled Haiku checkpoint into Sonnet after later source input and controller restart', async () => {
   const env = await startScriptedClaudeTestEnvironment();
   try {
     await withIntegrationFixture('workflow-external-checkpoint', async fixture => {
@@ -157,23 +154,25 @@ test('a workflow forks a journaled external checkpoint after later source input 
         model: 'haiku',
       });
       expect((await fixture.client.waitForTurnTerminal(sourceChatId, initial.turnId)).type).toBe('agent-run-finished');
-      const data = `reviewer = agent(name="reviewer", model="haiku", prompt="Review the captured text.")
-confirm = user_decision(name="confirm", prompt="Fork the recorded point?", choices=[{"id": "yes"}])
-async def run(wf, inputs):
+      expect(env.model.requests().at(-1)?.body.model).toContain('haiku');
+      const data = `async def run(wf, inputs):
     point = await wf.checkpoint(inputs["source_chat"])
-    await wf.ask(confirm, {})
-    copied = await wf.fork(reviewer, point, {})
+    await wf.ask("Fork the recorded point?", choices=[{"id": "yes"}], name="confirm")
+    copied = await wf.fork(point, "Review the captured text.", name="reviewer",
+        model=create_model_spec(executor_id="${fixture.client.executorId}", agent_id="claude", model="sonnet"))
     return {"chat_id": copied["chat_id"], "text": copied["text"]}
 workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const intent: WorkflowPreviewRequest = {
-        source: { draft: { bundle: {
+        source: await saveWorkflowSource(fixture.client, {
           entry, files: { [entry]: data }, semanticsVersion: WORKFLOW_SEMANTICS,
-        } } }, inputs: { source_chat: sourceChatId }, budget: { maxLaunches: 1 },
+        }), inputs: { source_chat: sourceChatId }, budget: { maxLaunches: 1 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.actions.find(a => a.actionId === 'reviewer')?.nativePointFork).toBe(true);
+      expect(preview.actions.find(a => a.actionId === 'reviewer')).toMatchObject({
+        nativePointFork: true, executorId: fixture.client.executorId, agentId: 'claude', model: 'sonnet',
+      });
       expect(preview.semanticsVersion).toBe(WORKFLOW_SEMANTICS);
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
@@ -218,27 +217,35 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
         attemptCount: 1,
       }]);
       expect(sidebarEntry.links.some(link => link.chatId === sourceChatId)).toBe(false);
-      expect(Object.hasOwn(sidebarEntry, 'definitionId')).toBe(false);
+      expect(sidebarEntry.definitionId).toBe(intent.source.published.definitionId);
+      expect(sidebarEntry).toMatchObject({ childChatIds: [childChatId], ownedChatIds: [childChatId] });
       const requests = env.model.requestsSince(mark);
       expect(requests).toHaveLength(1);
+      expect((await fixture.client.getChatSnapshot(sourceChatId)).chat.model).toBe('haiku');
+      expect((await fixture.client.getChatSnapshot(childChatId)).chat).toMatchObject({ agentId: 'claude', model: 'sonnet' });
+      expect(requests[0].body.model).toContain('sonnet');
       const content = claudeModelInputText(requests[0]);
       expect(content).toContain(first);
       expect(content).not.toContain('SYNTHETIC_LATER_INPUT');
       expect(content).not.toContain('SYNTHETIC_LATER_RESPONSE');
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }
 }, 120_000);
 
-test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point fork without a child, a first prompt or a fallback', async (change) => {
+test.each([
+  ['reloaded', 'view changed'],
+  ['relocated', 'approved executor and project path'],
+  ['rerouted', 'approved agent and model route'],
+] as const)('a %s source refuses the point fork without a child, a first prompt or a fallback', async (change, reason) => {
   const env = await startScriptedClaudeTestEnvironment();
   try {
     await withIntegrationFixture(`workflow-point-fork-${change}`, async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } } } },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
         inputs: {}, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
@@ -259,10 +266,16 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
         expect(after.transcriptViewId).not.toBe(before.transcriptViewId);
       } else {
         const beforeChat = (await fixture.client.getChatSnapshot(sourceChatId)).chat;
-        const projectPath = join(fixture.executionDirs.project, 'relocated');
-        await mkdir(projectPath);
-        expect(await fixture.client.updateProjectPath({ chatId: sourceChatId, projectPath }))
-          .toMatchObject({ success: true, projectPath });
+        if (change === 'rerouted') {
+          const model = beforeChat.model === 'haiku' ? 'sonnet' : 'haiku';
+          await fixture.client.patch('/api/v1/chats/model', { chatId: sourceChatId, model });
+          expect((await fixture.client.getChatSnapshot(sourceChatId)).chat.model).toBe(model);
+        } else {
+          const projectPath = join(fixture.executionDirs.project, 'relocated');
+          await mkdir(projectPath);
+          expect(await fixture.client.updateProjectPath({ chatId: sourceChatId, projectPath }))
+            .toMatchObject({ success: true, projectPath });
+        }
         const after = await fixture.client.getMessages(sourceChatId);
         expect(after.transcriptViewId).toBe(before.transcriptViewId);
         const afterChat = (await fixture.client.getChatSnapshot(sourceChatId)).chat;
@@ -278,7 +291,7 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
       expect(fork?.attempts).toHaveLength(1);
       expect(fork?.attempts[0].status).toBe('failed');
       expect(fork?.attempts[0].reason).toContain('The dispatch was refused');
-      expect(fork?.attempts[0].reason).toContain(change === 'reloaded' ? 'view changed' : 'approved executor and project path');
+      expect(fork?.attempts[0].reason).toContain(reason);
       expect(fork?.attempts[0].chatId).toBeUndefined();
       expect((await fixture.client.listChats()).sessions.map(chat => chat.id).sort()).toEqual(chatIds);
       expect(env.model.requestsSince(mark)).toHaveLength(0);
@@ -303,7 +316,7 @@ test.each(['reloaded', 'relocated'] as const)('a %s source refuses the point for
         attemptCount: 1,
       }]);
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: { ...env.serverEnvironment, GARCON_WORKFLOW_LIVE: '1' } });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }

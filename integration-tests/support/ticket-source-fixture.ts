@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from './garcon-script.js';
 import { expect } from 'bun:test';
 import { parseGarconTicketResult } from '../../contract/garcon-ticket-result.js';
 import { parseTicketHistoryPage } from '../../contract/ticket-responses.js';
@@ -13,6 +14,7 @@ export function resolveTicketSource(fixture: IntegrationFixture, source: TicketS
 }
 
 export async function createTicketSource(fixture: IntegrationFixture, laterRows = 0) {
+  await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
   const chatId = fixture.newChatId();
   const content = 'Synthetic source navigation instruction.';
   const initial = fixture.fakeProviders.openAi.holdNext({ lastUserText: content });

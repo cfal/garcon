@@ -1,19 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import type { PullRequestTriggerView } from '$shared/pull-request-trigger';
 import type { WorkflowDefinition, WorkflowRun, WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
 import {
 	decodeBundleResponse,
+	decodeWorkflowDefaults,
 	decodeCaptureResponse,
 	decodeDefinition,
 	decodeDefinitionResponse,
 	decodeDefinitionsResponse,
 	decodePreviewResponse,
-	decodePullRequestTriggerPreview,
-	decodePullRequestTriggerResponse,
-	decodePullRequestWorkflowPost,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeRunsResponse,
 	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
@@ -28,6 +24,31 @@ import {
 } from '$lib/workflows/__tests__/workflow-fixtures.js';
 
 describe('workflow boundary decoders', () => {
+	it('decodes qualified defaults and later selections', () => {
+		const response = validateResponse();
+		const fields = { reviewer: 'model', checkout: { type: 'project', allowNew: true } };
+		const action = { ...response.program!.actions[0], kind: 'user_decision', choices: [{ id: '', fields }] };
+		const program = { name: 'Review', inputs: fields, actions: [action] };
+		expect(decodeValidateResponse({ ...response, program }).program).toEqual(program);
+		const modelSpec = { kind: 'model', executorId: 'remote', agentId: 'agent', model: 'example', thinkingMode: 'high', apiProviderId: null, modelEndpointId: null };
+		const defaults = { modelSpec, projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/repo' }, inputDefaults: { reviewer: modelSpec } };
+		expect(decodeWorkflowDefaults(defaults, 'defaults')).toEqual(defaults);
+		for (const key of ['agentId', 'model', 'thinkingMode', 'apiProviderId', 'modelEndpointId']) {
+			expect(() =>
+				decodeWorkflowDefaults(
+					{ ...defaults, [key]: key === 'thinkingMode' ? 'high' : 'example' },
+					'defaults',
+				),
+			).toThrow(`defaults.${key}`);
+		}
+		for (const patch of [{ executorId: '' }, { model: '' }, { permissionMode: 'plan' }]) {
+			expect(() => decodeWorkflowDefaults({ modelSpec: { ...modelSpec, ...patch } }, 'defaults')).toThrow('defaults.modelSpec');
+		}
+		for (const checkout of ['unknown', { type: 'project', allowNew: 'yes' }]) {
+			expect(() => decodeValidateResponse({ ...response, program: { ...program, inputs: { checkout } } })).toThrow(WorkflowDecodeError);
+		}
+	});
+
 	it('requires published definitions and does not drop malformed revision or list rows', () => {
 		const head = {
 			definitionId: 'synthetic-definition', name: 'Synthetic workflow', revision: 2, bundleDigest: 'sha256:head',
@@ -48,52 +69,21 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeDefinitionsResponse({ ...listing, nextCursor: 3 })).toThrow('definitions.nextCursor');
 	});
 
-	it('requires a typed run in a mutation receipt and every page row', () => {
+	it('requires a typed run in a mutation receipt', () => {
 		const run = {
 			runId: 'run-synthetic', origin: { kind: 'manual' }, status: 'completed', name: 'Synthetic run',
 			published: { definitionId: 'synthetic-definition', revision: 2 }, archived: false,
 			bundleDigest: 'sha256:bundle', journalVersion: 4, isDraftTest: false,
 			createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:01Z',
 		} satisfies WorkflowRun;
-		const listing = { runs: [run], nextCursor: '4' };
 		expect(decodeRunResponse({ run })).toEqual({ run });
-		expect(decodeRunsResponse(listing)).toEqual(listing);
 		expect(() => decodeRunResponse({ success: true })).toThrow('runResponse.run');
 		expect(() => decodeRunResponse({ run: { ...run, journalVersion: 2 ** 53 } }))
 			.toThrow('runResponse.run.journalVersion');
 		expect(() => decodeRunResponse({ run: { ...run, published: { definitionId: run.published.definitionId } } }))
 			.toThrow('runResponse.run.published.revision');
-		expect(() => decodeRunsResponse({})).toThrow('runs.runs');
-		expect(() => decodeRunsResponse({ runs: [run, { ...run, origin: undefined }] }))
-			.toThrow('runs.runs[1].origin');
-		expect(() => decodeRunsResponse({ ...listing, nextCursor: [] })).toThrow('runs.nextCursor');
-	});
-
-	it('distinguishes an absent trigger from missing or malformed authority fields', () => {
-		const trigger = {
-			id: 'synthetic-trigger', generation: 4, enabled: true, baselineEstablished: true,
-			pendingClaim: false, remainingFirings: 2,
-			config: {
-				connectionId: 'synthetic-connection', definitionId: 'synthetic-definition', revision: 2,
-				target: { executorId: 'local', projectPath: '/synthetic', agentId: 'agent-a' },
-				budget: { maxLaunches: 1 }, fixedInputs: { topic: 'Synthetic input' },
-				eventInputs: { number: 'number' },
-				filters: { skipDrafts: true, trustedAuthorsOnly: true, onlyWhenReviewRequested: true },
-				debounceMinutes: 1, dailyLimit: 2, maxFirings: 3, postToGithub: false,
-			},
-		} satisfies PullRequestTriggerView;
-		expect(decodePullRequestTriggerResponse({ trigger })).toEqual({ trigger });
-		expect(decodePullRequestTriggerResponse({ trigger: null })).toEqual({ trigger: null });
-		expect(() => decodePullRequestTriggerResponse({})).toThrow('pullRequestTrigger.trigger');
-		for (const [patch, path] of [
-			[{ generation: 1.5 }, 'generation'],
-			[{ enabled: 'true' }, 'enabled'],
-			[{ config: { ...trigger.config, eventInputs: { number: 'title' } } }, 'config.eventInputs.number'],
-			[{ config: { ...trigger.config, postToGithub: 'false' } }, 'config.postToGithub'],
-		] as const) {
-			expect(() => decodePullRequestTriggerResponse({ trigger: { ...trigger, ...patch } }))
-				.toThrow(`pullRequestTrigger.trigger.${path}`);
-		}
+		expect(() => decodeRunResponse({ run: { ...run, origin: undefined } }))
+			.toThrow('runResponse.run.origin');
 	});
 
 	it('round-trips synthetic control, read and schedule evidence only through the fixture decoder', () => {
@@ -101,9 +91,7 @@ describe('workflow boundary decoders', () => {
 		const turnId = 'sim-turn:sim/2:branch:sample%2Fkey/1:1';
 		const results = [
 			{ kind: 'stopAgent', chatId, turnId, outcome: 'interrupt-requested' },
-			{ kind: 'resumeAgent', chatId, turnId, uncertain: false },
 			{ kind: 'readChat', window: { chatId, transcriptViewId: 'view-synthetic', messages: [], truncated: false } },
-			{ kind: 'sendMessage', recipients: [{ chatId, status: 'delivered' }] },
 			{ kind: 'schedulePrompt', chatId, outcome: { status: 'scheduled', receipt: {
 				schedule_id: '00000000-0000-4000-8000-000000000001', next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip',
 			} } },
@@ -116,14 +104,6 @@ describe('workflow boundary decoders', () => {
 			'sim:sim/1:1\n', `sim:sim/${'a'.repeat(103)}:1`]) {
 			expect(() => decodeWorkflowWorkspaceFixtureResult({ ...results[0], chatId: invalid })).toThrow('workspace.result.chatId');
 		}
-	});
-
-	it('requires a timestamp for a recorded workflow post abandonment', () => {
-		const post = { status: 'abandoned', actor: { id: '1001', login: 'synthetic-reviewer' }, commentUrl: null, postedAt: null, message: 'Reply lost' };
-		const recorded = { post: { ...post, abandonedAt: '2026-12-11T01:00:00Z' } };
-		expect(decodePullRequestWorkflowPost(recorded)).toEqual(recorded);
-		expect(() => decodePullRequestWorkflowPost({ post })).toThrow('post.abandonedAt');
-		expect(() => decodePullRequestWorkflowPost({ post: { ...post, abandonedAt: 'invalid' } })).toThrow('post.abandonedAt');
 	});
 
 	it('preserves one-off schedule receipts and uncertainty without accepting recurring or queued outcomes', () => {
@@ -150,32 +130,15 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeWorkflowWorkspaceResult({ ...write, receipt: { ...write.receipt, status: 'invented' } })).toThrow('workspace.result.receipt');
 	});
 
-	it('preserves resume and Stop uncertainty / exact turn evidence', () => {
+	it('rejects legacy workspace resume results while preserving exact Stop evidence', () => {
 		const resume = { kind: 'resumeAgent', chatId: '1700000000000001', uncertain: true };
 		const stop = { kind: 'stopAgent', chatId: resume.chatId, turnId: 'turn-a', outcome: 'interrupt-requested' };
-		expect(decodeWorkflowWorkspaceResult(resume)).toEqual(resume);
+		expect(() => decodeWorkflowWorkspaceResult(resume)).toThrow('workspace.result.kind');
+		expect(() => decodeWorkflowWorkspaceFixtureResult(resume)).toThrow('workspace.result.kind');
 		expect(decodeWorkflowWorkspaceResult(stop)).toEqual(stop);
 		expect(() => decodeWorkflowWorkspaceResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
 	});
 
-	it('keeps a posting actor in the exact preview and keeps unknown status separate', () => {
-		const actor = { id: '1001', login: 'synthetic-reviewer' };
-		const preview = {
-			previewDigest: 'sha256:plan', bundleDigest: 'sha256:bundle', inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0', actions: [], requiresBypassConfirmation: false,
-			budget: { maxLaunches: 1 }, diagnostics: [],
-		};
-		const pull = { number: 42, observedHead: 'a'.repeat(40), exclusion: null };
-		const approval = { configDigest: 'sha256:config', preview, postingActor: actor, pulls: [pull] };
-		expect(decodePullRequestTriggerPreview(approval)).toEqual(approval);
-		expect(() => decodePullRequestTriggerPreview({ ...approval, postingActor: { login: actor.login } })).toThrow('postingActor.id');
-		expect(() => decodePullRequestTriggerPreview({ ...approval, pulls: [{ ...pull, exclusion: 'approved' }] }))
-			.toThrow('pullRequestTriggerPreview.pulls[0].exclusion');
-		expect(() => decodePullRequestTriggerPreview({ ...approval, pulls: [{ ...pull, number: '42' }] }))
-			.toThrow('pullRequestTriggerPreview.pulls[0].number');
-		const post = { actor, status: 'unknown', commentUrl: null, postedAt: null, message: 'No acknowledgement' };
-		expect(decodePullRequestWorkflowPost({ post })).toEqual({ post });
-	});
 	it('accepts typed synthetic read and search results without accessing a transcript', () => {
 		const window = {
 			chatId: '1700000000000001', transcriptViewId: 'view-synthetic', truncated: false,
@@ -195,14 +158,13 @@ describe('workflow boundary decoders', () => {
 		expect(decodeWorkflowWorkspaceResult({ kind: 'searchTranscripts', page })).toEqual({ kind: 'searchTranscripts', page });
 	});
 
-	it('preserves ordered message receipts including definite and unknown outcomes', () => {
-		const result = { kind: 'sendMessage', recipients: [
-			{ chatId: '1700000000000001', status: 'queued' },
-			{ chatId: '1700000000000002', status: 'unknown', reason: 'Synthetic reply lost' },
-		] };
-		expect(decodeWorkflowWorkspaceResult(result)).toEqual(result);
-		expect(() => decodeWorkflowWorkspaceResult({ ...result, recipients: [{ chatId: '1700000000000001', status: 'yes' }] }))
-			.toThrow('workspace.result.recipients[0].status');
+	it('decodes a running check and rejects a premature answer', () => {
+		const response = simulateResponse();
+		const receipt = { kind: 'chat', turnId: 'turn', chatId: 'chat', delivery: 'steered', receiptId: 'receipt' };
+		const turn = { kind: 'chat', turnId: 'turn', chatId: 'chat', delivery: 'steered', status: 'running', error: null, text: null, checkpoint: null };
+		const operation = { ...response.trace[0], kind: 'get_turn', receipt, turn };
+		expect(decodeSimulateResponse({ ...response, trace: [operation] }).trace).toEqual([operation]);
+		expect(() => decodeSimulateResponse({ ...response, trace: [{ ...operation, turn: { ...turn, text: 'early' } }] })).toThrow(WorkflowDecodeError);
 	});
 	it('decodes timer, workspace and agent admission operations with their observation selectors', () => {
 		const response = simulateResponse();
@@ -223,10 +185,15 @@ describe('workflow boundary decoders', () => {
 
 	it('preserves pinned semantics in bundle and capture responses without defaulting legacy bundles', () => {
 		const legacy = { entry: 'main.py', files: { 'main.py': 'return {}' } };
-		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/3 monty-1.7.0' };
+		const pinned = { ...legacy, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
+		const runDefaults = { permissionMode: 'plan', scriptPermissions: { mode: 'off' } };
+		const configured = { ...pinned, runDefaults };
+		expect(decodeBundleResponse({ ...response, bundle: configured }).bundle).toStrictEqual(configured);
+		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, runDefaults: { executorId: 'other' } } }))
+			.toThrow('bundle.bundle.runDefaults');
 		const capture = { ...response, executorId: 'local', rootPath: '/p', files: [], bundle: pinned };
 		expect(decodeCaptureResponse(capture).bundle).toStrictEqual(pinned);
 		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, semanticsVersion: 'unknown' } }))
@@ -298,6 +265,15 @@ describe('workflow boundary decoders', () => {
 				updatedAt: '2026-12-11T00:00:01Z',
 			},
 			inputs: { topic: 'Synthetic' },
+			launchTarget: {
+				executorId: 'local', projectPath: '', agentId: '',
+				projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/checkout' },
+				modelSpec: {
+					kind: 'model', executorId: 'remote', agentId: 'agent', model: 'review',
+					apiProviderId: 'provider', modelEndpointId: 'endpoint', thinkingMode: null,
+				},
+			},
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 2, maxLaunches: 5 },
 			outstanding: { claimedAttempts: 1, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [
@@ -312,15 +288,9 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeRunDetail({ ...detail, trace: [{
 			...detail.trace[0], attempts: [{ number: 1, status: 'completed', chatId: 'sim:sim/1:1' }],
 		}] })).toThrow('runDetail.trace[0].attempts[0].chatId');
-		const pullRequest = {
-			kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a',
-			prNumber: 2, observedHead: 'a'.repeat(40),
-		} as const;
 		for (const origin of [
+			{ kind: 'manual' },
 			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z' },
-			pullRequest,
-			{ ...pullRequest, prNumber: 0 },
-			{ ...pullRequest, prNumber: 0xffff_ffff },
 		]) {
 			expect(decodeRunDetail({ ...detail, run: { ...detail.run, origin } }).run.origin).toEqual(origin);
 		}
@@ -328,18 +298,21 @@ describe('workflow boundary decoders', () => {
 			undefined,
 			{ kind: 'unknown' },
 			{ kind: 'schedule' },
-			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z', triggerId: 'trigger-a' },
+			{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-12T09:00:00.000Z', extra: true },
 			{ kind: 'manual', scheduleId: 'schedule-a' },
 			{ kind: 'manual', extra: true },
-			{ kind: 'pullRequest', prNumber: '2' },
-			{ ...pullRequest, prNumber: '2' },
-			{ ...pullRequest, prNumber: -1 },
-			{ ...pullRequest, prNumber: 1.5 },
-			{ ...pullRequest, prNumber: 0x1_0000_0000 },
-			{ ...pullRequest, scheduleId: 'schedule-a' },
-			{ ...pullRequest, extra: true },
 		]) {
 			expect(() => decodeRunDetail({ ...detail, run: { ...detail.run, origin } })).toThrow(WorkflowDecodeError);
+		}
+		for (const launchTarget of [
+			undefined, null, {}, { ...detail.launchTarget, executorId: 1 },
+			{ ...detail.launchTarget, projectSpec: { kind: 'project', projectPath: '/repo' } },
+			{ ...detail.launchTarget, modelSpec: { ...detail.launchTarget.modelSpec, agentId: '' } },
+		]) {
+			expect(() => decodeRunDetail({ ...detail, launchTarget })).toThrow('runDetail.launchTarget');
+		}
+		for (const launchBudget of [undefined, null, { maxLaunches: 0 }, { maxLaunches: '3' }]) {
+			expect(() => decodeRunDetail({ ...detail, launchBudget })).toThrow('runDetail.launchBudget');
 		}
 		expect(() => decodeRunDetail({ ...detail, budget: undefined })).toThrow(WorkflowDecodeError);
 		expect(() => decodeRunDetail({ ...detail, outstanding: undefined })).toThrow(WorkflowDecodeError);
@@ -368,6 +341,8 @@ describe('workflow boundary decoders', () => {
 			},
 			diagnostic: { severity: 'error', code: 'SYNTHETIC', message: 'Synthetic explanation' },
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '', agentId: '' },
+			launchBudget: {},
 			budget: { launchesUsed: 0, maxLaunches: 1 },
 			outstanding: { claimedAttempts: 0, unknownAttempts: 1, canArchive: false, canAbandon: true },
 			trace: [
@@ -393,12 +368,24 @@ describe('workflow boundary decoders', () => {
 				trace: [{ ...explained.trace[0], attempts: [{ number: 1, status: 'unknown', reason: 4 }] }],
 			}),
 		).toThrow(WorkflowDecodeError);
-		for (const outstandingUnknown of ['true', null]) {
-			const operation = explained.trace[0];
-			expect(() => decodeRunDetail({
-				...explained,
-				trace: [{ ...operation, attempts: [{ ...operation.attempts[0], outstandingUnknown }] }],
-			})).toThrow('runDetail.trace[0].attempts[0].outstandingUnknown');
+		const operation = explained.trace[0];
+		const withAttempt = (attempt: Record<string, unknown>) => ({
+			...explained, trace: [{ ...operation, attempts: [{ number: 1, ...attempt }] }],
+		});
+		for (const attempt of [
+			{ status: 'failed' },
+			{ status: 'failed', canRetry: true },
+			{ status: 'failed', canRetry: false, canAbandon: true },
+			{ status: 'completed', outstandingUnknown: true, canAbandon: true },
+		]) {
+			const detail = withAttempt(attempt);
+			expect(decodeRunDetail(detail)).toEqual(detail);
+		}
+		for (const key of ['outstandingUnknown', 'canRetry', 'canAbandon']) {
+			for (const invalid of ['true', null, 1]) {
+				expect(() => decodeRunDetail(withAttempt({ status: 'unknown', [key]: invalid })))
+					.toThrow(`runDetail.trace[0].attempts[0].${key}`);
+			}
 		}
 	});
 
@@ -417,6 +404,8 @@ describe('workflow boundary decoders', () => {
 				updatedAt: '2026-12-11T00:00:00Z',
 			},
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '', agentId: '' },
+			launchBudget: {},
 			budget: { launchesUsed: 1, maxLaunches: 3 },
 			outstanding: { claimedAttempts: 0, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [],
@@ -450,6 +439,20 @@ describe('workflow boundary decoders', () => {
 		}
 	});
 
+	it.each(['dynamicModel', 'dynamicProject', 'inheritsModel', 'inheritsProject'])('requires a boolean for %s when present', (key) => {
+		const response = validateResponse();
+		const program = response.program!;
+		const scoped = (settings: Record<string, unknown>) => ({
+			...response, program: { ...program, actions: [{ ...program.actions[0], settings }] },
+		});
+		for (const settings of [{}, { [key]: true }, { [key]: false }]) {
+			expect(decodeValidateResponse(scoped(settings))).toEqual(scoped(settings));
+		}
+		for (const invalid of ['true', null, 1]) {
+			expect(() => decodeValidateResponse(scoped({ [key]: invalid }))).toThrow(`actions[0].settings.${key}`);
+		}
+	});
+
 	it('decodes action settings modes only from the shared contract values', () => {
 		const response = validateResponse();
 		const program = response.program!;
@@ -459,6 +462,11 @@ describe('workflow boundary decoders', () => {
 		});
 		const valid = withSettings({ permissionMode: 'manualBypass', thinkingMode: 'xhigh', model: 'synthetic' });
 		expect(decodeValidateResponse(valid)).toEqual(valid);
+		const executor = withSettings({ scriptPermissions: { mode: 'executor' } });
+		expect(decodeValidateResponse(executor)).toEqual(executor);
+		for (const scriptPermissions of [{ mode: 'global' }, { mode: 'bypass' }, { mode: 'custom', rules: { read_chat: 'global' } }]) {
+			expect(() => decodeValidateResponse(withSettings({ scriptPermissions }))).toThrow(WorkflowDecodeError);
+		}
 		expect(() => decodeValidateResponse(withSettings({ permissionMode: 'yolo' }))).toThrow(
 			'Invalid workflow response at validate.program.actions[0].settings.permissionMode',
 		);
@@ -469,15 +477,25 @@ describe('workflow boundary decoders', () => {
 			previewDigest: 'sha256:preview',
 			bundleDigest: 'sha256:bundle',
 			inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [
 				{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, permissionMode: 'bypassPermissions' },
 			],
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			requiresBypassConfirmation: true,
 			budget: { maxLaunches: 1 },
 			diagnostics: [],
 		};
 		expect(decodePreviewResponse(preview)).toEqual(preview);
+		const controllerActions = { scope: 'workspace', capabilities: ['schedulePrompt', 'resumeAgent'] };
+		expect(decodePreviewResponse({ ...preview, actions: [], controllerActions }).controllerActions).toEqual(controllerActions);
+		for (const invalid of [undefined, { ...controllerActions, scope: 'other' }, { ...controllerActions, capabilities: ['unknown'] }]) {
+			expect(() => decodePreviewResponse({ ...preview, controllerActions: invalid })).toThrow('preview.controllerActions');
+		}
+		expect(decodePreviewResponse({ ...preview, budget: {} }).budget).toStrictEqual({});
+		for (const maxLaunches of [null, 0, -1, 0x100000000]) {
+			expect(() => decodePreviewResponse({ ...preview, budget: { maxLaunches } })).toThrow('preview.budget.maxLaunches');
+		}
 		for (const semanticsVersion of [undefined, 'unknown', null]) {
 			expect(() => decodePreviewResponse({ ...preview, semanticsVersion })).toThrow('preview.semanticsVersion');
 		}
@@ -496,7 +514,8 @@ describe('workflow boundary decoders', () => {
 			.toEqual([action]);
 		const preview = {
 			previewDigest: 'sha256:preview', bundleDigest: response.bundleDigest, inputsDigest: 'sha256:inputs',
-			semanticsVersion: 'garcon-workflows/3 monty-1.7.0', requiresBypassConfirmation: false,
+			controllerActions: { scope: 'workspace', capabilities: [] },
+			semanticsVersion: 'garcon-workflows/4 monty-1.7.0', requiresBypassConfirmation: false,
 			budget: { maxLaunches: 1 }, diagnostics: [],
 			actions: [{ actionId: 'write', kind: 'agent', inherited: [], maxActivations: 1, scriptPermissions, nativePointFork: false }],
 		};
@@ -504,6 +523,16 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodePreviewResponse({ ...preview, actions: [{ ...preview.actions[0], nativePointFork: 'false' }] }))
 			.toThrow('preview.actions[0].nativePointFork');
 	});
+
+	const sidebarPlacement = {
+		projectPath: '/repo',
+		executorId: 'local',
+		isArchived: false,
+		isPinned: false,
+		childChatIds: [],
+		ownedChatIds: [],
+	};
+	const orders = { pinned: [], normal: [], archived: [] };
 
 	it('decodes sidebar snapshots with curated fields and optional draft definition IDs', () => {
 		const run = {
@@ -517,9 +546,21 @@ describe('workflow boundary decoders', () => {
 			attention: { running: 1, awaitingDecision: 2, failed: 0, unknown: 0, budgetLimited: 0 },
 			hasUnresolvedAttempts: true,
 			links: [
-				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
-				{ operationId: 'run/run-synthetic/1', attempt: 2, chatId: '1700000000000002', attemptCount: 1 },
+				{
+					operationId: 'run/run-synthetic/0',
+					attempt: 1,
+					chatId: '1700000000000001',
+					attemptCount: 2,
+					active: true,
+				},
+				{
+					operationId: 'run/run-synthetic/1',
+					attempt: 2,
+					chatId: '1700000000000002',
+					attemptCount: 1,
+				},
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
 		const snapshot = {
@@ -530,49 +571,42 @@ describe('workflow boundary decoders', () => {
 					runId: 'run-scheduled',
 					name: 'Scheduled run',
 					status: 'completed',
-					origin: { kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z' },
+					origin: {
+						kind: 'schedule',
+						scheduleId: 'schedule-a',
+						slotUtc: '2026-12-10T09:00:00.000Z',
+					},
 					updatedAt: '2026-12-10T09:00:00.000Z',
 					journalVersion: 3,
 					attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
 					hasUnresolvedAttempts: false,
 					links: [],
+					...sidebarPlacement,
 					linksTruncated: false,
 				},
-				{
-					runId: 'run-pull',
-					name: 'Pull request run',
-					status: 'failed',
-					origin: {
-						kind: 'pullRequest',
-						triggerId: 'trigger-a',
-						claimId: 'claim-a',
-						repoId: 'repo-a',
-						prNumber: 42,
-						observedHead: 'a'.repeat(40),
-					},
-					updatedAt: '2026-12-09T09:00:00.000Z',
-					journalVersion: 0,
-					attention: { running: 0, awaitingDecision: 0, failed: 1, unknown: 0, budgetLimited: 0 },
-					hasUnresolvedAttempts: true,
-					links: [],
-					linksTruncated: true,
-				},
 			],
+			orders,
 			hasMoreTerminal: true,
 		} satisfies WorkflowSidebarResponse;
 		const decoded = decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)));
 		expect(decoded).toEqual(snapshot);
 		expect(Object.hasOwn(decoded.runs[1]!, 'definitionId')).toBe(false);
-		expect(Object.keys(decoded)).toEqual(['revision', 'runs', 'hasMoreTerminal']);
+		expect(Object.keys(decoded)).toEqual(['orders', 'revision', 'runs', 'hasMoreTerminal']);
 		expect(Object.keys(decoded.runs[0]!).sort()).toEqual([
 			'attention',
+			'childChatIds',
 			'definitionId',
+			'executorId',
 			'hasUnresolvedAttempts',
+			'isArchived',
+			'isPinned',
 			'journalVersion',
 			'links',
 			'linksTruncated',
 			'name',
 			'origin',
+			'ownedChatIds',
+			'projectPath',
 			'runId',
 			'status',
 			'updatedAt',
@@ -584,7 +618,10 @@ describe('workflow boundary decoders', () => {
 			'running',
 			'unknown',
 		]);
+		expect(decoded.runs[0]!.links[0]!.active).toBe(true);
+		expect(decoded.runs[0]!.links[1]!.active).toBeUndefined();
 		expect(Object.keys(decoded.runs[0]!.links[0]!).sort()).toEqual([
+			'active',
 			'attempt',
 			'attemptCount',
 			'chatId',
@@ -605,9 +642,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		for (const revision of [-1, 1.5, 2 ** 53, '12', null, undefined]) {
 			expect(() => decodeSidebarResponse({ ...snapshot, revision })).toThrow('sidebar.revision');
 		}
@@ -641,25 +679,14 @@ describe('workflow boundary decoders', () => {
 			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, status }] }))
 				.toThrow('sidebar.runs[0].status');
 		}
-		const pullRequest = {
-			kind: 'pullRequest', triggerId: 'trigger-a', claimId: 'claim-a', repoId: 'repo-a',
-			prNumber: 42, observedHead: 'a'.repeat(40),
-		} as const;
 		for (const [origin, path] of [
 			[undefined, 'sidebar.runs[0].origin'],
 			[null, 'sidebar.runs[0].origin'],
 			[{ kind: 'unknown' }, 'sidebar.runs[0].origin.kind'],
 			[{ kind: 'schedule' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z', triggerId: 'trigger-a' }, 'sidebar.runs[0].origin.triggerId'],
+			[{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z', extra: true }, 'sidebar.runs[0].origin.extra'],
 			[{ kind: 'manual', scheduleId: 'schedule-a' }, 'sidebar.runs[0].origin.scheduleId'],
 			[{ kind: 'manual', extra: true }, 'sidebar.runs[0].origin.extra'],
-			[{ kind: 'pullRequest', prNumber: '2' }, 'sidebar.runs[0].origin.triggerId'],
-			[{ ...pullRequest, prNumber: '2' }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: -1 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: 1.5 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, prNumber: 0x1_0000_0000 }, 'sidebar.runs[0].origin.prNumber'],
-			[{ ...pullRequest, scheduleId: 'schedule-a' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ ...pullRequest, extra: true }, 'sidebar.runs[0].origin.extra'],
 		] as const) {
 			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, origin }] }))
 				.toThrow(path);
@@ -691,9 +718,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		const link = run.links[0]!;
 		for (const attempt of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
 			expect(() => decodeSidebarResponse({
@@ -701,6 +729,12 @@ describe('workflow boundary decoders', () => {
 				runs: [{ ...run, links: [{ ...link, attempt }] }],
 			})).toThrow('sidebar.runs[0].links[0].attempt');
 		}
+		expect(() =>
+			decodeSidebarResponse({
+				...snapshot,
+				runs: [{ ...run, links: [{ ...link, active: 'yes' }] }],
+			}),
+		).toThrow('sidebar.runs[0].links[0].active');
 		for (const attemptCount of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
 			expect(() => decodeSidebarResponse({
 				...snapshot,
@@ -811,9 +845,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		for (const extra of [
 			{ archived: false },
 			{ bundle: { entry: 'main.py', files: {} } },
@@ -842,19 +877,12 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeSidebarResponse(null)).toThrow('sidebar');
 	});
 
-	it('accepts sidebar u32 maximums and pull request origin range edges', () => {
+	it('accepts sidebar u32 maximums', () => {
 		const run = {
 			runId: 'run-u32',
 			name: 'Synthetic run',
 			status: 'completed',
-			origin: {
-				kind: 'pullRequest',
-				triggerId: 'trigger-a',
-				claimId: 'claim-a',
-				repoId: 'repo-a',
-				prNumber: 0xffff_ffff,
-				observedHead: 'a'.repeat(40),
-			},
+			origin: { kind: 'manual' },
 			updatedAt: '2026-12-11T00:00:00.000Z',
 			journalVersion: 0x1f_ffff_ffff_ffff,
 			attention: { running: 0xffff_ffff, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
@@ -862,14 +890,10 @@ describe('workflow boundary decoders', () => {
 			links: [
 				{ operationId: 'run/run-u32/0', attempt: 0xffff_ffff, chatId: '1700000000000001', attemptCount: 0xffff_ffff },
 			],
+			...sidebarPlacement,
 			linksTruncated: false,
 		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 0x1f_ffff_ffff_ffff, runs: [run], hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
+		const snapshot = { revision: 0x1f_ffff_ffff_ffff, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
 		expect(decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
-		for (const prNumber of [0, 0xffff_ffff]) {
-			const origin = { ...run.origin, prNumber };
-			expect(decodeSidebarResponse({ ...snapshot, runs: [{ ...run, origin }] }).runs[0]!.origin)
-				.toEqual(origin);
-		}
 	});
 });

@@ -14,16 +14,12 @@ fn response_only_matches_full_simulation_for_both_review_flows() {
     let approve = fixture(&[], "review", 1, decision("approved", json!({})));
     let rejected = fixture(&[], "review", 1, agent("Not a decision"));
     let simple = r#"
-writer = agent(name="write", prompt="Draft.")
-fixer = agent(name="fix", prompt="Fix.")
-review = user_decision(name="review", prompt="Review.", choices=[
-    {"id": "approved"},
-    {"id": "changes_requested", "fields": {"feedback": "text"}}
-])
-
 async def run(wf, inputs):
-    draft = await wf.run(writer, inputs)
-    verdict = await wf.ask(review, {"text": draft["text"]})
+    draft = await wf.start_chat_blocking("Draft.", name="write", data=inputs)
+    verdict = await wf.ask("Review.", name="review", choices=[
+        {"id": "approved"},
+        {"id": "changes_requested", "fields": {"feedback": "text"}}
+    ], data={"text": draft["text"]})
     return {"draft": draft["text"], "verdict": verdict["choice"]}
 
 workflow(name="Sample", run=run, inputs={"topic": "text"})
@@ -80,15 +76,12 @@ fn immediate_approval_runs_one_agent_and_returns_its_draft() {
     assert_eq!(ids(response), ["sim/1", "sim/2"]);
     let write = operation(response, "sim/1");
     assert_eq!(write.kind, WorkflowOperationKind::Agent);
-    assert_eq!(
-        write.data,
-        [("topic".to_owned(), json!("the synthetic widget"))].into()
-    );
+    assert_eq!(write.data["data"], json!({"topic":"the synthetic widget"}));
     assert_eq!(write.causes, [WorkflowCause::Entry]);
     assert_eq!(
         response.result,
         Some(
-            json!({ "text": "Draft A", "chat_id": "sim:sim/1:1", "checkpoint": { "$checkpoint": "sim/1" } })
+            json!({ "kind":"chat","delivery":"started","status":"completed","error":null,"turn_id":"sim-turn:sim/1:1","text": "Draft A", "chat_id": "sim:sim/1:1", "checkpoint": { "$checkpoint": "sim/1" } })
         )
     );
     assert!(response.pending.is_empty());
@@ -146,10 +139,7 @@ fn two_rejections_fork_each_new_draft_from_the_previous_one() {
         ]
     );
     let first_fix = operation(response, "sim/3");
-    assert_eq!(
-        first_fix.data,
-        [("feedback".to_owned(), json!("Shorter."))].into()
-    );
+    assert_eq!(first_fix.data["data"], json!({"feedback":"Shorter."}));
     assert_eq!(
         first_fix.causes,
         [WorkflowCause::Choice {
@@ -177,7 +167,7 @@ fn two_rejections_fork_each_new_draft_from_the_previous_one() {
     assert_eq!(
         response.result,
         Some(
-            json!({ "text": "Draft C", "chat_id": "sim:sim/5:1", "checkpoint": { "$checkpoint": "sim/5" } })
+            json!({ "kind":"chat","delivery":"started","status":"completed","error":null,"turn_id":"sim-turn:sim/5:1","text": "Draft C", "chat_id": "sim:sim/5:1", "checkpoint": { "$checkpoint": "sim/5" } })
         )
     );
 }
@@ -249,10 +239,7 @@ fn endless_rejections_stop_at_the_budget_and_keep_the_next_fix_and_its_feedback(
     let limited = operation(response, "sim/5");
     assert_eq!(limited.status, WorkflowOperationStatus::BudgetLimited);
     assert_eq!(limited.action_id, "fix");
-    assert_eq!(
-        limited.data,
-        [("feedback".to_owned(), json!("Pass 2."))].into()
-    );
+    assert_eq!(limited.data["data"], json!({"feedback":"Pass 2."}));
     assert_eq!(limited.fork_from.as_deref(), Some("sim/3"));
     assert!(limited.attempts.is_empty());
     assert!(response.pending.is_empty());
@@ -262,29 +249,34 @@ fn endless_rejections_stop_at_the_budget_and_keep_the_next_fix_and_its_feedback(
 }
 
 const TWO_CHAINS: &str = r#"
-writer = agent(name="write", prompt="Draft.")
-fixer = agent(name="fix", prompt="Fix.")
-review = user_decision(name="review", prompt="Review.", choices=[
-    {"id": "approved"},
-    {"id": "changes_requested", "fields": {"feedback": "text"}}
-])
+async def write_draft(wf, data):
+    return await wf.start_chat_blocking("Draft.", name="write", data=data)
+
+async def review_draft(wf, data):
+    return await wf.ask("Review.", name="review", choices=[
+        {"id": "approved"},
+        {"id": "changes_requested", "fields": {"feedback": "text"}}
+    ], data=data)
+
+async def revise_draft(wf, point, data):
+    return await wf.fork(point, "Fix.", name="fix", data=data)
 
 async def run(wf, inputs):
     async def english(branch):
-        draft = await branch.run(writer, {"language": "en"})
+        draft = await write_draft(branch, {"language": "en"})
         while True:
-            verdict = await branch.ask(review, {"text": draft["text"]})
+            verdict = await review_draft(branch, {"text": draft["text"]})
             if verdict["choice"] == "approved":
                 return draft
-            draft = await branch.fork(fixer, draft["checkpoint"], {"feedback": verdict["feedback"]})
+            draft = await revise_draft(branch, draft["checkpoint"], {"feedback": verdict["feedback"]})
 
     async def french(branch):
-        draft = await branch.run(writer, {"language": "fr"})
+        draft = await write_draft(branch, {"language": "fr"})
         while True:
-            verdict = await branch.ask(review, {"text": draft["text"]})
+            verdict = await review_draft(branch, {"text": draft["text"]})
             if verdict["choice"] == "approved":
                 return draft
-            draft = await branch.fork(fixer, draft["checkpoint"], {"feedback": verdict["feedback"]})
+            draft = await revise_draft(branch, draft["checkpoint"], {"feedback": verdict["feedback"]})
 
     drafts = await wf.parallel({"english": english, "french": french})
     return {"english": drafts["english"]["text"], "french": drafts["french"]["text"]}
@@ -399,13 +391,13 @@ fn a_rejection_in_one_chain_does_not_advance_the_other() {
 #[test]
 fn forking_the_same_checkpoint_twice_makes_siblings() {
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
-fixer = agent(name="fix", prompt="Fix.")
+async def revise_draft(wf, point, data):
+    return await wf.fork(point, "Fix.", name="fix", data=data)
 
 async def run(wf, inputs):
-    draft = await wf.run(writer)
-    a = await wf.fork(fixer, draft["checkpoint"], {"tone": "formal"})
-    b = await wf.fork(fixer, draft["checkpoint"], {"tone": "casual"})
+    draft = await wf.start_chat_blocking("Draft.", name="write")
+    a = await revise_draft(wf, draft["checkpoint"], {"tone": "formal"})
+    b = await revise_draft(wf, draft["checkpoint"], {"tone": "casual"})
     return [a["text"], b["text"]]
 
 workflow(name="Sample", run=run)
@@ -435,12 +427,9 @@ workflow(name="Sample", run=run)
 #[test]
 fn shell_and_agent_evidence_settle_like_live_settlement() {
     let source = r#"
-check = shell(name="check", script="bin/check")
-report = agent(name="report", prompt="Report.")
-
 async def run(wf, inputs):
-    result = await wf.run(check, {"files": ["a.txt", "b.txt"], "options": {"strict": True, "depth": 2}})
-    return (await wf.run(report, {"output": result["output"]}))["text"]
+    result = await wf.run_shell_blocking("bin/check", name="check", data={"files": ["a.txt", "b.txt"], "options": {"strict": True, "depth": 2}})
+    return (await wf.start_chat_blocking("Report.", name="report", data={"output": result["output"]}))["text"]
 
 workflow(name="Sample", run=run)
 "#;
@@ -457,16 +446,14 @@ workflow(name="Sample", run=run)
     let check = operation(&success.response, "sim/1");
     assert_eq!(check.kind, WorkflowOperationKind::Shell);
     assert_eq!(
-        check.data,
-        [
-            ("files".to_owned(), json!(["a.txt", "b.txt"])),
-            ("options".to_owned(), json!({ "depth": 2, "strict": true })),
-        ]
-        .into()
+        check.data["data"],
+        json!({"files":["a.txt","b.txt"],"options":{"depth":2,"strict":true}})
     );
     assert_eq!(
         check.result,
-        Some(json!({ "exit_code": 0, "output": "synthetic output", "complete": true }))
+        Some(
+            json!({ "kind":"shell","chat_id":"sim:sim/1:1","turn_id":"sim-turn:sim/1:1","delivery":"started","status":"completed","error":null,"exit_code": 0, "output": "synthetic output", "complete": true })
+        )
     );
     for (observation, status, operation_status, reason) in [
         (
@@ -500,46 +487,40 @@ workflow(name="Sample", run=run)
                 .is_none()
         );
     }
-    let blank = simulate(&request(
-        REVIEW_LOOP,
-        json!({ "topic": "synthetic" }),
-        json!([fixture(&[], "write", 1, agent(" \n\t"))]),
-    ));
-    assert_status(&blank.response, WorkflowSimulationStatus::Unknown);
-    assert_eq!(ids(&blank.response), ["sim/1"]);
-    assert_eq!(
-        operation(&blank.response, "sim/1").attempts[0]
-            .reason
-            .as_deref(),
-        Some("The settled turn has no required answer text.")
-    );
+    for text in ["", " \n\t"] {
+        let blank = simulate(&request(
+            REVIEW_LOOP,
+            json!({ "topic": "synthetic" }),
+            json!([
+                fixture(&[], "write", 1, agent(text)),
+                fixture(&[], "review", 1, decision("approved", json!({})))
+            ]),
+        ));
+        assert_status(&blank.response, WorkflowSimulationStatus::Completed);
+        assert_eq!(blank.response.result.unwrap()["text"], text);
+    }
 }
 
 #[test]
 fn many_pending_asks_of_one_wide_decision_stay_within_the_pending_budget() {
     let source = r#"
-fields = FIELDS
-choices = CHOICES
-review = user_decision(name="review", prompt="Review.", choices=choices)
-
 async def run(wf, inputs):
     async def ask(branch):
-        return await branch.ask(review)
+        return await branch.ask("Review.", name="review", choices=CHOICES)
     await wf.parallel({MEMBERS})
 
 workflow(name="Sample", run=run)
 "#;
-    let fields = (0..200)
-        .map(|i| format!("'field_{i}': 'text'"))
+    let fields = (0..40)
+        .map(|i| format!("'reviewer_feedback_for_the_requested_revision_field_{i:04}': 'text'"))
         .collect::<Vec<_>>()
         .join(",");
     let choices = (0..120)
-        .map(|i| format!("{{'id':'choice_{i}', 'fields':fields}}"))
+        .map(|i| format!("{{'id':'choice_{i}', 'fields':{{{fields}}}}}"))
         .collect::<Vec<_>>()
         .join(",");
     let source = source
         .replace("MEMBERS", &parallel_members(600, "ask"))
-        .replace("FIELDS", &format!("{{{fields}}}"))
         .replace("CHOICES", &format!("[{choices}]"));
     let request = request_with_limit(&source, json!({}), json!([]), 1_000);
     let run = simulate(&request);

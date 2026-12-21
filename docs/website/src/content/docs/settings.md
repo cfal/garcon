@@ -3,7 +3,7 @@ title: "Settings reference"
 description: "Locate browser-local interface preferences and server settings for providers, automation, notifications, GitHub and executors."
 ---
 
-App preferences apply to the current browser. Most Server settings are shared across clients, but browser notifications are local to each browser. Use the search field to locate a setting by its label.
+App preferences apply to the current browser. Most Server settings are shared across clients, but browser notifications are local to each browser. Use the search field to locate a setting by its label. It also finds Script rules, executor administration and executor names, and opens the matching control.
 
 ## App
 
@@ -25,9 +25,8 @@ Changing an App preference on your laptop does not configure a phone or another 
 | General | Transcript search, pinned insertion behavior, hidden Bash display patterns and app title |
 | Automation | Automatic titles, agent-switch compaction, commit messages, prompt refinement and ticket-chat template |
 | Notifications | [Browser notifications](/notifications/#browser-notifications) for this browser and Telegram setup |
-| GitHub | Executor GitHub CLI status and connected PR-review repositories |
-| Executors | Machine connections, availability and links to host permissions |
-| Permissions | [Script permissions](/permissions/#script-permissions) and profiles, per-executor workspace reads, CLI access and management, and remote CLI defaults |
+| GitHub | [GitHub CLI status](/pull-requests/#check-github-cli-status) for each executor |
+| Executors | Machine connections, availability, and [Script and CLI rules](/permissions/#script-rules) for each machine and for new executors |
 | Browser | Defaults and site rules for agent access, uploads and downloads in executor browser tabs |
 
 Preambles, Snippets and Scheduled prompts are separate entries in the sidebar's More actions menu, not hidden Settings tabs.

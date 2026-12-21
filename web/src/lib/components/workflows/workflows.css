@@ -135,8 +135,3 @@
 	color: hsl(var(--status-info-foreground));
 	border-color: hsl(var(--status-info-border));
 }
-.workflow-badge-live {
-	background: hsl(var(--status-processing));
-	color: hsl(var(--status-processing-foreground));
-	border-color: hsl(var(--status-processing-border));
-}

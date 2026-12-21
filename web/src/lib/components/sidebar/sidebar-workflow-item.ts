@@ -1,6 +1,7 @@
 import type { WorkflowSidebarAttention } from '$shared/workflow-types';
 
 export type SidebarWorkflowAttentionBadgeKey =
+	| 'approvals'
 	| 'awaitingDecision'
 	| 'failed'
 	| 'unknown'
@@ -26,9 +27,10 @@ export function sidebarWorkflowChildAttentionBadges(child: {
 
 export function sidebarWorkflowAttentionBadges(
 	attention: WorkflowSidebarAttention,
-	child: { readonly processing: number; readonly unread: number },
+	child: { readonly processing: number; readonly unread: number; readonly approvals?: number },
 ): SidebarWorkflowAttentionBadge[] {
 	const badges: SidebarWorkflowAttentionBadge[] = [];
+	if (child.approvals) badges.push({ key: 'approvals', count: child.approvals });
 	if (attention.awaitingDecision > 0) {
 		badges.push({ key: 'awaitingDecision', count: attention.awaitingDecision });
 	}

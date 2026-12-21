@@ -51,6 +51,8 @@
 		highlightedIndex,
 		onQueryChange,
 		onSelectChat,
+		onApplyFilter,
+		workflowFilter = false,
 		onApplySavedSearch,
 		onCreateSavedSearch,
 		onOpenManager,
@@ -127,6 +129,10 @@
 
 		if (key !== 'enter' || event.target !== inputRef) return;
 		event.preventDefault();
+		if (onApplyFilter && !filteredChats.length && query.trim()) {
+			onApplyFilter();
+			return;
+		}
 		const selected = filteredChats[highlightedIndex];
 		if (selected) onSelectChat(selected.id);
 	}
@@ -141,7 +147,6 @@
 	}
 </script>
 
-<!-- The container delegates shortcuts from focusable descendants. Covered by __tests__/sidebar-search-interactions.test.ts. -->
 <!-- svelte-ignore a11y_no_static_element_interactions -->
 <div
 	data-slot="search-dialog-panel"
@@ -286,28 +291,41 @@
 		onRetry={onRetryTranscriptSearch}
 	/>
 
-	<SidebarSearchResults
-		{filteredChats}
-		{transcriptMatchesByChatId}
-		{currentTime}
-		{highlightedIndex}
-		{highlightRevealVersion}
-		{resultsResetVersion}
-		{revalidationVersion}
-		{showTranscriptPagination}
-		{hasMoreTranscriptResults}
-		{loadingMoreTranscriptResults}
-		{transcriptSearchPageError}
-		{transcriptSearchRevalidating}
-		{transcriptSearchRevalidationError}
-		{transcriptSearchLimitReached}
-		{transcriptSearchAnnouncement}
-		{transcriptSearchAnnouncementVersion}
-		{onSelectChat}
-		{onHighlightChange}
-		{onLoadMoreTranscriptResults}
-		{onRetryTranscriptSearchRevalidation}
-	/>
+	{#if onApplyFilter && query.trim()}
+		<Button
+			class="mx-4 my-2 justify-start"
+			variant="outline"
+			onclick={onApplyFilter}
+			data-sidebar-apply-filter
+		>
+			<Search class="size-4 shrink-0" />{m.sidebar_display_apply()}
+			<span class="truncate">{query}</span>
+		</Button>
+	{/if}
+	{#if !onApplyFilter || !workflowFilter}
+		<SidebarSearchResults
+			{filteredChats}
+			{transcriptMatchesByChatId}
+			{currentTime}
+			{highlightedIndex}
+			{highlightRevealVersion}
+			{resultsResetVersion}
+			{revalidationVersion}
+			{showTranscriptPagination}
+			{hasMoreTranscriptResults}
+			{loadingMoreTranscriptResults}
+			{transcriptSearchPageError}
+			{transcriptSearchRevalidating}
+			{transcriptSearchRevalidationError}
+			{transcriptSearchLimitReached}
+			{transcriptSearchAnnouncement}
+			{transcriptSearchAnnouncementVersion}
+			{onSelectChat}
+			{onHighlightChange}
+			{onLoadMoreTranscriptResults}
+			{onRetryTranscriptSearchRevalidation}
+		/>
+	{/if}
 </div>
 
 <SidebarSearchHelpDialog open={helpDialogOpen} onOpenChange={(open) => (helpDialogOpen = open)} />

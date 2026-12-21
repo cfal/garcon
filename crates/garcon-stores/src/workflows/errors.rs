@@ -32,7 +32,7 @@ impl WorkflowStoreError {
     pub fn incompatible_schema() -> Self {
         Self::new(
             WorkflowStoreErrorKind::IncompatibleSchema,
-            "Incompatible workflow-journal.sqlite schema. Keep this workspace intact and use a fresh development workspace. Deletion is blocked because workflow references are unknown.",
+            "Incompatible workflows.sqlite schema. Keep this workspace intact and use a fresh development workspace. Deletion is blocked because workflow references are unknown.",
         )
     }
 

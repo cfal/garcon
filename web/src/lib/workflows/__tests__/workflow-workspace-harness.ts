@@ -51,7 +51,6 @@ export function workflowWorkspaceHarness(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns: never,
 		readSidebar: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 		...overrides,

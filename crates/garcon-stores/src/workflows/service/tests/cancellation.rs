@@ -285,13 +285,13 @@ fn storage_failure_stays_unavailable_and_fenced() {
 }
 
 #[test]
-fn sidebar_runs_cancels_before_admission_and_reads_when_active() {
+fn sidebar_history_page_cancels_before_admission_and_reads_when_active() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
     harness.block(async {
         let signal = CancellationToken::new();
         signal.cancel();
-        let cancelled = harness.journal.sidebar_runs(&signal).await;
+        let cancelled = harness.journal.sidebar_history_page(&signal, 0).await;
         assert_eq!(
             cancelled.unwrap_err().kind,
             WorkflowStoreErrorKind::Cancelled
@@ -299,7 +299,7 @@ fn sidebar_runs_cancels_before_admission_and_reads_when_active() {
         assert!(harness.journal.is_available());
         let snapshot = harness
             .journal
-            .sidebar_runs(&CancellationToken::new())
+            .sidebar_history_page(&CancellationToken::new(), 0)
             .await
             .unwrap();
         assert_eq!(snapshot.revision, 0);

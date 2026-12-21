@@ -14,6 +14,7 @@ use crate::workflows::{
 };
 
 pub(super) struct Harness {
+    pub(super) highest_run_id: u64,
     pub(super) journal: WorkflowJournal,
     pub(super) local: LocalSet,
     pub(super) runtime: Runtime,
@@ -30,7 +31,7 @@ impl Harness {
             .build()
             .unwrap();
         let local = LocalSet::new();
-        let (journal, _) = local.block_on(
+        let (journal, opened) = local.block_on(
             &runtime,
             WorkflowJournal::open(
                 workspace,
@@ -43,6 +44,7 @@ impl Harness {
             ),
         )?;
         Ok(Self {
+            highest_run_id: opened.highest_run_id,
             journal,
             local,
             runtime,

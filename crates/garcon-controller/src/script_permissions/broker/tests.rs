@@ -66,7 +66,6 @@ impl Fixture {
                                 key,
                                 EffectiveScriptRule {
                                     value,
-                                    global_value: value,
                                     constraint: None,
                                 },
                             )
@@ -701,25 +700,22 @@ async fn authorization_reports_exact_policy_denial_causes() {
         (
             EffectiveScriptRule {
                 value: Value::Deny,
-                global_value: Value::Allow,
-                constraint: Some(Constraint::WorkspaceDisabled),
+                constraint: None,
             },
             ScriptTurnProfile::Interactive,
-            Some(DenialCause::WorkspaceDisabled),
+            Some(DenialCause::Rule),
         ),
         (
             EffectiveScriptRule {
                 value: Value::Deny,
-                global_value: Value::Allow,
-                constraint: Some(Constraint::ExecutorLimit),
+                constraint: Some(Constraint::TurnProfile),
             },
             ScriptTurnProfile::Interactive,
-            Some(DenialCause::ExecutorLimit),
+            Some(DenialCause::TurnProfile),
         ),
         (
             EffectiveScriptRule {
                 value: Value::Allow,
-                global_value: Value::Allow,
                 constraint: None,
             },
             ScriptTurnProfile::EmitOnly,

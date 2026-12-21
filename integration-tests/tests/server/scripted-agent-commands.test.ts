@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -9,6 +10,7 @@ import { garconCommandResultContent } from '../../../contract/garcon-command-res
 import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
 import { CODEX_MODELS } from '../../../contract/models.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
@@ -19,7 +21,8 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../support/scripted-pi.js';
 import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
-import { witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
+import { executionBackend } from '../../support/execution-backend.js';
+import { witnessPiResultBeforeSettlement, witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
 import { PI_SCHEDULE_RESULT_TITLE, SERVER_TITLE_PLATFORM_LIMITS } from '../../support/server-suite-inventory.js';
 
 type StartInput = { chatId: string; projectPath: string; command: string };
@@ -101,15 +104,15 @@ async function childOutcome(fixture: IntegrationFixture, chatId: string, status:
   return detail;
 }
 
-async function waitForCommandDeliveryCount(fixture: IntegrationFixture, expected: number): Promise<void> {
-  const deadline = Date.now() + 60_000;
-  while (Date.now() < deadline) {
-    const deliveries = fixture.garcon.logs.filter((line) =>
-      line.includes('[agent-commands] Agent command result disposition')).length;
-    if (deliveries >= expected) return;
-    await Bun.sleep(10);
-  }
-  throw new Error(`Expected ${expected} delivered command results`);
+async function waitForOutcome(fixture: IntegrationFixture, chatId: string, afterIndex: number,
+  type: 'agent-start-outcome' | 'agent-resume-outcome' | 'agent-schedule-outcome',
+  status: 'accepted' | 'completed' | 'created') {
+  await fixture.client.waitForEvent(
+    (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+      && event.messages.some(({ message }) => message.type === 'transcript-notice'
+        && message.detail?.type === type && message.detail.status === status),
+    `${type} ${status}`, { afterIndex, timeoutMs: 60_000 },
+  );
 }
 
 async function waitForFinishedAfterAnswer(fixture: IntegrationFixture, answer: ChatMessagesMessage, turnId?: string): Promise<void> {
@@ -120,16 +123,61 @@ async function waitForFinishedAfterAnswer(fixture: IntegrationFixture, answer: C
 }
 
 describe('scripted provider agent commands', () => {
+  test('Pi rejects a native-to-direct legacy start even with change_target allowed', async () => {
+    const environment = startScriptedPiTestEnvironment();
+    try {
+      await withIntegrationFixture('pi-native-to-direct', async fixture => {
+        await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow' });
+        const source = fixture.newChatId();
+        const target = fixture.directAgents.openAiResponses;
+        const command = `<garcon-start-agent ref="blocked" agent="${target.agentId}" provider="${target.provider.providerId}" model="${target.provider.model}">Synthetic blocked child.</garcon-start-agent>`;
+        environment.model.scriptTurn([chatCompletionsText(command)]);
+        const reply = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic refusal acknowledged.')]);
+        const cursor = fixture.client.markEvents();
+        try {
+          await fixture.client.startChat(scriptedPiStartRequest({
+            chatId: source, projectPath: fixture.executionDirs.project, command: 'Request the synthetic provider switch.',
+          }));
+          const rejected = await childOutcome(fixture, source, 'rejected', cursor);
+          expect(rejected).toMatchObject({ ref: 'blocked', reason: 'disabled' });
+          const request = await withTimeout(reply.requested, 15_000, () =>
+            `Pi did not request the legacy rejection follow-up for ${source} (ref blocked). Model requests received: ${environment.model.requests().length}.`);
+          expect(request.lastUserText).toBe(garconCommandResultContent(rejected));
+          const beforeReply = fixture.client.markEvents();
+          reply.release();
+          expect((await fixture.client.waitForTurnTerminal(source, undefined, { afterIndex: beforeReply })).type).toBe('agent-run-finished');
+          expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([source]);
+          expect(fixture.fakeProviders.openAiResponses.requests()).toHaveLength(0);
+          environment.model.assertSettled();
+        } finally {
+          reply.release();
+        }
+      }, environment);
+    } finally {
+      environment.dispose();
+    }
+  }, 90_000);
+
   for (const agent of ['pi', 'opencode'] as const) {
     (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} receives child acknowledgment and completion at active Bash boundaries`, async () => {
-      const pi = agent === 'pi' ? startScriptedPiTestEnvironment() : undefined;
-      if (pi) pi.serverEnvironment.GARCON_LOG_LEVEL = 'debug';
+      const pi = agent === 'pi' ? startScriptedPiTestEnvironment({ extensionSource: `
+import { appendFileSync } from 'node:fs';
+import { join } from 'node:path';
+export default function (pi) {
+  pi.on('input', (event, ctx) => {
+    if (event.source === 'rpc' && event.text.startsWith('<garcon-start-agent-result ')) {
+      appendFileSync(join(ctx.cwd, 'child-inputs.jsonl'), JSON.stringify(event.text) + '\\n');
+    }
+  });
+}
+` }) : undefined;
       const environment = pi ?? startScriptedOpenCodeTestEnvironment();
       const paths: string[] = [];
       let command = '';
       const acknowledgment = Promise.withResolvers<string>();
       const gate = (index: number) => `touch "${paths[index]}.started"; while [ ! -f "${paths[index]}" ]; do sleep 0.05; done`;
       environment.model.scriptTurn(() => [chatCompletionsText(command), chatCompletionsToolUse('call_child_admission', 'bash', { command: gate(0) })]);
+      const child = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic child answer with <text> & values.')]);
       environment.model.scriptTurn((request) => {
         acknowledgment.resolve(request.lastUserText);
         return [chatCompletionsText('Synthetic admission acknowledged.'), chatCompletionsToolUse('call_child_completion', 'bash', { command: gate(1) })];
@@ -137,28 +185,35 @@ describe('scripted provider agent commands', () => {
       const terminal = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic child completion acknowledged.')]);
       try {
         await withIntegrationFixture(`${agent}-child-result-boundaries`, async (fixture) => {
+          await setExecutorScriptRules(fixture, { start_chat: 'allow' });
           const source = fixture.newChatId();
-          const childAgent = fixture.directAgents.openAiResponses;
           paths.push(join(fixture.dirs.project, 'release-child-admission'), join(fixture.dirs.project, 'release-child-completion'));
-          command = `<garcon-start-agent ref="boundary" agent="${childAgent.agentId}" provider="${childAgent.provider.providerId}" model="${childAgent.provider.model}">Synthetic boundary child.</garcon-start-agent>`;
-          const child = fixture.fakeProviders.openAiResponses.holdNext({ lastUserText: 'Synthetic boundary child.' });
+          const childPrompt = 'Synthetic boundary child.';
           const cursor = fixture.client.markEvents();
           const request = { chatId: source, projectPath: fixture.dirs.project, command: 'Delegate the synthetic boundary task.' };
           const start = agent === 'pi' ? scriptedPiStartRequest(request) : scriptedOpenCodeStartRequest(request);
+          command = `<garcon-start-agent ref="boundary" agent="${agent}" model="${escapeGarconXmlText(start.model)}" reasoning-effort="${start.thinkingMode}">${childPrompt}</garcon-start-agent>`;
           const active = await fixture.client.startChat(start);
-          const nativePersistence = async (text: string) => {
-            if (agent !== 'opencode') return;
-            const native = await openCodeNativeSession(fixture, source);
+          const native = agent === 'opencode' ? await openCodeNativeSession(fixture, source) : undefined;
+          const waitForProviderInput = async (text: string) => {
             const deadline = Date.now() + 10_000;
-            while (!readOpenCodeSessionRows(native).parts.some((part) => part.data.text === text)) {
-              if (Date.now() >= deadline) throw new Error('Child result did not persist at the active tool boundary');
+            const inputs = join(fixture.dirs.project, 'child-inputs.jsonl');
+            while (Date.now() < deadline) {
+              if (native) {
+                if (readOpenCodeSessionRows(native).parts.some(part => part.data.text === text)) return;
+              } else if (await Bun.file(inputs).exists()) {
+                if ((await Bun.file(inputs).text()).split('\n').includes(JSON.stringify(text))) return;
+              }
               await Bun.sleep(10);
             }
+            throw new Error(`${agent} did not receive the child result at the active tool boundary`);
           };
           const accepted = await childOutcome(fixture, source, 'accepted', cursor);
-          await child.received;
-          if (pi) await waitForCommandDeliveryCount(fixture, 1);
-          await nativePersistence(garconCommandResultContent(accepted));
+          if (accepted.status !== 'accepted') throw new Error('Missing boundary child admission');
+          expect(accepted.ref).toBe('boundary');
+          expect(accepted.chatId).toMatch(/^\d{16}$/u);
+          expect((await child.requested).lastUserText).toBe(childPrompt);
+          await waitForProviderInput(garconCommandResultContent(accepted));
           await writeFile(paths[0]!, 'release', 'utf8');
           expect(await acknowledgment.promise).toBe(garconCommandResultContent(accepted));
           const boundaryDeadline = Date.now() + 10_000;
@@ -166,11 +221,11 @@ describe('scripted provider agent commands', () => {
             if (Date.now() >= boundaryDeadline) throw new Error('Completion Bash boundary was not entered');
             await Bun.sleep(10);
           }
-          child.releaseText('Synthetic child answer with <text> & values.');
+          child.release();
           const completed = await childOutcome(fixture, source, 'completed', cursor);
           expect(completed).toMatchObject({ output: { availability: 'available', text: 'Synthetic child answer with <text> & values.' } });
-          if (pi) await waitForCommandDeliveryCount(fixture, 2);
-          await nativePersistence(garconCommandResultContent(completed));
+          expect(completed).toMatchObject({ ref: 'boundary', chatId: accepted.chatId });
+          await waitForProviderInput(garconCommandResultContent(completed));
           await writeFile(paths[1]!, 'release', 'utf8');
           expect((await terminal.requested).lastUserText).toBe(garconCommandResultContent(completed));
           terminal.release();
@@ -182,6 +237,7 @@ describe('scripted provider agent commands', () => {
         }, environment);
       } finally {
         for (const path of paths) await writeFile(path, 'release', 'utf8').catch(() => undefined);
+        child.release();
         terminal.release(); environment.dispose();
       }
     }, 120_000);
@@ -198,7 +254,8 @@ describe('scripted provider agent commands', () => {
       const resumed = Promise.withResolvers<void>();
       try {
         await withIntegrationFixture(`${agent}-scripted-child-results`, async (fixture) => {
-          await fixture.client.updateSettings({ features: { agentCommands: { tickets: false } } });
+          await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', schedule: 'allow', change_target: 'allow' });
+          await setExecutorScriptRules(fixture, { write_tickets: 'deny', read_tickets: 'deny' });
           gates.push(join(fixture.executionDirs.project, 'release-start-command'),
             join(fixture.executionDirs.project, 'release-resume-command'));
           const source = fixture.newChatId();
@@ -227,13 +284,11 @@ describe('scripted provider agent commands', () => {
             }
             if (input.includes('status="accepted"')) {
               if (input.includes('ref="snapshot"')) {
-                await waitForCommandDeliveryCount(fixture, 1);
                 admitted.resolve();
-                await waitForCommandDeliveryCount(fixture, 2);
+                await waitForOutcome(fixture, source, cursor, 'agent-start-outcome', 'completed');
               } else {
-                await waitForCommandDeliveryCount(fixture, 3);
                 resumed.resolve();
-                await waitForCommandDeliveryCount(fixture, 4);
+                await waitForOutcome(fixture, source, cursor, 'agent-resume-outcome', 'completed');
               }
               return 'Synthetic admission observed.';
             }
@@ -257,9 +312,9 @@ describe('scripted provider agent commands', () => {
           for (let i = 0; i < 7; i++) environment.script(respond);
           await fixture.client.startChat(start);
           if (agent === 'codex') {
-            await waitForCommandDeliveryCount(fixture, 1);
+            await childOutcome(fixture, source, 'accepted', cursor);
             await writeFile(gates[0]!, 'release', 'utf8');
-            await waitForCommandDeliveryCount(fixture, 3);
+            await waitForOutcome(fixture, source, cursor, 'agent-resume-outcome', 'accepted');
             await writeFile(gates[1]!, 'release', 'utf8');
           }
           const completed = await fixture.client.waitForEvent(
@@ -305,13 +360,7 @@ describe('scripted provider agent commands', () => {
           expect(userContents(history.messages)).toEqual([start.command]);
           expect(userContents((await fixture.client.getMessages(accepted.chatId)).messages)).toEqual([start.command, childPrompt, followup]);
           environment.settled();
-        }, {
-          ...environment.fixtureOptions,
-          serverEnvironment: {
-            ...environment.fixtureOptions.serverEnvironment,
-            GARCON_LOG_LEVEL: 'debug',
-          },
-        });
+        }, environment.fixtureOptions);
       } finally {
         for (const path of gates) await writeFile(path, 'release', 'utf8').catch(() => undefined);
         admitted.resolve(); resumed.resolve(); await environment.dispose();
@@ -333,6 +382,9 @@ describe('scripted provider agent commands', () => {
         });
         try {
           await withIntegrationFixture(`${agent}-scripted-agent-commands`, async (fixture) => {
+            await setExecutorScriptRules(fixture, createsChild
+              ? { start_chat: 'allow', change_target: 'allow' }
+              : { schedule: 'allow', manage_schedules: 'deny' });
             const source = fixture.newChatId();
             if (holdCommandTurn) {
               commandGate = join(fixture.executionDirs.project, createsChild ? 'release-child-start-command' : 'release-schedule-command');
@@ -357,10 +409,10 @@ describe('scripted provider agent commands', () => {
             const active = await fixture.client.startChat(start);
             if (claudeCommandEnd) {
               await childOutcome(fixture, source, 'accepted', cursor);
-              await waitForCommandDeliveryCount(fixture, 1);
               claudeCommandEnd.resolve();
             } else if (commandGate) {
-              await waitForCommandDeliveryCount(fixture, 1);
+              if (createsChild) await childOutcome(fixture, source, 'accepted', cursor);
+              else await waitForOutcome(fixture, source, cursor, 'agent-schedule-outcome', 'created');
               await writeFile(commandGate, 'release', 'utf8');
             }
             const acknowledgment = await fixture.client.waitForEvent(
@@ -431,10 +483,7 @@ describe('scripted provider agent commands', () => {
               await fixture.client.ping();
             }
             environment.settled();
-          }, holdCommandTurn || claudeCommandEnd ? {
-            ...environment.fixtureOptions,
-            serverEnvironment: { ...environment.fixtureOptions.serverEnvironment, GARCON_LOG_LEVEL: 'debug' },
-          } : environment.fixtureOptions);
+          }, environment.fixtureOptions);
         } finally {
           claudeCommandEnd?.resolve();
           if (commandGate) await writeFile(commandGate, 'release', 'utf8').catch(() => undefined);
@@ -446,6 +495,11 @@ describe('scripted provider agent commands', () => {
 
   (process.platform === SERVER_TITLE_PLATFORM_LIMITS[PI_SCHEDULE_RESULT_TITLE].platform ? test : test.skip)(
     PI_SCHEDULE_RESULT_TITLE, witnessPiScheduleResult, 120_000,
+  );
+
+  (process.platform === 'linux' && executionBackend() !== 'local' ? test : test.skip)(
+    'Pi queues a legacy schedule reply after final text and delivers it once on the next turn',
+    witnessPiResultBeforeSettlement, 120_000,
   );
 
   (process.platform === 'linux' ? test : test.skip)('opencode accepts a schedule and consumes its result at an active tool boundary', async () => {
@@ -460,6 +514,7 @@ describe('scripted provider agent commands', () => {
     const held = environment.model.scriptHeldTurn([chatCompletionsText('Synthetic result acknowledged.')]);
     try {
       await withIntegrationFixture('opencode-scripted-agent-commands', async (fixture) => {
+        await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
         const chatId = fixture.newChatId();
         releasePath = join(fixture.dirs.project, 'release-schedule-tool');
         const cursor = fixture.client.markEvents();

@@ -68,22 +68,6 @@ impl Engine {
                 reject_checkpoint("A workspace read cannot carry a checkpoint.")?;
                 garcon_script::search_page_data(page).map_err(|_| invalid_read())?
             }
-            WorkflowWorkspaceResult::SendMessage { recipients } => {
-                reject_checkpoint("A workspace send cannot carry a checkpoint.")?;
-                let recipients = garcon_script::message_receipt_data(recipients).map_err(|_| {
-                    Rejection::observation("Could not encode the message delivery receipts.")
-                })?;
-                json!({"recipients": recipients})
-            }
-            WorkflowWorkspaceResult::ResumeAgent {
-                chat_id, turn_id, ..
-            } => {
-                reject_checkpoint("A resumed turn cannot carry a checkpoint.")?;
-                if let WorkflowChatAddress::Simulated(id) = chat_id {
-                    self.host.issue_simulated_chat(id.clone(), turn_id.clone());
-                }
-                json!({"chat_id": chat_id, "turn_id": turn_id})
-            }
             WorkflowWorkspaceResult::StopAgent {
                 chat_id,
                 turn_id,

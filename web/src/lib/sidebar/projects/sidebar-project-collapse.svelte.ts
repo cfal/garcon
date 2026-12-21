@@ -125,7 +125,9 @@ export class SidebarProjectCollapseStore {
 		this.#replaceChoices(collapsed, expanded);
 	}
 
-	pruneGroupChoices(chats: readonly ChatSessionRecord[]): void {
+	pruneGroupChoices(
+		chats: readonly Pick<ChatSessionRecord, 'id' | 'projectPath' | 'executorId'>[],
+	): void {
 		const previous = this.#lastPrune;
 		if (
 			previous?.keys === this.collapsedProjectKeys &&

@@ -4,6 +4,7 @@
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, untrack } from 'svelte';
+	import type { LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import ConversationFeed from '../ConversationFeed.svelte';
 	import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
@@ -25,6 +26,7 @@
 		UserMessage,
 	} from '$shared/chat-types';
 	import {
+		setWs,
 		setAgentState,
 		setAppShell,
 		setLocalSettings,
@@ -38,6 +40,7 @@
 	import { setCanonicalWorkspaceLayout } from '../../__tests__/workspace-layout-test-context.js';
 
 	interface Props {
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		transcript?: ActiveTranscriptState;
 		isVisible?: boolean;
 		onCoverageChange?: () => void;
@@ -66,6 +69,7 @@
 	}
 
 	const {
+		scriptPolicyTarget,
 		transcript,
 		isVisible = true,
 		onCoverageChange,
@@ -239,6 +243,13 @@
 		};
 	}
 	setCanonicalWorkspaceLayout();
+	if (untrack(() => scriptPolicyTarget)) {
+		setWs({
+			isConnected: true,
+			onMessageType: () => () => {},
+			onConnectionChange: () => () => {},
+		} as never);
+	}
 	setNotifications(createNotificationsStore());
 	setAgentState(new AgentState());
 	const localSettings = createLocalSettingsStore();
@@ -276,6 +287,7 @@
 </script>
 
 	<ConversationFeed
+		{scriptPolicyTarget}
 		{chatContext}
 		pendingPermissionRequests={pendingPermissions}
 		onPermissionDecision={() => {}}

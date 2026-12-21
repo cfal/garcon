@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setNotifications } from '$lib/context';
 	import { untrack } from 'svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import type { ExecutorSnapshot } from '$shared/executors';
@@ -87,6 +88,11 @@
 		internalCollapsedKeys = next;
 	}
 
+	setNotifications({
+		error(message: string) {
+			throw new Error(message);
+		},
+	} as never);
 	setAppShell({
 		onSidebarRecenterRequested() {
 			return () => {};

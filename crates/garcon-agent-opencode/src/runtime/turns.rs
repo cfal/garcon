@@ -169,17 +169,64 @@ impl OpenCodeRuntime {
         instance: &Rc<OpenCodeInstance>,
         id: &str,
         session: Option<&OpenCodeSession>,
+        previous: Option<&OpenCodeTurnContext>,
         scope: &OpenCodeRequestScope,
+        signal: &AbortSignal,
     ) -> ExecutorResult<()> {
-        if let Some(session) = session {
-            self.quiesce_retired_provider_work(instance, id, session, scope)
-                .await?;
+        let changed = || error("Error", "OpenCode session changed during turn admission");
+        let validate = || {
             self.assert_instance_current(instance)?;
-            self.steering
-                .remove_unconsumed(instance.client.clone(), id, session, scope)
-                .await?;
+            if self.session(id).as_ref() != session
+                || session.is_some_and(|session| Some(&session.borrow().turn) != previous)
+            {
+                return Err(changed());
+            }
+            Ok(())
+        };
+        validate()?;
+        let (Some(session), Some(turn)) = (session, previous) else {
+            return Ok(());
+        };
+        if session.borrow().active_steering_deliveries > 0 {
+            let drained = turn.borrow().steering_drained.clone();
+            tokio::select! {
+                () = drained.notified() => validate()?,
+                () = signal.token().cancelled() => return Err(signal.abort_reason().into()),
+            }
         }
-        self.assert_instance_current(instance)
+        signal.throw_if_aborted()?;
+        let generation = self.generation();
+        if session.borrow().status == SessionStatus::Running
+            || turn.borrow().cleanup_generation == Some(generation)
+        {
+            return Err(error(
+                "Error",
+                format!("Turn already in progress for session {id}"),
+            ));
+        }
+        turn.borrow_mut().cleanup_generation = Some(generation);
+        let _cleanup = defer(|| {
+            let mut turn = turn.borrow_mut();
+            if turn.cleanup_generation == Some(generation) {
+                turn.cleanup_generation = None;
+            }
+        });
+        self.quiesce_retired_provider_work(instance, id, session, scope)
+            .await?;
+        validate()?;
+        let revert = session.borrow().pending_steering_revert_message_id.clone();
+        if let Some(message_id) = revert {
+            self.steering
+                .remove_unconsumed(instance.client.clone(), id, &message_id, scope)
+                .await?;
+            validate()?;
+            let mut data = session.borrow_mut();
+            if data.pending_steering_revert_message_id.as_ref() != Some(&message_id) {
+                return Err(changed());
+            }
+            data.pending_steering_revert_message_id = None;
+        }
+        signal.throw_if_aborted()
     }
 
     async fn admit_delivery(
@@ -356,10 +403,13 @@ impl OpenCodeRuntime {
         let admission = TurnAdmission::new(self, execution);
 
         assert_open_code_execution_open(execution)?;
-        if let Some(session) = self.session(id) {
-            self.quiesce_session_before_turn(id, &session).await;
-        }
         let session = self.session(id);
+        let previous = session
+            .as_ref()
+            .map(|session| session.borrow().turn.clone());
+        if let Some(session) = &session {
+            self.quiesce_session_before_turn(id, session).await;
+        }
         let scope = turn_scope(execution, session.as_ref());
         let instance = self
             .ensure(Acquisition::Turn(admission.signal.clone()))
@@ -369,13 +419,19 @@ impl OpenCodeRuntime {
         assert_open_code_execution_open(execution)?;
         let turn =
             create_open_code_turn_context(execution.operation.clone(), false, self.new_id.as_ref());
-        self.prepare_turn_session(&instance, id, session.as_ref(), &scope)
-            .await?;
         let variant = self
             .models
             .resolve_thinking_variant_for_turn(execution.model.as_deref(), execution.thinking_mode)
             .await;
-        self.assert_instance_current(&instance)?;
+        self.prepare_turn_session(
+            &instance,
+            id,
+            session.as_ref(),
+            previous.as_ref(),
+            &scope,
+            &admission.signal,
+        )
+        .await?;
         let waiter = self.create_waiter(id)?;
         let route = self
             .register_turn(
@@ -424,6 +480,9 @@ impl OpenCodeRuntime {
         let admission = TurnAdmission::new(self, &execution);
         assert_open_code_execution_open(&execution)?;
         let session = self.session(id);
+        let previous = session
+            .as_ref()
+            .map(|session| session.borrow().turn.clone());
         if session
             .as_ref()
             .is_some_and(|session| session.borrow().status == SessionStatus::Running)
@@ -443,8 +502,15 @@ impl OpenCodeRuntime {
         let turn =
             create_open_code_turn_context(execution.operation.clone(), true, self.new_id.as_ref());
         let _retire = RetireTurn(&self.routes, &turn);
-        self.prepare_turn_session(&instance, id, session.as_ref(), &scope)
-            .await?;
+        self.prepare_turn_session(
+            &instance,
+            id,
+            session.as_ref(),
+            previous.as_ref(),
+            &scope,
+            &admission.signal,
+        )
+        .await?;
         let waiter = self.create_waiter(id)?;
         let route = self
             .register_turn(

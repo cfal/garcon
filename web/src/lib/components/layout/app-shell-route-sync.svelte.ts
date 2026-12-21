@@ -42,9 +42,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 		if (handledOrigin === key) return;
 		handledOrigin = key;
 		untrack(() => {
-			if (origin.kind === 'schedule') appShell.openScheduledPrompts(origin.scheduleId);
-			else void workspace.openSingletonAsTab('pull-requests', workspace.currentWindowId).catch((error) =>
-				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));
+			appShell.openScheduledPrompts(origin.scheduleId);
 		});
 	});
 
@@ -57,6 +55,7 @@ export function bindAppShellRoute(chatNavigation: AppShellChatNavigationControll
 		if (id === handledWorkflowRun || !workflows.ownerReady || routeTicketId) return;
 		handledWorkflowRun = id;
 		untrack(() => {
+			if (workflows.libraryOpen) workflows.closeLibrary();
 			workflows.openRun(id);
 			void workspace.openWorkflowSurface(workflowRunSurface(id)).catch((error) =>
 				notifications.error(error instanceof Error ? error.message : m.workspace_open_failed()));

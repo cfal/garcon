@@ -45,7 +45,6 @@ vi.mock('$lib/chat/conversation/async-question-context.js', async (importOrigina
 const runtime = vi.hoisted(() => ({
 	autoScrollToBottom: false,
 	processing: true,
-	scriptPolicyConfigured: false,
 	hiddenToolTypes: [] as readonly string[],
 	child: null as ChatSessionRecord | null,
 	reduceMotion: false,
@@ -59,11 +58,6 @@ const runtime = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/context', () => ({
-	getRemoteSettings: () => ({
-		snapshot: runtime.scriptPolicyConfigured
-			? { features: { agentCommands: { enabled: true, scriptPolicyConfigured: true, scriptsEnabled: false } } }
-			: null,
-	}),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
 	getScheduledPrompts: () => new ScheduledPromptsStore(),
@@ -303,7 +297,6 @@ describe('ConversationPanel', () => {
 		cleanup();
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
-		runtime.scriptPolicyConfigured = false;
 		runtime.hiddenToolTypes = [];
 		runtime.child = null;
 		runtime.reduceMotion = false;
@@ -636,7 +629,6 @@ describe('ConversationPanel', () => {
 	});
 
 	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {
-		runtime.scriptPolicyConfigured = true;
 		const { panel } = makePanel();
 		const savedChat = { ...chat(), agentOwnershipEpoch: 'owner-1' };
 		const setView = (viewId: string) => seedTranscript(panel.transcript, savedChat.id, viewId, [], {

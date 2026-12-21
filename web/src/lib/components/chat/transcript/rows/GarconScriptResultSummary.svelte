@@ -25,8 +25,6 @@
 		const cause: DenialCause | undefined = content.denialCause;
 		if (!cause) return undefined;
 		switch (cause) {
-			case 'workspace-disabled':
-				return m.script_denial_workspace_disabled();
 			case 'executor-limit':
 				return m.script_denial_executor_limit();
 			case 'turn-profile':
@@ -52,8 +50,6 @@
 		const cause: DenialCause | undefined = content.denialCause;
 		if (!cause) return undefined;
 		switch (cause) {
-			case 'workspace-disabled':
-				return m.script_denial_workspace_disabled_guidance();
 			case 'executor-limit':
 				if (!navigation) return undefined;
 				return executorDestination
@@ -67,10 +63,6 @@
 				return m.settings_permissions_denial_rule_guidance();
 		}
 	});
-
-	function openScriptPermissions(): void {
-		navigation?.openScriptPermissions();
-	}
 
 	function openExecutorPermissions(): void {
 		navigation?.openExecutorPermissions(content.executorId);
@@ -97,18 +89,7 @@
 			{denialGuidance}
 		</p>
 	{/if}
-	{#if content.denialCause === 'workspace-disabled' && navigation}
-		<Button
-			type="button"
-			variant="link"
-			size="sm"
-			class="h-auto px-0 py-0 text-xs"
-			data-script-denial-action="workspace-disabled"
-			onclick={openScriptPermissions}
-		>
-			{m.settings_permissions_denial_workspace_action()}
-		</Button>
-	{:else if content.denialCause === 'executor-limit' && executorDestination}
+	{#if content.denialCause === 'executor-limit' && executorDestination}
 		<Button
 			type="button"
 			variant="link"

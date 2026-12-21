@@ -1,6 +1,5 @@
 <script lang="ts">
 	import { tick, untrack } from 'svelte';
-	import { usesScriptPolicy } from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import { getAsyncQuestionController, setAsyncQuestionPanel } from '$lib/chat/conversation/async-question-context.js';
 	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
@@ -35,7 +34,6 @@
 		getGitQuickSummary,
 		getExecutors,
 		getLocalSettings,
-		getRemoteSettings,
 		getModelCatalog,
 	} from '$lib/context';
 	import {
@@ -77,7 +75,6 @@
 	const scheduledPrompts = getScheduledPrompts();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
-	const remoteSettings = getRemoteSettings();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chat.executorId));
 	const conversationActions = $derived.by(() => {
@@ -144,8 +141,7 @@
 	const loadingStatus = $derived(composerLoadingStatus(chatId, panel.lifecycle, pendingPermissions));
 	const scriptPolicyTarget = $derived(
 		isVisible && chat.status === 'running' && chat.agentOwnershipEpoch &&
-		panel.transcript.transcriptViewId &&
-		usesScriptPolicy(remoteSettings.snapshot?.features.agentCommands, chat.scriptPermissionMode)
+		panel.transcript.transcriptViewId
 			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }
 			: undefined,
 	);
@@ -384,7 +380,7 @@
 	data-conversation-panel-command-owner={isCommandOwner ? 'true' : undefined}
 	data-conversation-panel-composer-anchor={ownsComposer ? 'true' : undefined}
 >
-	<div class="relative min-h-0 flex-1">
+	<div class="relative flex min-h-0 flex-1 flex-col">
 		<svelte:boundary>
 			<ConversationFeed
 				chatContext={{

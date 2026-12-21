@@ -38,11 +38,3 @@ pub(crate) const REVIEW_REQUESTS_QUERY: &str = "query($owner:String!,$name:Strin
     reviewRequests(first:100,after:$endCursor){nodes{requestedReviewer{__typename ... on User{login}}} pageInfo{hasNextPage endCursor}}
   }}
 }";
-
-pub(crate) const REVIEW_TARGET_QUERY: &str = "query($owner:String!,$name:String!,$number:Int!,$endCursor:String){
-  viewer{id login}
-  repository(owner:$owner,name:$name){nameWithOwner url pullRequest(number:$number){
-    number state headRefOid
-    comments(first:100,after:$endCursor){nodes{id url isMinimized author{login ... on Node{id}} body} pageInfo{hasNextPage endCursor}}
-  }}
-}";

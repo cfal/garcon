@@ -240,12 +240,11 @@ async fn applies_the_saved_selection_order_skipping_missing_and_including_manual
 
 #[tokio::test]
 async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() {
+    use ScriptTurnProfile::{EmitOnly, Interactive, Unattended};
     use garcon_base::reference_retention::ReferenceLease;
     use garcon_execution::preamble_selection::StoredPreambleSelection;
     use garcon_js::ManualClock;
-    use garcon_stores::preambles::setup::{
-        initialize_preamble_store, install_opt_in_script_preamble,
-    };
+    use garcon_stores::preambles::setup::initialize_preamble_store;
 
     LocalSet::new()
         .run_until(async {
@@ -254,9 +253,7 @@ async fn script_guidance_follows_the_admitted_turn_profile_and_preserves_text() 
             let store = initialize_preamble_store(f._root.path().to_str().unwrap(), &clock, None)
                 .await
                 .unwrap();
-            install_opt_in_script_preamble(&store, &clock, true, None)
-                .await
-                .unwrap();
+            assert_eq!(store.revision(), 1);
             let catalog = store.snapshot();
             let marker = catalog.preambles.last().unwrap();
             let mut library = preamble(SECOND, "Synthetic library", false);
@@ -292,11 +289,12 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
             assert!(f.prefix("disabled").is_empty());
 
             allow.set(true);
-            for (index, (name, profile, scripts)) in [
-                ("managed", ScriptTurnProfile::Interactive, false),
-                ("cli", ScriptTurnProfile::Interactive, true),
-                ("unattended", ScriptTurnProfile::Unattended, true),
-                ("emit-only", ScriptTurnProfile::EmitOnly, false),
+            for (index, (name, profile, managed, expected_profile)) in [
+                ("manual-workflow", Interactive, true, Interactive),
+                ("automatic-workflow", Unattended, true, EmitOnly),
+                ("cli", Interactive, false, Unattended),
+                ("unattended", Unattended, false, Unattended),
+                ("emit-only", EmitOnly, false, EmitOnly),
             ]
             .into_iter()
             .enumerate()
@@ -306,7 +304,7 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
                 assert!(
                     f.admit_with(name, "Synthetic input", false, |options| {
                         options.script_profile = profile;
-                        options.managed_script_origin = name == "managed";
+                        options.managed_script_origin = managed;
                         if name == "cli" {
                             options.cli_authority =
                                 Some(garcon_execution::types::CliInputAuthority(Rc::new(|| {
@@ -319,19 +317,23 @@ preamble(name="Synthetic library", groups={"default": {"guidance": "Role guidanc
                 );
                 let prefix = f.prefix(name);
                 assert!(prefix.contains("Ordinary text"), "{name}");
-                for expected in ["Unattended guidance", "Role guidance", "example_role(body)"] {
-                    assert_eq!(prefix.contains(expected), scripts, "{name}: {expected}");
+                for (text, expected) in [
+                    ("return chat_id()", expected_profile == Interactive),
+                    ("Unattended guidance", expected_profile == Unattended),
+                    ("Role guidance", expected_profile != EmitOnly),
+                    ("example_role(body)", expected_profile != EmitOnly),
+                ] {
+                    assert_eq!(prefix.contains(text), expected, "{name}: {text}");
                 }
-                assert!(!prefix.contains("return chat_id()"), "{name}");
             }
-            f.arm(selection(7), 7, &[]);
+            f.arm(selection(8), 8, &[]);
             assert!(
                 f.admit("not-selected", "Synthetic input", true)
                     .await
                     .unwrap()
             );
             assert!(f.prefix("not-selected").is_empty());
-            f.arm(selection(8), 8, &[&marker.id]);
+            f.arm(selection(9), 9, &[&marker.id]);
             assert!(
                 f.admit("selected-again", "Synthetic input", false)
                     .await

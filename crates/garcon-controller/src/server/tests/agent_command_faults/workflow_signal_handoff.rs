@@ -37,8 +37,6 @@ fn adapter(f: &Fixture) -> ManagedExecutionAdapter {
             f.ledger.clone(),
             runtime.coordinator.as_ref(),
         ),
-        chats.agent_registry().clone(),
-        Rc::new(|| true),
         chats.script_activities.clone(),
     )
 }

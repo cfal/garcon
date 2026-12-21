@@ -213,6 +213,7 @@ impl RegisteredTurnRunner {
             execution_admission: options.execution_admission,
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
+            approved_endpoint: options.approved_endpoint,
             managed_script_origin: options.managed_script_origin,
             script_control_guard: options.script_control_guard,
             script_profile: options.script_profile,
@@ -293,7 +294,7 @@ impl RegisteredTurnRunner {
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
             let request = AgentExecutionStartRequest { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
-            Self::wait_for_dispatch_admission(&options).await?;
+            Self::assert_dispatch_admission(&options)?;
             self.assert_settings_current(chat)?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options.endpoints.resolve_endpoint_reference(&selection)?;
@@ -410,7 +411,7 @@ impl RegisteredTurnRunner {
                 prompt: outbound_prompt,
                 attachments,
             };
-            Self::wait_for_dispatch_admission(&options).await?;
+            Self::assert_dispatch_admission(&options)?;
             self.assert_settings_current(chat)?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
             self.options
@@ -475,31 +476,12 @@ impl RegisteredTurnRunner {
         Ok(())
     }
 
-    async fn wait_for_dispatch_admission(
-        options: &RunAgentTurnOptions,
-    ) -> ExecutionOperationResult<()> {
-        loop {
-            Self::assert_admission(options)?;
-            if let Some(guard) = &options.run_dispatch_fence {
-                guard.check()?;
-            }
-            let Some(wait) = options
-                .workflow_control_guard
-                .as_ref()
-                .and_then(|guard| guard.wait_for_fence())
-            else {
-                return Ok(());
-            };
-            if let Some(signal) = admission_signal(options) {
-                tokio::select! {
-                    biased;
-                    () = signal.cancelled() => {},
-                    () = wait => {},
-                }
-            } else {
-                wait.await;
-            }
+    fn assert_dispatch_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        Self::assert_admission(options)?;
+        if let Some(guard) = &options.run_dispatch_fence {
+            guard.check()?;
         }
+        Ok(())
     }
 
     fn capture_launch<'a>(&self, chat: &'a str) -> ExecutionOperationResult<PendingLaunch<'a>> {
@@ -626,6 +608,15 @@ impl RegisteredTurnRunner {
                     .store
                     .existing_current_view(chat)?
                     .map(|view| NativePointBinding {
+                        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+                            agent_id: entry.agent_id.clone(),
+                            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                                model: selection.model.clone(),
+                                api_provider_id: selection.api_provider_id.clone(),
+                                model_endpoint_id: selection.endpoint_id.clone(),
+                                model_protocol: selection.protocol,
+                            },
+                        }),
                         ledger_key: key,
                         view_id: view.view_id.to_string(),
                     })

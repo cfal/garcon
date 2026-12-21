@@ -1,11 +1,8 @@
 use std::rc::Rc;
 
-use garcon_contract::{
-    garcon_command_rejection::{
-        GarconCommandIssue, GarconCommandRejection, garcon_command_rejection_content,
-        garcon_command_rejection_guidance,
-    },
-    settings::AgentCommandsFeatureSettings,
+use garcon_contract::garcon_command_rejection::{
+    GarconCommandIssue, GarconCommandRejection, garcon_command_rejection_content,
+    garcon_command_rejection_guidance,
 };
 use garcon_js::to_iso_string;
 
@@ -17,18 +14,15 @@ use crate::agent_command_replies::{
 pub struct AgentCommandRejections {
     replies: AgentCommandReplies,
     context: AgentCommandReplyContext,
-    settings: Rc<dyn Fn() -> AgentCommandsFeatureSettings>,
+    accepts: Rc<dyn Fn(&str) -> bool>,
 }
 
 impl AgentCommandRejections {
-    pub fn new(
-        context: AgentCommandReplyContext,
-        settings: Rc<dyn Fn() -> AgentCommandsFeatureSettings>,
-    ) -> Self {
+    pub fn new(context: AgentCommandReplyContext, accepts: Rc<dyn Fn(&str) -> bool>) -> Self {
         Self {
             replies: AgentCommandReplies::new(context.clone()),
             context,
-            settings,
+            accepts,
         }
     }
 
@@ -38,20 +32,19 @@ impl AgentCommandRejections {
         candidates: Vec<GarconCommandIssue>,
     ) {
         let address = ReplySource::Rejection(source.clone());
-        let (replies, context, settings) = (
+        let (replies, context, accepts) = (
             self.replies.clone(),
             self.context.clone(),
-            self.settings.clone(),
+            self.accepts.clone(),
         );
         self.replies
             .launch(address.clone(), move |signal| async move {
                 if !replies.current(&address, &signal)? {
                     return Ok(());
                 }
-                let settings = settings();
                 let issues: Vec<_> = candidates
                     .into_iter()
-                    .filter(|issue| command_enabled(&settings, issue.command.as_str()))
+                    .filter(|issue| accepts(issue.command.as_str()))
                     .collect();
                 if issues.is_empty() {
                     return Ok(());
@@ -95,15 +88,4 @@ impl AgentCommandRejections {
     pub fn shutdown(&self) {
         self.replies.shutdown();
     }
-}
-
-fn command_enabled(settings: &AgentCommandsFeatureSettings, command: &str) -> bool {
-    settings.enabled
-        && match command {
-            "start-agent" => settings.start_agent,
-            "resume-agent" | "stop-agent" => settings.resume_agent,
-            "send-message" => settings.send_message,
-            "schedule" => settings.schedule,
-            _ => command.starts_with("ticket-") && settings.tickets,
-        }
 }

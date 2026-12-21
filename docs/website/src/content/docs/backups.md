@@ -10,7 +10,7 @@ Back up controller data, project repositories and executor-native state as diffe
 | Location | Owner and purpose |
 | --- | --- |
 | `~/.garcon`, or `--config-dir` | Controller configuration, credentials, workspaces and runtime discovery |
-| Selected controller workspace | Chat metadata, ledgers, tickets, schedules and organization data |
+| Selected controller workspace | Chat metadata, ledgers, tickets, schedules, saved [workflows](/workflows/) and their run journals |
 | `<config-dir>/executor` | Worker state, integration data and listener credential |
 | Native agent directories | Provider-specific login and native session history on each executor |
 | Project directories | Repositories and working files on their owning machine |
@@ -22,7 +22,7 @@ Back up controller data, project repositories and executor-native state as diffe
 
 For the simplest consistent backup, stop new dispatches, let active work settle, stop the controller and relevant workers, then copy their private state and project data. Preserve file ownership and restrict access: authentication state, executor secrets, provider keys and native logins are sensitive.
 
-Tickets live in an independent SQLite database. Do not copy only a live database file while ignoring its WAL. Use SQLite's online backup API or `VACUUM INTO` for a live backup, or stop the owning process before copying its complete state. Derived transcript search indexes can be rebuilt, but that does not make ticket data or committed transcripts disposable.
+Tickets live in an independent SQLite database. Workflows use `workflows.sqlite` plus one `workflow-runs/<id>/journal.sqlite` for each run. Do not copy only a live database file while ignoring its WAL. Use SQLite's online backup API or `VACUUM INTO` for a live backup, or stop the owning process before copying its complete state. Derived transcript search indexes can be rebuilt, but that does not make ticket data or committed transcripts disposable.
 
 Browser-local drafts are not a substitute for a file save or a server backup. Save important edits before clearing site data or signing out. Public transcript snapshots and downloaded exports are additional copies to account for.
 

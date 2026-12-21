@@ -28,12 +28,7 @@ pub(super) async fn enable_workspace_scripts(root: &std::path::Path) {
     tokio::fs::write(
         root.join("workspace/project-settings.json"),
         json!({
-            "scriptPermissions": {
-                "scriptsEnabled": true,
-                "scriptDefaults": {},
-                "localScriptLimits": {"allowWorkspaceReads": false},
-                "cliDefaults": {}
-            }
+            "scriptPermissions": garcon_contract::script_permissions::WorkspaceScriptPermissions::default()
         })
         .to_string(),
     )
@@ -41,28 +36,20 @@ pub(super) async fn enable_workspace_scripts(root: &std::path::Path) {
     .unwrap();
 }
 
-async fn disable_chat_scripts(f: &Fixture) {
-    let (status, policy) = super::http_runs::request_json_at(
-        &f.controller,
-        "GET",
-        &format!("/chats/script-permissions?chatId={CHAT}"),
-        &Value::Null,
-    )
-    .await;
+async fn disable_local_scripts(f: &Fixture) {
+    let path = "/script-permissions/workspace";
+    let (status, mut policy) =
+        super::http_runs::request_json_at(&f.controller, "GET", path, &Value::Null).await;
     assert_eq!(status, 200, "{policy}");
-    let (status, updated) = super::http_runs::request_json_at(
-        &f.controller,
-        "PUT",
-        "/chats/script-permissions",
-        &json!({
-            "chatId": CHAT,
-            "policyRevision": policy["policyRevision"],
-            "transcriptViewId": policy["transcriptViewId"],
-            "agentOwnershipEpoch": policy["agentOwnershipEpoch"],
-            "scriptPermissions": {"mode": "off"},
-        }),
-    )
-    .await;
+    for value in policy["localScript"]["rules"]
+        .as_object_mut()
+        .unwrap()
+        .values_mut()
+    {
+        *value = json!("deny");
+    }
+    let (status, updated) =
+        super::http_runs::request_json_at(&f.controller, "PUT", path, &policy).await;
     assert_eq!(status, 200, "{updated}");
 }
 
@@ -185,10 +172,11 @@ fn assert_denial_outcome(
 }
 
 #[tokio::test]
-async fn workspace_disabled_batch_commits_one_notification_with_ordered_denials() {
+async fn executor_disabled_batch_commits_one_notification_with_ordered_denials() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
+            disable_local_scripts(&f).await;
             let (run, release) = super::http_queue::start_held_run(&f).await;
             assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(run.as_str()));
             let observed = record_outcome_batches(&f);
@@ -205,7 +193,7 @@ async fn workspace_disabled_batch_commits_one_notification_with_ordered_denials(
             assert_eq!(requests.len(), 3);
             assert_eq!(outcomes.len(), 3);
             for (outcome, request) in outcomes.iter().zip(requests.iter()) {
-                assert_denial_outcome(outcome, request, &f.view, DenialCause::WorkspaceDisabled);
+                assert_denial_outcome(outcome, request, &f.view, DenialCause::Rule);
             }
             {
                 let batches = observed.batches.borrow();
@@ -231,13 +219,13 @@ async fn workspace_disabled_batch_commits_one_notification_with_ordered_denials(
 }
 
 #[tokio::test]
-async fn chat_off_batch_commits_one_notification_with_ordered_denials() {
+async fn live_executor_denial_batch_commits_one_notification_with_ordered_denials() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             enable_workspace_scripts(root.path()).await;
             let f = Fixture::open_in(root, true, Rc::new(Provider::default()), None, None).await;
-            disable_chat_scripts(&f).await;
+            disable_local_scripts(&f).await;
             let (run, release) = super::http_queue::start_held_run(&f).await;
             assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(run.as_str()));
             let observed = record_outcome_batches(&f);
@@ -277,6 +265,7 @@ async fn disabled_batch_admits_at_most_eight_scripts_per_turn() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
+            disable_local_scripts(&f).await;
             let (run, release) = super::http_queue::start_held_run(&f).await;
             assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(run.as_str()));
             let observed = record_outcome_batches(&f);
@@ -291,7 +280,7 @@ async fn disabled_batch_admits_at_most_eight_scripts_per_turn() {
             assert_eq!(requests.len(), 9);
             assert_eq!(outcomes.len(), 8);
             for (outcome, request) in outcomes.iter().zip(requests.iter().take(8)) {
-                assert_denial_outcome(outcome, request, &f.view, DenialCause::WorkspaceDisabled);
+                assert_denial_outcome(outcome, request, &f.view, DenialCause::Rule);
             }
             let ninth_id = notice_value(requests[8]).unwrap()["invocationId"]
                 .as_str()
@@ -330,6 +319,7 @@ async fn malformed_rejected_frames_commit_no_policy_denial() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
+            disable_local_scripts(&f).await;
             let (run, release) = super::http_queue::start_held_run(&f).await;
             assert_eq!(f.ledger.active_run_id(CHAT).as_deref(), Some(run.as_str()));
             let observed = record_outcome_batches(&f);
@@ -344,12 +334,7 @@ async fn malformed_rejected_frames_commit_no_policy_denial() {
             let outcomes = script_notices(&rows, "script-outcome");
             assert_eq!(requests.len(), 2);
             assert_eq!(outcomes.len(), 1);
-            assert_denial_outcome(
-                outcomes[0],
-                requests[1],
-                &f.view,
-                DenialCause::WorkspaceDisabled,
-            );
+            assert_denial_outcome(outcomes[0], requests[1], &f.view, DenialCause::Rule);
             let rejected = notice_value(requests[0]).unwrap();
             assert_eq!(rejected["source"]["unavailable"], "rejected");
             assert_eq!(rejected["source"]["code"], "INVALID_SCRIPT_FRAME");
@@ -404,6 +389,7 @@ async fn stopped_or_fenced_producer_commits_no_denial() {
     LocalSet::new()
         .run_until(async {
             let f = Fixture::open(true).await;
+            disable_local_scripts(&f).await;
             let (run, release) = super::http_queue::start_held_run(&f).await;
             f.controller
                 .chats()

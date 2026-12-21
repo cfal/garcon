@@ -16,6 +16,7 @@ use crate::support::*;
 fn bundle_of(files: &[(&str, &str)]) -> WorkflowBundle {
     garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: files
@@ -30,9 +31,7 @@ fn run_body(body: &str) -> String {
         .lines()
         .map(|line| format!("    {line}\n"))
         .collect::<String>();
-    format!(
-        "writer = agent(name='write', prompt='Draft.')\nasync def run(wf, inputs):\n{body}workflow(name='probe', run=run)\n"
-    )
+    format!("\nasync def run(wf, inputs):\n{body}workflow(name='probe', run=run)\n")
 }
 
 fn evaluate_with(source: &str, limits: Limits, interrupt: &Interrupt) -> Evaluation {
@@ -62,10 +61,8 @@ fn literal_shell_arguments_must_fit_in_the_transport_before_an_intent_is_emitted
         let value = "a".repeat(size);
         let source = format!(
             r#"
-cmd = shell(name="s", script="true")
-
 async def run(wf, inputs):
-    return await wf.run(cmd, {{"v":"{value}"}})
+    return await wf.run_shell_blocking("true", name="s", data={{"v":"{value}"}})
 
 workflow(name="Sample", run=run)
 "#
@@ -80,7 +77,7 @@ workflow(name="Sample", run=run)
         refused
             .diagnostics
             .iter()
-            .any(|d| d.code == "runtime" && d.message.contains("run"))
+            .any(|d| d.code == "runtime" && d.message.contains("run_shell"))
     );
 }
 
@@ -117,7 +114,9 @@ fn interactive_chat_names_are_valid_workflow_locals() {
 #[test]
 fn workflow_chat_control_rejects_legacy_names_and_deletion() {
     for body in [
-        "return await wf.start_agent(writer)",
+        "return await wf.start_agent('Draft.')",
+        "return await wf.run('Draft.')",
+        "return await wf.send_message(['1700000000000001'], 'Draft.')",
         "return await wf.resume_agent('1700000000000001', 'Continue.')",
         "return await wf.stop_agent('1700000000000001')",
         "return await wf.delete_chat('1700000000000001')",
@@ -144,8 +143,8 @@ fn ambient_authority_and_nondeterminism_are_absent() {
         "return wf.__class__",
         "return hash('x')",
         "return list({'a', 'b'})",
-        "return asyncio.create_task(wf.run(writer))",
-        "orphan = wf.run(writer)\nreturn 1",
+        "return asyncio.create_task(wf.start_chat_blocking('Draft.'))",
+        "orphan = wf.start_chat_blocking('Draft.')\nreturn 1",
         "return wf.tickets.clear",
     ] {
         assert_rejected(body);
@@ -287,10 +286,7 @@ fn load_and_run_phases_keep_their_own_capabilities() {
     let load_call = validate(
         &WorkflowValidateRequest {
             draft_revision: 1,
-            bundle: bundle_of(&[(
-                "main.py",
-                "writer = agent(name='write', prompt='Draft.')\nawait wf.run(writer)\n",
-            )]),
+            bundle: bundle_of(&[("main.py", "\nawait wf.start_chat_blocking('Draft.')\n")]),
         },
         &Interrupt::new(),
     );
@@ -308,13 +304,13 @@ fn load_and_run_phases_keep_their_own_capabilities() {
 #[test]
 fn data_crossing_into_an_operation_must_be_plain_bounded_data() {
     for body in [
-        "await wf.run(writer, {'mixed':{1:2, 'name':'x'}})",
-        "t = {}\nt['self'] = t\nawait wf.run(writer, {'loop':t})",
-        "await wf.run(writer, {'ratio':float('nan')})",
-        "await wf.run(writer, {'callback':run})",
-        "await wf.run(writer, {'gap':{1:1,3:3}})",
-        "await wf.run(writer, {'handle':writer})",
-        "await wf.run(writer, 'text')",
+        "await wf.start_chat_blocking('Draft.', data={'mixed':{1:2, 'name':'x'}})",
+        "t = {}\nt['self'] = t\nawait wf.start_chat_blocking('Draft.', data={'loop':t})",
+        "await wf.start_chat_blocking('Draft.', data={'ratio':float('nan')})",
+        "await wf.start_chat_blocking('Draft.', data={'callback':run})",
+        "await wf.start_chat_blocking('Draft.', data={'gap':{1:1,3:3}})",
+        "await wf.start_chat_blocking('Draft.', data={'handle':wf})",
+        "await wf.start_chat_blocking('Draft.', data='text')",
     ] {
         assert_rejected(body);
     }
@@ -323,12 +319,9 @@ fn data_crossing_into_an_operation_must_be_plain_bounded_data() {
 #[test]
 fn forks_need_an_authentic_checkpoint_from_this_run() {
     let source = r#"
-other = agent(name="other", prompt="Draft.")
-fixer = agent(name="fix", prompt="Fix.")
-
 async def run(wf, inputs):
-    draft = await wf.run(other)
-    return await wf.fork(fixer, draft["checkpoint"])
+    draft = await wf.start_chat_blocking("Draft.", name="other")
+    return await wf.fork(draft["checkpoint"], "Fix.", name="fix")
 
 workflow(name="Sample", run=run)
 "#;
@@ -343,10 +336,8 @@ workflow(name="Sample", run=run)
         Some("sim/1")
     );
     let forged = r#"
-fixer = agent(name="fix", prompt="Fix.")
-
 async def run(wf, inputs):
-    return await wf.fork(fixer, {"operation":"sim/1"})
+    return await wf.fork({"operation":"sim/1"}, "Fix.", name="fix")
 
 workflow(name="Sample", run=run)
 "#;
@@ -357,15 +348,14 @@ workflow(name="Sample", run=run)
 
 #[test]
 fn a_failed_operation_cannot_be_caught_and_turned_into_success() {
-    assert_rejected("try:\n    return await wf.run(writer)\nexcept Exception:\n    return 1");
+    assert_rejected(
+        "try:\n    return await wf.start_chat_blocking('Draft.')\nexcept Exception:\n    return 1",
+    );
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
-fallback = agent(name="fallback", prompt="Draft.")
-
 async def run(wf, inputs):
-    draft = await wf.run(writer)
+    draft = await wf.start_chat_blocking("Draft.", name="write")
     if not draft:
-        return await wf.run(fallback)
+        return await wf.start_chat_blocking("Draft.", name="fallback")
     return draft
 
 workflow(name="Sample", run=run)
@@ -386,20 +376,18 @@ workflow(name="Sample", run=run)
 
 #[test]
 fn bundled_modules_and_prompt_files_load_only_from_the_bundle() {
-    let response = validate(
-        &WorkflowValidateRequest {
-            draft_revision: 1,
-            bundle: bundle_of(&[
-                (
-                    "main.py",
-                    "from lib.helpers import title\nwriter = agent(name='write', prompt=bundled_text('prompts/write.md'))\nasync def run(wf, inputs):\n    pass\nworkflow(name=title(),run=run)\n",
-                ),
-                ("lib/helpers.py", "def title():\n    return 'Bundled'\n"),
-                ("prompts/write.md", "Draft from the bundled prompt."),
-            ]),
-        },
-        &Interrupt::new(),
-    );
+    let validation = WorkflowValidateRequest {
+        draft_revision: 1,
+        bundle: bundle_of(&[
+            (
+                "main.py",
+                "from lib.helpers import title\nprompt = bundled_text('prompts/write.md')\nasync def run(wf, inputs):\n    return await wf.start_chat_blocking(prompt, name='write')\nworkflow(name=title(),run=run)\n",
+            ),
+            ("lib/helpers.py", "def title():\n    return 'Bundled'\n"),
+            ("prompts/write.md", "Draft from the bundled prompt."),
+        ]),
+    };
+    let response = validate(&validation, &Interrupt::new());
     assert!(
         response.diagnostics.is_empty(),
         "{:#?}",
@@ -407,9 +395,19 @@ fn bundled_modules_and_prompt_files_load_only_from_the_bundle() {
     );
     let program = response.program.expect("the program loads");
     assert_eq!(program.name, "Bundled");
+    assert_eq!(program.actions[0].id, "write");
+    let captured = Bundle::capture(&validation.bundle, &Limits::SERVER).unwrap();
+    let run = evaluate(EvaluationRequest {
+        bundle: &captured,
+        inputs: &WorkflowData::new(),
+        domain: Domain::Simulation,
+        prefix: &ReplayPrefix::default(),
+        limits: &Limits::SERVER,
+        interrupt: &Interrupt::new(),
+    });
     assert_eq!(
-        program.actions[0].prompt.as_deref(),
-        Some("Draft from the bundled prompt.")
+        run.operations[0].request.data["prompt"],
+        "Draft from the bundled prompt."
     );
 
     for main in [
@@ -481,41 +479,78 @@ fn diagnostics_carry_the_file_and_line() {
 fn declarations_and_inputs_are_validated() {
     for (main, code, fragment) in [
         (
-            "a = agent(name='a', prompt='x', extra=1)",
-            "invalid-declaration",
-            "extra",
+            "await wf.start_chat(name='a', prompt='x', extra=1)",
+            "syntax",
+            "Syntax",
         ),
         (
-            "a = agent(name='a', prompt='x', permission_mode='root')",
+            "await wf.start_chat(name='a', prompt='x', permission_mode='root')",
             "invalid-declaration",
             "permission_mode",
         ),
         (
-            "a = agent(name='a', prompt='x')\nb = agent(name='a', prompt='y')",
+            "await wf.start_chat(name='a', prompt='x')\nawait wf.start_chat(name='a', prompt='y')",
             "invalid-declaration",
             "Duplicate",
         ),
+        ("await wf.start_chat('go', check=False)", "syntax", "Syntax"),
         (
-            "s = shell(name='s', script='true', model='m')",
-            "invalid-declaration",
-            "model",
+            "await wf.resume_chat('1700000000000001', 'go', check=False)",
+            "syntax",
+            "Syntax",
         ),
         (
-            "d = user_decision(name='d', prompt='x', choices=[{'id':'ok','fields':{'choice':'text'}}])",
+            "await wf.run_shell('true', check=False)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat_blocking('go', wait=False)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat('go', allow_steer=True)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.get_turn(inputs['receipt'], data={})",
+            "syntax",
+            "Syntax",
+        ),
+        ("await wf.run_shell('true', model='m')", "syntax", "Syntax"),
+        (
+            "await wf.start_chat('true', agent_id='shell', model=inputs['model'])",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat('true', agent_id='shell', permission_mode='plan')",
+            "invalid-declaration",
+            "Invalid Shell settings",
+        ),
+        (
+            "await wf.ask(name='d', prompt='x', choices=[{'id':'ok','fields':{'choice':'text'}}])",
             "invalid-declaration",
             "choice",
         ),
         (
-            "a = agent(name='a', prompt='x', signals={'bad':{'field':'bogus'}})",
+            "await wf.collect_signals('x', signal='bad', schema={'field':'bogus'})",
             "invalid-declaration",
-            "bogus",
+            "field type",
         ),
         ("a = 1", "missing-workflow", "workflow"),
     ] {
+        let source = if main.starts_with("await") {
+            run_body(main)
+        } else {
+            main.to_owned()
+        };
         let response = validate(
             &WorkflowValidateRequest {
                 draft_revision: 1,
-                bundle: bundle_of(&[("main.py", main)]),
+                bundle: bundle_of(&[("main.py", &source)]),
             },
             &Interrupt::new(),
         );
@@ -547,6 +582,7 @@ fn bundle_paths_reject_escape_and_case_aliases() {
     files.insert("../x.py".to_owned(), String::new());
     let rejected = Bundle::capture(
         &WorkflowBundle {
+            run_defaults: None,
             entry: "main.py".into(),
             semantics_version: WorkflowSemanticsVersion::Monty,
             files,
@@ -594,12 +630,10 @@ fn invalid_bundles_keep_their_digest_in_validation_and_simulation() {
 #[test]
 fn aggregate_recorded_data_is_bounded() {
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
-
 async def run(wf, inputs):
     text = "x" * 190000
     while True:
-        await wf.run(writer, {"text": text})
+        await wf.start_chat_blocking("Draft.", name="write", data={"text": text})
 
 workflow(name="Sample", run=run)
 "#;
@@ -629,7 +663,7 @@ workflow(name="Sample", run=run)
 #[test]
 fn validation_errors_are_identical_in_every_fresh_vm() {
     for body in [
-        "await wf.run(writer, {'data':{True:1,2.5:2}})",
+        "await wf.start_chat_blocking('Draft.', data={'data':{True:1,2.5:2}})",
         "return {writer:1, run:2}",
     ] {
         let first = failure_of(body, Limits::SERVER);
@@ -663,12 +697,10 @@ fn validation_errors_are_identical_in_every_fresh_vm() {
 #[test]
 fn json_objects_and_literal_empty_dictionaries_keep_their_shape() {
     let source = r#"
-writer = agent(name="write", prompt="Draft.")
-
 async def run(wf, inputs):
     options = inputs["options"]
     options["filled"].pop("key")
-    return await wf.run(writer, {"options": options, "literal": {}, "nested": options["nested"]})
+    return await wf.start_chat_blocking("Draft.", name="write", data={"options": options, "literal": {}, "nested": options["nested"]})
 
 workflow(name="Sample", run=run, inputs={"options":"json"})
 "#;
@@ -677,16 +709,11 @@ workflow(name="Sample", run=run, inputs={"options":"json"})
     assert_status(&run.response, WorkflowSimulationStatus::AwaitingFixture);
     let write = operation(&run.response, "sim/1");
     assert_eq!(
-        write.data,
-        [
-            ("literal".to_owned(), json!({})),
-            ("nested".to_owned(), json!({ "empty": {}, "list": [] })),
-            (
-                "options".to_owned(),
-                json!({ "filled": {}, "nested": { "empty": {}, "list": [] } })
-            ),
-        ]
-        .into()
+        write.data["data"],
+        json!({
+            "literal":{}, "nested":{"empty":{},"list":[]},
+            "options":{"filled":{}, "nested":{"empty":{},"list":[]}}
+        })
     );
     let again = simulate(&request(source, json!({ "options": options }), json!([])));
     assert_eq!(
@@ -694,12 +721,9 @@ workflow(name="Sample", run=run, inputs={"options":"json"})
         again.evaluation.operations[0].intent
     );
     let decision_source = r#"
-writer = agent(name="write", prompt="Draft.")
-review = user_decision(name="review", prompt="Review.", choices=[{"id":"ok","fields":{"meta":"json"}}])
-
 async def run(wf, inputs):
-    verdict = await wf.ask(review)
-    return (await wf.run(writer, {"meta":verdict["meta"]}))["text"]
+    verdict = await wf.ask("Review.", name="review", choices=[{"id":"ok","fields":{"meta":"json"}}])
+    return (await wf.start_chat_blocking("Draft.", name="write", data={"meta":verdict["meta"]}))["text"]
 
 workflow(name="Sample", run=run)
 "#;
@@ -714,28 +738,18 @@ workflow(name="Sample", run=run)
         )]),
     ));
     assert_eq!(
-        operation(&run.response, "sim/2").data,
-        [("meta".to_owned(), json!({}))].into()
+        operation(&run.response, "sim/2").data["data"],
+        json!({"meta":{}})
     );
 }
 
 #[test]
 fn rust_side_copies_are_bounded_before_they_grow() {
-    let actions = (0..200)
-        .map(|i| format!("a{i} = agent(name='a{i}', prompt=prompt)"))
+    let actions = (0..257)
+        .map(|i| format!("await wf.start_chat('Draft', name='a{i}')"))
         .collect::<Vec<_>>()
         .join("\n");
-    let declarations = format!(
-        r#"
-prompt = "x" * 240000
-{actions}
-
-async def run(wf, inputs):
-    pass
-
-workflow(name="Sample", run=run)
-"#
-    );
+    let declarations = run_body(&actions);
     let response = validate(
         &WorkflowValidateRequest {
             draft_revision: 1,
@@ -793,10 +807,8 @@ fn diagnostics_stop_growing_after_their_cap() {
 }
 
 const DATA_DECISION: &str = r#"
-review = user_decision(name="review", prompt="Keep the supplied data?", choices=[{"id":"keep","fields":{"note":"json"}}])
-
 async def run(wf, inputs):
-    verdict = await wf.ask(review, inputs)
+    verdict = await wf.ask("Keep the supplied data?", name="review", choices=[{"id":"keep","fields":{"note":"json"}}], data=inputs)
     return {"choice": verdict["choice"], "note": verdict["note"]}
 
 workflow(name="Sample", run=run, inputs={"data":"json"})
@@ -826,16 +838,26 @@ fn inputs_and_answers_follow_the_shared_record_rules() {
         assert_status(&run.response, WorkflowSimulationStatus::Completed);
         assert_eq!(run.response.diagnostics, [], "{data}");
     }
-    for data in [json!(null), json!([1, null]), json!({ "a": { "b": null } })] {
-        let run = simulate(&request(DATA_DECISION, json!({ "data": data }), json!([])));
-        assert_status(&run.response, WorkflowSimulationStatus::Invalid);
-        assert_eq!(codes(&run.response), ["invalid-inputs"], "{data}");
-        assert_eq!(
-            messages(&run),
-            [
-                "the workflow inputs field \"data\" contains null, which workflow data does not support"
-            ]
-        );
+    let run = simulate(&request(DATA_DECISION, json!({ "data": null }), json!([])));
+    assert_status(&run.response, WorkflowSimulationStatus::Invalid);
+    assert_eq!(codes(&run.response), ["invalid-inputs"]);
+    assert_eq!(
+        messages(&run),
+        [r#"the workflow inputs field "data" cannot be null"#]
+    );
+    for data in [json!([1.0, null]), json!({"a":{"b":null}})] {
+        let run = simulate(&request(
+            DATA_DECISION,
+            json!({"data":data}),
+            json!([fixture(
+                &[],
+                "review",
+                1,
+                decision("keep", json!({"note":data}))
+            )]),
+        ));
+        assert_status(&run.response, WorkflowSimulationStatus::Completed);
+        assert_eq!(run.response.result.unwrap()["note"], data);
     }
     let mut deep = request(DATA_DECISION, json!({ "data": 1 }), json!([]));
     let nested = (0..=WORKFLOW_DATA_MAX_DEPTH).fold(json!(1), |inner, _| json!([inner]));
@@ -853,15 +875,13 @@ fn inputs_and_answers_follow_the_shared_record_rules() {
             &[],
             "review",
             1,
-            decision("keep", json!({ "note": [null] }))
+            decision("keep", json!({ "note": null }))
         )]),
     ));
     assert_status(&run.response, WorkflowSimulationStatus::Invalid);
     assert_eq!(
         messages(&run),
-        [
-            "Fixture 0: The keep answer field \"note\" contains null, which workflow data does not support"
-        ]
+        ["Fixture 0: The keep answer field \"note\" cannot be null"]
     );
 }
 
@@ -869,18 +889,223 @@ fn inputs_and_answers_follow_the_shared_record_rules() {
 fn branches_reject_parent_and_sibling_receivers_and_duplicate_names() {
     for body in [
         r#"async def member(branch):
-    return await wf.run(writer)
+    return await wf.start_chat_blocking('Draft.')
 return await wf.parallel({"a": member})"#,
         r#"shared = []
 async def a(branch):
     shared.append(branch)
 async def b(branch):
-    return await shared[0].run(writer)
+    return await shared[0].start_chat_blocking('Draft.')
 return await wf.parallel({"a": a, "b": b})"#,
         r#"async def member(branch):
-    return await branch.run(writer)
+    return await branch.start_chat_blocking('Draft.')
 return await wf.parallel({"a": member, "a": member})"#,
     ] {
         assert_rejected(body);
     }
+}
+
+#[test]
+fn explicit_step_settings_override_run_defaults_in_validation_and_simulation() {
+    let source = r#"
+async def run(wf, inputs):
+    await wf.start_chat("Read", name="first", project=create_project_spec(executor_id="remote", project_path="/repo"))
+    await wf.start_chat("Review", name="second", model=create_model_spec(executor_id="remote", agent_id="writer", model="override"), permission_mode="plan", script_permissions={"mode":"executor"})
+    await wf.start_chat("Check", name="third", script_permissions={"mode":"custom","rules":{"chat_id":"allow"}})
+workflow(name="sample", run=run)
+"#;
+    let mut bundle = bundle_of(&[("main.py", source)]);
+    let original = bundle.digest();
+    bundle.run_defaults = Some(
+        serde_json::from_value(json!({
+            "modelSpec":{"kind":"model","executorId":"remote","agentId":"writer","model":"base",
+                "apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"},
+            "permissionMode":"default","scriptPermissions":{"mode":"off"}
+        }))
+        .unwrap(),
+    );
+    assert_ne!(original, bundle.digest());
+    let captured = Bundle::capture(&bundle, &Limits::SERVER).unwrap();
+    let response = validate(
+        &WorkflowValidateRequest {
+            draft_revision: 1,
+            bundle,
+        },
+        &Interrupt::new(),
+    );
+    assert!(
+        response.diagnostics.is_empty(),
+        "{:?}",
+        response.diagnostics
+    );
+    let program = response.program.unwrap();
+    let mut expected = json!({
+        "executorId":"remote","agentId":"writer","model":"base","apiProviderId":"provider",
+        "modelEndpointId":"endpoint","thinkingMode":"high",
+        "permissionMode":"default","scriptPermissions":{"mode":"off"}
+    });
+    expected["projectPath"] = json!("/repo");
+    expected["inheritsModel"] = json!(true);
+    assert_eq!(json!(program.actions[0].settings), expected);
+    assert_eq!(
+        json!(program.actions[1].settings),
+        json!({"inheritsProject":true,"executorId":"remote","agentId":"writer","model":"override","permissionMode":"plan","scriptPermissions":{"mode":"executor"}})
+    );
+    expected.as_object_mut().unwrap().remove("projectPath");
+    expected["inheritsProject"] = json!(true);
+    expected["scriptPermissions"] = json!({"mode":"custom","rules":{"chat_id":"allow"}});
+    assert_eq!(json!(program.actions[2].settings), expected);
+    let simulation = evaluate(EvaluationRequest {
+        bundle: &captured,
+        inputs: &WorkflowData::new(),
+        domain: Domain::Simulation,
+        prefix: &ReplayPrefix::default(),
+        limits: &Limits::SERVER,
+        interrupt: &Interrupt::new(),
+    });
+    assert_eq!(
+        simulation.status,
+        EvaluationStatus::Waiting,
+        "{:?}",
+        simulation.diagnostics
+    );
+    assert_eq!(simulation.program, Some(program));
+}
+
+#[test]
+fn launch_model_selection_replaces_only_inherited_routes_and_replays_unchanged() {
+    let source = r#"
+async def run(wf, inputs):
+    await wf.start_chat("Draft", name="first")
+    await wf.start_chat("Check", name="second", model=create_model_spec(executor_id="remote", agent_id="fixed", model="explicit", reasoning_effort="low"))
+    await wf.start_chat("Edit", name="third", model=create_model_spec(executor_id="remote", agent_id="saved", model="old", reasoning_effort="medium"))
+    await wf.start_chat("Check", name="fourth", agent_id="fixed")
+    await wf.start_chat("Check", name="fifth", agent_id="chosen")
+workflow(name="test", run=run)
+"#;
+    let mut bundle = bundle_of(&[("main.py", source)]);
+    bundle.run_defaults = Some(serde_json::from_value(json!({
+        "modelSpec":{"kind":"model","executorId":"remote","agentId":"saved","model":"old","apiProviderId":"saved-provider","modelEndpointId":"old-endpoint",
+        "thinkingMode":"high"},"permissionMode":"plan","scriptPermissions":{"mode":"off"}
+    })).unwrap());
+    let request = WorkflowValidateRequest {
+        draft_revision: 1,
+        bundle,
+    };
+    let original = validate(&request, &Interrupt::new());
+    let target: garcon_contract::workflows::WorkflowTarget = serde_json::from_value(json!({
+        "executorId":"remote","projectPath":"/project","agentId":"chosen",
+        "modelSpec":{"kind":"model","executorId":"remote","agentId":"chosen","model":"new","apiProviderId":null,"modelEndpointId":null,"thinkingMode":"none"}
+    }))
+    .unwrap();
+    let launched = garcon_workflows::validate_for_target(
+        &request,
+        Some(target.clone()),
+        None,
+        &Interrupt::new(),
+    );
+    assert_eq!(launched.bundle_digest, original.bundle_digest);
+    let program = launched.program.unwrap();
+    assert_eq!(
+        json!(program.actions[0].settings),
+        json!({
+            "inheritsModel":true,"inheritsProject":true,
+            "executorId":"remote","agentId":"chosen","model":"new","thinkingMode":"none",
+            "permissionMode":"plan","scriptPermissions":{"mode":"off"}
+        })
+    );
+    assert_eq!(
+        program.actions[1],
+        original.program.as_ref().unwrap().actions[1]
+    );
+    let saved = original.program.as_ref().unwrap();
+    assert_eq!(program.actions[2], saved.actions[2]);
+    assert_eq!(program.actions[3], saved.actions[3]);
+    assert!(program.actions[3].settings.inherits_model);
+    assert!(program.actions[3].settings.model.is_none());
+    assert_eq!(
+        json!(program.actions[4].settings),
+        json!({
+            "inheritsModel":true,"inheritsProject":true,
+            "executorId":"remote","agentId":"chosen","model":"new","thinkingMode":"none",
+            "permissionMode":"plan","scriptPermissions":{"mode":"off"}
+        })
+    );
+    let frozen = serde_json::from_value(json!(target)).unwrap();
+    let captured = Bundle::capture(&request.bundle, &Limits::SERVER)
+        .unwrap()
+        .with_target(Some(frozen));
+    let replay = garcon_workflows::evaluate_approved(
+        EvaluationRequest {
+            bundle: &captured,
+            inputs: &WorkflowData::new(),
+            domain: Domain::Simulation,
+            prefix: &ReplayPrefix::default(),
+            limits: &Limits::SERVER,
+            interrupt: &Interrupt::new(),
+        },
+        &program,
+    );
+    assert_eq!(
+        replay.status,
+        EvaluationStatus::Waiting,
+        "{:?}",
+        replay.diagnostics
+    );
+    assert_eq!(replay.program, Some(program));
+    assert_eq!(validate(&request, &Interrupt::new()), original);
+}
+
+#[test]
+fn reject_invalid_selections_and_forms_in_untaken_branches() {
+    for declaration in [
+        "wf.start_chat('Check', model_input='role')",
+        "wf.start_chat('Check', api_provider_id='fixed')",
+        "wf.start_chat('Check', model_endpoint_id='fixed')",
+        "wf.collect_signals('Check', signal='done', schema={'role':'model'})",
+        "wf.ask('Check', fields={})",
+        "wf.ask('Check', choices=[])",
+        "wf.ask('Check', fields={'role':'model'}, choices=[{'id':'go'}])",
+        "wf.run_shell('pwd', model_input='role')",
+    ] {
+        let source = format!(
+            "async def run(wf, inputs):\n    if inputs['go']:\n        await {declaration}\n    return 1\nworkflow(name='test', inputs={{'go':'boolean'}}, run=run)\n"
+        );
+        let response = validate(
+            &WorkflowValidateRequest {
+                draft_revision: 1,
+                bundle: bundle_of(&[("main.py", &source)]),
+            },
+            &Interrupt::new(),
+        );
+        assert!(response.program.is_none(), "{source}");
+        assert!(
+            matches!(
+                response.diagnostics[0].code.as_str(),
+                "syntax" | "invalid-declaration"
+            ),
+            "{source}"
+        );
+    }
+}
+
+#[test]
+fn model_input_defaults_share_the_workflow_field_count_limit() {
+    let mut bundle = bundle_of(&[("main.py", "")]);
+    let choice = json!({"kind":"model","executorId":"local","agentId":"writer","model":"native","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null});
+    let defaults = bundle.run_defaults.get_or_insert_default();
+    for index in 0..256 {
+        defaults.input_defaults.insert(
+            format!("role_{index}"),
+            serde_json::from_value(choice.clone()).unwrap(),
+        );
+    }
+    assert!(Bundle::capture(&bundle, &Limits::SERVER).is_ok());
+    bundle
+        .run_defaults
+        .as_mut()
+        .unwrap()
+        .input_defaults
+        .insert("extra".into(), serde_json::from_value(choice).unwrap());
+    assert!(Bundle::capture(&bundle, &Limits::SERVER).is_err());
 }

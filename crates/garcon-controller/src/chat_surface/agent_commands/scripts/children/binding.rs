@@ -1,7 +1,9 @@
 use super::Scope;
+use garcon_chats::store::{ChatRemovalReason, RegistryEvent};
 use garcon_chats::{agent_delegation::is_direct_delegated_child, store::ChatRegistry};
 use garcon_contract::chat_id::ChatId;
 use garcon_ledger::store::{LedgerKey, TranscriptLedgerStore};
+use std::{cell::Cell, rc::Rc};
 
 #[derive(serde::Serialize)]
 pub(in crate::chat_surface::agent_commands::scripts) struct TurnBinding {
@@ -49,6 +51,43 @@ impl TurnBinding {
         scope: &Scope,
     ) -> bool {
         !scope.ownership.has_pending(&self.child) && self.matches(&scope.chats, &scope.store)
+    }
+
+    pub(super) fn watch_deletion(&self, registry: &ChatRegistry) -> impl Fn() -> bool + use<> {
+        #[derive(Clone, Copy, PartialEq, Eq)]
+        enum Status {
+            Watching,
+            Deleted,
+            Invalidated,
+        }
+        let child = self.child.clone();
+        let deleted = Rc::new(Cell::new(Status::Watching));
+        let subscription = registry.subscribe(Rc::new({
+            let deleted = deleted.clone();
+            move |event| {
+                match event {
+                    RegistryEvent::ChatRemoved(id, ChatRemovalReason::UserDeletion)
+                        if id == &child && deleted.get() == Status::Watching =>
+                    {
+                        deleted.set(Status::Deleted)
+                    }
+                    RegistryEvent::ChatAdded(id)
+                    | RegistryEvent::ChatRemoved(id, _)
+                    | RegistryEvent::ChatScriptAuthorityUpdated(id)
+                    | RegistryEvent::ChatParentUpdated(id)
+                        if id == &child =>
+                    {
+                        deleted.set(Status::Invalidated)
+                    }
+                    _ => {}
+                }
+                Ok(())
+            }
+        }));
+        move || {
+            let _keep_alive = &subscription;
+            deleted.get() == Status::Deleted
+        }
     }
 
     fn matches(&self, registry: &ChatRegistry, store: &TranscriptLedgerStore) -> bool {
@@ -118,6 +157,7 @@ mod tests {
                     )
                 };
                 let captured = capture();
+                let stale_deletion = captured.watch_deletion(&registry);
                 let approved = garcon_js::json::to_vec(&captured).unwrap();
                 let pending = queued(capture());
                 assert!(captured.matches(&registry, &store));
@@ -146,6 +186,25 @@ mod tests {
                 assert!(!fresh.matches(&registry, &store));
                 assert!(!reattached.is_current());
                 assert!(queued(capture()).is_current());
+                let deletion = capture().watch_deletion(&registry);
+                let entry = registry.get_chat(&child).unwrap();
+                assert!(!deletion());
+                assert!(
+                    registry
+                        .remove_chat(&child, ChatRemovalReason::UserDeletion)
+                        .unwrap()
+                );
+                assert!(deletion());
+                assert!(!stale_deletion());
+                assert!(
+                    registry
+                        .add_chat(NewChatRegistryEntry {
+                            id: child.clone(),
+                            entry
+                        })
+                        .unwrap()
+                );
+                assert!(!deletion());
                 registry.drain().await;
             })
             .await;

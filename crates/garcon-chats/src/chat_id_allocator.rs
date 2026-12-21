@@ -3,8 +3,6 @@ use std::{cell::Cell, rc::Rc};
 use garcon_contract::chat_id::{ChatId, InvalidChatIdError, chat_id_from_epoch_microseconds};
 use garcon_js::Clock;
 
-const MAX_ALLOCATION_ATTEMPTS: u64 = 10_000;
-
 #[derive(Debug, thiserror::Error)]
 pub enum AllocationError {
     #[error(transparent)]
@@ -16,6 +14,7 @@ pub enum AllocationError {
 pub struct ChatIdAllocator {
     clock: Rc<dyn Clock>,
     last: Cell<u64>,
+    registry: Option<Rc<crate::store::ChatRegistry>>,
 }
 
 impl ChatIdAllocator {
@@ -23,20 +22,57 @@ impl ChatIdAllocator {
         Self {
             clock,
             last: Cell::new(0),
+            registry: None,
         }
     }
 
-    pub fn allocate(&self, has_chat: impl Fn(&str) -> bool) -> Result<ChatId, AllocationError> {
-        let observed = i128::from(self.clock.now_ms()) * 1_000;
-        let start =
-            u64::try_from(observed.max(i128::from(self.last.get()) + 1)).unwrap_or(u64::MAX);
-        for candidate in (start..=u64::MAX).take(MAX_ALLOCATION_ATTEMPTS as usize) {
-            let id = chat_id_from_epoch_microseconds(candidate)?;
-            if !has_chat(&id) {
-                self.last.set(candidate);
-                return Ok(id);
-            }
+    pub fn for_registry(clock: Rc<dyn Clock>, registry: Rc<crate::store::ChatRegistry>) -> Self {
+        Self {
+            registry: Some(registry),
+            ..Self::new(clock)
         }
-        Err(AllocationError::Exhausted)
+    }
+
+    pub fn observe_committed_run(&self, highest_run_id: u64) {
+        self.last.set(self.last.get().max(highest_run_id));
+    }
+
+    pub fn allocate(
+        &self,
+        standalone_collision: impl Fn(&str) -> bool,
+    ) -> Result<ChatId, AllocationError> {
+        if let Some(registry) = &self.registry
+            && let Some(highest) = &registry.snapshot().highest_id
+        {
+            self.last.set(
+                self.last.get().max(
+                    highest
+                        .as_str()
+                        .parse()
+                        .map_err(|_| AllocationError::Exhausted)?,
+                ),
+            );
+        }
+        let observed = i128::from(self.clock.now_ms()) * 1_000;
+        let observed = u64::try_from(observed.max(0)).unwrap_or(u64::MAX);
+        loop {
+            let next = self
+                .last
+                .get()
+                .checked_add(1)
+                .ok_or(AllocationError::Exhausted)?;
+            let candidate = observed.max(next);
+            let id = chat_id_from_epoch_microseconds(candidate)?;
+            self.last.set(candidate);
+            if let Some(registry) = &self.registry {
+                if registry.id_in_use(&id) {
+                    continue;
+                }
+                registry.record_allocation(&id);
+            } else if standalone_collision(&id) {
+                continue;
+            }
+            return Ok(id);
+        }
     }
 }

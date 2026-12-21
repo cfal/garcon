@@ -8,9 +8,7 @@ use garcon_chats::{
     agent_child_turn_replies::{ChildTurnReceipt, ChildTurnTerminals},
     agent_command_replies::{AgentCommandControl, ServerControlDisposition, ServerControlInput},
     chat_id_discovery_controller::{ChatIdDiscoveryExecution, ChatIdDiscoveryRequest},
-    inter_agent_message_controller::{
-        CheckedMessageGuards, InterAgentControlOffer, InterAgentMessageExecution,
-    },
+    inter_agent_message_controller::{InterAgentControlOffer, InterAgentMessageExecution},
 };
 use garcon_contract::chat_id::ChatId;
 use garcon_interface::domain_error::DomainError;
@@ -24,7 +22,6 @@ use crate::{
     control_state::{ScriptControlCheck, StoredControlInput, StoredControlReceipt},
     execution_errors::execution_domain_error,
     types::{ServerControlDisposition as Disposition, ServerControlOffer},
-    workflow_control::WorkflowControlCheck,
 };
 
 pub struct AgentCommandQueue(pub Rc<ChatExecutionCoordinator>);
@@ -91,31 +88,14 @@ impl InterAgentMessageExecution for AgentCommandQueue {
         input: ServerControlInput,
         signal: &CancellationToken,
         deadline: f64,
-        guards: CheckedMessageGuards,
+        admission: Rc<dyn Fn() -> bool>,
     ) -> ExecutorResult<ServerControlDisposition> {
-        let workflow = guards.workflow.map(|guard| {
-            let chat = chat.to_owned();
-            let view = input.transcript_view_id.clone();
-            let fence_wait = guard.fence_wait();
-            WorkflowControlCheck::new(move || {
-                if guard.allows(&chat, &view) {
-                    Ok(())
-                } else {
-                    Err(garcon_base::keyed_lock::LockAborted.into())
-                }
-            })
-            .with_fence_wait(fence_wait)
-        });
-        let admission = ScriptControlCheck::new({
-            let workflow = workflow.clone();
-            move || (guards.admission)() && workflow.as_ref().is_none_or(|guard| guard.is_current())
-        });
+        let admission = ScriptControlCheck::new(move || admission());
         self.0
             .offer_checked_message(
                 chat,
                 &control_input(input),
                 &admission,
-                workflow,
                 control_signal(signal),
                 deadline,
             )

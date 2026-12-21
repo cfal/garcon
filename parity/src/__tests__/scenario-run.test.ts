@@ -172,20 +172,47 @@ describe('a scenario run against the stand-in controller', () => {
     expect(recorded(golden, 'login').body.value).toMatchObject({ errorCode: 'AUTH_CHANGE_FORBIDDEN' });
   });
 
-  test('a scenario option enables automatic workflow evaluation before and after restart', async () => {
-    const live: Scenario = {
-      name: 'probe-workflow-live',
-      description: 'Exercises the workflow live option of a scenario.',
-      server: { account: 'none', workflowLive: 'automatic' },
+  test('a workflow launch binds its ID across completion and restart without masking errors', async () => {
+    const runId = '{{start.body.run.runId}}';
+    const detail = '/api/v1/workflows/runs/detail?runId=';
+    const workflow: Scenario = {
+      name: 'probe-workflow',
+      description: 'Waits for completion using the allocated run ID.',
+      server: { account: 'none' },
       steps: [
-        { name: 'before', http: { method: 'GET', path: '/api/v1/workflow-live' } },
+        { name: 'start', http: { method: 'POST', path: '/api/v1/workflows/runs' } },
         { name: 'restart', restart: true },
-        { name: 'after', http: { method: 'GET', path: '/api/v1/workflow-live' } },
+        { name: 'read', http: { method: 'GET', path: detail + runId, waitForWorkflowCompletion: true } },
+        { name: 'unknown', http: { method: 'GET', path: detail + 'missing', waitForWorkflowCompletion: true } },
       ],
     };
-    const golden = mergeRuns(live, await runScenario(repoRoot, probe, live), await runScenario(repoRoot, probe, live));
-    expect(recorded(golden, 'before').body.value).toEqual({ live: '1', automatic: '1' });
-    expect(recorded(golden, 'after').body.value).toEqual({ live: '1', automatic: '1' });
+    const golden = mergeRuns(workflow, await runScenario(repoRoot, probe, workflow), await runScenario(repoRoot, probe, workflow));
+    expect(recorded(golden, 'start').body.value).toEqual({ run: { runId, status: 'running' } });
+    expect(recorded(golden, 'read').body.value).toEqual({ run: { runId, status: 'completed' } });
+    expect(recorded(golden, 'unknown').status).toBe(404);
+  });
+
+  test('isolates the fixture from parent environment overrides across restart', async () => {
+    const isolated: Scenario = {
+      name: 'probe-environment',
+      description: 'Checks environment isolation.',
+      server: { account: 'none' },
+      steps: [
+        { name: 'before', http: { method: 'GET', path: '/api/v1/environment' } },
+        { name: 'restart', restart: true },
+        { name: 'after', http: { method: 'GET', path: '/api/v1/environment' } },
+      ],
+    };
+    const previous = process.env.PARITY_TEST_MARKER;
+    process.env.PARITY_TEST_MARKER = 'parent';
+    try {
+      const runs = await runScenario(repoRoot, probe, isolated);
+      expect(runs[0]?.capture).toMatchObject({ body: { value: { marker: null } } });
+      expect(runs[2]?.capture).toMatchObject({ body: { value: { marker: null } } });
+    } finally {
+      if (previous === undefined) delete process.env.PARITY_TEST_MARKER;
+      else process.env.PARITY_TEST_MARKER = previous;
+    }
   });
 
   test('reports a missing supplier as a mismatch and refuses to record it', async () => {

@@ -88,6 +88,7 @@ pub(super) fn history<'a>(
             .intents
             .insert(position, IntentDigest(op.intent_digest.clone()));
     }
+    let mut confirmed = BTreeMap::new();
     let mut fenced = false;
     let mut previous_version = 0;
     for (index, row) in events.iter().enumerate() {
@@ -104,6 +105,25 @@ pub(super) fn history<'a>(
                 .ok_or_else(|| mismatch("Evidence refers to a missing operation."))
         };
         let (op, attempt, observation, checkpoint, occurrence_id) = match &row.event {
+            JournalEventKind::TurnConfirmed {
+                operation_id,
+                attempt,
+                receipt,
+            } => {
+                let op = lookup(operation_id)?;
+                if !op.kind.launches()
+                    || confirmed
+                        .insert((op.id.as_str(), *attempt), receipt)
+                        .is_some()
+                {
+                    return Err(mismatch("The submission has conflicting receipt evidence."));
+                }
+                continue;
+            }
+            JournalEventKind::BypassApproved { operation_id, .. } => {
+                lookup(operation_id)?;
+                continue;
+            }
             JournalEventKind::Succeeded {
                 operation_id,
                 attempt,
@@ -124,12 +144,21 @@ pub(super) fn history<'a>(
                 operation_id,
                 attempt,
                 reason,
+                turn,
                 ..
             } => (
                 lookup(operation_id)?,
                 *attempt,
-                WorkflowObservation::Failure {
-                    message: reason.clone(),
+                match turn {
+                    Some(result) => WorkflowObservation::Turn {
+                        result: result.clone(),
+                    },
+                    None if lookup(operation_id)?.kind.launches() => WorkflowObservation::Refused {
+                        message: reason.clone(),
+                    },
+                    None => WorkflowObservation::Failure {
+                        message: reason.clone(),
+                    },
                 },
                 None,
                 None,
@@ -138,12 +167,18 @@ pub(super) fn history<'a>(
                 operation_id,
                 attempt,
                 reason,
+                turn,
                 ..
             } => (
                 lookup(operation_id)?,
                 *attempt,
-                WorkflowObservation::Unknown {
-                    message: reason.clone(),
+                match turn {
+                    Some(result) => WorkflowObservation::Turn {
+                        result: result.clone(),
+                    },
+                    None => WorkflowObservation::Unknown {
+                        message: reason.clone(),
+                    },
                 },
                 None,
                 None,
@@ -236,30 +271,45 @@ pub(super) fn history<'a>(
             JournalEventKind::BudgetExtended { .. } => continue,
         };
         if op.origin == OperationOrigin::Program {
-            let admission = match &row.event {
-                JournalEventKind::Succeeded { result, .. }
-                    if op.kind == WorkflowOperationKind::StartAgent =>
-                {
-                    Some(read_agent_admission(result)?)
+            let receipt = confirmed.get(&(op.id.as_str(), attempt)).copied();
+            match &observation {
+                WorkflowObservation::Receipt { receipt: recorded } if receipt != Some(recorded) => {
+                    return Err(mismatch(
+                        "The admission differs from the confirmed receipt.",
+                    ));
                 }
-                _ => None,
-            };
-            let agent_chat_id = match &row.event {
-                JournalEventKind::Succeeded { result, .. }
-                    if matches!(
-                        op.kind,
-                        WorkflowOperationKind::Agent | WorkflowOperationKind::Fork
-                    ) =>
+                WorkflowObservation::Turn { result }
+                    if op.kind != WorkflowOperationKind::GetTurn
+                        && !receipt.is_some_and(|r| result.matches_receipt(r)) =>
                 {
+                    return Err(mismatch("The result differs from its confirmed turn."));
+                }
+                _ => {}
+            }
+            let (agent_chat_id, admitted_turn_id) = if let Some(receipt) = receipt {
+                (
+                    Some(
+                        ChatId::parse_str(&receipt.chat_id)
+                            .map_err(|_| mismatch("Invalid receipt chat."))?,
+                    ),
+                    Some(receipt.turn_id.clone()),
+                )
+            } else if let JournalEventKind::Succeeded { result, .. } = &row.event
+                && matches!(observation, WorkflowObservation::Agent { .. })
+            {
+                (
                     result
                         .get("chat_id")
-                        .map(|value| serde_json::from_value::<ChatId>(value.clone()))
+                        .map(|v| serde_json::from_value(v.clone()))
                         .transpose()
-                        .map_err(|_| {
-                            mismatch("The successful attempt has an invalid chat identity.")
-                        })?
-                }
-                _ => admission.as_ref().map(|receipt| receipt.chat_id.clone()),
+                        .map_err(|_| mismatch("Invalid agent chat."))?,
+                    result
+                        .get("turn_id")
+                        .and_then(Value::as_str)
+                        .map(str::to_owned),
+                )
+            } else {
+                (None, None)
             };
             prefix.journal.push(JournalEntry {
                 operation: key(op),
@@ -267,7 +317,7 @@ pub(super) fn history<'a>(
                 attempt,
                 observation,
                 agent_chat_id,
-                admitted_turn_id: admission.map(|receipt| receipt.turn_id),
+                admitted_turn_id,
                 checkpoint,
                 occurrence_id,
             });
@@ -291,26 +341,26 @@ fn success(
             let text = value
                 .get("text")
                 .and_then(Value::as_str)
-                .filter(|text| !text.trim().is_empty())
                 .ok_or_else(|| mismatch("The managed attempt has no successful text capture."))?;
             Ok(WorkflowObservation::Agent { text: text.into() })
         }
-        WorkflowOperationKind::StartAgent if !checkpoint => {
-            Ok(WorkflowObservation::AgentStarted {})
-        }
-        WorkflowOperationKind::Shell
-            if !checkpoint
-                && value["exit_code"].as_i64() == Some(0)
-                && value["complete"] == true =>
+        WorkflowOperationKind::StartAgent | WorkflowOperationKind::ResumeAgent
+            if !checkpoint && value.get("receiptId").is_some() =>
         {
-            let output = value
-                .get("output")
-                .and_then(Value::as_str)
-                .ok_or_else(|| mismatch("The command has no complete output capture."))?;
-            Ok(WorkflowObservation::Shell {
-                exit_code: 0,
-                output: output.into(),
-                complete: true,
+            Ok(WorkflowObservation::Receipt {
+                receipt: serde_json::from_value(value.clone())
+                    .map_err(|_| mismatch("Invalid turn receipt."))?,
+            })
+        }
+        WorkflowOperationKind::ResumeAgent
+        | WorkflowOperationKind::GetTurn
+        | WorkflowOperationKind::Agent
+        | WorkflowOperationKind::Shell
+            if !checkpoint =>
+        {
+            Ok(WorkflowObservation::Turn {
+                result: serde_json::from_value(value.clone())
+                    .map_err(|_| mismatch("Invalid turn observation."))?,
             })
         }
         WorkflowOperationKind::Workspace => {
@@ -334,13 +384,6 @@ fn success(
             "The recorded success has the wrong kind, checkpoint or completion evidence.",
         )),
     }
-}
-
-fn read_agent_admission(
-    value: &Value,
-) -> Result<garcon_contract::workflows::WorkflowAgentAdmission, WorkflowDiagnostic> {
-    serde_json::from_value(value.clone())
-        .map_err(|_| mismatch("The recorded agent admission has the wrong shape."))
 }
 
 fn fork_reference<'a>(

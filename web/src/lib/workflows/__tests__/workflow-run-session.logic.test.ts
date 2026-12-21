@@ -44,6 +44,8 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	return {
 		run: run(),
 		inputs: { topic: 'Synthetic' },
+		launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+		launchBudget: { maxLaunches: 5 },
 		budget: { launchesUsed: 1, maxLaunches: 5 },
 		trace: reviewLoopTrace().slice(0, 2),
 		pending: [pendingDecision('op-review-1', 1)],
@@ -91,7 +93,7 @@ function pagedOperation(index: number, extra: Partial<WorkflowTraceOperation> = 
 function twelvePages(): WorkflowTraceOperation[][] {
 	const pages = Array.from({ length: 12 }, (_, index) => [pagedOperation(index + 1)]);
 	pages[10] = [pagedOperation(11, {
-		status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+		status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 	})];
 	return pages;
 }
@@ -136,7 +138,6 @@ function deferred<T>() {
 
 function harness(
 	api: Partial<WorkflowRunApi> = {},
-	onRunCommitted?: (run: WorkflowRun) => void,
 	receipts?: WorkflowRunReceipts,
 ) {
 	const views = new Map<string, WorkflowRunViewSnapshot>();
@@ -175,7 +176,7 @@ function harness(
 				fontSize: 12,
 			}),
 		},
-		{ onRunCommitted, receipts },
+		{ receipts },
 	);
 	return { session, api: fullApi, views };
 }
@@ -186,6 +187,31 @@ afterEach(() => {
 });
 
 describe('workflow run session', () => {
+	it('opens the first pending decision once and respects subsequent selection and deselection', async () => {
+		let version = 3;
+		const { session } = harness({ getRun: async () => detail({ run: run({ journalVersion: version++ }) }) });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.traceView.selectedId).toBe('op-review-1');
+		session.traceView.select('op-write');
+		await session.refresh();
+		expect(session.traceView.selectedId).toBe('op-write');
+		session.traceView.select(null);
+		await session.refresh();
+		expect(session.traceView.selectedId).toBeNull();
+	});
+
+	it('does not select a decision that arrives after the initial load', async () => {
+		const getRun = vi.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(detail({ pending: [], run: run({ status: 'running' }) }))
+			.mockResolvedValueOnce(detail({ run: run({ journalVersion: 4 }) }));
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		await session.refresh();
+		expect(session.traceView.selectedId).toBeNull();
+	});
+
 	it('loads detail, pinned source and live capabilities', async () => {
 		const { session } = harness();
 		sessions.push(session);
@@ -195,6 +221,20 @@ describe('workflow run session', () => {
 		await vi.waitFor(() => expect(session.bundle).not.toBeNull());
 		expect(session.selectedFile).toBe('workflow.py');
 		expect(session.sourceView?.buffer.readOnly).toBe(true);
+	});
+
+	it('binds bypass approval to the displayed destination and rejects stale settings', async () => {
+		const pendingBypass = { executorId: 'remote', projectPath: '/checkout', providerRevision: 3 };
+		const pending = { ...pendingDecision('op-review-1', 1), choices: [], pendingBypass };
+		const decide = vi.fn<WorkflowRunApi['decide']>().mockResolvedValue({ run: run({ journalVersion: 4 }) });
+		const { session } = harness({ decide, getRun: async () => detail({ pending: [pending] }) });
+		sessions.push(session);
+		await session.refresh();
+		expect(await session.decide(pending.operationId, '', {})).toBe(false);
+		expect(await session.approveBypass(pending.operationId, { ...pendingBypass, providerRevision: 2 })).toBe(false);
+		expect(decide).not.toHaveBeenCalled();
+		expect(await session.approveBypass(pending.operationId, pendingBypass)).toBe(true);
+		expect(decide.mock.calls[0][0]).toMatchObject({ approveBypass: true, bypassSettings: pendingBypass, fields: {}, choice: '' });
 	});
 
 	it('keeps the same exact decision identity after uncertain and definite rejections', async () => {
@@ -234,7 +274,7 @@ describe('workflow run session', () => {
 			trace: [{
 				...reviewLoopTrace()[1],
 				status: 'unknown',
-				attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }],
+				attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 			}],
 			outstanding: outstanding({ unknownAttempts: 1, canAbandon: true }),
 		}));
@@ -250,7 +290,7 @@ describe('workflow run session', () => {
 
 	it('refreshes after a stale abandonment rejection without resending or reopening the resolved attempt', async () => {
 		const candidate = pagedOperation(1, {
-			status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }],
+			status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }],
 		});
 		const before = detail({
 			run: run({ status: 'failed' }),
@@ -417,6 +457,51 @@ describe('workflow run session', () => {
 		expect(session.actionsLocked).toBe(false);
 	});
 
+	it('polls a stopped receipt with no claims until delayed cancellation enables Archive', async () => {
+		const identity = {
+			kind: 'chat',
+			chatId: '1700000000000001',
+			turnId: 'submitted-turn',
+			delivery: 'started',
+		} as const;
+		const submission: WorkflowTraceOperation = {
+			...reviewLoopTrace()[0],
+			kind: 'start-agent',
+			receipt: { ...identity, receiptId: 'submission' },
+			attempts: [{ number: 1, status: 'completed', chatId: identity.chatId }],
+		};
+		const stopped = detail({ run: run({ status: 'stopped' }), trace: [submission], pending: [] });
+		const getRun = vi
+			.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(stopped)
+			.mockResolvedValue({
+				...stopped,
+				run: run({ status: 'stopped', journalVersion: 4 }),
+				trace: [
+					{
+						...submission,
+						turn: {
+							...identity,
+							status: 'interrupted',
+							text: null,
+							checkpoint: null,
+							error: 'Stopped',
+						},
+					},
+				],
+				outstanding: outstanding({ canArchive: true }),
+			});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.canArchive).toBe(false);
+		session.poll();
+		await vi.waitFor(() => expect(session.canArchive).toBe(true));
+		expect(session.detail?.trace[0].turn?.status).toBe('interrupted');
+		session.poll();
+		expect(getRun).toHaveBeenCalledTimes(2);
+	});
+
 	it('keeps polling a stopped run while a claim beyond the loaded pages can settle, then stops', async () => {
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
@@ -449,7 +534,7 @@ describe('workflow run session', () => {
 	it('keeps polling a stopped run with an unresolved unknown until a later terminal reconciles it', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
 		const unknown = structuredClone(trace);
-		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true }] };
+		unknown[1] = { ...unknown[1], status: 'unknown', attempts: [{ number: 1, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace: unknown,
@@ -572,7 +657,7 @@ describe('workflow run session', () => {
 
 	it('takes abandon and archive eligibility from the whole-run outstanding counts', async () => {
 		const trace = reviewLoopTrace().slice(0, 2);
-		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true }] };
+		trace[0] = { ...trace[0], status: 'unknown', attempts: [{ number: 2, status: 'unknown', outstandingUnknown: true, canAbandon: true }] };
 		const stopped = detail({
 			run: run({ status: 'stopped' }),
 			trace,
@@ -611,13 +696,13 @@ describe('workflow run session', () => {
 		expect(reopened.session.canArchive).toBe(false);
 	});
 
-	it('reports committed run lifecycle mutations to its owner', async () => {
-		const onRunCommitted = vi.fn();
-		const { session } = harness({}, onRunCommitted);
+	it('updates the active run when Stop is acknowledged', async () => {
+		const { session } = harness();
 		sessions.push(session);
 		await session.refresh();
-		await session.stop();
-		expect(onRunCommitted).toHaveBeenCalledWith(expect.objectContaining({ status: 'stopped', journalVersion: 4 }));
+		expect(session.run).toMatchObject({ status: 'awaiting-decision', journalVersion: 3 });
+		expect(await session.stop()).toBe(true);
+		expect(session.run).toMatchObject({ status: 'stopped', journalVersion: 4 });
 	});
 
 	it('reveals the source reference column from its byte range once the pinned bundle is loaded', async () => {
@@ -696,7 +781,7 @@ describe('workflow run session', () => {
 			recordedBeforeSend.push([...storage.keys()]);
 			throw new TypeError('network');
 		});
-		const { session } = harness({ addOperation }, undefined, receipts);
+		const { session } = harness({ addOperation }, receipts);
 		sessions.push(session);
 		await session.refresh();
 		expect(await session.addOperation('op-write', 'fix', { feedback: 'Private synthetic feedback' })).toBe(false);
@@ -730,7 +815,10 @@ describe('workflow run session', () => {
 		const stop = vi.fn<WorkflowRunApi['stop']>().mockRejectedValueOnce(new TypeError('network'));
 		stop.mockResolvedValue({ run: run({ status: 'stopped', journalVersion: 4 }) });
 		const addOperation = vi.fn<WorkflowRunApi['addOperation']>();
-		const { session } = harness({ stop, addOperation }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		const { session } = harness(
+			{ stop, addOperation },
+			new WorkflowRunReceipts(storage, () => 'owner-a'),
+		);
 		sessions.push(session);
 		await session.refresh();
 		expect(await session.addOperation('op-write', 'fix', {})).toBe(false);
@@ -751,8 +839,8 @@ describe('workflow run session', () => {
 		}
 		const before = storage.keys().map((entry) => [entry, storage.read(entry)]);
 		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
-		const first = harness({}, undefined, receipts);
-		const reloaded = harness({}, undefined, receipts);
+		const first = harness({}, receipts);
+		const reloaded = harness({}, receipts);
 		sessions.push(first.session, reloaded.session);
 		await first.session.refresh();
 		await reloaded.session.refresh();
@@ -779,8 +867,8 @@ describe('workflow run session', () => {
 			replies.push(reply);
 			return reply.promise;
 		});
-		const stale = harness({ addOperation }, undefined, receipts);
-		const current = harness({ addOperation }, undefined, receipts);
+		const stale = harness({ addOperation }, receipts);
+		const current = harness({ addOperation }, receipts);
 		sessions.push(stale.session, current.session);
 		await stale.session.refresh();
 		await current.session.refresh();
@@ -807,8 +895,8 @@ describe('workflow run session', () => {
 		const storage = memoryRunReceiptStorage();
 		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
 		const server = idempotentRunServer();
-		const a = harness({ addOperation: server.addOperation }, undefined, receipts);
-		const b = harness({ addOperation: server.addOperation }, undefined, receipts);
+		const a = harness({ addOperation: server.addOperation }, receipts);
+		const b = harness({ addOperation: server.addOperation }, receipts);
 		sessions.push(a.session, b.session);
 		await a.session.refresh();
 		await b.session.refresh();
@@ -846,7 +934,7 @@ describe('workflow run session', () => {
 				head = detail({ run: run({ journalVersion: 4 }), pending: [] });
 				return { run: head.run };
 			});
-		const first = harness({ getRun, decide }, undefined, receipts).session;
+		const first = harness({ getRun, decide }, receipts).session;
 		sessions.push(first);
 		await first.refresh();
 		expect(first.detail?.pendingTruncated).toBe(true);
@@ -858,7 +946,7 @@ describe('workflow run session', () => {
 		await first.refresh();
 		expect(await first.decide('op-review-1', 'changes_requested', fields)).toBe(false);
 		first.dispose();
-		const reopened = harness({ getRun, decide }, undefined, receipts).session;
+		const reopened = harness({ getRun, decide }, receipts).session;
 		sessions.push(reopened);
 		await reopened.refresh();
 		expect(await reopened.decide('op-review-1', 'changes_requested', {
@@ -872,12 +960,11 @@ describe('workflow run session', () => {
 		let owner: string | null = null;
 		const storage = memoryRunReceiptStorage();
 		const receipts = new WorkflowRunReceipts(storage, () => owner);
-		const onRunCommitted = vi.fn();
 		const reply = deferred<WorkflowRunResponse>();
 		const archive = vi.fn<WorkflowRunApi['archive']>(() => reply.promise);
 		const head = detail({ run: run({ status: 'stopped' }), pending: [], outstanding: outstanding({ canArchive: true }) });
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(head);
-		const ownerless = harness({ archive, getRun }, onRunCommitted, receipts).session;
+		const ownerless = harness({ archive, getRun }, receipts).session;
 		sessions.push(ownerless);
 		await ownerless.refresh();
 		expect(await ownerless.archive()).toBe(false);
@@ -885,7 +972,7 @@ describe('workflow run session', () => {
 		expect(archive).not.toHaveBeenCalled();
 
 		owner = 'owner-a';
-		const stale = harness({ archive, getRun }, onRunCommitted, receipts).session;
+		const stale = harness({ archive, getRun }, receipts).session;
 		sessions.push(stale);
 		await stale.refresh();
 		const archived = stale.archive();
@@ -901,7 +988,6 @@ describe('workflow run session', () => {
 		expect(stale.actionError).toMatchObject({ refusal: 'receipt-stale' });
 		expect(archive).toHaveBeenCalledOnce();
 		expect(stale.run).toEqual(head.run);
-		expect(onRunCommitted).not.toHaveBeenCalled();
 		expect(storage.keys()).toEqual(replacementKeys);
 	});
 
@@ -931,8 +1017,8 @@ describe('workflow run session', () => {
 		const storage = memoryRunReceiptStorage();
 		const receipts = new WorkflowRunReceipts(storage, () => 'owner-a');
 		const server = idempotentRunServer();
-		const a = harness({ addOperation: server.addOperation }, undefined, receipts);
-		const b = harness({ addOperation: server.addOperation }, undefined, receipts);
+		const a = harness({ addOperation: server.addOperation }, receipts);
+		const b = harness({ addOperation: server.addOperation }, receipts);
 		sessions.push(a.session, b.session);
 		await a.session.refresh();
 		await b.session.refresh();
@@ -960,7 +1046,10 @@ describe('workflow run session', () => {
 		let owner = 'owner-a';
 		const storage = memoryRunReceiptStorage();
 		const server = idempotentRunServer();
-		const a = harness({ addOperation: server.addOperation }, undefined, new WorkflowRunReceipts(storage, () => owner));
+		const a = harness(
+			{ addOperation: server.addOperation },
+			new WorkflowRunReceipts(storage, () => owner),
+		);
 		sessions.push(a.session);
 		await a.session.refresh();
 		server.state.loseReplies = 1;
@@ -976,7 +1065,10 @@ describe('workflow run session', () => {
 	it('bounds unresolved pins, refusing new actions while pinned ones stay retryable', async () => {
 		const storage = memoryRunReceiptStorage();
 		const server = idempotentRunServer();
-		const a = harness({ addOperation: server.addOperation }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		const a = harness(
+			{ addOperation: server.addOperation },
+			new WorkflowRunReceipts(storage, () => 'owner-a'),
+		);
 		sessions.push(a.session);
 		await a.session.refresh();
 		server.state.loseReplies = WORKFLOW_RUN_UNRESOLVED_LIMIT;
@@ -1018,7 +1110,7 @@ describe('workflow run session', () => {
 			answered += 1;
 			throw new TypeError('Lost committed reply');
 		});
-		const { session, api } = harness({ getRun, decide }, undefined, receipts);
+		const { session, api } = harness({ getRun, decide }, receipts);
 		sessions.push(session);
 		await session.refresh();
 
@@ -1050,7 +1142,7 @@ describe('workflow run session', () => {
 				return { run: head.run };
 			});
 		const open = async () => {
-			const { session } = harness({ getRun, addOperation, archive }, undefined, receipts);
+			const { session } = harness({ getRun, addOperation, archive }, receipts);
 			sessions.push(session);
 			await session.refresh();
 			return session;
@@ -1088,8 +1180,7 @@ describe('workflow run session', () => {
 		const stopReply = deferred<WorkflowRunResponse>();
 		const decide = vi.fn<WorkflowRunApi['decide']>(() => decisionReply.promise);
 		const stop = vi.fn<WorkflowRunApi['stop']>(() => stopReply.promise);
-		const onRunCommitted = vi.fn();
-		const { session } = harness({ decide, stop }, onRunCommitted);
+		const { session } = harness({ decide, stop });
 		sessions.push(session);
 		await session.refresh();
 		const deciding = session.decide('op-review-1', 'approved', {});
@@ -1110,7 +1201,6 @@ describe('workflow run session', () => {
 		expect(await deciding).toBe(true);
 		await vi.waitFor(() => expect(session.loading).toBe(false));
 		expect(session.run).toMatchObject({ status: 'stopped', journalVersion: 5 });
-		expect(onRunCommitted.mock.calls.map(([committed]) => committed.journalVersion)).toEqual([5, 4]);
 	});
 
 	it('fences other actions while Stop is in flight', async () => {
@@ -1135,15 +1225,14 @@ describe('workflow run session', () => {
 		let owner = 'owner-a';
 		const receipts = new WorkflowRunReceipts(storage, () => owner);
 		const reply = deferred<WorkflowRunResponse>();
-		const onRunCommitted = vi.fn();
 		const addOperation = vi.fn<WorkflowRunApi['addOperation']>(() => reply.promise);
-		const stale = harness({ addOperation }, onRunCommitted, receipts);
+		const stale = harness({ addOperation }, receipts);
 		await stale.session.refresh();
 		const lateA = stale.session.addOperation('op-write', 'fix', {});
 		stale.session.dispose();
 		storage.removeAll();
 		owner = 'owner-b';
-		const replacement = harness({ addOperation: vi.fn(() => new Promise<never>(() => undefined)) }, undefined, receipts);
+		const replacement = harness({ addOperation: vi.fn(() => new Promise<never>(() => undefined)) }, receipts);
 		sessions.push(replacement.session);
 		await replacement.session.refresh();
 		void replacement.session.addOperation('op-write', 'fix', {});
@@ -1155,14 +1244,16 @@ describe('workflow run session', () => {
 		expect(storage.keys().map((entry) => [entry, storage.read(entry)])).toEqual(replacementKeys);
 		expect(stale.session.detail).toBe(detailBefore);
 		expect(stale.session.pendingAction).toBeNull();
-		expect(onRunCommitted).not.toHaveBeenCalled();
 	});
 
 	it('forgets the receipts of a run once it is archived', async () => {
 		const storage = memoryRunReceiptStorage();
 		const getRun = vi.fn<WorkflowRunApi['getRun']>().mockResolvedValue(detail());
 		const addOperation = vi.fn<WorkflowRunApi['addOperation']>().mockRejectedValue(new TypeError('network'));
-		const { session } = harness({ getRun, addOperation }, undefined, new WorkflowRunReceipts(storage, () => 'owner-a'));
+		const { session } = harness(
+			{ getRun, addOperation },
+			new WorkflowRunReceipts(storage, () => 'owner-a'),
+		);
 		sessions.push(session);
 		await session.refresh();
 		expect(await session.addOperation('op-write', 'fix', {})).toBe(false);

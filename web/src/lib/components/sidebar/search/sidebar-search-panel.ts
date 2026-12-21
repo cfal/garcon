@@ -36,6 +36,8 @@ export interface SidebarSearchPanelProps {
 	currentTime: Date;
 	highlightedIndex: number;
 	onQueryChange: (query: string) => void;
+	workflowFilter?: boolean;
+	onApplyFilter?: () => void;
 	onSelectChat: (chatId: string) => void;
 	onApplySavedSearch: (search: SavedChatSearch) => void;
 	onCreateSavedSearch: () => void;

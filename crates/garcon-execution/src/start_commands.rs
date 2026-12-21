@@ -224,6 +224,7 @@ impl StartCommands {
             input,
             turn_id,
             approved_project_path,
+            script_profile,
             script_permissions,
             kind,
             fence,
@@ -246,6 +247,7 @@ impl StartCommands {
                         Some(ManagedStartAttempt {
                             turn_id,
                             approved_project_path,
+                            script_profile,
                             script_permissions,
                             kind,
                             fence,
@@ -510,7 +512,10 @@ impl StartCommands {
         if self.ownership.has_pending(chat_id) {
             return Err(DomainError::new_ownership_transfer_pending().into());
         }
-        if self.support.chats.has_chat(chat_id) {
+        if !self.support.chats.can_register_chat(
+            chat_id,
+            managed.as_ref().and_then(|attempt| attempt.fence.child()),
+        ) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 format!("Session already exists: {chat_id}"),
@@ -566,11 +571,7 @@ impl StartCommands {
         apply_start_routing(&mut entry, &input.routing);
         entry.entry.permission_mode = input.permission_mode;
         if let Some(attempt) = &managed {
-            entry.entry.script_permissions = attempt
-                .script_permissions
-                .clone()
-                .map(garcon_contract::script_permissions::ScriptPermissions::workflow_child)
-                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF);
+            entry.entry.script_permissions = attempt.script_permissions.clone().unwrap_or_default();
         } else if input.origin == ChatStartOrigin::Scheduled {
             entry.entry.script_permissions =
                 garcon_contract::script_permissions::ScriptPermissions::OFF;
@@ -616,9 +617,15 @@ impl StartCommands {
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
+            approved_endpoint: managed
+                .as_ref()
+                .and_then(|attempt| attempt.fence.approved_endpoint())
+                .cloned(),
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
             script_control_guard: delegated.as_ref().and_then(|launch| launch.guard.clone()),
-            script_profile: if managed.is_none() && input.origin == ChatStartOrigin::Interactive {
+            script_profile: if let Some(attempt) = &managed {
+                attempt.script_profile
+            } else if input.origin == ChatStartOrigin::Interactive {
                 garcon_contract::script_permissions::ScriptTurnProfile::Interactive
             } else {
                 garcon_contract::script_permissions::ScriptTurnProfile::Unattended
@@ -813,6 +820,7 @@ impl StartCommands {
 struct ManagedStartAttempt {
     turn_id: String,
     approved_project_path: String,
+    script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     script_permissions: Option<garcon_contract::script_permissions::ScriptPermissions>,
     kind: ManagedStartKind,
     fence: ManagedAttemptFence,
@@ -858,12 +866,28 @@ enum StartLedgerCustody {
 }
 
 impl StartPreparation {
+    fn child_reservation(&self) -> Option<&garcon_chats::store::WorkflowChildReservation> {
+        self.fence.as_ref().and_then(ManagedAttemptFence::child)
+    }
+
     fn check_script_guard(&self) -> ExecutionOperationResult<()> {
         if let Some(guard) = &self.script_guard {
             guard.check()?;
         }
         Ok(())
     }
+
+    fn register_entry(&self) -> ExecutionOperationResult<()> {
+        let entry = self.entry_with_boundary();
+        let registered = if self.origin == ChatStartOrigin::AgentCommand {
+            self.chats.add_delegated_chat(entry)?
+        } else {
+            self.chats.register_chat(entry, self.child_reservation())?
+        };
+        self.registered.set(registered);
+        Ok(())
+    }
+
     fn entry_with_boundary(&self) -> NewChatRegistryEntry {
         let binding = create_preamble_boundary_binding(
             if self.snapshot.is_some() {
@@ -919,7 +943,7 @@ impl StartPreparation {
         if let Some(check) = &self.authority {
             check()?;
         }
-        if self.chats.has_chat(id) {
+        if !self.chats.can_register_chat(id, self.child_reservation()) {
             return Err(validation(
                 ErrorCode::CHAT_ID_COLLISION,
                 "Snapshot target already exists",
@@ -936,9 +960,7 @@ impl StartPreparation {
             return Err("Seeded snapshot target changed before registration".into());
         }
         self.promote_target(target)?;
-        self.registered
-            .set(self.chats.add_chat(self.entry_with_boundary())?);
-        Ok(())
+        self.register_entry()
     }
 }
 
@@ -962,7 +984,7 @@ impl DirectInputPreparation for StartPreparation {
         }
         delegated::check_signal(self.signal.as_ref())?;
         if let Some(snapshot) = &self.snapshot {
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -977,7 +999,7 @@ impl DirectInputPreparation for StartPreparation {
                 .await?;
             delegated::check_signal(self.signal.as_ref())?;
             (context.assert_admission_active)()?;
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Snapshot target already exists",
@@ -1012,7 +1034,7 @@ impl DirectInputPreparation for StartPreparation {
                 check()?;
             }
             (context.assert_admission_active)()?;
-            if self.chats.has_chat(id) {
+            if !self.chats.can_register_chat(id, self.child_reservation()) {
                 return Err(validation(
                     ErrorCode::CHAT_ID_COLLISION,
                     "Start target already exists",
@@ -1021,8 +1043,7 @@ impl DirectInputPreparation for StartPreparation {
                 .into());
             }
             self.promote_target(&self.target)?;
-            self.registered
-                .set(self.chats.add_chat(self.entry_with_boundary())?);
+            self.register_entry()?;
         }
         if !self.registered.get() {
             return Err(validation(

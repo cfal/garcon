@@ -23,16 +23,13 @@ impl WorkflowJournal {
         .unwrap();
     }
 
-    pub(in crate::workflows) async fn trace_sidebar_scans(&self) -> Arc<AtomicUsize> {
-        let count = Arc::new(AtomicUsize::new(0));
-        let observed = Arc::clone(&count);
-        self.trace_statements(move |sql| {
-            if sql.contains("FROM workflow_attempts") {
-                observed.fetch_add(1, Ordering::Relaxed);
-            }
+    pub(in crate::workflows) async fn cached_sidebar_run_count(&self) -> usize {
+        let revision = self.revision();
+        self.read_cancellable(&super::CancellationToken::new(), move |_, cache| {
+            Ok(cache.cached_run_count(revision))
         })
-        .await;
-        count
+        .await
+        .unwrap()
     }
 
     pub(in crate::workflows) async fn trace_write_starts<const N: usize>(

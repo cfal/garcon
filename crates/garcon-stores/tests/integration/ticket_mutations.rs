@@ -53,14 +53,12 @@ fn merge(target: &mut Value, extra: Value) {
 
 fn options(
     chats: Rc<RefCell<Vec<&'static str>>>,
-    commands_enabled: Rc<Cell<bool>>,
     invalidations: Rc<RefCell<Vec<u64>>>,
     listener_failure: Rc<Cell<bool>>,
     clock: Rc<ManualClock>,
 ) -> TicketServiceOptions {
     TicketServiceOptions {
         chat_exists: Rc::new(move |id| chats.borrow().contains(&id)),
-        commands_enabled: Rc::new(move || commands_enabled.get()),
         on_invalidated: Some(Rc::new(move |revision| {
             if listener_failure.get() {
                 return Err("Synthetic listener failure".into());
@@ -76,7 +74,6 @@ struct Fixture {
     root: tempfile::TempDir,
     tickets: TicketService,
     chats: Rc<RefCell<Vec<&'static str>>>,
-    commands_enabled: Rc<Cell<bool>>,
     invalidations: Rc<RefCell<Vec<u64>>>,
     listener_failure: Rc<Cell<bool>>,
     clock: Rc<ManualClock>,
@@ -88,7 +85,6 @@ impl Fixture {
     fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let chats = Rc::new(RefCell::new(vec![CHAT_ID, OTHER_CHAT_ID]));
-        let commands_enabled = Rc::new(Cell::new(true));
         let invalidations = Rc::new(RefCell::new(Vec::new()));
         let listener_failure = Rc::new(Cell::new(false));
         let clock = Rc::new(ManualClock::new(
@@ -98,7 +94,6 @@ impl Fixture {
             root.path(),
             options(
                 chats.clone(),
-                commands_enabled.clone(),
                 invalidations.clone(),
                 listener_failure.clone(),
                 clock.clone(),
@@ -108,7 +103,6 @@ impl Fixture {
             tickets,
             root,
             chats,
-            commands_enabled,
             invalidations,
             listener_failure,
             clock,
@@ -244,7 +238,6 @@ impl Fixture {
             self.root.path(),
             options(
                 self.chats.clone(),
-                self.commands_enabled.clone(),
                 self.invalidations.clone(),
                 self.listener_failure.clone(),
                 self.clock.clone(),
@@ -734,7 +727,7 @@ fn checks_store_before_retry_identity_and_writes() {
 }
 
 #[test]
-fn retry_lookup_precedes_deleted_chat_existence_but_not_current_settings() {
+fn replays_declared_chat_receipts_but_rejects_new_writes_after_chat_deletion() {
     let mut fixture = Fixture::new();
     let first = fixture
         .call(
@@ -743,12 +736,6 @@ fn retry_lookup_precedes_deleted_chat_existence_but_not_current_settings() {
         )
         .unwrap();
     fixture.drop_chat(CHAT_ID);
-    assert_eq!(fixture.retry(1).unwrap(), first);
-
-    fixture.commands_enabled.set(false);
-    let error = fixture.retry(1).unwrap_err();
-    assert_eq!(code(error.as_ref()), ErrorCode::TICKET_COMMANDS_DISABLED);
-    fixture.commands_enabled.set(true);
     assert_eq!(fixture.retry(1).unwrap(), first);
 
     let error = fixture
@@ -762,19 +749,22 @@ fn retry_lookup_precedes_deleted_chat_existence_but_not_current_settings() {
 }
 
 #[test]
-fn disabled_commands_leave_human_management_available_and_retain_tickets_after_source_deletion() {
+fn observed_chat_can_claim_a_human_ticket_and_source_deletion_retains_both_tickets() {
     let mut fixture = Fixture::new();
-    fixture.commands_enabled.set(false);
     let first = fixture.create(json!({})).ticket;
-    let error = fixture
+    let claimed = fixture
         .markup(
             json!({"action":"claim","ticketId":first.id,"expectedRevision":1}),
             "claim",
         )
-        .unwrap_err();
-    assert_eq!(code(error.as_ref()), ErrorCode::TICKET_COMMANDS_DISABLED);
+        .unwrap();
+    assert_eq!(
+        claimed.ticket.assignee,
+        Some(TicketOwner::Chat {
+            chat_id: CHAT_ID.into()
+        })
+    );
 
-    fixture.commands_enabled.set(true);
     let second = fixture
         .markup(
             json!({"action":"create","input":{"title":"Observed","project":"Project"}}),

@@ -42,7 +42,7 @@
 		onShowDisplay: (returnFocus: () => void) => void;
 		chats: ChatSessionRecord[];
 		projection: SidebarChatListProjection;
-		workflowControls?: SidebarWorkflowControls;
+		workflowControls?: SidebarWorkflowControls & { readonly hasCompleteRoster?: boolean };
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
@@ -174,25 +174,23 @@
 	);
 	const canApplySortPreset = $derived(
 		displayOptions.sortMode === 'manual' &&
-			workflowControls?.filter !== 'workflows' &&
 			!reorder.busy &&
 			!isLoading &&
 			!selection.isActive &&
-			chats.length > 0,
+			(chats.length > 0 || Boolean(workflowControls?.runs?.length)),
 	);
 	let collapseDelegatedChatsByDefault = $derived(
 		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
 	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
 	let actionableChatIdSet = $derived(new Set(actionableChatIds));
-	let chatOnlyView = $derived(workflowControls === undefined || workflowControls.filter === 'chats');
 	let visibleUnreadChatIds = $derived.by(() =>
 		sidebarSearch.filteredChats
 			.filter(
 				(chat) =>
 					chat.isUnread &&
 					Boolean(chat.lastActivityAt) &&
-					(chatOnlyView || actionableChatIdSet.has(chat.id)),
+					(workflowControls === undefined || actionableChatIdSet.has(chat.id)),
 			)
 			.map((chat) => chat.id),
 	);
@@ -223,7 +221,6 @@
 	}
 
 	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
-		if (workflowControls?.filter === 'workflows') return;
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
@@ -268,7 +265,17 @@
 
 	$effect(() => {
 		if (isLoading || !rosterReady) return;
-		const roster = chats;
+		if (workflowControls && !workflowControls.hasCompleteRoster) return;
+		const roster = workflowControls?.runs
+			? [
+					...chats,
+					...workflowControls.runs.map((run) => ({
+						id: run.runId,
+						projectPath: run.projectPath,
+						executorId: run.executorId,
+					})),
+				]
+			: chats;
 		untrack(() => projectCollapse.pruneGroupChoices(roster));
 	});
 

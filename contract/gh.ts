@@ -19,41 +19,18 @@ export interface GhResults {
   getStatus: GhStatusResponse;
   listPullRequests: PullRequestListResult;
   getPullRequest: PullRequestDetail;
-  getPullRequestReviewTarget: PullRequestReviewTarget;
-  createPullRequestComment: PullRequestCommentRef;
-  minimizePullRequestComment: PullRequestCommentMinimized;
 }
 
 export interface GhRequests {
   getStatus: Record<string, never>;
-  listPullRequests: { projectPath: string; repository?: GhRepositoryIdentity };
+  listPullRequests: { projectPath: string };
   getPullRequest: { projectPath: string; repository: GhRepositoryIdentity; number: number };
-  getPullRequestReviewTarget: { projectPath: string; repository: GhRepositoryIdentity; number: number; marker: string };
-  createPullRequestComment: { projectPath: string; repository: GhRepositoryIdentity; actor: GhActorIdentity; number: number; body: string; expected: { state: 'open'; headRefOid: string } };
-  minimizePullRequestComment: { projectPath: string; repository: GhRepositoryIdentity; actor: GhActorIdentity; commentId: string };
 }
 
 export interface GhRepositoryIdentity {
   host: string;
   nameWithOwner: string;
 }
-
-export interface GhActorIdentity {
-  id: string;
-  login: string;
-}
-
-export const GH_MUTATIONS = [
-  'createPullRequestComment', 'minimizePullRequestComment',
-] as const satisfies readonly (keyof GhRequests)[];
-
-export function isGhMutation(method: keyof GhRequests): boolean {
-  return (GH_MUTATIONS as readonly string[]).includes(method);
-}
-
-export const GH_COMMENT_BODY_MAX_LENGTH = 65_536;
-export const GH_COMMENT_MARKER_MAX_LENGTH = 256;
-export const GH_COMMENT_ID_MAX_LENGTH = 256;
 
 export type PullRequestState = 'open' | 'closed' | 'merged';
 export type PullRequestChecksState = 'passing' | 'failing' | 'pending' | 'none';
@@ -105,30 +82,6 @@ export interface PullRequestListResult {
   pulls: PullRequestSummary[];
   repo: { nameWithOwner: string; url: string } | null;
   viewerLogin: string | null;
-}
-
-export interface PullRequestCommentRef {
-  id: string;
-  url: string;
-}
-
-export interface PullRequestMarkedComment extends PullRequestCommentRef {
-  marker: string;
-  isMinimized: boolean;
-  author: GhActorIdentity | null;
-}
-
-export interface PullRequestReviewTarget {
-  repository: GhRepositoryIdentity;
-  viewer: GhActorIdentity;
-  number: number;
-  state: PullRequestState;
-  headRefOid: string;
-  markedComments: PullRequestMarkedComment[];
-}
-
-export interface PullRequestCommentMinimized {
-  minimized: boolean;
 }
 
 export interface PullRequestReviewCommentItem {

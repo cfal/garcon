@@ -41,10 +41,25 @@ fn attention(
 
 fn sidebar_snapshot() -> WorkflowSidebarResponse {
     WorkflowSidebarResponse {
+        orders: Default::default(),
         revision: JsSafeU64::new(12).unwrap(),
+        run_ids: Some(vec![
+            "1783725900000123".parse().unwrap(),
+            "1783725900000124".parse().unwrap(),
+            "1783725900000125".parse().unwrap(),
+        ]),
         runs: vec![
             WorkflowSidebarRun {
-                run_id: "run-synthetic".into(),
+                project_path: Default::default(),
+                executor_id: Default::default(),
+                is_pinned: Default::default(),
+                is_archived: Default::default(),
+                child_chat_ids: vec!["1700000000000001".parse().unwrap()],
+                owned_chat_ids: vec![
+                    "1700000000000001".parse().unwrap(),
+                    "1700000000000003".parse().unwrap(),
+                ],
+                run_id: "1783725900000123".into(),
                 name: "Synthetic run".into(),
                 status: WorkflowRunStatus::Running,
                 origin: WorkflowRunOrigin::Manual,
@@ -59,18 +74,26 @@ fn sidebar_snapshot() -> WorkflowSidebarResponse {
                         attempt: 1,
                         chat_id: "1700000000000001".into(),
                         attempt_count: 2,
+                        active: false,
                     },
                     SidebarAttemptLink {
                         operation_id: "run/run-synthetic/1".into(),
                         attempt: 2,
                         chat_id: "1700000000000002".into(),
                         attempt_count: 1,
+                        active: true,
                     },
                 ],
                 links_truncated: false,
             },
             WorkflowSidebarRun {
-                run_id: "run-scheduled".into(),
+                project_path: Default::default(),
+                executor_id: Default::default(),
+                is_pinned: Default::default(),
+                is_archived: Default::default(),
+                child_chat_ids: Vec::new(),
+                owned_chat_ids: vec!["1700000000000004".parse().unwrap()],
+                run_id: "1783725900000124".into(),
                 name: "Scheduled run".into(),
                 status: WorkflowRunStatus::Completed,
                 origin: WorkflowRunOrigin::Schedule {
@@ -130,9 +153,10 @@ async fn serves_the_exact_sidebar_snapshot_body() {
         body,
         json!({
             "revision": 12,
+            "runIds": ["1783725900000123","1783725900000124","1783725900000125"],
             "runs": [
                 {
-                    "runId": "run-synthetic",
+                    "runId": "1783725900000123",
                     "name": "Synthetic run",
                     "status": "running",
                     "origin": {"kind": "manual"},
@@ -158,13 +182,17 @@ async fn serves_the_exact_sidebar_snapshot_body() {
                             "operationId": "run/run-synthetic/1",
                             "attempt": 2,
                             "chatId": "1700000000000002",
-                            "attemptCount": 1
+                            "attemptCount": 1,
+                            "active": true
                         }
                     ],
+                    "childChatIds":["1700000000000001"],
+                    "ownedChatIds":["1700000000000001","1700000000000003"],
+                    "isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                     "linksTruncated": false
                 },
                 {
-                    "runId": "run-scheduled",
+                    "runId": "1783725900000124",
                     "name": "Scheduled run",
                     "status": "completed",
                     "origin": {
@@ -183,9 +211,13 @@ async fn serves_the_exact_sidebar_snapshot_body() {
                     },
                     "hasUnresolvedAttempts": false,
                     "links": [],
+                    "childChatIds":[],
+                    "ownedChatIds":["1700000000000004"],
+                    "isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
                     "linksTruncated": true
                 }
             ],
+            "orders":{"pinned":[],"normal":[],"archived":[]},
             "hasMoreTerminal": true
         })
     );
@@ -236,7 +268,27 @@ async fn registers_only_a_read_only_get_route_without_path_aliases() {
 }
 
 #[tokio::test]
-async fn rejects_every_sidebar_query_parameter_before_the_service() {
+async fn passes_the_history_offset_to_the_sidebar_read() {
+    let recorder = Rc::new(Recorder::default());
+    let mut page = sidebar_response();
+    page.run_ids = None;
+    *recorder.sidebar.borrow_mut() = Some(page);
+    let routes = run_routes(recorder.clone());
+    let (status, body) = call(
+        &routes,
+        Method::GET,
+        &format!("{SIDEBAR_PATH}?offset=256"),
+        None,
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert!(body.get("runIds").is_none());
+    assert_eq!(*recorder.calls.borrow(), ["sidebar:256"]);
+}
+
+#[tokio::test]
+async fn rejects_invalid_sidebar_query_parameters_before_the_service() {
     let recorder = Rc::new(Recorder::default());
     let routes = run_routes(recorder.clone());
     for query in [
@@ -247,6 +299,9 @@ async fn rejects_every_sidebar_query_parameter_before_the_service() {
         "?origin=manual",
         "?cursor=1",
         "?limit=5",
+        "?offset=-1",
+        "?offset=1&offset=2",
+        "?offset=abc",
         "?foo=bar",
         "?executorId=local&executorId=other",
     ] {

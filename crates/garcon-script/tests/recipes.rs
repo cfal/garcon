@@ -517,21 +517,14 @@ fn max_plain_text_payloads_are_bound_as_data_not_python() {
 fn every_bundled_script_example_executes_against_a_typed_host() {
     use garcon_contract::script::{ScriptFunction, preamble::render_script_preamble};
     use garcon_contract::script_permissions::{
-        EffectiveScriptRule, ScriptPermissionKey, ScriptPermissionValue, ScriptTurnProfile,
+        ExecutorScriptRules, ScriptPermissionKey, ScriptPermissionValue, ScriptPermissions,
+        ScriptTurnProfile, resolve_script_policy,
     };
-    let policy = ScriptPermissionKey::ALL
-        .into_iter()
-        .map(|key| {
-            (
-                key,
-                EffectiveScriptRule {
-                    value: ScriptPermissionValue::Allow,
-                    global_value: ScriptPermissionValue::Allow,
-                    constraint: None,
-                },
-            )
-        })
-        .collect();
+    let policy = resolve_script_policy(
+        &ExecutorScriptRules::preset(|_| ScriptPermissionValue::Allow),
+        &ScriptPermissions::default(),
+        ScriptTurnProfile::Interactive,
+    );
     let text = render_script_preamble(
         &policy,
         ScriptTurnProfile::Interactive,
@@ -589,28 +582,16 @@ fn tickets_list_defaults_match_an_empty_keyword_expansion() {
 fn read_chat_example_replays_without_detail_permission() {
     use garcon_contract::script::preamble::render_script_preamble;
     use garcon_contract::script_permissions::{
-        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey as Key,
-        ScriptPermissionValue as Value, ScriptPermissions, ScriptTurnProfile,
-        resolve_script_policy,
+        ExecutorScriptRules, ScriptPermissionKey as Key, ScriptPermissionValue as Value,
+        ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
     };
 
     let profile = ScriptTurnProfile::Interactive;
     let supported = [Key::ReadChat, Key::ReadChatDetails];
     let render = |details| {
-        let defaults = ScriptDefaults::try_from(std::collections::BTreeMap::from([
-            (Key::ReadChat, Value::Allow),
-            (Key::ReadChatDetails, details),
-        ]))
-        .unwrap();
-        let policy = resolve_script_policy(
-            true,
-            &defaults,
-            &ScriptPermissions::default(),
-            ExecutorScriptLimits {
-                allow_workspace_reads: true,
-            },
-            profile,
-        );
+        let mut rules = ExecutorScriptRules::default();
+        rules.rules.insert(Key::ReadChatDetails, details);
+        let policy = resolve_script_policy(&rules, &ScriptPermissions::default(), profile);
         render_script_preamble(&policy, profile, &supported).unwrap()
     };
     let basic = render(Value::Deny);

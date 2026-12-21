@@ -1375,7 +1375,7 @@
       }
     },
     {
-      "name": "settings-agent-commands-not-object",
+      "name": "settings-features-string",
       "http": {
         "method": "PUT",
         "path": "/api/v1/app/settings",
@@ -1385,65 +1385,26 @@
       }
     },
     {
-      "name": "settings-agent-commands-null",
+      "name": "settings-transcript-search-missing-enabled",
       "http": {
         "method": "PUT",
         "path": "/api/v1/app/settings",
         "json": {
           "features": {
-            "agentCommands": null
+            "transcriptSearch": {}
           }
         }
       }
     },
     {
-      "name": "settings-agent-commands-array",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": []
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-agent-commands-empty-object",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {}
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-search-before-agent-commands",
+      "name": "settings-title-before-features",
       "http": {
         "method": "PUT",
         "path": "/api/v1/app/settings",
         "json": {
           "features": {
             "transcriptSearch": {
-              "enabled": "yes"
-            },
-            "agentCommands": "x"
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-title-before-agent-commands",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {
-              "tickets": 1
+              "enabled": 1
             }
           },
           "ui": {
@@ -1481,46 +1442,6 @@
           "features": {
             "transcriptSearch": {
               "enabled": 1
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-agent-commands-scalar",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": true
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-agent-commands-key-not-boolean",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {
-              "schedule": "yes"
-            }
-          }
-        }
-      }
-    },
-    {
-      "name": "settings-agent-commands-unknown-key-ignored",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {
-              "unknownFlag": true
             }
           }
         }
@@ -1838,21 +1759,6 @@
       }
     },
     {
-      "name": "settings-put-features-agent-commands",
-      "http": {
-        "method": "PUT",
-        "path": "/api/v1/app/settings",
-        "json": {
-          "features": {
-            "agentCommands": {
-              "schedule": false,
-              "tickets": false
-            }
-          }
-        }
-      }
-    },
-    {
       "name": "settings-put-features-transcript-search-enable",
       "http": {
         "method": "PUT",
@@ -1875,10 +1781,6 @@
           "features": {
             "transcriptSearch": {
               "enabled": false
-            },
-            "agentCommands": {
-              "schedule": true,
-              "tickets": true
             }
           }
         }

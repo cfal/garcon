@@ -40,23 +40,6 @@ afterEach(() => {
 });
 
 describe('script permission denial links', () => {
-	it('opens the workspace script master controls for a workspace-disabled denial', async () => {
-		const { navigation, openSettings } = setup();
-		const { container } = render(ScriptDenialNavigationTestHost, {
-			navigation,
-			content: { ...baseContent, denialCause: 'workspace-disabled' },
-		});
-
-		const button = await screen.findByRole('button', { name: 'Review Script permissions' });
-		expect(
-			container.querySelector('[data-script-denial-guidance="workspace-disabled"]')?.textContent,
-		).toBe(
-			'Turn on agent commands and allow garcon-script in Settings > Permissions under Script permissions.',
-		);
-		await fireEvent.click(button);
-		expect(openSettings).toHaveBeenCalledWith('permissions', { section: 'scripts' });
-	});
-
 	it('opens the captured executor for an executor-limit denial', async () => {
 		const { navigation, openSettings } = setup();
 		const { container } = render(ScriptDenialNavigationTestHost, {
@@ -67,9 +50,9 @@ describe('script permission denial links', () => {
 		const button = await screen.findByRole('button', { name: 'Review Worker permissions' });
 		expect(
 			container.querySelector('[data-script-denial-guidance="executor-limit"]')?.textContent,
-		).toBe('Worker blocks workspace reads for scripts.');
+		).toBe('Worker limits where Script can work.');
 		await fireEvent.click(button);
-		expect(openSettings).toHaveBeenCalledWith('permissions', {
+		expect(openSettings).toHaveBeenCalledWith('executors', {
 			section: 'executors',
 			executorId: remoteExecutor.id,
 		});
@@ -117,7 +100,7 @@ describe('script permission denial links', () => {
 				mode,
 			});
 			const button = await screen.findByRole('button', {
-				name: "Review this chat's Script permissions",
+				name: "Review executor Script rules",
 			});
 			await fireEvent.click(button);
 			expect(open).toHaveBeenLastCalledWith(button);
@@ -168,7 +151,7 @@ describe('script permission denial links', () => {
 		const { navigation } = setup();
 		navigation.registerRuleOpener({ target, ownershipBoundaryOrdinal: 5 }, vi.fn());
 		render(ScriptDenialNavigationTestHost, { navigation, content: baseContent });
-		await screen.findByRole('button', { name: "Review this chat's Script permissions" });
+		await screen.findByRole('button', { name: "Review executor Script rules" });
 
 		navigation.registerRuleOpener(
 			{ target: { ...target, chatId: 'chat-2' }, ownershipBoundaryOrdinal: 1 },
@@ -176,7 +159,7 @@ describe('script permission denial links', () => {
 		);
 		await waitFor(() =>
 			expect(
-				screen.queryByRole('button', { name: "Review this chat's Script permissions" }),
+				screen.queryByRole('button', { name: "Review executor Script rules" }),
 			).toBeNull(),
 		);
 	});
@@ -199,7 +182,6 @@ describe('script permission denial links', () => {
 
 	it('renders no navigation controls without the private workspace context', () => {
 		for (const denialCause of [
-			'workspace-disabled',
 			'executor-limit',
 			'turn-profile',
 			'rule',

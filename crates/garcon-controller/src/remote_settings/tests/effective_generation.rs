@@ -84,11 +84,7 @@ impl AppSettingsHost for Fixture {
         panic!("the effective route does not validate a mutation")
     }
 
-    async fn set_search_enabled(
-        &self,
-        _: bool,
-        _: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, _: bool) -> Result<(), SearchSettingsError> {
         panic!("the effective route does not write settings")
     }
 }

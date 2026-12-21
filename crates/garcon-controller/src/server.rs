@@ -98,7 +98,6 @@ use super::workflows::open_workflow_journal;
 use super::workspace_features::{WorkspaceFeaturesOptions, compose_workspace_features};
 use super::workspace_lease::{ControllerLease, acquire_controller_lease};
 use super::workspace_version::open_workspace;
-use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 pub use garcon_base::panic_containment::install_panic_hook;
 pub use garcon_base::runtime_thread::run_on_server_thread;
@@ -360,14 +359,6 @@ impl Controller {
         })
     }
 
-    pub fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
-        self.resources
-            .features
-            .as_ref()
-            .expect("workspace features were initialized")
-            .reviews()
-    }
-
     pub fn fatal_shutdown_token(&self) -> CancellationToken {
         self.fatal_shutdown.clone()
     }
@@ -424,26 +415,11 @@ trait StartupStores {
         Ok(TelegramSettingsStore::open(directory, clock).await?)
     }
 
-    async fn reviews(
-        &mut self,
-        workspace: &Path,
-        now_ms: i64,
-    ) -> garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews {
-        garcon_pull_request_reviews::setup_worker::prepare_reviews(workspace, now_ms).await
-    }
-
     fn ledger_cache_size(&self) -> Option<usize> {
         None
     }
 
-    fn before_start(&self, _features: &crate::workspace_features::WorkspaceFeatures) {}
-
-    fn before_bind(
-        &mut self,
-        _tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>,
-        _features: &crate::workspace_features::WorkspaceFeatures,
-    ) {
-    }
+    fn before_bind(&mut self, _tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>) {}
 }
 
 struct DefaultStores;
@@ -505,9 +481,6 @@ async fn bind_controller(
     let local = start_local_executor(&startup, start_local, &mut resources.local_executor).await?;
     let prepared_tickets =
         garcon_stores::tickets::setup::prepare_tickets(lease.workspace_dir()).await;
-    let prepared_reviews = startup_stores
-        .reviews(lease.workspace_dir(), clock.now_ms())
-        .await;
     let workflow_journal = open_workflow_journal(
         lease.workspace_dir(),
         clock.clone(),
@@ -547,7 +520,6 @@ async fn bind_controller(
         FeatureInputs {
             workflow_journal,
             telegram,
-            prepared_reviews,
             telegram_transport,
         },
         FeatureSlots {
@@ -598,10 +570,8 @@ async fn bind_controller(
         features.executor_sockets,
         routes,
     );
-    startup_stores.before_start(features.features);
-    features.features.start()?;
     features.workflows.start();
-    startup_stores.before_bind(&tickets, features.features);
+    startup_stores.before_bind(&tickets);
     let BoundListeners {
         listener,
         address,
@@ -708,9 +678,7 @@ mod tests {
             .unwrap()
     }
 
-    type ObserveStores = Box<
-        dyn FnOnce(Rc<garcon_stores::tickets::setup::TicketRuntime>, Rc<PullRequestReviewsRuntime>),
-    >;
+    type ObserveTickets = Box<dyn FnOnce(Rc<garcon_stores::tickets::setup::TicketRuntime>)>;
 
     #[derive(Default)]
     pub(super) struct ResourceObservations {
@@ -723,7 +691,7 @@ mod tests {
     #[derive(Default)]
     pub(super) struct StoreStartup {
         pub ledger_connection_cache_size: Option<usize>,
-        pub before_listener_bind: Option<ObserveStores>,
+        pub before_listener_bind: Option<ObserveTickets>,
     }
 
     impl StartupStores for StoreStartup {
@@ -731,36 +699,10 @@ mod tests {
             self.ledger_connection_cache_size
         }
 
-        fn before_bind(
-            &mut self,
-            tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>,
-            features: &crate::workspace_features::WorkspaceFeatures,
-        ) {
+        fn before_bind(&mut self, tickets: &Rc<garcon_stores::tickets::setup::TicketRuntime>) {
             if let Some(observe) = self.before_listener_bind.take() {
-                observe(tickets.clone(), features.reviews());
+                observe(tickets.clone());
             }
-        }
-    }
-
-    impl StartupStores for garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions {
-        async fn reviews(
-            &mut self,
-            workspace: &Path,
-            now_ms: i64,
-        ) -> garcon_pull_request_reviews::setup_worker::PreparedPullRequestReviews {
-            garcon_pull_request_reviews::setup_worker::prepare_reviews_with_test_options(
-                workspace,
-                now_ms,
-                std::mem::take(self),
-            )
-            .await
-        }
-    }
-
-    struct ClosedReviews;
-    impl StartupStores for ClosedReviews {
-        fn before_start(&self, features: &crate::workspace_features::WorkspaceFeatures) {
-            features.reviews().close_blocking();
         }
     }
 
@@ -827,18 +769,6 @@ mod tests {
                 stores,
             )
             .await
-        }
-
-        async fn start_with_reviews(
-            config: ServerConfig,
-            local: Option<Rc<dyn ExecutionRuntimeApi>>,
-            reviews: garcon_stores::pull_request_reviews::store::ReviewStoreTestOptions,
-        ) -> Result<Self, Box<dyn Error>> {
-            let options = match local {
-                Some(local) => ControllerOptions::with_local_runtime(config, local),
-                None => ControllerOptions::without_local(config),
-            };
-            Self::start_with_stores(for_test(options), reviews).await
         }
 
         pub(super) fn with_test_shutdown_timeout(mut self, timeout: Duration) -> Self {
@@ -974,41 +904,6 @@ mod tests {
                 assert_eq!(local.disposal_count(), 1);
                 assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
                 assert!(!workspace.join(WORKSPACE_LOCK_NAME).exists());
-            })
-            .await;
-    }
-
-    #[tokio::test]
-    async fn review_dispatcher_failure_aborts_startup_before_binding() {
-        use garcon_contract::error_codes::ErrorCode;
-        use garcon_interface::domain_error::as_domain_error;
-
-        LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let mut config = config(root.path());
-                let config_dir = PathBuf::from(&config.config_dir);
-                let lock = PathBuf::from(&config.workspace_dir).join(WORKSPACE_LOCK_NAME);
-                let occupied = tokio::net::TcpListener::bind(("127.0.0.1", 0))
-                    .await
-                    .unwrap();
-                config.port = occupied.local_addr().unwrap().port();
-                let local = Rc::new(TestLocal::without_agents(None));
-
-                let result = Controller::start_with_stores(
-                    for_test(ControllerOptions::with_local_runtime(config, local.clone())),
-                    ClosedReviews,
-                )
-                .await;
-                let error = result.err().unwrap();
-                assert_eq!(
-                    as_domain_error(error.as_ref()).map(|error| error.code),
-                    Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
-                    "{error}"
-                );
-                assert_eq!(local.disposal_count(), 1);
-                assert!(!cli_endpoint(&config_dir).await.is_present().await.unwrap());
-                assert!(!lock.exists());
             })
             .await;
     }
@@ -2383,34 +2278,6 @@ mod tests {
                     let settings = garcon_js::json::parse(&body).unwrap();
                     assert_eq!(settings["projectBasePath"], expected);
                 }
-            })
-            .await;
-    }
-
-    #[tokio::test]
-    async fn serves_the_review_routes_from_the_features_composed_after_the_chat_surface() {
-        LocalSet::new()
-            .run_until(async {
-                let root = tempfile::tempdir().unwrap();
-                let mut config = config(root.path());
-                config.auth_disabled = true;
-                let controller = Controller::start_for_test(config).await.unwrap();
-                let (status, body) =
-                    get_fixture_route(&controller, "/api/v1/pull-request-reviews").await;
-                assert!(status.starts_with("HTTP/1.1 200 "), "{status}: {body}");
-                let snapshot = garcon_js::json::parse(&body).unwrap();
-                assert_eq!(
-                    garcon_js::json::stringify(&snapshot),
-                    r#"{"revision":0,"repositories":[],"inbox":[],"recentRuns":[]}"#
-                );
-                let (status, _) =
-                    get_fixture_route(&controller, "/api/v1/pull-request-reviews/runs/recovery")
-                        .await;
-                assert!(status.starts_with("HTTP/1.1 200 "), "{status}");
-                let reviews = controller.reviews();
-                assert!(!reviews.references_api_provider("unused"));
-                controller.shutdown().await.unwrap();
-                assert!(reviews.references_api_provider("unused"));
             })
             .await;
     }

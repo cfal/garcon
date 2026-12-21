@@ -240,7 +240,6 @@ pub struct ExecutorManager {
     quiescing: Cell<bool>,
     cli_dispatcher: RefCell<Option<Rc<ControllerCliDispatcher>>>,
     cli_settings: RefCell<Option<Rc<garcon_stores::settings::SettingsStore>>>,
-    cli_settings_subscription: RefCell<Option<Subscription>>,
     guards: RefCell<ExecutorConfigGuards>,
     remote_factory: Rc<dyn RemoteExecutorFactory>,
     resolve_credential: ResolveExecutorCredential,
@@ -314,7 +313,6 @@ impl ExecutorManager {
                 quiescing: Cell::default(),
                 cli_dispatcher: RefCell::default(),
                 cli_settings: RefCell::default(),
-                cli_settings_subscription: RefCell::default(),
                 guards: RefCell::default(),
                 remote_factory: options.remote_factory,
                 resolve_credential: options.resolve_credential,
@@ -338,24 +336,7 @@ impl ExecutorManager {
         settings: Rc<garcon_stores::settings::SettingsStore>,
     ) {
         self.revoke_cli_authorizations();
-        let manager = Rc::downgrade(self);
-        let observed = RefCell::new(settings.cli_defaults());
-        let subscription = settings.on_change(Rc::new(move |_| {
-            if let Some(manager) = manager.upgrade() {
-                let defaults = manager
-                    .cli_settings
-                    .borrow()
-                    .as_ref()
-                    .and_then(|settings| settings.cli_defaults());
-                if *observed.borrow() != defaults {
-                    observed.replace(defaults);
-                    manager.revoke_cli_authorizations();
-                }
-            }
-            Ok(())
-        }));
         self.cli_settings.replace(Some(settings));
-        self.cli_settings_subscription.replace(Some(subscription));
     }
 
     fn revoke_cli_authorizations(&self) {
@@ -796,7 +777,25 @@ impl ExecutorManager {
         assert_current: Option<AssertExecutorAuthority>,
     ) -> impl Future<Output = ExecutionOperationResult<RemoteExecutorConfig>> + use<> {
         self.mutate(assert_current, move |manager, _| async move {
-            Ok(manager.config.create(request, public_base).await?)
+            let initial = manager
+                .cli_settings
+                .borrow()
+                .as_ref()
+                .map(|settings| {
+                    settings.script_policy().ok_or_else(|| {
+                        DomainError::new(
+                            ErrorCode::SCRIPT_POLICY_UNAVAILABLE,
+                            "Executor defaults unavailable",
+                            503,
+                            true,
+                        )
+                    })
+                })
+                .transpose()?;
+            Ok(manager
+                .config
+                .create_with_defaults(request, public_base, initial)
+                .await?)
         })
     }
 
@@ -845,11 +844,7 @@ impl ExecutorManager {
         assert_current: AssertExecutorAuthority,
     ) -> impl Future<Output = ExecutionOperationResult<ExecutorScriptPolicySnapshot>> + use<> {
         let operation = self.mutate(Some(assert_current.clone()), move |manager, _| async move {
-            let settings = manager.cli_settings.borrow().clone();
-            Ok(manager
-                .config
-                .set_script_policy(id, request, settings)
-                .await?)
+            Ok(manager.config.set_script_policy(id, request).await?)
         });
         async move {
             let snapshot = operation.await?;

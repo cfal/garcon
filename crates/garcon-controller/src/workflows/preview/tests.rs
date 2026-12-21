@@ -60,6 +60,8 @@ fn program(actions: Vec<WorkflowAction>) -> WorkflowProgram {
 
 fn target() -> WorkflowTarget {
     WorkflowTarget {
+        model_spec: None,
+        project_spec: None,
         executor_id: "local".into(),
         project_path: "/projects/synthetic".into(),
         agent_id: "agent-a".into(),
@@ -182,7 +184,7 @@ fn shows_every_inherited_setting_of_an_agent_action() {
     assert_eq!(
         shown.settings,
         WorkflowSettings {
-            script_permissions: None,
+            script_permissions: Some(ScriptPermissions::default()),
             executor_id: Some("local".into()),
             project_path: Some("/projects/synthetic".into()),
             agent_id: Some("agent-a".into()),
@@ -191,6 +193,7 @@ fn shows_every_inherited_setting_of_an_agent_action() {
             thinking_mode: Some(ThinkingMode::None),
             api_provider_id: None,
             model_endpoint_id: None,
+            ..WorkflowSettings::default()
         }
     );
     assert_eq!(
@@ -203,6 +206,14 @@ fn shows_every_inherited_setting_of_an_agent_action() {
             "thinkingMode",
             "permissionMode"
         ]
+    );
+    assert_eq!(
+        json!(shown.settings.script_permissions),
+        json!({"mode":"executor"})
+    );
+    assert_eq!(
+        preview.resolved[0].target.script_permissions,
+        shown.settings.script_permissions
     );
     assert_eq!(shown.max_activations, 6);
 }
@@ -359,6 +370,7 @@ fn resolves_shell_to_an_offered_command_mode_and_charges_only_effects() {
     );
     let mut elsewhere = action("elsewhere", WorkflowActionKind::Shell);
     elsewhere.settings.executor_id = Some("remote-b".into());
+    elsewhere.settings.project_path = Some("/remote".into());
     let missing = preview(
         &program(vec![elsewhere]),
         &defaults(PermissionMode::Default),
@@ -482,4 +494,83 @@ fn wide_programs_share_the_same_executor_fork_capability() {
             BTreeMap::from([(("local".to_owned(), "agent-a".to_owned()), true)])
         );
     }
+}
+
+#[test]
+fn shared_role_requires_the_selected_model_on_each_executor() {
+    let mut local = action("primary", WorkflowActionKind::Agent);
+    local.settings.agent_id = Some("agent-a".into());
+    local.settings.model = Some("native-b".into());
+    let mut remote = local.clone();
+    remote.id = "secondary".into();
+    remote.settings.executor_id = Some("remote".into());
+    remote.settings.project_path = Some("/remote".into());
+    let mut available = catalogs(&[("agent-a", false, false)]);
+    let mut stale = catalog("agent-a", false, false);
+    stale["catalog"]["agents"][0]["models"]
+        .as_array_mut()
+        .unwrap()
+        .pop();
+    available.insert(("remote".into(), "agent-a".into()), stale);
+    let planned = preview(
+        &program(vec![local, remote]),
+        &defaults(PermissionMode::Default),
+        &available,
+    );
+    assert_eq!(planned.actions.len(), 1);
+    assert_eq!(planned.actions[0].action_id, "primary");
+    assert_eq!(codes(&planned), ["workflow-agent-selection"]);
+    let reason = &planned.diagnostics[0].message;
+    assert!(
+        reason.contains("remote") && reason.contains("native-b"),
+        "{reason}"
+    );
+}
+
+#[test]
+fn partial_routes_show_known_settings_without_approving_a_destination() {
+    let mut model = action("model", WorkflowActionKind::Agent);
+    model.settings.executor_id = Some("local".into());
+    model.settings.agent_id = Some("agent-a".into());
+    model.settings.model = Some("native-b".into());
+    model.settings.dynamic_project = true;
+    let mut project = action("project", WorkflowActionKind::Agent);
+    project.settings.executor_id = Some("local".into());
+    project.settings.project_path = Some("/known".into());
+    project.settings.dynamic_model = true;
+    let mut shell = action("shell", WorkflowActionKind::Shell);
+    shell.settings.dynamic_project = true;
+    shell.script = Some("echo test".into());
+    let result = preview(
+        &program(vec![model, project, shell]),
+        &defaults(PermissionMode::BypassPermissions),
+        &catalogs(&[("agent-a", true, true)]),
+    );
+    assert!(result.is_launchable(), "{:?}", result.diagnostics);
+    assert!(result.resolved.is_empty());
+    assert!(!result.requires_bypass_confirmation);
+    let known = &result.actions[0].settings;
+    assert_eq!(known.model.as_deref(), Some("native-b"));
+    assert_eq!(
+        known.permission_mode,
+        Some(PermissionMode::BypassPermissions)
+    );
+    assert!(known.dynamic_project && known.project_path.is_none());
+    let later = &result.actions[1].settings;
+    assert!(later.dynamic_model && later.model.is_none());
+    assert_eq!(later.project_path.as_deref(), Some("/known"));
+    assert_eq!(result.actions[2].script.as_deref(), Some("echo test"));
+    assert!(result.actions[2].settings.executor_id.is_none());
+}
+
+#[test]
+fn a_model_cannot_move_a_default_folder_to_another_executor() {
+    let mut call = action("remote", WorkflowActionKind::Agent);
+    call.settings.executor_id = Some("remote".into());
+    let result = preview(
+        &program(vec![call]),
+        &defaults(PermissionMode::Default),
+        &BTreeMap::new(),
+    );
+    assert_eq!(codes(&result), ["workflow-project-executor"]);
 }

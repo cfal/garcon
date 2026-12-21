@@ -122,14 +122,10 @@ async fn prompted_dispatch_follows_the_registered_child_after_parent_edits() {
                     .unwrap();
                 let admitted = admission.fork_dispatch_fence.unwrap();
                 admitted.check().unwrap();
-                RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap();
+                RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
                 fork.registry.update_chat(&target, change).unwrap();
                 assert_eq!(admitted.check().unwrap_err().status, 409);
-                let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap_err();
+                let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
                 assert_eq!(
                     error.downcast_ref::<DomainError>().unwrap().code,
                     ErrorCode::STALE_TRANSCRIPT_VIEW
@@ -241,6 +237,59 @@ mod browser_run {
         (approval, chat, previous)
     }
 
+    #[tokio::test]
+    async fn managed_launch_rejects_endpoint_edits_between_approval_and_resolution() {
+        use super::super::resolve_execution_selection;
+        use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+        use garcon_stores::api_providers::store::{
+            UpdateApiProviderEndpointInput, UpdateApiProviderInput,
+        };
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, resolver, store) = crate::execution_planning::tests::fixture().await;
+                let (_, mut chat, _) = launch_fixture();
+                chat.model = "acme-code".into();
+                chat.api_provider_id = NonEmptyTrimmedString::new("acme");
+                chat.model_endpoint_id = NonEmptyTrimmedString::new("acme_openai");
+                let resolve = |options: &RunAgentTurnOptions| {
+                    resolve_execution_selection(&resolver, "1783725900000000", &chat, options)
+                };
+                let ordinary = RunAgentTurnOptions::default();
+                let approved = resolve(&ordinary).unwrap().endpoint.unwrap();
+                let options = RunAgentTurnOptions {
+                    approved_endpoint: Some(approved.credential.unwrap()),
+                    ..Default::default()
+                };
+                resolve(&options).unwrap();
+                let changed = "https://changed.invalid/v1";
+                store
+                    .update_api_provider(
+                        "acme".into(),
+                        UpdateApiProviderInput {
+                            endpoint: Some(UpdateApiProviderEndpointInput {
+                                id: Some("acme_openai".into()),
+                                base_url: Some(changed.into()),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    resolve(&ordinary).unwrap().endpoint.unwrap().base_url,
+                    changed
+                );
+                let error = resolve(&options).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+                );
+            })
+            .await;
+    }
+
     #[test]
     fn continuation_checks_project_mode_live_state_and_both_credential_revisions() {
         use crate::session_commands::run_dispatch::Continuation;
@@ -340,9 +389,8 @@ mod browser_run {
         );
     }
 
-    #[tokio::test]
-    async fn direct_run_rechecks_the_approved_revision_after_project_resolution_and_before_dispatch()
-     {
+    #[test]
+    fn direct_run_rechecks_the_approved_revision_after_project_resolution_and_before_dispatch() {
         let live = Rc::new(RefCell::new(approved()));
         let read = live.clone();
         let guard = RunDispatchFence::direct(approved(), move || Ok(read.borrow().clone()));
@@ -357,18 +405,14 @@ mod browser_run {
         guard.check_mode(PermissionMode::ManualBypass).unwrap();
         assert!(guard.check_mode(PermissionMode::Default).is_err());
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().target.provider_revision = Some(8);
         assert_eq!(
             guard.check_project("/project").unwrap_err().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
         );
         assert!(commit.check().is_err());
-        let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap_err();
+        let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
         assert_eq!(
             error.downcast_ref::<DomainError>().unwrap().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
@@ -378,8 +422,8 @@ mod browser_run {
         assert!(commit.check().is_err());
     }
 
-    #[tokio::test]
-    async fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
+    #[test]
+    fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
         let mut decision = approved();
         decision.source.executor_id = "previous".into();
         let mut installed = decision.clone();
@@ -398,9 +442,7 @@ mod browser_run {
         guard.bind_epoch("installed");
         guard.check_project("/project").unwrap();
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().agent_ownership_epoch = "replacement".into();
         assert!(commit.check().is_err());
         live.borrow_mut().agent_ownership_epoch = "installed".into();
@@ -408,10 +450,6 @@ mod browser_run {
         live.borrow_mut().target.provider_revision = Some(8);
         assert!(guard.check_project("/project").is_err());
         assert!(commit.check().is_err());
-        assert!(
-            RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                .await
-                .is_err()
-        );
+        assert!(RegisteredTurnRunner::assert_dispatch_admission(&options).is_err());
     }
 }

@@ -26,9 +26,11 @@ use super::{
     },
     sse_events::SseEvent,
     turn_events::{
-        OpenCodeSession, OpenCodeTurnContext, SessionStatus, create_open_code_prompt_part_id,
-        observe_open_code_steering_part, open_code_turn_requires_provider_quiescence,
+        OpenCodeSession, OpenCodeTurnContext, SessionData, SessionStatus,
+        create_open_code_prompt_part_id, observe_open_code_steering_part,
+        open_code_turn_requires_provider_quiescence,
     },
+    turn_failure::latest_open_code_prompt_terminal,
 };
 
 type GetClient = Rc<dyn Fn() -> LocalBoxFuture<'static, ExecutorResult<Rc<dyn OpenCodeClient>>>>;
@@ -82,6 +84,13 @@ struct SteeringDelivery {
     acknowledgement: oneshot::Receiver<()>,
 }
 
+fn accepts_steering(session: &SessionData) -> bool {
+    session.status == SessionStatus::Running
+        && session.aborting != Some(true)
+        && session.deferred_terminal.is_none()
+        && latest_open_code_prompt_terminal(&session.turn).is_none()
+}
+
 impl OpenCodeSteeringController {
     pub fn new(options: OpenCodeSteeringOptions) -> Rc<Self> {
         Rc::new(Self {
@@ -96,8 +105,7 @@ impl OpenCodeSteeringController {
         let data = session.borrow();
         let turn = data.turn.borrow();
         if turn.compaction
-            || data.status != SessionStatus::Running
-            || data.aborting == Some(true)
+            || !accepts_steering(&data)
             || turn
                 .provider_message_id
                 .as_ref()
@@ -135,10 +143,10 @@ impl OpenCodeSteeringController {
             if session != captured.session || data.turn != captured.turn {
                 return Ok(turn_changed());
             }
-            if data.status != SessionStatus::Running
-                || data.aborting == Some(true)
-                || data.chat_id != request.chat_id
-            {
+            if !accepts_steering(&data) {
+                return Ok(turn_changed());
+            }
+            if data.chat_id != request.chat_id {
                 return Ok(no_active_turn());
             }
         }
@@ -155,10 +163,7 @@ impl OpenCodeSteeringController {
         }
         let (model, thinking, scope) = {
             let data = session.borrow();
-            if data.status != SessionStatus::Running
-                || data.aborting == Some(true)
-                || data.turn != captured.turn
-            {
+            if !accepts_steering(&data) || data.turn != captured.turn {
                 return Ok(turn_changed());
             }
             (
@@ -228,7 +233,13 @@ impl OpenCodeSteeringController {
             acknowledgement,
         } = delivery;
         let (result, preserve_correlation) = self
-            .deliver_to_provider(&target, request, prepare, acknowledgement)
+            .deliver_to_provider(
+                &agent_session_id,
+                &target,
+                request,
+                prepare,
+                acknowledgement,
+            )
             .await;
         {
             let mut acknowledgements = self.acknowledgements.borrow_mut();
@@ -252,6 +263,7 @@ impl OpenCodeSteeringController {
 
     async fn deliver_to_provider(
         &self,
+        agent_session_id: &str,
         target: &CapturedOpenCodeSteerTarget,
         request: OpenCodeEndpointRequest,
         prepare: PrepareDelivery,
@@ -259,6 +271,12 @@ impl OpenCodeSteeringController {
     ) -> (ExecutorResult<AgentSteerResult>, bool) {
         if let Err(error) = await_promise(prepare()).await {
             return (Err(error), false);
+        }
+        if (self.options.get_session)(agent_session_id).as_ref() != Some(&target.session)
+            || target.session.borrow().turn != target.turn
+            || !accepts_steering(&target.session.borrow())
+        {
+            return (Ok(turn_changed()), false);
         }
         let result = match (self.options.run_scoped_request)(request).await {
             Ok(result) => result,
@@ -281,14 +299,24 @@ impl OpenCodeSteeringController {
     }
 
     pub fn observe_acknowledgement(&self, session: &OpenCodeSession, event: &SseEvent) {
-        let Some(part_id) = observe_open_code_steering_part(session, event) else {
+        let Some(part_id) = event.property("part")["id"].as_str() else {
             return;
         };
         let mut acknowledgements = self.acknowledgements.borrow_mut();
-        if acknowledgements.get(&part_id).is_some_and(|pending| {
+        let pending = acknowledgements.get(part_id).is_some_and(|pending| {
             pending.target.session == *session && pending.target.turn == session.borrow().turn
-        }) && let Some(pending) = acknowledgements.shift_remove(&part_id)
+        });
+        let stopped = session.borrow().status != SessionStatus::Running;
+        if !pending && (stopped || session.borrow().deferred_terminal.is_some()) {
+            return;
+        }
+        if observe_open_code_steering_part(session, event).is_some()
+            && pending
+            && let Some(pending) = acknowledgements.shift_remove(part_id)
         {
+            if stopped {
+                self.stage_pending_cleanup(session);
+            }
             let _ = pending.resolve.send(());
         }
     }
@@ -316,13 +344,9 @@ impl OpenCodeSteeringController {
         &self,
         client: Rc<dyn OpenCodeClient>,
         agent_session_id: &str,
-        session: &OpenCodeSession,
+        message_id: &str,
         scope: &OpenCodeRequestScope,
     ) -> ExecutorResult<()> {
-        let message_id = session.borrow().pending_steering_revert_message_id.clone();
-        let Some(message_id) = message_id.filter(|id| !id.is_empty()) else {
-            return Ok(());
-        };
         let parameters = Map::from_iter([
             ("sessionID".to_owned(), Value::from(agent_session_id)),
             ("messageID".to_owned(), Value::from(message_id)),
@@ -336,24 +360,32 @@ impl OpenCodeSteeringController {
         })
         .await?;
         throw_open_code_result_error(&result, "OpenCode unconsumed steering revert failed")?;
-        session.borrow_mut().pending_steering_revert_message_id = None;
         Ok(())
     }
 
     fn release_delivery(&self, agent_session_id: &str, target: &CapturedOpenCodeSteerTarget) {
         {
             let mut session = target.session.borrow_mut();
-            session.active_steering_deliveries =
-                session.active_steering_deliveries.saturating_sub(1);
-            if session.active_steering_deliveries > 0 || session.turn != target.turn {
+            if session.turn != target.turn {
                 return;
             }
+            session.active_steering_deliveries =
+                session.active_steering_deliveries.saturating_sub(1);
+            if session.active_steering_deliveries > 0 {
+                return;
+            }
+        }
+        target.turn.borrow().steering_drained.notify_waiters();
+        if (self.options.get_session)(agent_session_id).as_ref() != Some(&target.session) {
+            return;
         }
         (self.options.release_deferred_terminal)(agent_session_id, &target.session);
         let mut session = target.session.borrow_mut();
         if session.status == SessionStatus::Running {
             session.provider_work_requires_quiescence =
                 open_code_turn_requires_provider_quiescence(&target.turn);
+        } else if !target.turn.borrow().pending_steering_message_ids.is_empty() {
+            session.provider_work_requires_quiescence = true;
         }
     }
 }
@@ -378,11 +410,11 @@ fn mark_unconfirmed(target: &CapturedOpenCodeSteerTarget) -> AgentSteerResult {
         .turn
         .borrow_mut()
         .provider_steering_delivery_unconfirmed = true;
-    target
-        .session
-        .borrow_mut()
-        .provider_work_requires_quiescence =
-        open_code_turn_requires_provider_quiescence(&target.turn);
+    let mut session = target.session.borrow_mut();
+    if session.turn == target.turn {
+        session.provider_work_requires_quiescence =
+            open_code_turn_requires_provider_quiescence(&target.turn);
+    }
     AgentSteerResult::Failed {
         outcome: AgentSteerFailureOutcome::Unknown,
         message: "OpenCode steering delivery could not be confirmed".to_owned(),

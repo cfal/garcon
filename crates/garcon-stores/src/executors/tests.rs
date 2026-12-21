@@ -34,6 +34,111 @@ async fn create_private_config(path: &std::path::Path, contents: &str) {
 }
 
 #[tokio::test]
+async fn stored_executor_policies_normalize_independently_without_replacing_pairings() {
+    use garcon_contract::script_permissions::{
+        CliPermissionKey, CliTargetScope, ExecutorScriptRules, ScriptPermissionValue,
+    };
+    let round_trip = async {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("executors.json");
+        let first = "11111111-1111-4111-8111-111111111111";
+        let second = "22222222-2222-4222-8222-222222222222";
+        let secret = "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let outbound_secret = "BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+        let script = ExecutorScriptRules::standard();
+        let data = json!({
+            "version": 1,
+            "executors": [
+                {
+                    "id": first, "label": "Inbound", "secret": secret,
+                    "enabled": true, "noTls": false,
+                    "connection": {"kind":"executor-connects","advertisedUrl":null},
+                    "scriptLimits": {"allowWorkspaceReads":true},
+                    "cliPermissions": {
+                        "mode":"custom", "scope":"all-executors",
+                        "rules": {
+                            "chat_metadata":"allow", "execution":"deny", "transcripts":"global"
+                        }
+                    }
+                },
+                {
+                    "id": second, "label": "Outbound", "secret": outbound_secret,
+                    "enabled": false, "noTls": false,
+                    "connection": {
+                        "kind":"controller-connects", "targetUrl":"wss://fixture.invalid/executor"
+                    },
+                    "script":script, "allowControllerCli":true
+                }
+            ]
+        });
+        create_private_config(&path, &data.to_string()).await;
+        let store = ExecutorConfigStore::open(root.path()).await.unwrap();
+        let inbound = store.require(first).unwrap();
+        assert_eq!(inbound.label, "Inbound");
+        assert!(inbound.enabled && inbound.secret == secret);
+        assert_eq!(
+            inbound.script,
+            ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)
+        );
+        assert!(inbound.cli_permissions.is_complete());
+        let cli = inbound.into_script_policy().effective_cli_permissions;
+        assert_eq!(cli.scope, CliTargetScope::AllExecutors);
+        for key in CliPermissionKey::ALL {
+            assert_eq!(cli.allows(key), key == CliPermissionKey::ChatMetadata);
+        }
+        let outbound = store.require(second).unwrap();
+        assert!(!outbound.enabled && outbound.secret == outbound_secret);
+        assert_eq!(outbound.script, script);
+        assert!(
+            !outbound
+                .into_script_policy()
+                .effective_cli_permissions
+                .has_actions()
+        );
+        store
+            .update(first.into(), json!({"label":"Renamed"}), None)
+            .await
+            .unwrap();
+        let saved: Value =
+            garcon_js::json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
+        for index in [0usize, 1] {
+            let item = &saved["executors"][index];
+            assert!(item.get("scriptLimits").is_none());
+            assert!(item.get("script").is_some() && item.get("cliPermissions").is_some());
+            assert_eq!(item["connection"], data["executors"][index]["connection"]);
+        }
+        let reopened = ExecutorConfigStore::open(root.path()).await.unwrap();
+        let after = reopened.require(first).unwrap().into_script_policy();
+        assert_eq!(after.effective_cli_permissions, cli);
+        assert_eq!(reopened.require(second).unwrap().script, script);
+    };
+    LocalSet::new().run_until(round_trip).await;
+}
+
+#[tokio::test]
+async fn stale_paired_permissions_do_not_restore_an_old_broad_grant() {
+    use garcon_contract::script_permissions::{ExecutorScriptRules, ScriptPermissionValue};
+    let root = tempfile::tempdir().unwrap();
+    let mut data: Value = garcon_js::json::from_str(include_str!(
+        "../../tests/fixtures/executor-config-seed.json"
+    ))
+    .unwrap();
+    let entry = &mut data["executors"][0];
+    entry["allowControllerCli"] = json!(true);
+    entry["cliPermissions"] = json!({"mode":"global"});
+    entry["script"] = json!({"scope":"all-executors","rules":{"delete_chat":"allow"}});
+    create_private_config(&root.path().join("executors.json"), &data.to_string()).await;
+    let store = ExecutorConfigStore::open(root.path()).await.unwrap();
+    let saved = store.list().pop().unwrap().into_script_policy();
+    assert_eq!(
+        saved.script,
+        ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)
+    );
+    assert!(!saved.effective_cli_permissions.has_actions());
+    assert!(!saved.effective_cli_permissions.allows_management);
+}
+
+#[tokio::test]
 async fn original_and_rust_read_and_write_each_others_private_executor_configuration() {
     LocalSet::new()
         .run_until(async {

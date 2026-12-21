@@ -15,6 +15,8 @@ process.on('SIGTERM', () => {
   process.exit(0);
 });
 
+let workflowPending = true;
+const runId = '1000000000000001';
 const server = Bun.serve({
   hostname: '127.0.0.1',
   port: 0,
@@ -35,11 +37,15 @@ const server = Bun.serve({
     if (path === '/api/v1/path') {
       return new Response(process.env.PATH ?? '', { headers: { 'Content-Type': 'text/plain' } });
     }
-    if (path === '/api/v1/workflow-live') {
-      return Response.json({
-        live: process.env.GARCON_WORKFLOW_LIVE ?? null,
-        automatic: process.env.GARCON_WORKFLOW_AUTOMATIC ?? null,
-      });
+    if (path === '/api/v1/workflows/runs') return Response.json({ run: { runId, status: 'running' } });
+    if (path === '/api/v1/workflows/runs/detail') {
+      if (url.searchParams.get('runId') !== runId) return Response.json({}, { status: 404 });
+      const status = workflowPending ? 'running' : 'completed';
+      workflowPending = false;
+      return Response.json({ run: { runId, status } });
+    }
+    if (path === '/api/v1/environment') {
+      return Response.json({ marker: process.env.PARITY_TEST_MARKER ?? null });
     }
     if (path === '/api/v1/days') {
       return Response.json({ since: url.searchParams.get('since'), today: new Date().toISOString().slice(0, 10) });

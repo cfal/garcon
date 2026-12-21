@@ -2,9 +2,9 @@ use std::rc::Rc;
 
 use async_trait::async_trait;
 use garcon_base::keyed_lock::KeyedLock;
-use garcon_contract::{error_codes::ErrorCode, settings::TranscriptSearchFeatureSettings};
+use garcon_contract::error_codes::ErrorCode;
 use garcon_interface::resources::ExecutorResult;
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::SettingsStore;
 
 const SETTINGS_LOCK_KEY: &str = "transcript-search-setting";
 
@@ -42,7 +42,7 @@ pub(crate) trait TranscriptSearchLifecycle {
 pub(crate) trait TranscriptSearchFeatureStore {
     async fn confirm_durability(&self) -> ExecutorResult<()>;
     fn is_enabled(&self) -> bool;
-    async fn set_features(&self, patch: SettingsFeaturePatch) -> ExecutorResult<()>;
+    async fn persist_enabled(&self, enabled: bool) -> ExecutorResult<()>;
 }
 
 #[async_trait(?Send)]
@@ -55,8 +55,11 @@ impl TranscriptSearchFeatureStore for SettingsStore {
         self.feature_settings().transcript_search.enabled
     }
 
-    async fn set_features(&self, patch: SettingsFeaturePatch) -> ExecutorResult<()> {
-        Ok(self.set_feature_settings(patch).await.map(|_| ())?)
+    async fn persist_enabled(&self, enabled: bool) -> ExecutorResult<()> {
+        Ok(self
+            .set_transcript_search_enabled(enabled)
+            .await
+            .map(|_| ())?)
     }
 }
 
@@ -78,33 +81,17 @@ impl TranscriptSearchSettingsCoordinator {
         }
     }
 
-    pub(crate) async fn set_enabled(
-        &self,
-        enabled: bool,
-        additional_patch: SettingsFeaturePatch,
-    ) -> ExecutorResult<()> {
+    pub(crate) async fn set_enabled(&self, enabled: bool) -> ExecutorResult<()> {
         self.lock
             .run_exclusive(
                 SETTINGS_LOCK_KEY,
                 || async {
                     self.settings.confirm_durability().await?;
                     let current = self.settings.is_enabled();
-                    let has_additional_patch = additional_patch.transcript_search.is_some()
-                        || additional_patch.agent_commands.is_some();
-                    let feature_patch = SettingsFeaturePatch {
-                        transcript_search: Some(TranscriptSearchFeatureSettings { enabled }),
-                        ..additional_patch
-                    };
                     if current == enabled {
                         if enabled {
                             self.start().await?;
-                            if has_additional_patch {
-                                self.settings.set_features(feature_patch).await?;
-                            }
                         } else {
-                            if has_additional_patch {
-                                self.settings.set_features(feature_patch).await?;
-                            }
                             self.disable_and_delete().await?;
                         }
                         return Ok(());
@@ -112,7 +99,7 @@ impl TranscriptSearchSettingsCoordinator {
                     if enabled {
                         let result = async {
                             self.start().await?;
-                            self.settings.set_features(feature_patch).await
+                            self.settings.persist_enabled(enabled).await
                         }
                         .await;
                         if let Err(error) = result {
@@ -125,7 +112,7 @@ impl TranscriptSearchSettingsCoordinator {
                         }
                         return Ok(());
                     }
-                    self.settings.set_features(feature_patch).await?;
+                    self.settings.persist_enabled(enabled).await?;
                     self.disable_and_delete().await?;
                     Ok(())
                 },

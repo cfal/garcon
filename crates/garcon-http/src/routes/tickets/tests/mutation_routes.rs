@@ -23,7 +23,6 @@ const LIST: &str = "/api/v1/tickets";
 struct Fixture {
     root: tempfile::TempDir,
     chat_exists: Rc<Cell<bool>>,
-    enabled: Rc<Cell<bool>>,
     runtime: Rc<TicketRuntime>,
 }
 
@@ -31,29 +30,21 @@ impl Fixture {
     async fn new() -> Self {
         let root = tempfile::tempdir().unwrap();
         let chat_exists = Rc::new(Cell::new(true));
-        let enabled = Rc::new(Cell::new(true));
-        let runtime = Self::open(root.path(), &chat_exists, &enabled).await;
+        let runtime = Self::open(root.path(), &chat_exists).await;
         Self {
             root,
             chat_exists,
-            enabled,
             runtime,
         }
     }
 
-    async fn open(
-        path: &Path,
-        chat_exists: &Rc<Cell<bool>>,
-        enabled: &Rc<Cell<bool>>,
-    ) -> Rc<TicketRuntime> {
+    async fn open(path: &Path, chat_exists: &Rc<Cell<bool>>) -> Rc<TicketRuntime> {
         let chat_exists = chat_exists.clone();
-        let enabled = enabled.clone();
         Rc::new(
             initialize_tickets(
                 path,
                 TicketServiceOptions {
                     chat_exists: Rc::new(move |id| id == CHAT && chat_exists.get()),
-                    commands_enabled: Rc::new(move || enabled.get()),
                     on_invalidated: None,
                     clock: Rc::new(garcon_js::ManualClock::new(1_735_776_000_000)),
                 },
@@ -64,7 +55,7 @@ impl Fixture {
 
     async fn reopen(&mut self) {
         self.runtime.close().await;
-        self.runtime = Self::open(self.root.path(), &self.chat_exists, &self.enabled).await;
+        self.runtime = Self::open(self.root.path(), &self.chat_exists).await;
     }
 
     fn request(&self, sequence: u32, payload: Value, declared: bool) -> Value {
@@ -157,7 +148,7 @@ async fn saturated_ticket_routes_recheck_delegated_authority_and_wake_on_seal() 
                 f.request(
                     1,
                     json!({"action":"create","input":synthetic_ticket()}),
-                    false,
+                    true,
                 )
                 .to_string(),
             );
@@ -291,8 +282,7 @@ async fn keeps_observed_authority_separate_from_declared_chat_provenance() {
 }
 
 #[tokio::test]
-async fn returns_the_original_create_after_restart_and_declared_chat_deletion_while_current_settings_still_gate_it()
- {
+async fn replays_the_original_create_after_restart_and_rejects_new_writes_for_a_deleted_chat() {
     LocalSet::new()
         .run_until(async {
             let mut f = Fixture::new().await;
@@ -306,12 +296,14 @@ async fn returns_the_original_create_after_restart_and_declared_chat_deletion_wh
             f.chat_exists.set(false);
             f.reopen().await;
             assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
-            f.enabled.set(false);
-            let (status, disabled) = f.send(&request, ServerPrincipal::Local).await;
-            assert_eq!(status, StatusCode::FORBIDDEN, "{disabled}");
-            assert_eq!(disabled["errorCode"], "TICKET_COMMANDS_DISABLED");
-            f.enabled.set(true);
-            assert_eq!(f.send(&request, ServerPrincipal::Local).await, created);
+            let fresh = f.request(
+                2,
+                json!({"action":"create","input":synthetic_ticket()}),
+                true,
+            );
+            let (status, missing) = f.send(&fresh, ServerPrincipal::Local).await;
+            assert_eq!(status, StatusCode::NOT_FOUND, "{missing}");
+            assert_eq!(missing["errorCode"], "TICKET_CHAT_NOT_FOUND");
             assert_eq!(
                 f.runtime
                     .service()

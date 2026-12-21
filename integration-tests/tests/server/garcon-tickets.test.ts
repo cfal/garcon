@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { describe, expect, test } from 'bun:test';
 import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { basename, join } from 'node:path';
@@ -54,6 +55,7 @@ function mutation(result: GarconTicketResult) {
 describe('Garcon ticket commands', () => {
   test('returns actionable parse feedback, accepts an explicit repair, and never replays it on reload or restart', async () => {
     await withIntegrationFixture('garcon-ticket-parse-feedback', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const prompt = 'Create the synthetic parser ticket.';
       const description = 'Synthetic <T>, <Event>, Record<string, unknown> && values.';
@@ -104,6 +106,7 @@ describe('Garcon ticket commands', () => {
 
   test('retains descriptive relationship and filter notices through native reload', async () => {
     await withIntegrationFixture('garcon-ticket-notices', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const first = mutation(await emit('<garcon-ticket-create ref="first">{"title":"Synthetic first","project":"Release"}</garcon-ticket-create>'));
@@ -135,6 +138,7 @@ describe('Garcon ticket commands', () => {
 
   test('uses the captured chat project when Git metadata is broken, through commands and HTTP defaults', async () => {
     await withIntegrationFixture('garcon-tickets-broken-git', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const project = await realpath(fixture.dirs.project);
       await writeFile(join(fixture.dirs.project, '.git'), 'gitdir: synthetic-missing-metadata\n');
       const resolved = parseTicketProjectDefault(await fixture.client.post('/api/v1/tickets/project-default', {
@@ -150,6 +154,7 @@ describe('Garcon ticket commands', () => {
 
   test('rejects defaults whose canonical context would be trimmed to a different path', async () => {
     await withIntegrationFixture('garcon-tickets-lossy-path', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const sibling = join(fixture.dirs.project, 'context');
       await mkdir(sibling);
       for (const [index, suffix] of [' ', '\u00a0'].entries()) {
@@ -166,6 +171,7 @@ describe('Garcon ticket commands', () => {
 
   test('shares attributed state with HTTP and preserves exact retries through native reload and restart', async () => {
     await withIntegrationFixture('garcon-tickets', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const create = '<garcon-ticket-create ref="create">{"title":"Synthetic task"}</garcon-ticket-create>';
@@ -205,6 +211,7 @@ describe('Garcon ticket commands', () => {
 
   test('pages comments with exact revision fences and disables commands without disabling human management', async () => {
     await withIntegrationFixture('garcon-tickets-pages', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const chatId = fixture.newChatId();
       const emit = ticketCommands(fixture, chatId);
       const first = mutation(await emit('<garcon-ticket-create ref="create">{"title":"Synthetic ticket","project":"Explicit group"}</garcon-ticket-create>'));
@@ -230,8 +237,8 @@ describe('Garcon ticket commands', () => {
       expect(closed.status).toBe('closed');
       const stale = await emit(`<garcon-ticket-read ticket-id="${first.ticketId}">{"commentLimit":2,"beforeCommentSequence":4,"expectedCollectionRevision":${revision}}</garcon-ticket-read>`);
       expect(stale).toMatchObject({ status: 'error', errorCode: 'TICKET_COLLECTION_CHANGED' });
-      await fixture.client.updateSettings({ features: { agentCommands: { tickets: false } } });
-      expect(await emit('<garcon-ticket-list />')).toMatchObject({ status: 'error', errorCode: 'TICKET_COMMANDS_DISABLED' });
+      await setExecutorScriptRules(fixture, { write_tickets: 'deny', read_tickets: 'deny' });
+      expect(await emit('<garcon-ticket-list />')).toMatchObject({ status: 'error', errorCode: 'TICKET_FORBIDDEN' });
       const human = parseTicketWriteResult(await fixture.client.post('/api/v1/tickets/mutate', {
         expectedStoreId: bootstrap.storeId, requestId: crypto.randomUUID(),
         payload: { action: 'create', input: { title: 'Human ticket', project: 'Explicit group' } },
@@ -242,6 +249,7 @@ describe('Garcon ticket commands', () => {
 
   test('pages markup replies by escaped envelope size instead of HTTP JSON size', async () => {
     await withIntegrationFixture('garcon-tickets-markup-budget', async (fixture) => {
+      await setExecutorScriptRules(fixture, { write_tickets: 'allow' });
       const emit = ticketCommands(fixture, fixture.newChatId());
       const { ticketId } = mutation(await emit('<garcon-ticket-create ref="budget">{"title":"Synthetic budget ticket","project":"Explicit group"}</garcon-ticket-create>'));
       const { storeId } = parseTicketBootstrap(await fixture.client.get('/api/v1/tickets/bootstrap'));

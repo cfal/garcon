@@ -96,7 +96,7 @@ async fn capture_route(
         .await
         .map_err(codec_failure)?;
     let captured = match capture(executors, request, signal.clone()).await? {
-        Capture::Ready(captured) => captured,
+        Capture::Ready(captured) => *captured,
         Capture::Unavailable(project) => return project.response(),
     };
     let encoded = codec
@@ -112,7 +112,7 @@ async fn capture_route(
 }
 
 enum Capture {
-    Ready(CapturedSources),
+    Ready(Box<CapturedSources>),
     Unavailable(UnavailableProject),
 }
 
@@ -178,7 +178,7 @@ async fn capture(
         root,
         signal,
     };
-    Ok(Capture::Ready(sources.capture(request).await?))
+    Ok(Capture::Ready(Box::new(sources.capture(request).await?)))
 }
 
 struct Sources<'a> {
@@ -233,6 +233,7 @@ impl Sources<'_> {
     async fn capture(&self, request: WorkflowCaptureRequest) -> ExecutorResult<CapturedSources> {
         let root_path = self.resolve_root(&request).await?;
         let mut bundle = WorkflowBundle {
+            run_defaults: None,
             entry: request.entry,
             semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
             files: BTreeMap::new(),

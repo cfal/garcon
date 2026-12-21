@@ -70,7 +70,7 @@ Garcon brings chats, terminals, browser tabs and Git together in one agent devel
 - **Work where the code lives.** Run a dev server on a [remote executor](#remote-executors), open its localhost in a [browser tab](https://docs.garconcode.com/browser/) and take control of the same tab your agent is using.
 - **Get a second opinion.** Use [Garcon Script](https://docs.garconcode.com/garcon-script/) to ask one agent to check the implementation and another to look for missed tests. Collect both reports in the original chat.
 - **Turn a review into a [repeatable workflow](https://docs.garconcode.com/workflows/).** Combine agent work, shell commands and a human decision in Python. Simulate approval and revision before you run it live.
-- **Review the result.** Follow forks in [Chat Map](https://docs.garconcode.com/chat-map/), inspect changes, stage individual hunks in [Git Workbench](https://docs.garconcode.com/git/) and [review pull requests](https://docs.garconcode.com/pull-request-reviews/) from the browser.
+- **Review the result.** Follow forks in [Chat Map](https://docs.garconcode.com/chat-map/), inspect changes, stage individual hunks in [Git Workbench](https://docs.garconcode.com/git/) and [browse pull requests](https://docs.garconcode.com/pull-requests/) from the browser.
 
 ## First Run
 
@@ -159,7 +159,7 @@ When starting a delegated chat, pass `--parent <id>` to nest it under its parent
 
 The [CLI](https://docs.garconcode.com/cli/) can start chats, search transcripts and steer work. Chats stay visible in the browser. See the [command reference](https://docs.garconcode.com/cli-reference/) and [companion skills](https://github.com/cfal/garcon-skills).
 
-When enabled for both the workspace and chat, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [script permissions](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
+When the executor's Script rules allow it, [Garcon Script](https://docs.garconcode.com/garcon-script/) lets a live assistant request operations from a message. Review [executor Script and CLI rules](docs/script-permissions.md) and try the [examples](docs/garcon-script-preambles.md).
 
 ## Tickets
 

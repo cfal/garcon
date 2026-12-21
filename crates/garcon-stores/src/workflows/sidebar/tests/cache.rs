@@ -1,6 +1,6 @@
 use std::sync::{
     Arc,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicUsize, Ordering},
 };
 
 use rusqlite::{
@@ -14,8 +14,18 @@ use super::super::super::{
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
     store::SidebarChange,
 };
-use super::super::{MAX_CACHED_RUNS, SidebarCache, cached_sidebar_runs};
-use super::sidebar_runs;
+use super::super::{HISTORY_PAGE_SIZE, MAX_CACHED_RUNS, SidebarCache, history_page};
+use super::{cached_first_page, first_page};
+
+impl SidebarCache {
+    pub(in crate::workflows) fn cached_run_count(&self, revision: u64) -> usize {
+        if self.revision == Some(revision) {
+            self.entries.len()
+        } else {
+            0
+        }
+    }
+}
 
 struct AttemptSpec<'a> {
     run_id: &'a str,
@@ -145,8 +155,8 @@ fn assert_matches_uncached(
     cache: &mut SidebarCache,
     signal: &CancellationToken,
 ) -> SidebarSnapshot {
-    let expected = sidebar_runs(db, signal).unwrap();
-    let actual = cached_sidebar_runs(db, signal, cache).unwrap();
+    let expected = first_page(db, signal).unwrap();
+    let actual = cached_first_page(db, signal, cache).unwrap();
     assert_eq!(actual, expected);
     actual
 }
@@ -181,7 +191,7 @@ fn cancel_cached_on_sql_statement(
         }),
     )
     .unwrap();
-    let result = cached_sidebar_runs(db, signal, cache);
+    let result = cached_first_page(db, signal, cache);
     db.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
         .unwrap();
     (result, marker.load(Ordering::SeqCst))
@@ -307,6 +317,8 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     assert_eq!(
         ids,
         vec![
+            "archived-done",
+            "archived-live",
             "live-b",
             "done-a",
             "done-b",
@@ -352,7 +364,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     assert_eq!(done_b.links[0].attempt, 35);
     assert_eq!(done_b.links[31].chat_id, "chat-03");
     assert_eq!(cache.revision, Some(38));
-    assert_eq!(cache.entries.len(), 6);
+    assert_eq!(cache.entries.len(), 8);
     assert_matches_uncached(&db, &mut cache, &signal);
 
     super::insert_operation(&db, "live-a", "new-op", 100, "agent", "running");
@@ -365,7 +377,7 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     assert_eq!(live_a.attention.running, 2);
     assert_eq!(live_a.journal_version, 0);
     assert!(live_a.links.iter().any(|link| link.chat_id == "chat-new"));
-    assert_eq!(cache.entries.len(), 6);
+    assert_eq!(cache.entries.len(), 8);
 
     db.execute(
         "UPDATE workflow_operations SET status = 'completed'
@@ -415,10 +427,10 @@ fn warm_reads_match_uncached_across_dirty_mixed_runs() {
     assert_eq!(live_a.attention.running, 1);
     assert_eq!(live_a.attention.failed, 3);
     assert_eq!(run_by_id(&snapshot, "live-b").attention.running, 1);
-    assert_eq!(cache.entries.len(), 6);
+    assert_eq!(cache.entries.len(), 8);
 
     db.execute(
-        "UPDATE workflow_runs SET updated_at = '2026-01-01T00:00:20.000Z', name = 'Renamed live-b'
+        "UPDATE execution_state SET updated_at = '2026-01-01T00:00:20.000Z', name = 'Renamed live-b'
          WHERE id = 'live-b'",
         [],
     )
@@ -495,7 +507,7 @@ fn revision_gap_and_unreported_changes_recompute() {
 }
 
 #[test]
-fn cache_prunes_unselected_runs_and_stays_bounded() {
+fn cache_tracks_new_and_archived_runs() {
     let db = super::database();
     super::insert_simple(&db, "live", "active", "2026-01-01T00:00:00.000Z", false);
     for index in 0..50u32 {
@@ -526,15 +538,15 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     assert_eq!(revision, 39);
     cache.commit(revision, SidebarChange::Run("term-new".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
-    assert_eq!(snapshot.runs.len(), 51);
-    assert!(snapshot.has_more_terminal);
-    assert!(snapshot.runs.iter().all(|run| run.run_id != "term-00"));
-    assert_eq!(cache.entries.len(), 51);
-    assert!(!cache.entries.contains_key("term-00"));
+    assert_eq!(snapshot.runs.len(), 52);
+    assert!(!snapshot.has_more_terminal);
+    assert!(snapshot.runs.iter().any(|run| run.run_id == "term-00"));
+    assert_eq!(cache.entries.len(), 52);
+    assert!(cache.entries.contains_key("term-00"));
     assert!(cache.entries.contains_key("term-new"));
 
     db.execute(
-        "UPDATE workflow_runs SET archived = 1, archived_json = ? WHERE id = 'term-49'",
+        "UPDATE execution_state SET archived = 1, archived_json = ? WHERE id = 'term-49'",
         [r#"{"actor":"actor","at":"t0"}"#],
     )
     .unwrap();
@@ -542,28 +554,143 @@ fn cache_prunes_unselected_runs_and_stays_bounded() {
     assert_eq!(revision, 40);
     cache.commit(revision, SidebarChange::Run("term-49".into()));
     let snapshot = assert_matches_uncached(&db, &mut cache, &signal);
-    assert_eq!(snapshot.runs.len(), 51);
+    assert_eq!(snapshot.runs.len(), 52);
     assert!(!snapshot.has_more_terminal);
-    assert!(snapshot.runs.iter().all(|run| run.run_id != "term-49"));
-    assert_eq!(cache.entries.len(), 51);
-    assert!(!cache.entries.contains_key("term-49"));
+    assert!(run_by_id(&snapshot, "term-49").is_archived);
+    assert_eq!(cache.entries.len(), 52);
+    assert!(cache.entries.contains_key("term-49"));
     assert!(cache.entries.contains_key("term-00"));
+}
 
+#[test]
+fn history_pages_reuse_links_and_refresh_only_the_changed_run() {
+    let db = super::database();
+    for index in 0..300 {
+        super::insert_simple(&db, &format!("run-{index:03}"), "completed", "t0", false);
+    }
+    super::project_runs(&db).unwrap();
+    let signal = CancellationToken::new();
+    let mut cache = SidebarCache::default();
+    let first = history_page(&db, &signal, &mut cache, 0).unwrap();
+    assert_eq!(first.runs.len(), HISTORY_PAGE_SIZE);
+    assert!(first.has_more_terminal);
+    let second = history_page(&db, &signal, &mut cache, HISTORY_PAGE_SIZE).unwrap();
+    assert_eq!(second.runs.len(), 300 - HISTORY_PAGE_SIZE);
+    assert!(!second.has_more_terminal);
+    db.execute(
+        "UPDATE workflow_runs SET links_json='invalid' WHERE id IN ('run-001','run-299')",
+        [],
+    )
+    .unwrap();
+    assert_eq!(history_page(&db, &signal, &mut cache, 0).unwrap(), first);
+    assert_eq!(
+        history_page(&db, &signal, &mut cache, HISTORY_PAGE_SIZE).unwrap(),
+        second
+    );
+
+    super::insert_operation(&db, "run-000", "op", 1, "agent", "completed");
+    insert_confirmed_attempt(&db, "run-000", "op", 1, "succeeded", "chat");
+    crate::workflows::store::files::project(&db, "run-000", None).unwrap();
+    cache.commit(bump_revision(&db), SidebarChange::Run("run-000".into()));
+    let refreshed = history_page(&db, &signal, &mut cache, 0).unwrap();
+    assert_eq!(refreshed.runs[0].links[0].chat_id, "chat");
+    assert_eq!(
+        history_page(&db, &signal, &mut cache, HISTORY_PAGE_SIZE)
+            .unwrap()
+            .runs,
+        second.runs
+    );
+}
+
+#[test]
+fn history_reads_one_revision_and_one_page_at_every_depth() {
+    let mut db = super::database();
+    for index in 0..=MAX_CACHED_RUNS + HISTORY_PAGE_SIZE {
+        super::insert_simple(&db, &format!("run-{index:03}"), "completed", "t0", false);
+    }
+    super::project_runs(&db).unwrap();
+    db.execute(
+        "UPDATE workflow_runs SET links_json='invalid' WHERE id=?",
+        [format!("run-{:03}", MAX_CACHED_RUNS + HISTORY_PAGE_SIZE)],
+    )
+    .unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&reads);
+    db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, _) = event {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    )
+    .unwrap();
+    let signal = CancellationToken::new();
+    let mut cache = SidebarCache::default();
+    for offset in [0, HISTORY_PAGE_SIZE, MAX_CACHED_RUNS, MAX_CACHED_RUNS, 0] {
+        let page = history_page(&db, &signal, &mut cache, offset).unwrap();
+        assert_eq!(reads.swap(0, Ordering::Relaxed), 2, "offset {offset}");
+        assert_eq!(page.runs.len(), HISTORY_PAGE_SIZE);
+        assert_eq!(page.runs[0].run_id, format!("run-{offset:03}"));
+        assert!(page.has_more_terminal);
+    }
+    assert!(
+        history_page(
+            &db,
+            &signal,
+            &mut cache,
+            MAX_CACHED_RUNS + HISTORY_PAGE_SIZE
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn history_cache_stays_bounded_and_admits_new_runs_after_repeated_scans() {
+    let signal = CancellationToken::new();
     let bounded = super::database();
-    for index in 0..310u32 {
+    for index in 0..MAX_CACHED_RUNS + 4 {
         super::insert_simple(
             &bounded,
-            &format!("live-{index:03}"),
-            "active",
-            &format!("2026-01-01T00:00:{:02}.000Z", index % 60),
+            &format!("run-{index:03}"),
+            "completed",
+            "t0",
             false,
         );
     }
     let mut bounded_cache = SidebarCache::default();
-    let snapshot = assert_matches_uncached(&bounded, &mut bounded_cache, &signal);
-    assert_eq!(snapshot.runs.len(), 310);
+    super::project_runs(&bounded).unwrap();
+    for _ in 0..2 {
+        let mut offset = 0;
+        loop {
+            let page = history_page(&bounded, &signal, &mut bounded_cache, offset).unwrap();
+            offset += page.runs.len();
+            assert!(bounded_cache.entries.len() <= MAX_CACHED_RUNS);
+            if !page.has_more_terminal {
+                break;
+            }
+        }
+        assert_eq!(offset, MAX_CACHED_RUNS + 4);
+        assert_eq!(bounded_cache.entries.len(), MAX_CACHED_RUNS);
+    }
+    let oldest = format!("run-{:03}", MAX_CACHED_RUNS - 1);
+    assert!(bounded_cache.entries.contains_key(&oldest));
+    super::insert_simple(&bounded, "new", "active", "t1", false);
+    crate::workflows::store::files::project(&bounded, "new", None).unwrap();
+    bounded_cache.commit(bump_revision(&bounded), SidebarChange::Run("new".into()));
+    let first = history_page(&bounded, &signal, &mut bounded_cache, 0).unwrap();
+    assert_eq!(first.runs[0].run_id, "new");
     assert_eq!(bounded_cache.entries.len(), MAX_CACHED_RUNS);
-    assert_matches_uncached(&bounded, &mut bounded_cache, &signal);
+    assert!(!bounded_cache.entries.contains_key(&oldest));
+    for offset in [HISTORY_PAGE_SIZE, MAX_CACHED_RUNS] {
+        history_page(&bounded, &signal, &mut bounded_cache, offset).unwrap();
+    }
+    assert!(
+        first
+            .runs
+            .iter()
+            .all(|run| bounded_cache.entries.contains_key(&run.run_id))
+    );
     assert_eq!(bounded_cache.entries.len(), MAX_CACHED_RUNS);
 }
 
@@ -598,7 +725,7 @@ fn fair_link_allocation_is_recomputed_from_cached_candidates() {
     assert_eq!(cache.entries.len(), 36);
 
     db.execute(
-        "UPDATE workflow_runs SET status = 'active' WHERE id = 'run-10'",
+        "UPDATE execution_state SET status = 'active' WHERE id = 'run-10'",
         [],
     )
     .unwrap();
@@ -640,7 +767,7 @@ fn cancellation_leaves_cache_unchanged() {
     let mut cache = SidebarCache::default();
     let cancelled = CancellationToken::new();
     cancelled.cancel();
-    let error = cached_sidebar_runs(&db, &cancelled, &mut cache).unwrap_err();
+    let error = cached_first_page(&db, &cancelled, &mut cache).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -652,7 +779,7 @@ fn cancellation_leaves_cache_unchanged() {
     let (result, matched) = cancel_cached_on_sql_statement(
         &mut db,
         &mut cache,
-        "FROM workflow_attempts a",
+        "SELECT revision FROM workflow_meta",
         &attempt_signal,
     );
     assert!(matched);
@@ -684,8 +811,12 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cache.entries.len(), 1);
 
     let link_signal = CancellationToken::new();
-    let (result, matched) =
-        cancel_cached_on_sql_statement(&mut db, &mut cache, "a.sequence < ?2", &link_signal);
+    let (result, matched) = cancel_cached_on_sql_statement(
+        &mut db,
+        &mut cache,
+        "SELECT summary_json,links_json,unresolved FROM workflow_runs",
+        &link_signal,
+    );
     assert!(matched);
     assert!(matches!(
         result,
@@ -707,7 +838,7 @@ fn cancellation_leaves_cache_unchanged() {
     assert_eq!(cancel_run.links[1].chat_id, "chat");
     assert_eq!(cancel_run.links[1].attempt_count, 260);
 
-    let error = cached_sidebar_runs(&db, &cancelled, &mut cache).unwrap_err();
+    let error = cached_first_page(&db, &cancelled, &mut cache).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -728,14 +859,14 @@ fn failed_reads_leave_cache_unchanged() {
     assert_eq!(cache.entries.len(), 2);
 
     db.execute(
-        "UPDATE workflow_runs SET name = ? WHERE id = 'run-a'",
+        "UPDATE execution_state SET name = ? WHERE id = 'run-a'",
         ["x".repeat(2 * 1024 * 1024)],
     )
     .unwrap();
     let revision = bump_revision(&db);
     assert_eq!(revision, 39);
     cache.commit(revision, SidebarChange::Run("run-a".into()));
-    let error = cached_sidebar_runs(&db, &signal, &mut cache).unwrap_err();
+    let error = cached_first_page(&db, &signal, &mut cache).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::LimitReached
@@ -746,7 +877,7 @@ fn failed_reads_leave_cache_unchanged() {
     assert_eq!(cache.entries.len(), 1);
 
     db.execute(
-        "UPDATE workflow_runs SET name = 'Run run-a' WHERE id = 'run-a'",
+        "UPDATE execution_state SET name = 'Run run-a' WHERE id = 'run-a'",
         [],
     )
     .unwrap();

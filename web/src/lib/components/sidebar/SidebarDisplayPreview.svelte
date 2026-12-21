@@ -35,7 +35,7 @@
 	const summary = $derived.by(() => {
 		const titles: string[] = [];
 		for (const row of projection.rowModel.rows) {
-			if (row.type === 'chat') titles.push(describePreviewChat(row.chat));
+			if (row.type === 'chat' && !('run' in row.chat)) titles.push(describePreviewChat(row.chat));
 		}
 		return m.sidebar_display_preview_summary({
 			count: titles.length,
@@ -63,7 +63,7 @@
 					{#if row.type === 'executor-header'}<SidebarExecutorHeaderRow {row} preview />
 					{:else if row.type === 'project-header'}<SidebarProjectHeaderRow {row} preview />
 					{:else if row.type === 'section-header'}<SidebarSectionHeaderRow {row} />
-					{:else if row.type === 'chat'}
+					{:else if row.type === 'chat' && !('run' in row.chat)}
 						<div
 							class="flex h-full items-center border-b border-border/50 pr-2"
 							style={`padding-left:${sidebarChatInset(row, options.chatItemLayout)}px`}

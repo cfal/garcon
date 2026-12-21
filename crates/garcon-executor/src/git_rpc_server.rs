@@ -53,30 +53,6 @@ impl GitRpcServer {
                     .get_pull_request(typed_request("GitHub", method.as_str(), input)?, options)
                     .await,
             ),
-            GhMethod::GetPullRequestReviewTarget => reply(
-                service
-                    .get_pull_request_review_target(
-                        typed_request("GitHub", method.as_str(), input)?,
-                        options,
-                    )
-                    .await,
-            ),
-            GhMethod::CreatePullRequestComment => reply(
-                service
-                    .create_pull_request_comment(
-                        typed_request("GitHub", method.as_str(), input)?,
-                        options,
-                    )
-                    .await,
-            ),
-            GhMethod::MinimizePullRequestComment => reply(
-                service
-                    .minimize_pull_request_comment(
-                        typed_request("GitHub", method.as_str(), input)?,
-                        options,
-                    )
-                    .await,
-            ),
         }
     }
 

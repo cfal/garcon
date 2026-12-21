@@ -2,21 +2,21 @@ import type { WorkflowFixture } from '$shared/workflow-types';
 
 export const WORKFLOW_UNTITLED_ENTRY = 'workflow.py';
 
-export const WORKFLOW_REVIEW_STARTER = `writer = agent(name="write", prompt="Draft a release note about the supplied topic.")
-fixer = agent(name="fix", prompt="Revise the draft using the supplied feedback.")
-review = user_decision(
-    name="review",
-    prompt="Approve the note or request edits.",
-    choices=[{"id": "approved"}, {"id": "changes_requested", "fields": {"feedback": "text"}}],
-)
-
-async def run(wf, inputs):
-    draft = await wf.run(writer, {"topic": inputs["topic"]})
+export const WORKFLOW_REVIEW_STARTER = String.raw`async def run(wf, inputs):
+    draft = await wf.start_chat_blocking(
+        "Draft a release note.", name="write", data={"topic": inputs["topic"]},
+    )
     while True:
-        verdict = await wf.ask(review, {"text": draft["text"]})
+        verdict = await wf.ask(
+            "Approve the note or request edits.\n" + draft["text"],
+            name="review",
+            choices=[{"id": "approved"}, {"id": "changes_requested", "fields": {"feedback": "text"}}],
+        )
         if verdict["choice"] == "approved":
             return draft
-        draft = await wf.fork(fixer, draft["checkpoint"], {"feedback": verdict["feedback"]})
+        draft = await wf.fork(
+            draft["checkpoint"], "Revise the draft.", name="fix", data={"feedback": verdict["feedback"]},
+        )
 
 workflow(name="Review a release note", inputs={"topic": "text"}, run=run)
 `;

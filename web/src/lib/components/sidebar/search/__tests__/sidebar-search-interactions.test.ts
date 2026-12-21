@@ -139,6 +139,32 @@ describe('sidebar search interactions', () => {
 		}
 	});
 
+	it('applies workflow filters from the keyboard and the mobile action without selecting a chat', async () => {
+		const onApplyFilter = vi.fn();
+		const onSelectChat = vi.fn();
+		render(SidebarSearchDialog, {
+			open: true,
+			query: 'workflow:"Release check" is:archived',
+			filteredChats: [],
+			workflowFilter: true,
+			savedSearches: [],
+			currentTime: new Date(),
+			highlightedIndex: 0,
+			onQueryChange: vi.fn(),
+			onSelectChat,
+			onApplyFilter,
+			onApplySavedSearch: vi.fn(),
+			onCreateSavedSearch: vi.fn(),
+			onOpenManager: vi.fn(),
+			onHighlightChange: vi.fn(),
+			onClose: vi.fn(),
+		});
+		const input = await screen.findByRole('textbox');
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await fireEvent.click(screen.getByRole('button', { name: /Apply workflow:/ }));
+		expect(onApplyFilter).toHaveBeenCalledTimes(2);
+		expect(onSelectChat).not.toHaveBeenCalled();
+	});
 	it('opens the highlighted chat from the query input and respects arrow selection', async () => {
 		const onSelectChat = vi.fn();
 

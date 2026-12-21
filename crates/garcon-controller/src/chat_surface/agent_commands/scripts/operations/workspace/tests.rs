@@ -140,7 +140,6 @@ async fn workspace_authority(
                     key,
                     EffectiveScriptRule {
                         value: rule.get(),
-                        global_value: rule.get(),
                         constraint: None,
                     },
                 )]
@@ -174,6 +173,7 @@ async fn workspace_authority(
         .await?;
     let signal = signal.clone();
     Ok(Authorized {
+        list_executor: Some("local".into()),
         approvals,
         operation,
         permit: RefCell::new(Some(permit)),
@@ -477,6 +477,7 @@ impl ChatSearchDep for IndexedPage {
         ids: &[String],
         _: &CancellationToken,
     ) -> ExecutorResult<ChatSearchResponse> {
+        assert!(!ids.iter().any(|id| id == SOURCE));
         assert!(ids.iter().any(|id| id == CHILD));
         assert!(ids.iter().any(|id| id == FAILED));
         Ok(ChatSearchResponse {
@@ -527,6 +528,8 @@ async fn search_snapshot_tracks_returned_view_and_failure_owner_not_global_regis
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         add_chat(&registry, FAILED, None);
         add_chat(&registry, CHILD, None);
+        add_chat(&registry,SOURCE,None);
+        registry.install_agent_ownership(SOURCE,Some(REMOTE.into()),"/synthetic".into(),Default::default()).await.unwrap().unwrap();
         let projector = empty_projector(&registry).await;
         let signal = CancellationToken::new();
         let rule = Rc::new(Cell::new(ScriptPermissionValue::Allow));
@@ -578,6 +581,68 @@ async fn registry_drift_during_read_still_masks_typed_domain_errors() {
                 )
                 .await;
             assert!(matches!(outcome, Err(error) if error.code == "WORKSPACE_READ_REFUSED"));
+            registry.drain().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn direct_scope_can_address_a_remote_chat_without_listing_it() {
+    use garcon_contract::script_permissions::ExecutorScope;
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let registry = ChatRegistry::open(root.path()).await.unwrap();
+            add_chat(&registry, SOURCE, None);
+            add_chat(&registry, CHILD, None);
+            registry
+                .install_agent_ownership(
+                    CHILD,
+                    Some(REMOTE.into()),
+                    "/synthetic".into(),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let projector = empty_projector(&registry).await;
+            let signal = CancellationToken::new();
+            let request = ListChatsRequest {
+                filter: Some(format!("id:{CHILD}")),
+                offset: 0,
+                limit: 1,
+            };
+            for (scope, direct, listed) in [
+                (ExecutorScope::ThisExecutor, false, false),
+                (ExecutorScope::Direct, true, false),
+                (ExecutorScope::AllExecutors, true, true),
+            ] {
+                assert_eq!(scope.allows("local", REMOTE), direct);
+                let mut authority = workspace_authority(
+                    Rc::new(Cell::new(ScriptPermissionValue::Allow)),
+                    ScriptPermissionKey::ListChats,
+                    &request,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                authority.list_executor = list_executor(scope, "local");
+                authority.admit().unwrap();
+                let outcome = run_list(
+                    &authority,
+                    0,
+                    (&registry, &projector),
+                    &request,
+                    None,
+                    &signal,
+                )
+                .await
+                .unwrap();
+                let Ok(ScriptCallResult::ListChats(page)) = outcome.answer else {
+                    panic!("Expected scoped list")
+                };
+                assert_eq!(page.items.len(), usize::from(listed));
+            }
             registry.drain().await;
         })
         .await;

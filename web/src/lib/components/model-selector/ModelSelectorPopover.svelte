@@ -34,6 +34,7 @@
 		onMeasure?: (widths: ModelTriggerWidths) => void;
 		overflowAnchor?: HTMLElement | null;
 		contentClass?: string;
+		triggerLabel?: string;
 	}
 
 	let {
@@ -50,6 +51,7 @@
 		onMeasure,
 		overflowAnchor: toolbarAnchor = null,
 		contentClass,
+		triggerLabel,
 	}: Props = $props();
 
 	const modelCatalog = getModelCatalog();
@@ -130,8 +132,8 @@
 
 	export function menuSelection() {
 		return {
-			summary: [committed.agentLabel, committed.modelLabel].filter(Boolean).join(' / '),
-			title: selector.triggerTitle,
+			summary: triggerLabel ?? [committed.agentLabel, committed.modelLabel].filter(Boolean).join(' / '),
+			title: triggerLabel ?? selector.triggerTitle,
 		};
 	}
 
@@ -229,8 +231,8 @@
 
 <ModelSelectorTrigger
 	bind:this={triggerFrame}
-	agent={committed.agentLabel}
-	model={committed.modelLabel}
+	agent={triggerLabel ? '' : committed.agentLabel}
+	model={triggerLabel ?? committed.modelLabel}
 	menuSelection={menuSelection()}
 	buttonClass={triggerBaseClass}
 	{toolbarDisplay}
@@ -248,7 +250,7 @@
 			type="button"
 			{disabled}
 			{hidden}
-			title={selector.triggerTitle}
+			title={triggerLabel ?? selector.triggerTitle}
 			aria-haspopup="dialog"
 			aria-expanded={selector.open}
 			aria-controls={selector.open ? contentNode?.id : undefined}

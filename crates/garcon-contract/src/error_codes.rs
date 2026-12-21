@@ -247,14 +247,6 @@ impl ErrorCode {
     pub const TICKET_PROJECT_UNAVAILABLE: ErrorCode = ErrorCode("TICKET_PROJECT_UNAVAILABLE");
     pub const TICKET_STORAGE_UNAVAILABLE: ErrorCode = ErrorCode("TICKET_STORAGE_UNAVAILABLE");
     pub const TICKET_INTERNAL_ERROR: ErrorCode = ErrorCode("TICKET_INTERNAL_ERROR");
-    pub const PULL_REQUEST_REVIEW_VALIDATION_FAILED: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_VALIDATION_FAILED");
-    pub const PULL_REQUEST_REVIEW_NOT_FOUND: ErrorCode = ErrorCode("PULL_REQUEST_REVIEW_NOT_FOUND");
-    pub const PULL_REQUEST_REVIEW_CONFLICT: ErrorCode = ErrorCode("PULL_REQUEST_REVIEW_CONFLICT");
-    pub const PULL_REQUEST_REVIEW_LIMIT_REACHED: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_LIMIT_REACHED");
-    pub const PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE: ErrorCode =
-        ErrorCode("PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE");
     pub const WORKFLOW_VALIDATION_FAILED: ErrorCode = ErrorCode("WORKFLOW_VALIDATION_FAILED");
     pub const WORKFLOW_BROWSER_REQUIRED: ErrorCode = ErrorCode("WORKFLOW_BROWSER_REQUIRED");
     pub const SCRIPT_BROWSER_REQUIRED: ErrorCode = ErrorCode("SCRIPT_BROWSER_REQUIRED");
@@ -508,11 +500,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::TICKET_PROJECT_UNAVAILABLE,
     ErrorCode::TICKET_STORAGE_UNAVAILABLE,
     ErrorCode::TICKET_INTERNAL_ERROR,
-    ErrorCode::PULL_REQUEST_REVIEW_VALIDATION_FAILED,
-    ErrorCode::PULL_REQUEST_REVIEW_NOT_FOUND,
-    ErrorCode::PULL_REQUEST_REVIEW_CONFLICT,
-    ErrorCode::PULL_REQUEST_REVIEW_LIMIT_REACHED,
-    ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE,
     ErrorCode::WORKFLOW_VALIDATION_FAILED,
     ErrorCode::WORKFLOW_BROWSER_REQUIRED,
     ErrorCode::SCRIPT_BROWSER_REQUIRED,
@@ -568,10 +555,6 @@ mod tests {
         assert_eq!(
             is_error_code(&json!("VALIDATION_FAILED")),
             Some(ErrorCode::VALIDATION_FAILED)
-        );
-        assert_eq!(
-            is_error_code(&json!("PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE")),
-            Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE)
         );
         assert_eq!(is_error_code(&json!("validation_failed")), None);
         assert_eq!(is_error_code(&json!("UNKNOWN")), None);

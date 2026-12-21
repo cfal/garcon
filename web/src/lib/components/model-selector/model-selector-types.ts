@@ -17,6 +17,7 @@ export interface ModelSelectorMode {
 }
 
 export interface ModelSelectorValue {
+	emptyModel?: 'default' | 'unset';
 	executorId?: string | null;
 	agentId: SessionAgentId;
 	model: string;

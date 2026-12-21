@@ -1,4 +1,4 @@
-import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { SidebarEntry } from './sidebar-workflow-rows';
 import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
 export interface SidebarBranch {
@@ -22,7 +22,7 @@ export interface SidebarDelegationForest {
 }
 
 export function buildSidebarDelegationForest(
-	chats: readonly ChatSessionRecord[],
+	chats: readonly SidebarEntry[],
 	options: {
 		nestDelegatedChats: boolean;
 		separateArchivedBranches?: boolean;
@@ -35,9 +35,14 @@ export function buildSidebarDelegationForest(
 	for (const chat of byId.values()) {
 		const parent = trackParents ? chat.parentChatId : null;
 		const activity = chatActivityTimeMs(chat);
-		const sortActivity = chat.isProcessing && chat.activeOrderAt
-			? chatActivityTimeMs({ id: chat.id, createdAt: chat.createdAt, lastActivityAt: chat.activeOrderAt })
-			: activity;
+		const sortActivity =
+			chat.isProcessing && chat.activeOrderAt
+				? chatActivityTimeMs({
+						id: chat.id,
+						createdAt: chat.createdAt,
+						lastActivityAt: chat.activeOrderAt,
+					})
+				: activity;
 		branches.set(chat.id, {
 			parentId: parent && byId.has(parent) ? parent : null,
 			children: [],

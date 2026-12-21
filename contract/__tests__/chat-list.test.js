@@ -85,16 +85,6 @@ describe('chat list contract', () => {
     expect(parseChatListResponse(response())).toEqual(response());
   });
 
-  it('projects saved script policy independently of the provider permission mode', () => {
-    const value = response();
-    value.sessions[0].scriptPermissions = { mode: 'custom', rules: { send_message: 'ask' } };
-    const [entry] = parseChatListResponse(value).sessions;
-    expect(entry.scriptPermissions).toEqual(value.sessions[0].scriptPermissions);
-    expect(entry.permissionMode).toBe('acceptEdits');
-    value.sessions[0].scriptPermissions.rules.persist = 'ask';
-    expect(() => parseChatListResponse(value)).toThrow('scriptPermissions');
-  });
-
   it('keeps delegation independent from fork and handoff lineage', () => {
     for (const kind of ['fork', 'handoff']) {
       const value = response();

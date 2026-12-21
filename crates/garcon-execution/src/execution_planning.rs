@@ -52,7 +52,7 @@ pub(crate) fn to_agent_endpoint_selection(
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::rc::Rc;
 
     use garcon_base::errors::ErrorInput;
@@ -68,7 +68,11 @@ mod tests {
 
     use super::*;
 
-    async fn fixture() -> (tempfile::TempDir, ApiProviderEndpointResolver) {
+    pub(crate) async fn fixture() -> (
+        tempfile::TempDir,
+        ApiProviderEndpointResolver,
+        Rc<ApiProviderStore>,
+    ) {
         let root = tempfile::tempdir().unwrap();
         let directory = root.path().to_str().unwrap();
         tokio::fs::write(
@@ -90,15 +94,15 @@ mod tests {
             .unwrap();
         let assignments = ApiProviderAssignmentStore::open(directory).await.unwrap();
         let resolver = ApiProviderEndpointResolver::new(
-            ApiProviderAccess::new(store, assignments, Rc::new(|id| id == "local")),
+            ApiProviderAccess::new(store.clone(), assignments, Rc::new(|id| id == "local")),
             Rc::new(|_, _| Ok(vec![ApiProtocol::OpenAiCompatible])),
         );
-        (root, resolver)
+        (root, resolver, store)
     }
 
     #[tokio::test]
     async fn projects_endpoints_with_the_same_revision_and_wire_shape() {
-        let (_root, resolver) = fixture().await;
+        let (_root, resolver, _) = fixture().await;
         replay(
             concat!(
                 env!("CARGO_MANIFEST_DIR"),
@@ -150,7 +154,7 @@ mod tests {
 
     #[tokio::test]
     async fn keeps_the_model_selection_error_diagnostic_after_erasure() {
-        let (_root, resolver) = fixture().await;
+        let (_root, resolver, _) = fixture().await;
         let error: Box<dyn std::error::Error> = resolver
             .resolve_selection(ModelSelectionInput {
                 executor_id: None,

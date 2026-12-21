@@ -1,3 +1,4 @@
+import { stableJsonStringify } from '$shared/json';
 import type {
 	WorkflowBundle,
 	WorkflowDiagnostic,
@@ -25,6 +26,7 @@ export interface WorkflowValidationDeps {
 
 export function sameBundle(left: WorkflowBundle, right: WorkflowBundle): boolean {
 	if (left.entry !== right.entry || left.semanticsVersion !== right.semanticsVersion) return false;
+	if (stableJsonStringify(left.runDefaults ?? null) !== stableJsonStringify(right.runDefaults ?? null)) return false;
 	const leftKeys = Object.keys(left.files);
 	if (leftKeys.length !== Object.keys(right.files).length) return false;
 	return leftKeys.every((key) => right.files[key] === left.files[key]);

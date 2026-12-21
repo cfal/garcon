@@ -7,8 +7,7 @@ use garcon_contract::{
     executors::is_remote_executor_id,
     script_permissions::{
         ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptPolicySnapshot,
-        RevokeScriptGrantRequest, SetChatScriptPermissionsRequest,
-        SetExecutorScriptPermissionsRequest, SetScriptPermissionProfileRequest,
+        RevokeScriptGrantRequest, SetExecutorScriptPermissionsRequest,
         SetWorkspaceScriptPermissionsRequest, WorkspaceScriptPolicyEditor,
     },
 };
@@ -40,10 +39,6 @@ pub trait ScriptPermissionRoutes {
         &self,
         request: SetWorkspaceScriptPermissionsRequest,
     ) -> ExecutorResult<WorkspaceScriptPolicyEditor>;
-    async fn set_profile(
-        &self,
-        request: SetScriptPermissionProfileRequest,
-    ) -> ExecutorResult<WorkspaceScriptPolicyEditor>;
     fn executor(&self, id: &str) -> ExecutorResult<ExecutorScriptPolicySnapshot>;
     async fn set_executor(
         &self,
@@ -54,10 +49,6 @@ pub trait ScriptPermissionRoutes {
         &self,
         id: &ChatId,
         cancellation: &CancellationToken,
-    ) -> ExecutorResult<ChatScriptPolicySnapshot>;
-    async fn set_chat(
-        &self,
-        request: SetChatScriptPermissionsRequest,
     ) -> ExecutorResult<ChatScriptPolicySnapshot>;
     async fn decide(
         &self,
@@ -73,11 +64,9 @@ pub trait ScriptPermissionRoutes {
 enum Action {
     Workspace,
     SetWorkspace,
-    SetProfile,
     Executor,
     SetExecutor,
     Chat,
-    SetChat,
     Decide,
     Revoke,
 }
@@ -140,15 +129,6 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
                                     .await?;
                                 json_response(StatusCode::OK, &outcome)?
                             }
-                            Action::SetProfile => {
-                                let input = policy_body(request).await?;
-                                let outcome = context
-                                    .workspace_write(
-                                        async move { service.set_profile(input).await },
-                                    )
-                                    .await?;
-                                json_response(StatusCode::OK, &outcome)?
-                            }
                             Action::SetExecutor => {
                                 let id = executor_id()?.to_owned();
                                 let input = policy_body(request).await?;
@@ -156,13 +136,6 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
                                     .workspace_write(async move {
                                         service.set_executor(id, input).await
                                     })
-                                    .await?;
-                                json_response(StatusCode::OK, &outcome)?
-                            }
-                            Action::SetChat => {
-                                let input = policy_body(request).await?;
-                                let outcome = context
-                                    .workspace_write(async move { service.set_chat(input).await })
                                     .await?;
                                 json_response(StatusCode::OK, &outcome)?
                             }
@@ -204,10 +177,6 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
             .into(),
         ),
         (
-            "/api/v1/script-permissions/workspace/profile".into(),
-            [(Method::PUT, route(Action::SetProfile))].into(),
-        ),
-        (
             "/api/v1/script-permissions/executors/:executorId".into(),
             [
                 (Method::GET, route(Action::Executor)),
@@ -217,11 +186,7 @@ pub fn create_script_permission_routes(service: Rc<dyn ScriptPermissionRoutes>) 
         ),
         (
             "/api/v1/chats/script-permissions".into(),
-            [
-                (Method::GET, route(Action::Chat)),
-                (Method::PUT, route(Action::SetChat)),
-            ]
-            .into(),
+            [(Method::GET, route(Action::Chat))].into(),
         ),
         (
             "/api/v1/chats/script-permissions/decision".into(),

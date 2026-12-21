@@ -8,7 +8,7 @@ use garcon_contract::{
 use garcon_execution::managed_operation::{
     ManagedChatStart, ManagedDispatch, ManagedDispatchError, ManagedPointFork, ManagedSignalIntake,
     ManagedSignalScript, ManagedStopOutcome, ManagedTurnEvent, ManagedTurnKey,
-    observer::{ManagedPermissionWatch, ManagedWatchError},
+    observer::ManagedWatchError,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_remote_client::operation_result::ExecutionOperationResult;
@@ -34,6 +34,9 @@ pub(crate) trait SignalScriptExecutor {
 
 pub(crate) struct LaunchCheck<'a> {
     pub(crate) run_id: &'a str,
+    pub(crate) data: &'a garcon_contract::workflows::WorkflowData,
+    pub(crate) scheduled: bool,
+    pub(crate) approved_scopes: &'a [garcon_contract::workflows::WorkflowSettings],
     pub(crate) action: &'a WorkflowAction,
     pub(crate) fork_source: Option<&'a CheckpointCapture>,
 }
@@ -49,12 +52,14 @@ pub(crate) struct ApprovedLaunch {
     pub(crate) agent_id: String,
     pub(crate) selection: ResolvedStartSelection,
     pub(crate) script_permissions: Option<ScriptPermissions>,
+    pub(crate) provider_revision: Option<i64>,
     pub(crate) generation: AdmissionGeneration,
 }
 
 impl ApprovedLaunch {
     pub(crate) fn same_launch(&self, other: &ApprovedLaunch) -> bool {
-        self.executor_id == other.executor_id
+        self.provider_revision == other.provider_revision
+            && self.executor_id == other.executor_id
             && self.project_path == other.project_path
             && self.requested_project_path == other.requested_project_path
             && self.agent_id == other.agent_id
@@ -65,6 +70,14 @@ impl ApprovedLaunch {
 
 #[async_trait(?Send)]
 pub(crate) trait LaunchAdmission {
+    async fn resolve_resume(
+        &self,
+        _chat: &garcon_chats::registry_contracts::ChatRegistryEntry,
+    ) -> Result<garcon_contract::workflows::WorkflowSettings, DomainError> {
+        Err(DomainError::new_validation(
+            "Workflow resume is unavailable.",
+        ))
+    }
     fn executor_ready(&self, executor_id: &str) -> bool;
 
     fn generation(&self) -> AdmissionGeneration;
@@ -95,7 +108,6 @@ pub(crate) trait ManagedExecution {
         &self,
         turn: ManagedTurnKey,
         intake: ManagedSignalIntake,
-        permissions: Option<ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError>;
 
     fn signal_script_executor(&self, _executor_id: &str) -> Option<Box<dyn SignalScriptExecutor>> {
@@ -134,9 +146,4 @@ pub(crate) trait ManagedExecution {
     ) -> Result<ManagedDispatch, ManagedDispatchError>;
 
     async fn stop(&self, turn: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome>;
-
-    async fn interrupt_review(
-        &self,
-        turn: &ManagedTurnKey,
-    ) -> ExecutionOperationResult<ManagedStopOutcome>;
 }

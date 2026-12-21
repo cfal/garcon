@@ -1,4 +1,3 @@
-import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import type {
@@ -6,17 +5,17 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { dismissWorkflowSetup, expectServedWebBuild, openWorkflowLibrary, runSurface } from '../../support/workflow-browser.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { dismissWorkflowSetup, expectServedWebBuild, openLiveRunById, runSurface } from '../../support/workflow-browser.js';
+import { saveWorkflowSource, singleFileWorkflowBundle, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
 
 test('an operator can stop an older run with full browser storage and an outstanding decision reply', async () => {
   await withChromiumFixture('workflow-older-run-stop', async ({ page, integration }, phase) => {
     const { client, executionDirs } = integration;
-    async function launchRequest(source: string) {
+    async function launchRequest(name: string, source: string) {
       const request: WorkflowPreviewRequest = {
-        source: { draft: { bundle: { entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS, files: { 'main.py': source } } } },
+        source: await saveWorkflowSource(client, singleFileWorkflowBundle(source), name),
         target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: 'shell' },
         inputs: {}, budget: { maxLaunches: 1 },
       };
@@ -24,16 +23,16 @@ test('an operator can stop an older run with full browser storage and an outstan
       expect(preview.diagnostics.filter(issue => issue.severity === 'error')).toEqual([]);
       return { ...request, previewDigest: preview.previewDigest, confirmBypass: false };
     }
-    const waiting = await launchRequest(`review = user_decision(name= "review", prompt = "Continue?", choices = [ { "id": "yes" } ])
-async def run(wf, inputs):
-    await wf.ask(review, {})
-    return (await wf.ask(review, {}))["choice"]
+    const waiting = await launchRequest('Earlier review', `async def run(wf, inputs):
+    for attempt in [1, 2]:
+        verdict = await wf.ask("Continue?", name="review", choices=[{"id": "yes"}])
+    return verdict["choice"]
 workflow(name="Earlier review", run=run)`);
     const { run } = await client.post<WorkflowRunResponse>(api + '/runs', { ...waiting, requestId: crypto.randomUUID() });
     await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.actionId === 'review'));
 
     phase('placing the pending run behind one full page of newer runs');
-    const finished = await launchRequest('async def run(wf, inputs):\n    return "done"\nworkflow(name="Later work", run=run)');
+    const finished = await launchRequest('Later work', 'async def run(wf, inputs):\n    return "done"\nworkflow(name="Later work", run=run)');
     for (let index = 0; index < 100; index++) {
       await client.post<WorkflowRunResponse>(api + '/runs', { ...finished, requestId: crypto.randomUUID() });
     }
@@ -46,12 +45,12 @@ workflow(name="Earlier review", run=run)`);
     await page.setViewportSize({ width: 1700, height: 900 });
     await page.goto(integration.garcon.baseUrl);
     await dismissWorkflowSetup(page);
-    await expect(page.locator('[data-workflow-sidebar], [data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]')).toHaveCount(0);
-    const library = await openWorkflowLibrary(page);
-    const links = library.locator('[data-workflow-library-run]');
-    await expect(links).toHaveCount(100);
-    await library.getByRole('button', { name: 'Older runs', exact: true }).click();
-    await library.locator(`[data-workflow-library-run="${run.runId}"]`).click();
+    await page.getByRole('button', { name: 'Search chats...', exact: true }).click();
+    const search = page.getByRole('dialog', { name: 'Search chats...' }).getByRole('textbox');
+    await search.fill('workflow:"Earlier review"');
+    await search.press('Enter');
+    await expect(page.locator('[data-slot="active-search-banner"]')).toBeVisible();
+    await openLiveRunById(page, run.runId);
     const surface = runSurface(page, `workflow-run:${run.runId}`);
     await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
 
@@ -67,8 +66,12 @@ workflow(name="Earlier review", run=run)`);
     try {
       await surface.locator('[data-workflow-node]').first().click();
       const inspector = surface.locator('[data-workflow-live-actions]');
+      const record = inspector.getByRole('button', { name: 'Record decision', exact: true });
+      await expect(inspector.getByRole('radio', { checked: true })).toHaveCount(0);
+      await expect(record).toBeDisabled();
       await inspector.getByRole('radio', { name: 'yes', exact: true }).check();
-      await inspector.getByRole('button', { name: 'Record decision', exact: true }).click();
+      await expect(record).toBeEnabled();
+      await record.click();
       expect(await withTimeout(committed.promise, 10_000, () => 'The real decision did not commit')).toBe(200);
       await waitForRunDetail(integration, run.runId, detail => detail.pending.some(item => item.occurrence === 2));
 
@@ -92,8 +95,6 @@ workflow(name="Earlier review", run=run)`);
     await expect(surface.locator('[data-workflow-run-status]')).toHaveAttribute('data-workflow-run-status', 'stopped');
     const stopped = await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'stopped');
     expect(stopped.budget.launchesUsed).toBe(0);
-    const libraryAgain = await openWorkflowLibrary(page);
-    await libraryAgain.getByRole('button', { name: 'Newer runs', exact: true }).click();
-    await expect(libraryAgain.locator('[data-workflow-library-run]')).toHaveCount(100);
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+    expect(stopped.run.published).toEqual(waiting.source.published);
+  });
 }, 120_000);

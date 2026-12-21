@@ -1,62 +1,35 @@
+import type { WorkspaceProjectState } from '$lib/workspace/workspace-context.svelte.js';
 import {
-	connectPullRequestRepository,
-	getConnectedPullRequest,
-	getPullRequestConnections,
-	listConnectedPullRequests,
-	scanPullRequestRepository,
+	GitProjectSelectionController,
+	type GitProjectSelectionDeps,
+	type GitProjectState,
+} from '../targets/git-project-selection.svelte.js';
+import type { GitProjectTarget } from '$lib/api/git-client.js';
+import {
+	listPullRequests,
+	getPullRequest,
 	type PullRequestDetail,
 } from '$lib/api/pull-requests.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { PortableSingletonController } from '$lib/workspace/portable-singleton-controller.js';
 import { errorMessage } from '$lib/utils/error-message.js';
 import { untrack } from 'svelte';
-import type {
-	ConnectPullRequestRepository,
-	PullRequestConnection,
-} from '$shared/pull-request-browser';
 import type { PullRequestSummary } from '$shared/gh';
 import { groupInbox, inboxEntryKey, type PullRequestInboxEntry } from './pull-request-inbox.js';
 import { PullRequestFileProgress } from './pull-request-file-progress.svelte.js';
 
 export type PullRequestDetailTab = 'overview' | 'changes' | 'checks';
 
-export interface PullRequestBrowserApi {
-	connections: typeof getPullRequestConnections;
-	connect: typeof connectPullRequestRepository;
-	list: typeof listConnectedPullRequests;
-	detail: typeof getConnectedPullRequest;
-	scan: typeof scanPullRequestRepository;
+export interface PullRequestsApi {
+	list: typeof listPullRequests;
+	detail: typeof getPullRequest;
 }
-
-const api: PullRequestBrowserApi = {
-	connections: getPullRequestConnections,
-	connect: connectPullRequestRepository,
-	list: listConnectedPullRequests,
-	detail: getConnectedPullRequest,
-	scan: scanPullRequestRepository,
-};
-
 interface PullRequestsStoreDeps {
-	api?: PullRequestBrowserApi;
-	onInvalidated?: (listener: (reset: boolean) => void) => () => void;
+	api?: PullRequestsApi;
+	projectSelection?: GitProjectSelectionDeps;
 }
-
-const SCAN_TIMEOUT_MS = 30_000;
-
-function connectionKey(connection: PullRequestConnection): string {
+function detailKey(pull: PullRequestSummary): string {
 	return JSON.stringify([
-		connection.id,
-		connection.executorId,
-		connection.projectPath,
-		connection.repository.host,
-		connection.repository.nameWithOwner,
-		connection.viewerLogin,
-	]);
-}
-
-function detailKey(connection: PullRequestConnection, pull: PullRequestSummary): string {
-	return JSON.stringify([
-		connectionKey(connection),
 		pull.number,
 		pull.headRefOid,
 		pull.updatedAt,
@@ -65,37 +38,31 @@ function detailKey(connection: PullRequestConnection, pull: PullRequestSummary):
 	]);
 }
 
-function scanStamp(connection: PullRequestConnection): string {
-	return JSON.stringify(connection.scan);
-}
-
 export class PullRequestsStore implements PortableSingletonController {
 	readonly fileProgress = new PullRequestFileProgress();
-	readonly #api: PullRequestBrowserApi;
-	readonly #unsubscribe: () => void;
+	readonly #api: PullRequestsApi;
+	readonly selection: GitProjectSelectionController;
+	#target: GitProjectTarget | null = null;
+	#projectKey: string | null = null;
+	#repository = $state.raw<{ host: string; nameWithOwner: string } | null>(null);
+	repositoryLabel = $derived(
+		this.#repository
+			? this.#repository.host === 'github.com'
+				? this.#repository.nameWithOwner
+				: `${this.#repository.host}/${this.#repository.nameWithOwner}`
+			: '',
+	);
 	#visible = false;
 	#disposed = false;
 	#controller: AbortController | null = null;
 	#refreshAgain = false;
 	#detailController: AbortController | null = null;
 	#detailKey: string | null = null;
-	#detailOwner: string | null = null;
-	#scanTimer: ReturnType<typeof setTimeout> | null = null;
-	#generation = 0;
-	readonly #scanRequests = new Map<string, object>();
-
-	connections = $state.raw<PullRequestConnection[]>([]);
-	#pulls = $state.raw<ReadonlyMap<string, PullRequestSummary[]>>(new Map());
-	#scans = $state.raw<ReadonlyMap<string, { owner: string; stamp: string; deadline: number }>>(
-		new Map(),
-	);
+	entries = $state.raw<PullRequestInboxEntry[]>([]);
 	ready = $state(false);
 	refreshing = $state(false);
 	error = $state<string | null>(null);
-	#listErrors = $state.raw<ReadonlyMap<string, string>>(new Map());
-	scanError = $state<string | null>(null);
 	query = $state('');
-	repositoryFilter = $state<string | null>(null);
 	selectedKey = $state<string | null>(null);
 	tab = $state<PullRequestDetailTab>('overview');
 	detail = $state.raw<PullRequestDetail | null>(null);
@@ -103,61 +70,52 @@ export class PullRequestsStore implements PortableSingletonController {
 	detailError = $state<string | null>(null);
 
 	constructor(deps: PullRequestsStoreDeps = {}) {
-		this.#api = deps.api ?? api;
-		this.#unsubscribe =
-			deps.onInvalidated?.((reset) => {
-				if (reset) this.#reset();
-				if (this.#visible) void this.refresh();
-			}) ?? (() => {});
+		this.#api = deps.api ?? { list: listPullRequests, detail: getPullRequest };
+		this.selection = new GitProjectSelectionController(
+			(project) => untrack(() => this.#setTarget(project)),
+			deps.projectSelection,
+		);
 	}
-
-	entries = $derived.by<PullRequestInboxEntry[]>(() =>
-		this.connections.flatMap((connection) =>
-			(this.#pulls.get(connection.id) ?? []).map((pull) => ({ repositoryId: connection.id, pull })),
-		),
-	);
-	groups = $derived(
-		groupInbox(this.entries, { query: this.query, repositoryId: this.repositoryFilter }),
-	);
+	groups = $derived(groupInbox(this.entries, this.query));
 	selectedEntry = $derived(
 		this.entries.find((entry) => inboxEntryKey(entry) === this.selectedKey) ?? null,
 	);
-	selectedConnection = $derived(
-		this.connections.find((connection) => connection.id === this.selectedEntry?.repositoryId) ??
-			null,
-	);
 	hasSelection = $derived(this.selectedEntry !== null);
-	isScanning = $derived(this.#scans.size > 0);
-	hasListErrors = $derived(this.#listErrors.size > 0);
-
-	repositoryLabel(id: string): string {
-		const connection = this.connections.find((connection) => connection.id === id);
-		if (!connection) return '';
-		const { host, nameWithOwner } = connection.repository;
-		return host === 'github.com' ? nameWithOwner : `${host}/${nameWithOwner}`;
+	setProjectState(project: WorkspaceProjectState): void {
+		this.selection.setProjectState(project);
 	}
-
-	isScanningRepository(id: string): boolean {
-		return this.#scans.has(id);
+	#setTarget(project: GitProjectState): void {
+		const active = project.kind === 'available' ? project.project : null;
+		const key = active
+			? JSON.stringify([
+					active.executorId,
+					active.projectPath,
+					active.effectiveProjectKey,
+					active.executorContextKey,
+				])
+			: null;
+		if (key === this.#projectKey) return;
+		this.#reset();
+		this.#projectKey = key;
+		this.#target = active
+			? { executorId: active.executorId, projectPath: active.projectPath }
+			: null;
+		void this.refresh();
 	}
-
-	setProjectState(): void {}
-
 	setPresentationVisible(visible: boolean): void {
 		if (this.#visible === visible || this.#disposed) return;
+		this.selection.setPresentationVisible(visible);
 		this.#visible = visible;
 		if (visible) {
 			void this.refresh();
-			void this.loadDetail();
 		} else {
 			this.#cancelRefresh();
 			this.#cancelDetail();
-			this.#stopScanTimer();
 		}
 	}
 
 	async refresh(): Promise<void> {
-		if (!this.#visible || this.#disposed) return;
+		if (!this.#visible || this.#disposed || !this.#target) return;
 		if (this.#controller) {
 			this.#refreshAgain = true;
 			return;
@@ -167,49 +125,18 @@ export class PullRequestsStore implements PortableSingletonController {
 		this.refreshing = true;
 		this.error = null;
 		try {
-			const { connections } = await this.#api.connections({ signal: controller.signal });
+			const { repo, pulls } = await this.#api.list(this.#target, { signal: controller.signal });
 			if (controller.signal.aborted) return;
-			const lists = new Map<string, PullRequestSummary[]>();
-			const failures = new Map<string, string>();
-			const refreshed: PullRequestConnection[] = [];
-			for (let offset = 0; offset < connections.length; offset += 4) {
-				const batch = await Promise.all(
-					connections.slice(offset, offset + 4).map(async (connection) => {
-						try {
-							const response = await this.#api.list(connection.id, { signal: controller.signal });
-							if (response.connection.id !== connection.id)
-								throw new Error(m.pull_request_load_failed());
-							return {
-								connection: response.connection,
-								pulls: response.pulls,
-								error: null,
-							};
-						} catch (error) {
-							const previous = this.connections.find((item) => item.id === connection.id);
-							const sameOwner = previous && connectionKey(previous) === connectionKey(connection);
-							return {
-								connection,
-								pulls: sameOwner ? (this.#pulls.get(connection.id) ?? []) : [],
-								error: errorMessage(error),
-							};
-						}
-					}),
-				);
-				if (controller.signal.aborted) return;
-				for (const result of batch) {
-					refreshed.push(result.connection);
-					lists.set(result.connection.id, result.pulls);
-					if (result.error) failures.set(result.connection.id, result.error);
-				}
-			}
-			this.connections = refreshed;
-			this.#pulls = lists;
-			this.#listErrors = failures;
+			if (!repo && pulls.length) throw new Error(m.pull_request_load_failed());
+			const repository = repo
+				? { host: new URL(repo.url).hostname, nameWithOwner: repo.nameWithOwner }
+				: null;
+			this.#repository = repository;
+			const repositoryId = this.repositoryLabel;
+			this.entries = pulls.map((pull) => ({ repositoryId, pull }));
 			this.ready = true;
-			if (this.repositoryFilter && !lists.has(this.repositoryFilter)) this.repositoryFilter = null;
-			if (this.selectedKey && !this.selectedEntry) this.clearSelection();
-			this.#settleScans();
-			void this.loadDetail();
+			if (!this.selectedEntry) this.clearSelection();
+			else void this.loadDetail();
 		} catch (error) {
 			if (!controller.signal.aborted)
 				this.error = errorMessage(error, m.pull_request_load_failed());
@@ -224,39 +151,6 @@ export class PullRequestsStore implements PortableSingletonController {
 			}
 		}
 	}
-
-	async connect(input: ConnectPullRequestRepository): Promise<void> {
-		const generation = this.#generation;
-		await this.#api.connect(input);
-		if (generation === this.#generation) await this.refresh();
-	}
-
-	async scan(id: string): Promise<void> {
-		const connection = this.connections.find((entry) => entry.id === id);
-		if (!connection || this.#scans.has(id)) return;
-		const request = {};
-		this.#scanRequests.set(id, request);
-		this.#scans = new Map(this.#scans).set(id, {
-			owner: connectionKey(connection),
-			stamp: scanStamp(connection),
-			deadline: Date.now() + SCAN_TIMEOUT_MS,
-		});
-		this.scanError = null;
-		try {
-			await this.#api.scan({ connectionId: id });
-			if (this.#scanRequests.get(id) === request) await this.refresh();
-		} catch (error) {
-			if (this.#scanRequests.get(id) !== request) return;
-			const pending = new Map(this.#scans);
-			pending.delete(id);
-			this.#scans = pending;
-			this.scanError = errorMessage(error, m.pull_request_load_failed());
-		} finally {
-			if (this.#scanRequests.get(id) === request) this.#scanRequests.delete(id);
-			this.#queueScanPoll();
-		}
-	}
-
 	select(entry: PullRequestInboxEntry): void {
 		const key = inboxEntryKey(entry);
 		if (key === this.selectedKey) return;
@@ -268,7 +162,7 @@ export class PullRequestsStore implements PortableSingletonController {
 	clearSelection(): void {
 		this.#cancelDetail();
 		this.#detailKey = null;
-		this.#detailOwner = null;
+
 		this.selectedKey = null;
 		this.tab = 'overview';
 		this.fileProgress.selectReview(null);
@@ -278,27 +172,23 @@ export class PullRequestsStore implements PortableSingletonController {
 
 	async loadDetail(force = false): Promise<void> {
 		const entry = this.selectedEntry;
-		const connection = this.selectedConnection;
-		if (!this.#visible || !entry || !connection) return;
-		const key = detailKey(connection, entry.pull);
-		const owner = connectionKey(connection);
+		if (!this.#visible || !entry || !this.#target || !this.#repository) return;
+		const target = { ...this.#target, repository: this.#repository };
+		const key = detailKey(entry.pull);
 		if (!force && key === this.#detailKey && (this.#detailController || this.detail)) return;
 		this.#cancelDetail();
-		if (
-			owner !== this.#detailOwner ||
-			(key !== this.#detailKey && this.detail?.headRefOid !== entry.pull.headRefOid)
-		) {
+		if (key !== this.#detailKey && this.detail?.headRefOid !== entry.pull.headRefOid) {
 			this.detail = null;
 			this.fileProgress.selectReview(null);
 		}
 		const controller = new AbortController();
 		this.#detailController = controller;
 		this.#detailKey = key;
-		this.#detailOwner = owner;
+
 		this.isDetailLoading = true;
 		this.detailError = null;
 		try {
-			const detail = await this.#api.detail(connection, entry.pull.number, {
+			const detail = await this.#api.detail(target, entry.pull.number, {
 				signal: controller.signal,
 			});
 			if (controller.signal.aborted) return;
@@ -316,41 +206,6 @@ export class PullRequestsStore implements PortableSingletonController {
 		}
 	}
 
-	#settleScans(): void {
-		const pending = new Map(this.#scans);
-		for (const [id, scan] of pending) {
-			const current = this.connections.find((connection) => connection.id === id);
-			if (
-				!current ||
-				connectionKey(current) !== scan.owner ||
-				(current.scan.status !== 'pending' && scanStamp(current) !== scan.stamp)
-			)
-				pending.delete(id);
-			else if (Date.now() >= scan.deadline) {
-				pending.delete(id);
-				this.scanError = m.pull_request_scan_not_confirmed();
-			}
-		}
-		this.#scans = pending;
-		this.#queueScanPoll();
-	}
-
-	#queueScanPoll(): void {
-		if (!this.#visible || this.#disposed || this.#scans.size === 0 || this.#scanTimer !== null)
-			return;
-		this.#scanTimer = setTimeout(() => {
-			this.#scanTimer = null;
-			void this.refresh().finally(() => {
-				this.#settleScans();
-			});
-		}, 1_000);
-	}
-
-	#stopScanTimer(): void {
-		if (this.#scanTimer !== null) clearTimeout(this.#scanTimer);
-		this.#scanTimer = null;
-	}
-
 	#cancelRefresh(): void {
 		this.#controller?.abort();
 		this.#controller = null;
@@ -365,25 +220,19 @@ export class PullRequestsStore implements PortableSingletonController {
 	}
 
 	#reset(): void {
-		this.#generation += 1;
 		this.#cancelRefresh();
-		this.#stopScanTimer();
-		this.#scanRequests.clear();
-		this.#scans = new Map();
-		this.#pulls = new Map();
-		this.#listErrors = new Map();
-		this.connections = [];
+		this.entries = [];
+		this.#repository = null;
 		this.ready = false;
 		this.error = null;
-		this.scanError = null;
-		this.repositoryFilter = null;
+		this.query = '';
 		this.clearSelection();
 	}
 
 	dispose(): void {
 		this.#disposed = true;
 		this.#visible = false;
-		this.#unsubscribe();
+		this.selection.dispose();
 		untrack(() => this.#reset());
 	}
 }

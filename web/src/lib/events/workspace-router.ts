@@ -1,7 +1,6 @@
 import type { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import type { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
-import type { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import type { ChatPreambleSelectionInvalidationHub } from '$lib/preambles/chat-selection-invalidation-hub.js';
 import type { PreamblesStore } from '$lib/preambles/preambles-store.svelte.js';
 import type { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte.js';
@@ -17,12 +16,13 @@ interface WorkspaceEventTargets {
 	executors: Pick<ExecutorsStore, 'applySnapshot'>;
 	preambles: Pick<PreamblesStore, 'refreshIfLoaded'>;
 	preambleSelections: Pick<ChatPreambleSelectionInvalidationHub, 'publish'>;
-	pullRequestReviews: Pick<PullRequestReviewsStore, 'invalidate'>;
 	remoteSettings: Pick<RemoteSettingsStore, 'applySnapshot'>;
 	scheduledPrompts: Pick<ScheduledPromptsStore, 'refreshIfLoaded'>;
 	snippets: Pick<SnippetsStore, 'refreshIfLoaded'>;
 	ticketsInvalidations: Pick<TicketsInvalidationHub, 'publish'>;
-	workflows: Pick<WorkflowWorkspace, 'invalidate'>;
+	workflows: Pick<WorkflowWorkspace, 'invalidate'> & {
+		sidebar: Pick<WorkflowWorkspace['sidebar'], 'refreshOrder' | 'refreshRegistry'>;
+	};
 }
 
 export function subscribeWorkspaceEvents(
@@ -41,9 +41,6 @@ export function subscribeWorkspaceEvents(
 		ws.onMessageType('chat-preambles-invalidated', ({ chatId, revision }) =>
 			targets.preambleSelections.publish({ kind: 'selection', chatId, revision }),
 		),
-		ws.onMessageType('pull-request-reviews-invalidated', ({ revision }) =>
-			targets.pullRequestReviews.invalidate(revision),
-		),
 		ws.onMessageType('settings-changed', ({ settings }) =>
 			targets.remoteSettings.applySnapshot(settings),
 		),
@@ -55,6 +52,21 @@ export function subscribeWorkspaceEvents(
 		ws.onMessageType('tickets-invalidated', ({ revision }) =>
 			targets.ticketsInvalidations.publish({ kind: 'collection', revision }),
 		),
+		ws.onMessageType('chat-session-created', () => targets.workflows.sidebar.refreshRegistry()),
+		ws.onMessageType('chat-session-deleted', () => targets.workflows.sidebar.refreshRegistry()),
+		ws.onMessageType('chat-list-refresh-requested', ({ reason }) => {
+			if (reason === 'chat-added') {
+				targets.workflows.sidebar.refreshRegistry();
+				return;
+			}
+			if (
+				reason !== 'chats-reordered' &&
+				reason !== 'pinned-toggled' &&
+				reason !== 'archive-toggled'
+			)
+				return;
+			void targets.workflows.sidebar.refreshOrder();
+		}),
 		ws.onMessageType('workflows-invalidated', ({ revision }) =>
 			targets.workflows.invalidate(revision),
 		),

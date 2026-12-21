@@ -49,6 +49,15 @@ for (const executionBackend of ['local', 'remote-controller-dials', 'remote-exec
       await browserExpect(control('notes')).toBeVisible();
       await control('nested').click();
       await browserExpect(browser.getByText('No subdirectories')).toBeVisible();
+      await page.setViewportSize({ width: 320, height: 844 });
+      for (const action of ['Cancel', 'New directory', 'Select this directory'].map(control)) {
+        await browserExpect(action).toBeInViewport({ ratio: 1 });
+        await action.click({ trial: true });
+      }
+      const label = browser.getByText('Select this directory', { exact: true });
+      await browserExpect(label).toBeVisible();
+      expect(await label.evaluate(node => node.scrollWidth <= node.clientWidth && node.scrollHeight <= node.clientHeight)).toBe(true);
+      await page.setViewportSize({ width: 390, height: 844 });
       await control('Parent directory').click();
       await browserExpect(control('notes')).toBeVisible();
       await control('Cancel').click();

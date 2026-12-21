@@ -4,13 +4,11 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_chats::{
-    agent_command_replies::{ServerControlDisposition, ServerControlInput},
     agent_ownership_journal::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
     },
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
     chat_tag_mutation_service::ChatTagMutationService,
-    inter_agent_message_controller::{CheckedMessageGuards, InterAgentMessageExecution},
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     registry_entry_codec::normalize_chat_registry_entry,
     store::{ChatRegistry, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry},
@@ -27,13 +25,14 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
-    agent_command_ports::AgentCommandQueue,
     catalog_service::AgentCatalogService,
     command_chat_projection::CommandChatProjection,
     command_ledger::{CommandLedger, command_ledger_key},
     command_project_path::ManagedProjectInspector,
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
+    control_input_delivery::ControlInputSignal,
+    control_state::StoredChatExecutionControlState,
     fork_chat::{ForkChatService, ForkSessionRequest, ForkSessions},
     fork_commands::ForkCommands,
     fork_native_history_reader::ForkNativeHistoryInput,
@@ -280,6 +279,7 @@ struct Harness {
     chats: Rc<ChatRegistry>,
     commands: Rc<ForkCommands>,
     observer: Rc<ManagedTurnObserver>,
+    transcripts: Rc<TranscriptLedgerService>,
     lock: Rc<KeyedLock>,
 }
 
@@ -289,6 +289,15 @@ fn id(value: &str) -> ChatId {
 
 fn checkpoint() -> ManagedCheckpoint {
     ManagedCheckpoint {
+        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+            agent_id: "test".into(),
+            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                model: "test-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+        }),
         source: ManagedTurnKey {
             chat_id: id(SOURCE),
             turn_id: "source-turn".into(),
@@ -305,13 +314,8 @@ fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
         permission_policy:
             garcon_execution::managed_operation::ManagedForkPermissionPolicy::SourceCeiling,
         checkpoint: checkpoint(),
-        expected_source_agent_id: "test".into(),
-        expected_source_model: garcon_contract::start_selection::ResolvedModelSelection {
-            model: "test-model".into(),
-            api_provider_id: None,
-            model_endpoint_id: None,
-            model_protocol: None,
-        },
+        child_agent_id: "test".into(),
+        script_profile: Default::default(),
         script_permissions: None,
         executor_id: "local".into(),
         project_path: "/project".into(),
@@ -486,11 +490,8 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
             new_ownership_epoch: Some(Rc::new(|| "child-epoch".into())),
         }),
     });
-    let observer = ManagedTurnObserver::new(
-        chats.clone(),
-        Rc::new(TranscriptLedgerService::new(store, Default::default())),
-        queue.as_ref(),
-    );
+    let transcripts = Rc::new(TranscriptLedgerService::new(store, Default::default()));
+    let observer = ManagedTurnObserver::new(chats.clone(), transcripts.clone(), queue.as_ref());
     Harness {
         queue,
         ports,
@@ -500,6 +501,7 @@ async fn harness(root: &Path, scenario: &str) -> Harness {
         chats,
         commands,
         observer,
+        transcripts,
         lock,
     }
 }
@@ -558,12 +560,6 @@ async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode(
                         .await
                         .is_err()
                 );
-                assert!(
-                    controls
-                        .capture_message_guard(id(SOURCE), &fence())
-                        .await
-                        .is_err()
-                );
                 assert!(controls.capture_target(id(SOURCE), &fence()).await.is_ok());
                 let caller = WorkflowControlIdentity {
                     run_id: "run-00000000000000000000000000000001".into(),
@@ -572,120 +568,23 @@ async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode(
                     approved_by: "browser:local".into(),
                 };
                 let outcome = controls
-                    .resume(
-                        caller.clone(),
+                    .resume_observed(
+                        caller,
                         target.clone(),
                         "Synthetic prompt".into(),
                         fence(),
+                        garcon_execution::workflow_control::WorkflowResumeOptions {
+                            script_profile: Default::default(),
+                            turn_id: "reserved".into(),
+                            allow_steer: false,
+                            approved_bypass: false,
+                        },
                     )
                     .await;
                 assert!(matches!(outcome, Err(ManagedDispatchError::Refused(_))));
-                assert!(
-                    controls
-                        .accepted_resume_turn(&caller, &target, "Synthetic prompt")
-                        .await
-                        .is_none()
-                );
                 assert!(!harness.queue.owns_execution(SOURCE));
                 assert_eq!(runs(&harness.ports), 0);
             }
-            executors.dispose().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn workflow_message_command_mode_change_refuses_admission_and_discards_queued_input() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let harness = harness(root.path(), "checked-not-steerable").await;
-            let (_executor_root, executors, _) =
-                garcon_remote_client::executor_manager_fixture::fixture().await;
-            let controls = WorkflowChatControls::new(
-                harness.commands.session.clone(),
-                harness.queue.clone(),
-                executors.clone(),
-                harness.commands.fork.ownership.clone(),
-            );
-            let fence = WorkflowControlFence {
-                deadline: 1000.0,
-                signal: CancellationToken::new(),
-                is_current: Rc::new(|| true),
-            };
-            let guard = controls
-                .capture_message_guard(id(SOURCE), &fence)
-                .await
-                .unwrap();
-            let view = transcript_view_id(SOURCE_VIEW).unwrap();
-            let queue = AgentCommandQueue(harness.queue.clone());
-            let offer = || {
-                queue.offer_checked_message(
-                    SOURCE,
-                    ServerControlInput {
-                        content: "Synthetic workflow message".into(),
-                        transcript_view_id: view.clone(),
-                        created_at: AT.into(),
-                        receipt: None,
-                    },
-                    &fence.signal,
-                    fence.deadline,
-                    CheckedMessageGuards {
-                        admission: Rc::new(|| true),
-                        workflow: Some(guard.clone()),
-                    },
-                )
-            };
-            let change_model = |model: &str| {
-                harness
-                    .chats
-                    .update_chat(
-                        SOURCE,
-                        ChatRegistryPatch {
-                            model: Some(model.into()),
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap()
-                    .unwrap();
-            };
-            let active = harness
-                .queue
-                .reserve_direct_turn(&id(SOURCE), &identity("first"))
-                .unwrap();
-            change_model("command-model");
-            assert!(!guard.allows(SOURCE, &view));
-            assert!(offer().await.is_err());
-            assert!(
-                harness
-                    .queue
-                    .read_chat_execution_control(SOURCE)
-                    .await
-                    .unwrap()
-                    .control_entries
-                    .is_empty()
-            );
-            change_model("test-model");
-            assert!(guard.allows(SOURCE, &view));
-            assert_eq!(offer().await.unwrap(), ServerControlDisposition::Queued);
-            change_model("command-model");
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                harness.queue.release_direct_turn(&active),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert!(
-                harness
-                    .queue
-                    .read_chat_execution_control(SOURCE)
-                    .await
-                    .unwrap()
-                    .control_entries
-                    .is_empty()
-            );
-            assert!(harness.ports.effects.borrow().is_empty());
             executors.dispose().await.unwrap();
         })
         .await;
@@ -761,7 +660,31 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 ("/project".into(), "/canonical".into()),
                 ("/alias/".into(), "/canonical".into()),
             ]);
-            let mut request = request(&ManagedAttemptFence::new());
+            let run = id("1783725900000099");
+            harness
+                .chats
+                .register_workflow_run(
+                    run.clone(),
+                    garcon_chats::registry_contracts::WorkflowRunEntry {
+                        definition_id: "example".into(),
+                        project_path: "/canonical".into(),
+                        executor_id: "local".into(),
+                        title: "Example".into(),
+                    },
+                )
+                .await
+                .unwrap();
+            let fence = ManagedAttemptFence::new();
+            fence
+                .bind_child(
+                    harness
+                        .chats
+                        .reserve_workflow_child(id(CHILD), &run)
+                        .unwrap(),
+                )
+                .unwrap();
+            let mut request = request(&fence);
+            request.settings.model = Some("review-model".into());
             request.project_path = "/canonical".into();
             request.requested_project_path = "/alias/".into();
             harness
@@ -769,6 +692,19 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 .submit_managed_point_fork_run(request)
                 .await
                 .unwrap();
+            assert_eq!(harness.chats.get_chat(SOURCE).unwrap().model, "test-model");
+            assert_eq!(harness.chats.get_chat(CHILD).unwrap().model, "review-model");
+            assert_eq!(
+                harness.chats.snapshot().workflow_parents.get(CHILD),
+                Some(&run)
+            );
+            assert!(
+                !harness
+                    .chats
+                    .snapshot()
+                    .workflow_parents
+                    .contains_key(SOURCE)
+            );
             assert_eq!(harness.forks.projects.borrow().as_slice(), ["/canonical"]);
             assert_eq!(
                 harness.chats.get_chat(CHILD).unwrap().project_path,
@@ -897,6 +833,38 @@ async fn retargeting_after_native_copy_discards_it_without_registering_a_child()
                 .await
                 .unwrap_err();
             harness.assert_discarded_fork(error).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_fork_rejects_a_stale_checkpoint_or_incompatible_child_before_native_copy() {
+    LocalSet::new()
+        .run_until(async {
+            let mut stale = request(&ManagedAttemptFence::new());
+            stale.checkpoint.route.selection.model = "previous-model".into();
+            let mut agent = request(&ManagedAttemptFence::new());
+            agent.child_agent_id = "another-agent".into();
+            let mut provider = request(&ManagedAttemptFence::new());
+            provider.settings.routing.api_provider_id = Some("another-provider".to_owned()).into();
+            let mut endpoint = request(&ManagedAttemptFence::new());
+            endpoint.settings.routing.model_endpoint_id =
+                Some("another-endpoint".to_owned()).into();
+            let mut protocol = request(&ManagedAttemptFence::new());
+            protocol.settings.routing.model_protocol =
+                Some(garcon_contract::api_providers::ApiProtocol::OpenAiCompatible).into();
+            for input in [stale, agent, provider, endpoint, protocol] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), "incompatible-route").await;
+                let error = harness
+                    .commands
+                    .submit_managed_point_fork_run(input)
+                    .await
+                    .unwrap_err();
+                harness
+                    .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                    .await;
+            }
         })
         .await;
 }
@@ -1144,7 +1112,6 @@ async fn a_first_child_turn_that_fails_before_starting_settles_its_watch_and_kee
                         turn_id: TURN.into(),
                     },
                     ManagedSignalIntake::EmitOnly,
-                    None,
                 )
                 .unwrap();
             let fence = ManagedAttemptFence::new();
@@ -1228,3 +1195,451 @@ async fn a_lost_fork_copy_is_copy_only_uncertainty_and_a_retry_creates_no_child(
 
 #[path = "managed_operations/browser_fork.rs"]
 mod browser_fork;
+
+#[tokio::test]
+async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
+    use garcon_contract::script_permissions::ScriptTurnProfile;
+    use garcon_execution::workflow_control::WorkflowResumeOptions;
+    use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
+    LocalSet::new()
+        .run_until(async {
+            for scenario in [
+                "idle",
+                "scheduled-idle",
+                "busy-default",
+                "checked-not-steerable",
+                "checked-unknown",
+                "held-queued-steer",
+                "held-control-capture",
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), scenario).await;
+                let (_executor_root, executors, _) =
+                    garcon_remote_client::executor_manager_fixture::fixture().await;
+                let controls = WorkflowChatControls::new(
+                    harness.commands.session.clone(),
+                    harness.queue.clone(),
+                    executors,
+                    harness.commands.fork.ownership.clone(),
+                );
+                let fence = WorkflowControlFence {
+                    deadline: 1000.0,
+                    signal: CancellationToken::new(),
+                    is_current: Rc::new(|| true),
+                };
+                let target = controls
+                    .capture_conversational_target(id(SOURCE), &fence)
+                    .await
+                    .unwrap();
+                let producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+                let script_profile = if scenario == "scheduled-idle" {
+                    ScriptTurnProfile::Unattended
+                } else {
+                    ScriptTurnProfile::Interactive
+                };
+                let active = (!matches!(scenario, "idle" | "scheduled-idle")).then(|| {
+                    harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+                    harness
+                        .queue
+                        .reserve_direct_turn(&id(SOURCE), &child_turn())
+                        .unwrap()
+                });
+                let caller = WorkflowControlIdentity {
+                    run_id: "run-00000000000000000000000000000001".into(),
+                    operation_id: "synthetic-operation".into(),
+                    attempt: 1,
+                    approved_by: "browser:local".into(),
+                };
+                let submitting = controls.resume_observed(
+                    caller,
+                    target.clone(),
+                    "Synthetic prompt".into(),
+                    fence,
+                    WorkflowResumeOptions {
+                        script_profile,
+                        turn_id: "reserved".into(),
+                        allow_steer: scenario != "busy-default",
+                        approved_bypass: false,
+                    },
+                );
+                let replacing = async {
+                    if scenario == "held-queued-steer" {
+                        harness.ports.steer_entered.notified().await;
+                        producer
+                            .sink()
+                            .publish(AgentProducerEvent::RunEnded {
+                                run_id: TURN.into(),
+                                outcome: AgentRunOutcome::Interrupted,
+                                working_directory: None,
+                            })
+                            .unwrap();
+                        harness.transcripts.drain_commit_notifications().await;
+                        harness.ports.steer_released.notify_one();
+                    }
+                    if scenario == "held-control-capture" {
+                        harness.ports.capture_entered.notified().await;
+                        harness
+                            .queue
+                            .release_direct_turn(active.as_ref().unwrap())
+                            .await
+                            .unwrap();
+                        let replacement = harness
+                            .queue
+                            .reserve_direct_turn(&id(SOURCE), &identity("replacement"))
+                            .unwrap();
+                        harness.ports.capture_released.notify_one();
+                        Some(replacement)
+                    } else {
+                        None
+                    }
+                };
+                let (result, replacement) = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(submitting, replacing)
+                })
+                .await
+                .unwrap();
+                match scenario {
+                    "busy-default" => {
+                        let refused = match result {
+                            Err(error @ ManagedDispatchError::Refused(_)) => error,
+                            _ => panic!("A default resume of a busy chat must be refused"),
+                        };
+                        assert_eq!(refused.to_string(), "Workflow target is busy");
+                        assert!(harness.ports.effects.borrow().is_empty());
+                        assert_eq!(harness.ports.target_captures.get(), 0);
+                        harness
+                            .queue
+                            .assert_direct_turn_reservation_active(active.as_ref().unwrap())
+                            .unwrap();
+                        assert_eq!(controls.capture_stop_turn(&target).as_deref(), Some(TURN));
+                    }
+                    "checked-not-steerable" | "held-control-capture" => {
+                        assert!(matches!(result, Err(ManagedDispatchError::Refused(_))));
+                        assert!(
+                            !harness
+                                .ports
+                                .effects
+                                .borrow()
+                                .iter()
+                                .any(|e| e[0] == "steer")
+                        );
+                    }
+                    "checked-unknown" => {
+                        assert!(matches!(result, Err(ManagedDispatchError::Uncertain(_))))
+                    }
+                    _ => {
+                        let mut receipt = result.unwrap();
+                        assert!(!receipt.uncertain_start);
+                        assert_eq!(receipt.steered, active.is_some());
+                        assert_eq!(
+                            receipt.turn.turn_id,
+                            if receipt.steered { TURN } else { "reserved" }
+                        );
+                        assert_eq!(receipt.watch.key(), &receipt.turn);
+                        if receipt.steered {
+                            assert!(matches!(
+                                receipt.watch.next().await,
+                                Some(ManagedTurnEvent::Settled {
+                                    evidence: ManagedTurnEvidence::Interrupted
+                                })
+                            ));
+                        } else {
+                            tokio::time::timeout(
+                                Duration::from_secs(5),
+                                harness.ports.launched.notified(),
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                harness.ports.dispatched_script_profile.get(),
+                                script_profile
+                            );
+                        }
+                        drop(receipt);
+                    }
+                }
+                let control = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert!(control.entries.is_empty() && control.control_entries.is_empty());
+                if let Some(owner) = replacement.or(active) {
+                    assert_eq!(runs(&harness.ports), 0);
+                    assert_eq!(
+                        harness.ports.dispatched_script_profile.get(),
+                        ScriptTurnProfile::Unattended
+                    );
+                    assert!(harness.queue.owns_execution(SOURCE));
+                    harness.queue.release_direct_turn(&owner).await.unwrap();
+                }
+            }
+        })
+        .await;
+}
+
+#[derive(Debug)]
+enum PendingInput {
+    QueuedUser,
+    QueuedControl,
+    PausedQueue,
+}
+
+fn pending_contents(control: &StoredChatExecutionControlState) -> Vec<&str> {
+    control
+        .control_entries
+        .iter()
+        .map(|entry| entry.input.content.as_str())
+        .chain(control.entries.iter().map(|entry| entry.content.as_str()))
+        .collect()
+}
+
+fn delivered_inputs(ports: &Ports) -> Vec<String> {
+    ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "run")
+        .map(|effect| effect[1].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn observed_resume_refuses_to_overtake_pending_input_before_steering() {
+    use garcon_contract::script_permissions::ScriptTurnProfile;
+    use garcon_execution::types::ServerControlDisposition;
+    use garcon_execution::workflow_control::WorkflowResumeOptions;
+    LocalSet::new()
+        .run_until(async {
+            for (pending, delivered) in [
+                (
+                    PendingInput::QueuedUser,
+                    ["first queued input", "second queued input"].as_slice(),
+                ),
+                (PendingInput::QueuedControl, ["control"].as_slice()),
+                (
+                    PendingInput::PausedQueue,
+                    ["paused queued input"].as_slice(),
+                ),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), "prepared-control-steer").await;
+                let (_executor_root, executors, _) =
+                    garcon_remote_client::executor_manager_fixture::fixture().await;
+                let controls = WorkflowChatControls::new(
+                    harness.commands.session.clone(),
+                    harness.queue.clone(),
+                    executors.clone(),
+                    harness.commands.fork.ownership.clone(),
+                );
+                let fence = || WorkflowControlFence {
+                    deadline: 1000.0,
+                    signal: CancellationToken::new(),
+                    is_current: Rc::new(|| true),
+                };
+                let caller = WorkflowControlIdentity {
+                    run_id: "run-00000000000000000000000000000001".into(),
+                    operation_id: "synthetic-operation".into(),
+                    attempt: 1,
+                    approved_by: "browser:local".into(),
+                };
+                let target = controls
+                    .capture_conversational_target(id(SOURCE), &fence())
+                    .await
+                    .unwrap();
+                let _producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+                harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+                let active = harness
+                    .queue
+                    .reserve_direct_turn(&id(SOURCE), &child_turn())
+                    .unwrap();
+                let token = CancellationToken::new();
+                let pause_id = if matches!(pending, PendingInput::QueuedControl) {
+                    assert!(matches!(
+                        harness
+                            .queue
+                            .queue_server_control_input(
+                                SOURCE,
+                                &super::control_input(),
+                                ControlInputSignal {
+                                    token: &token,
+                                    reason: &|| "cancelled".into(),
+                                },
+                            )
+                            .await
+                            .unwrap(),
+                        ServerControlDisposition::Queued
+                    ));
+                    None
+                } else {
+                    for content in delivered {
+                        harness
+                            .queue
+                            .create_chat_queue_entry(SOURCE, (*content).into(), None)
+                            .await
+                            .unwrap();
+                    }
+                    if matches!(pending, PendingInput::PausedQueue) {
+                        Some(
+                            harness
+                                .queue
+                                .pause_chat_queue(SOURCE)
+                                .await
+                                .unwrap()
+                                .pause
+                                .unwrap()
+                                .id,
+                        )
+                    } else {
+                        None
+                    }
+                };
+                let before = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert_eq!(pending_contents(&before), delivered, "{pending:?}");
+                assert_eq!(before.pause.is_some(), pause_id.is_some(), "{pending:?}");
+                let result = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    controls.resume_observed(
+                        caller,
+                        target.clone(),
+                        "Synthetic prompt".into(),
+                        fence(),
+                        WorkflowResumeOptions {
+                            script_profile: ScriptTurnProfile::Interactive,
+                            turn_id: "reserved".into(),
+                            allow_steer: true,
+                            approved_bypass: false,
+                        },
+                    ),
+                )
+                .await
+                .unwrap();
+                let refused = match result {
+                    Err(error @ ManagedDispatchError::Refused(_)) => error,
+                    _ => panic!("{pending:?}: steering must refuse to overtake pending input"),
+                };
+                assert_eq!(
+                    refused.to_string(),
+                    "Workflow control admission is no longer current"
+                );
+                assert!(harness.ports.effects.borrow().is_empty(), "{pending:?}");
+                assert_eq!(harness.ports.target_captures.get(), 0, "{pending:?}");
+                assert_eq!(
+                    harness
+                        .queue
+                        .read_chat_execution_control(SOURCE)
+                        .await
+                        .unwrap(),
+                    before
+                );
+                harness
+                    .queue
+                    .assert_direct_turn_reservation_active(&active)
+                    .unwrap();
+                assert_eq!(controls.capture_stop_turn(&target).as_deref(), Some(TURN));
+                if let Some(pause_id) = pause_id {
+                    harness
+                        .queue
+                        .resume_chat_queue(SOURCE, &pause_id)
+                        .await
+                        .unwrap();
+                }
+                let finish = async {
+                    harness.queue.release_direct_turn(&active).await.unwrap();
+                    harness.queue.trigger_drain(SOURCE).await.unwrap();
+                };
+                let settle = async {
+                    for _ in delivered {
+                        harness.ports.launched.notified().await;
+                        let launched_turn = harness.ports.last_turn.borrow().clone().unwrap();
+                        harness
+                            .queue
+                            .on_agent_turn_terminal(
+                                SOURCE,
+                                Some(&super::turn(&launched_turn)),
+                                super::AgentTurnSettlementOutcome::Finished,
+                            )
+                            .await
+                            .unwrap();
+                        harness.ports.released.notify_one();
+                    }
+                };
+                let ((), ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(finish, settle)
+                })
+                .await
+                .unwrap();
+                harness.queue.wait_for_dispatches().await.unwrap();
+                harness.queue.wait_for_execution_owners().await;
+                assert_eq!(delivered_inputs(&harness.ports), delivered, "{pending:?}");
+                assert_eq!(harness.ports.target_captures.get(), 0, "{pending:?}");
+                let after = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert!(pending_contents(&after).is_empty() && after.pause.is_none());
+                assert_eq!(
+                    after
+                        .recently_dispatched
+                        .iter()
+                        .map(|entry| entry.entry_id.as_str())
+                        .collect::<Vec<_>>(),
+                    before
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id.as_str())
+                        .collect::<Vec<_>>()
+                );
+                assert!(!harness.queue.owns_execution(SOURCE));
+                executors.dispose().await.unwrap();
+            }
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn exact_stop_captures_the_core_interruption_before_the_abort_returns() {
+    LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let harness = harness(root.path(), "suppressed-drain").await;
+            let _producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+            let turn = child_turn();
+            let _reservation = harness
+                .queue
+                .reserve_direct_turn(&id(SOURCE), &turn)
+                .unwrap();
+            let mut watch = harness
+                .observer
+                .watch_passive(ManagedTurnKey {
+                    chat_id: id(SOURCE),
+                    turn_id: TURN.into(),
+                })
+                .unwrap();
+            harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+            let interrupt = async {
+                harness.ports.aborting.notified().await;
+                harness.transcripts.interrupt_run(SOURCE).unwrap().unwrap();
+                harness.transcripts.drain_commit_notifications().await;
+                harness.ports.abort.notify_one();
+            };
+            let (outcome, ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                tokio::join!(harness.queue.stop_exact_turn(SOURCE, &turn), interrupt)
+            })
+            .await
+            .unwrap();
+            assert_eq!(outcome.unwrap(), ManagedStopOutcome::InterruptRequested);
+            assert!(matches!(
+                watch.next().await,
+                Some(ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Interrupted
+                })
+            ));
+        })
+        .await;
+}

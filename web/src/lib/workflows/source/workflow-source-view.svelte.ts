@@ -15,6 +15,29 @@ export interface WorkflowSourceViewDeps {
 	markers?(): readonly WorkflowEditorMarker[];
 }
 
+function presentationSettings(
+	read: () => EditorPresentationSettings,
+	narrowLayout: () => boolean,
+): EditorPresentationSettings {
+	return {
+		get editorThemeId() {
+			return read().editorThemeId;
+		},
+		get wordWrap() {
+			return read().wordWrap || narrowLayout();
+		},
+		get showLineNumbers() {
+			return read().showLineNumbers;
+		},
+		get fontSize() {
+			return read().fontSize;
+		},
+		get vimMode() {
+			return read().vimMode;
+		},
+	};
+}
+
 export class WorkflowSourceView {
 	editor = $state.raw<CodeEditorController | null>(null);
 	loadError = $state<string | null>(null);
@@ -22,11 +45,22 @@ export class WorkflowSourceView {
 	#runtime: WorkflowEditorRuntimeModule | null = null;
 	#load: Promise<void> | null = null;
 	#disposed = false;
+	#narrowLayout = false;
+	readonly #settings = presentationSettings(
+		() => this.deps.editorSettings(),
+		() => this.#narrowLayout,
+	);
 
 	constructor(
 		readonly buffer: WorkflowSourceBuffer,
 		private readonly deps: WorkflowSourceViewDeps,
 	) {}
+
+	setNarrowLayout(narrow: boolean): void {
+		if (this.#narrowLayout === narrow) return;
+		this.#narrowLayout = narrow;
+		this.editor?.reconfigure();
+	}
 
 	ensureEditor(): Promise<void> {
 		if (this.editor || this.#disposed) return Promise.resolve();
@@ -35,7 +69,7 @@ export class WorkflowSourceView {
 			.then((runtime) => {
 				if (this.#disposed || this.editor) return;
 				this.#runtime = runtime;
-				this.editor = runtime.createWorkflowEditor(this.buffer, this.deps.editorSettings(), () =>
+				this.editor = runtime.createWorkflowEditor(this.buffer, this.#settings, () =>
 					this.deps.onSave?.(),
 				);
 				this.loadError = null;

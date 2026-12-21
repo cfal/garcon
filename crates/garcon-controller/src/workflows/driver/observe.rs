@@ -3,11 +3,10 @@ use std::rc::Rc;
 use garcon_base::log::Logger;
 use garcon_contract::workflows::WorkflowOperationKind;
 use garcon_execution::managed_operation::{
-    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, observer::ManagedPermissionWatch,
+    ManagedTurnEvent, ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
 };
 use garcon_stores::workflows::records::{
-    AttemptOutcome, AttemptRef, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest,
-    Settlement,
+    AttemptOutcome, ConfirmLinkRequest, ReconcileRequest, SettleOutcome, SettleRequest, Settlement,
 };
 
 use super::{
@@ -17,7 +16,6 @@ use super::{
     bounded,
     pass::RunContext,
     ports::{SignalScriptExecutor, TurnEvents},
-    pr_permissions::wait_for_expiry,
 };
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -42,7 +40,6 @@ pub(super) struct Watched {
     pub(super) intake: Option<SignalIntake>,
     pub(super) live: Rc<LiveAttempt>,
     pub(super) script_executor: Option<Box<dyn SignalScriptExecutor>>,
-    pub(super) permissions: Option<ManagedPermissionWatch>,
 }
 
 impl Watched {
@@ -63,7 +60,6 @@ impl WorkflowDriver {
     pub(super) async fn observe(
         &self,
         watched: &Watched,
-        attempt: &AttemptRef,
         mut events: Box<dyn TurnEvents>,
         mut recorded: Recorded,
     ) {
@@ -72,14 +68,20 @@ impl WorkflowDriver {
             let event = tokio::select! {
                 biased;
                 () = self.cancel.cancelled() => return,
-                () = wait_for_expiry(watched.permissions.as_ref()) => {
-                    self.stop_permission_timeout(watched, attempt, events, recorded).await;
-                    return;
-                }
+                () = watched.live.retired.cancelled(), if recorded != Recorded::Claimed => return,
                 event = events.next() => event,
             };
             match event {
-                None => return,
+                None => {
+                    if recorded == Recorded::Claimed {
+                        self.settle(
+                            watched,
+                            unknown(unknown_reason(ManagedUnknownReason::ObserverClosed)),
+                        )
+                        .await;
+                    }
+                    return;
+                }
                 Some(ManagedTurnEvent::SignalScript { occurrence }) => {
                     self.accept_signal_script(watched, recorded, &mut intake, occurrence)
                         .await;
@@ -106,7 +108,6 @@ impl WorkflowDriver {
             && tokio::select! {
                     biased;
                     () = watched.live.cancelling.cancelled() => false,
-                    () = wait_for_expiry(watched.permissions.as_ref()) => false,
                     unfenced = self.wait_unfenced(&watched.run_id) => {
                         unfenced && self.dispatch_barrier(watched).is_none()
                     }
@@ -122,18 +123,24 @@ impl WorkflowDriver {
         intake: &Intake,
         evidence: ManagedTurnEvidence,
     ) {
-        let outcome =
-            match attempt_outcome(&watched.executor_id, &watched.turn, watched.kind, evidence) {
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if intake.gap && !watched.cancelled() => {
-                    unknown("Some workflow signals from this turn could not be recorded.")
-                }
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if let Some(reason) = intake.invalid => failed(reason),
-                outcome => outcome,
-            };
+        let outcome = match attempt_outcome(
+            &watched.executor_id,
+            &watched.turn,
+            watched.kind,
+            &watched.operation_id,
+            watched.number,
+            evidence,
+        ) {
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if intake.gap && !watched.cancelled() => {
+                unknown("Some workflow signals from this turn could not be recorded.")
+            }
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if let Some(reason) = intake.invalid => failed(reason),
+            outcome => outcome,
+        };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {
                 self.settle(watched, outcome).await;

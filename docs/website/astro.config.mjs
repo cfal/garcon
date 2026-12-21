@@ -18,7 +18,7 @@ export default defineConfig({
       { label: 'Start', items: ['index', 'getting-started', 'installation', 'concepts', 'workflows'] },
       { label: 'Workspace', items: ['workspace', 'chats', 'queues-and-steering', 'permissions', 'chat-map', 'boards', 'canvases', 'tickets'] },
       { label: 'Context', items: ['switching-agents', 'search', 'preambles', 'snippets', 'history-and-sharing'] },
-      { label: 'Development', items: ['files', 'browser', 'git', 'terminals', 'shell', 'pull-request-reviews'] },
+      { label: 'Development', items: ['files', 'browser', 'git', 'pull-requests', 'terminals', 'shell'] },
       { label: 'Agents & providers', items: ['agents', 'providers', 'local-models'] },
       { label: 'Machines', items: ['executors', 'executors/connect', 'executor-docker', 'executors/providers', 'executors/handoffs'] },
       { label: 'Automation', items: ['commands', 'skills', 'garcon-amp', 'agent-commands', 'schedules', 'garcon-script', 'cli'] },

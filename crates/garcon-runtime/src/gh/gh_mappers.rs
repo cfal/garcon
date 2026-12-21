@@ -1,13 +1,11 @@
 use std::cmp::Ordering;
-use std::sync::LazyLock;
 
 use garcon_contract::gh::*;
-use garcon_contract::gh_identity::{gh_repository_identity, is_gh_actor_identity};
 use garcon_contract::git::{GitFileReviewCategory, GitReviewFilePatchBody, GitReviewFileSummary};
 use garcon_contract::git_error::{GitServiceError, GitServiceErrorCode};
 use garcon_contract::js_safe_u64::JsSafeU64;
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::{Number, collation::Collation, json::is_truthy, number_to_string, trim_end};
+use garcon_js::{Number, collation::Collation, json::is_truthy, number_to_string};
 use indexmap::IndexMap;
 use serde::Serialize;
 use serde_json::Value;
@@ -233,60 +231,6 @@ pub fn build_pull_request_list(raw: &Value) -> ExecutorResult<PullRequestListRes
     })
 }
 
-pub(super) fn actor(raw: &Value) -> Option<GhActorIdentity> {
-    if !is_gh_actor_identity(raw) {
-        return None;
-    }
-    Some(GhActorIdentity {
-        id: text(raw, "id").into(),
-        login: text(raw, "login").into(),
-    })
-}
-
-static CANONICAL_MARKER: LazyLock<regex::Regex> = LazyLock::new(|| {
-    regex::Regex::new(concat!(
-        r"<!-- garcon-review [^[\s\x{FEFF}--\x{85}]#]+/[^[\s\x{FEFF}--\x{85}]#]+",
-        r"#[1-9][0-9]* (?:[a-f0-9]{40}|[a-f0-9]{64}) -->[\s\x{FEFF}--\x{85}]*$",
-    ))
-    .expect("valid review marker")
-});
-
-pub fn build_review_target(raw: &Value, marker_prefix: &str) -> Option<PullRequestReviewTarget> {
-    let repo = &raw["data"]["repository"];
-    let pull = &repo["pullRequest"];
-    let repository = gh_repository_identity(text(repo, "nameWithOwner"), text(repo, "url"))?;
-    let viewer = actor(&raw["data"]["viewer"])?;
-    let number = Number(pull["number"].as_f64()?);
-    let prefix = format!("<!-- {}", marker_prefix.to_lowercase());
-    let marked_comments = nodes(&pull["comments"])
-        .filter_map(|comment| {
-            let id = nonempty(&comment["id"])?;
-            let body = text(comment, "body");
-            let marker = trim_end(CANONICAL_MARKER.find(body)?.as_str());
-            if !marker.to_lowercase().starts_with(&prefix) {
-                return None;
-            }
-            Some(PullRequestMarkedComment {
-                comment: PullRequestCommentRef {
-                    id: id.into(),
-                    url: text(comment, "url").into(),
-                },
-                marker: marker.into(),
-                is_minimized: is_truthy(&comment["isMinimized"]),
-                author: actor(&comment["author"]),
-            })
-        })
-        .collect();
-    Some(PullRequestReviewTarget {
-        repository,
-        viewer,
-        number,
-        state: map_pr_state(pull["state"].as_str()),
-        head_ref_oid: text(pull, "headRefOid").into(),
-        marked_comments,
-    })
-}
-
 pub fn build_threads(comments: &[Value]) -> ExecutorResult<Vec<PullRequestThread>> {
     let mut groups: IndexMap<u64, Vec<(&Value, Number)>> = IndexMap::new();
     for comment in comments {
@@ -453,19 +397,4 @@ pub fn build_detail(
         file_bodies,
         threads,
     })
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn the_review_marker_allows_only_ecmascript_white_space_after_it() {
-        let marker =
-            "<!-- garcon-review owner/repo#12 0123456789abcdef0123456789abcdef01234567 -->";
-        assert!(CANONICAL_MARKER.is_match(&format!("{marker}\u{FEFF}\u{2028} ")));
-        assert!(!CANONICAL_MARKER.is_match(&format!("{marker}\u{85}")));
-        assert!(!CANONICAL_MARKER.is_match(&marker.replace("#12", "#1\u{663}")));
-        assert!(!CANONICAL_MARKER.is_match(&marker.replace("owner/", "own\u{FEFF}er/")));
-    }
 }

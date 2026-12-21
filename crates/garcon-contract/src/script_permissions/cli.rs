@@ -44,14 +44,6 @@ pub enum CliPermissionValue {
     Allow,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum CliRuleOverride {
-    Global,
-    Deny,
-    Allow,
-}
-
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum CliTargetScope {
@@ -69,7 +61,6 @@ impl CliTargetScope {
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum CliPermissionMode {
-    Global,
     Full,
     Custom,
     #[default]
@@ -89,13 +80,6 @@ impl CliDefaults {
     fn rule(&self, key: CliPermissionKey) -> CliPermissionValue {
         self.rules.get(&key).copied().unwrap_or_default()
     }
-
-    pub fn equivalent(&self, other: &Self) -> bool {
-        self.scope == other.scope
-            && CliPermissionKey::ALL
-                .into_iter()
-                .all(|key| self.rule(key) == other.rule(key))
-    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -103,7 +87,7 @@ impl CliDefaults {
 pub struct CliPermissions {
     mode: CliPermissionMode,
     #[serde(skip_serializing_if = "Option::is_none")]
-    rules: Option<BTreeMap<CliPermissionKey, CliRuleOverride>>,
+    rules: Option<BTreeMap<CliPermissionKey, CliPermissionValue>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     scope: Option<CliTargetScope>,
 }
@@ -113,7 +97,7 @@ pub struct CliPermissions {
 struct CliPermissionsInput {
     mode: CliPermissionMode,
     #[serde(default, deserialize_with = "present")]
-    rules: Option<BTreeMap<CliPermissionKey, CliRuleOverride>>,
+    rules: Option<BTreeMap<CliPermissionKey, CliPermissionValue>>,
     #[serde(default, deserialize_with = "present")]
     scope: Option<CliTargetScope>,
 }
@@ -144,27 +128,42 @@ pub struct EffectiveCliPermissions {
 }
 
 impl EffectiveCliPermissions {
+    pub fn has_actions(&self) -> bool {
+        CliPermissionKey::ALL
+            .into_iter()
+            .any(|key| key != CliPermissionKey::WorkspaceRead && self.allows(key))
+    }
+
     pub fn allows(&self, key: CliPermissionKey) -> bool {
         self.rules.get(&key) == Some(&CliPermissionValue::Allow)
     }
 }
 
 impl CliPermissions {
+    pub fn from_defaults(defaults: &CliDefaults) -> Self {
+        Self {
+            mode: CliPermissionMode::Custom,
+            scope: Some(defaults.scope),
+            rules: Some(
+                CliPermissionKey::ALL
+                    .into_iter()
+                    .map(|key| (key, defaults.rule(key)))
+                    .collect(),
+            ),
+        }
+    }
+
     pub const fn mode(&self) -> CliPermissionMode {
         self.mode
     }
 
-    pub fn inherits_defaults(&self) -> bool {
-        match self.mode {
-            CliPermissionMode::Global => true,
-            CliPermissionMode::Custom => CliPermissionKey::ALL.into_iter().any(|key| {
-                matches!(
-                    self.rules.as_ref().and_then(|rules| rules.get(&key)),
-                    None | Some(CliRuleOverride::Global)
-                )
-            }),
-            CliPermissionMode::Full | CliPermissionMode::Off => false,
-        }
+    pub fn is_complete(&self) -> bool {
+        self.mode != CliPermissionMode::Custom
+            || (self.scope.is_some()
+                && self
+                    .rules
+                    .as_ref()
+                    .is_some_and(|rules| rules.len() == CliPermissionKey::ALL.len()))
     }
 
     pub const fn from_legacy(allow_controller_cli: bool) -> Self {
@@ -184,32 +183,30 @@ impl CliPermissions {
         let rules = CliPermissionKey::ALL
             .into_iter()
             .map(|key| {
-                let global = || defaults.rule(key);
                 let value = match self.mode {
-                    CliPermissionMode::Global => global(),
                     CliPermissionMode::Full => CliPermissionValue::Allow,
                     CliPermissionMode::Off => CliPermissionValue::Deny,
-                    CliPermissionMode::Custom => {
-                        match self.rules.as_ref().and_then(|rules| rules.get(&key)) {
-                            None | Some(CliRuleOverride::Global) => global(),
-                            Some(CliRuleOverride::Deny) => CliPermissionValue::Deny,
-                            Some(CliRuleOverride::Allow) => CliPermissionValue::Allow,
-                        }
-                    }
+                    CliPermissionMode::Custom => self
+                        .rules
+                        .as_ref()
+                        .and_then(|rules| rules.get(&key))
+                        .copied()
+                        .unwrap_or_else(|| defaults.rule(key)),
                 };
                 (key, value)
             })
             .collect();
         let scope = match self.mode {
-            CliPermissionMode::Global => defaults.scope,
             CliPermissionMode::Full => CliTargetScope::AllExecutors,
             CliPermissionMode::Custom => self.scope.unwrap_or_default(),
             CliPermissionMode::Off => CliTargetScope::ThisExecutor,
         };
-        EffectiveCliPermissions {
+        let mut permissions = EffectiveCliPermissions {
             rules,
             scope,
-            allows_management: management && self.mode != CliPermissionMode::Off,
-        }
+            allows_management: false,
+        };
+        permissions.allows_management = management && permissions.has_actions();
+        permissions
     }
 }

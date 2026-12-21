@@ -4,6 +4,7 @@ import {
 	WORKFLOW_MAX_BUNDLE_FILES,
 	type WorkflowBundle,
 } from '$shared/workflow-types';
+import { decodeWorkflowDefaults } from '$lib/api/workflow-decoders.js';
 import { isWorkflowEntryPath, isWorkflowRelativePath } from '$shared/workflow-capture';
 
 export const WORKFLOW_SOURCE_FILE_MAX_BYTES = 8 * WORKFLOW_MAX_BUNDLE_BYTES;
@@ -42,10 +43,20 @@ export function parseWorkflowSourceFile(text: string): WorkflowSourceFileResult 
 	} catch {
 		return fail({ kind: 'not-json' });
 	}
-	if (!isRecord(value) || Object.keys(value).some((key) => !['entry', 'files', 'semanticsVersion'].includes(key))) {
+	if (!isRecord(value) || Object.keys(value).some((key) => !['entry', 'files', 'semanticsVersion', 'runDefaults'].includes(key))) {
 		return fail({ kind: 'not-bundle' });
 	}
 	const { entry, files, semanticsVersion } = value;
+	let runDefaults: WorkflowBundle['runDefaults'];
+	if (value.runDefaults !== undefined) {
+		if (!isRecord(value.runDefaults) || Object.keys(value.runDefaults).some((key) => key !== 'inputDefaults'))
+			return fail({ kind: 'not-bundle' });
+		try {
+			runDefaults = decodeWorkflowDefaults(value.runDefaults, 'runDefaults');
+		} catch {
+			return fail({ kind: 'not-bundle' });
+		}
+	}
 	if (typeof entry !== 'string' || !isRecord(files) ||
 		!isWorkflowSemanticsVersion(semanticsVersion)) {
 		return fail({ kind: 'not-bundle' });
@@ -76,7 +87,7 @@ export function parseWorkflowSourceFile(text: string): WorkflowSourceFileResult 
 	if (!Object.hasOwn(copied, entry)) return fail({ kind: 'missing-entry' });
 	return {
 		ok: true,
-		bundle: { entry, files: copied, semanticsVersion },
+		bundle: { entry, files: copied, semanticsVersion, ...(runDefaults && { runDefaults }) },
 	};
 }
 
@@ -90,7 +101,11 @@ export function workflowSourceFileText(bundle: WorkflowBundle): string {
 			configurable: true,
 		});
 	}
-	return `${JSON.stringify({ entry: bundle.entry, files, semanticsVersion: bundle.semanticsVersion }, null, 2)}\n`;
+	const inputDefaults = bundle.runDefaults?.inputDefaults;
+	return `${JSON.stringify({
+		entry: bundle.entry, files, semanticsVersion: bundle.semanticsVersion,
+		...(inputDefaults && { runDefaults: { inputDefaults } }),
+	}, null, 2)}\n`;
 }
 
 export function workflowSourceFileName(name: string): string {

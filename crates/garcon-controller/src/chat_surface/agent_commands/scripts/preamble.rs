@@ -25,7 +25,7 @@ impl ChatScripts {
         {
             return None;
         }
-        let workspace = scope.policy(false)?;
+        let workspace = scope.policy()?;
         let (limits, _) = crate::script_permissions::executor_policy(
             &scope.executors,
             &workspace,
@@ -34,13 +34,7 @@ impl ChatScripts {
         let features = scope.settings.feature_settings();
         Some(
             render_interactive(
-                &resolve_script_policy(
-                    true,
-                    &workspace.script_defaults,
-                    &chat.script_permissions,
-                    limits,
-                    profile,
-                ),
+                &resolve_script_policy(&limits, &chat.script_permissions, profile),
                 profile,
                 Availability {
                     search: features
@@ -48,7 +42,6 @@ impl ChatScripts {
                         .enabled
                         .then(|| operations.search.status().phase),
                     tickets: operations.tickets.service().is_ok(),
-                    ticket_writes: features.agent_commands.tickets,
                 },
             )
             .unwrap_or_default(),
@@ -59,7 +52,6 @@ impl ChatScripts {
 struct Availability {
     search: Option<TranscriptSearchPhase>,
     tickets: bool,
-    ticket_writes: bool,
 }
 
 fn render_interactive(
@@ -77,8 +69,7 @@ fn render_interactive(
                 availability.search,
                 Some(Search::Ready | Search::Rebuilding | Search::Degraded)
             ),
-            Key::ReadTickets => availability.tickets,
-            Key::WriteTickets => availability.tickets && availability.ticket_writes,
+            Key::ReadTickets | Key::WriteTickets => availability.tickets,
             Key::ChatId
             | Key::Persist
             | Key::ListChildren
@@ -113,46 +104,40 @@ fn render_interactive(
 #[cfg(test)]
 mod tests {
     use garcon_contract::script_permissions::{
-        ExecutorScriptLimits, ScriptDefaults, ScriptPermissionKey as Key,
-        ScriptPermissionValue as Value, ScriptPermissions,
+        ExecutorScriptRules, ScriptPermissionKey as Key, ScriptPermissionValue as Value,
+        ScriptPermissions,
     };
 
     use super::*;
 
     #[test]
     fn interactive_guidance_intersects_current_limits_permissions_and_available_services() {
-        let defaults = ScriptDefaults::try_from(std::collections::BTreeMap::from([
-            (Key::AddRow, Value::Ask),
-            (Key::AddRowOther, Value::Ask),
-            (Key::ChatStatus, Value::Ask),
-            (Key::DiscoverAgents, Value::Ask),
-            (Key::ManageChats, Value::Ask),
-            (Key::ReadSchedules, Value::Ask),
-            (Key::ManageSchedules, Value::Ask),
-            (Key::ExportChat, Value::Ask),
-            (Key::ForkChat, Value::Ask),
-            (Key::ListChats, Value::Ask),
-            (Key::ReadChat, Value::Ask),
-            (Key::ReadChatDetails, Value::Ask),
-            (Key::SearchTranscripts, Value::Ask),
-        ]))
-        .unwrap();
-        let render = |allowed, permissions: &ScriptPermissions, availability| {
-            let effective = resolve_script_policy(
-                true,
-                &defaults,
-                permissions,
-                ExecutorScriptLimits {
-                    allow_workspace_reads: allowed,
-                },
-                ScriptTurnProfile::Interactive,
-            );
+        let render = |allowed: bool, permissions: &ScriptPermissions, availability| {
+            let mut rules = ExecutorScriptRules::preset(|_| Value::Allow);
+            if !allowed {
+                for key in [
+                    Key::ChatStatus,
+                    Key::DiscoverAgents,
+                    Key::ManageChats,
+                    Key::ReadSchedules,
+                    Key::ManageSchedules,
+                    Key::ExportChat,
+                    Key::ForkChat,
+                    Key::ListChats,
+                    Key::ReadChat,
+                    Key::ReadChatDetails,
+                    Key::SearchTranscripts,
+                ] {
+                    rules.rules.insert(key, Value::Deny);
+                }
+            }
+            let effective =
+                resolve_script_policy(&rules, permissions, ScriptTurnProfile::Interactive);
             render_interactive(&effective, ScriptTurnProfile::Interactive, availability)
         };
         let available = || Availability {
             search: Some(TranscriptSearchPhase::Ready),
             tickets: true,
-            ticket_writes: true,
         };
         let all = render(true, &ScriptPermissions::default(), available()).unwrap();
         for marker in [
@@ -170,6 +155,7 @@ mod tests {
             "return tickets.delete_comment(",
             "return tickets.list",
             "return tickets.create",
+            "return create_schedule(",
         ] {
             assert!(all.contains(marker), "missing {marker}");
         }
@@ -181,7 +167,6 @@ mod tests {
             "return rename_chat(",
             "return set_chat_tags(",
             "return list_schedules(",
-            "return create_schedule(",
             "return update_schedule(",
             "return export_chat(",
             "return export_handoff(",
@@ -193,6 +178,7 @@ mod tests {
             assert!(all.contains(marker), "missing {marker}");
             assert!(!no_reads.contains(marker), "leaked {marker}");
         }
+        assert!(no_reads.contains("return create_schedule("));
         assert!(no_reads.contains("return add_row("));
         assert!(no_reads.contains("return list_children"));
         let missing = render(
@@ -201,7 +187,6 @@ mod tests {
             Availability {
                 search: Some(TranscriptSearchPhase::Failed),
                 tickets: false,
-                ticket_writes: true,
             },
         )
         .unwrap();
@@ -210,11 +195,11 @@ mod tests {
         assert!(!missing.contains("return tickets."));
         let read_only_tickets = render(
             true,
-            &ScriptPermissions::default(),
-            Availability {
-                ticket_writes: false,
-                ..available()
-            },
+            &serde_json::from_value(
+                serde_json::json!({"mode":"custom","rules":{"write_tickets":"deny"}}),
+            )
+            .unwrap(),
+            available(),
         )
         .unwrap();
         assert!(read_only_tickets.contains("return tickets.list"));

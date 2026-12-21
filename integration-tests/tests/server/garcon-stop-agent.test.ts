@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
@@ -26,6 +27,7 @@ async function childOutcome(fixture: IntegrationFixture, parent: string, ref: st
 for (const creation of ['markup', 'cli'] as const) for (const remove of [false, true]) {
   test(`${creation} delegated child can be ${remove ? 'removed while active' : 'stopped and resumed'} without a stop reply`, async () => {
     await withCliFixture(`stop-agent-${creation}-${remove}`, async (fixture) => {
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', delete_chat: 'allow', change_target: 'allow' });
       const agent = fixture.directAgents.openAiResponses;
       const model = fixture.fakeProviders.openAiResponses;
       const parent = fixture.newChatId();
@@ -123,6 +125,7 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
 
 for (const remove of [false, true]) test(`stop with remove=${remove} releases parent locks before a synchronous child result`, async () => {
   await withCliFixture(`stop-child-waiter-${remove}`, async (fixture) => {
+    await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', delete_chat: 'allow', change_target: 'allow' });
     const agent = fixture.directAgents.openAiResponses;
     const model = fixture.fakeProviders.openAiResponses;
     const parent = fixture.newChatId();

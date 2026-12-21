@@ -142,6 +142,7 @@ async fn close_drains_tracked_flush_tasks_and_is_idempotent() {
 
 async fn publish_bundle(journal: &WorkflowJournal, operation_id: &str) {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         files: BTreeMap::from([(
             "main.py".into(),

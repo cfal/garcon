@@ -11,13 +11,41 @@ use super::super::{
     schema::WORKFLOW_SCHEMA,
 };
 use super::attention::{self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL};
-use super::{
-    LIVE_RUNS_SQL, SidebarCache, TERMINAL_RUNS_SQL, TERMINAL_SIDEBAR_LIMIT, cached_sidebar_runs,
-    check_cancelled,
-};
+use super::{SidebarCache, check_cancelled};
 
-fn sidebar_runs(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
-    cached_sidebar_runs(db, signal, &mut SidebarCache::default())
+pub(super) fn read_links(
+    db: &Connection,
+    run_id: &str,
+) -> FaultResult<super::links::RunLinkCandidates> {
+    Ok(db.query_row(
+        "SELECT summary_json,links_json,unresolved FROM workflow_runs WHERE id=?",
+        [run_id],
+        super::decode_links,
+    )?)
+}
+
+fn cached_first_page(
+    db: &Connection,
+    signal: &CancellationToken,
+    cache: &mut SidebarCache,
+) -> FaultResult<SidebarSnapshot> {
+    project_runs(db)?;
+    super::history_page(db, signal, cache, 0)
+}
+
+fn project_runs(db: &Connection) -> FaultResult<()> {
+    use crate::workflows::store;
+    let ids = store::rows(db, "SELECT id FROM execution_state", [], |row| {
+        row.get::<_, String>(0)
+    })?;
+    for id in ids {
+        store::files::project(db, &id, store::run_references(db, &id)?.as_ref())?;
+    }
+    Ok(())
+}
+
+fn first_page(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
+    cached_first_page(db, signal, &mut SidebarCache::default())
 }
 
 fn populate_attention(
@@ -37,9 +65,13 @@ fn populate_attention(
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
+    db.execute_batch(&crate::workflows::schema::JOURNAL_SCHEMA.join(";"))
+        .unwrap();
+    db.execute_batch("INSERT INTO frozen_source VALUES ('bundle','{}')")
+        .unwrap();
     db.execute_batch(&WORKFLOW_SCHEMA.join(";\n")).unwrap();
     db.execute(
-        "INSERT INTO workflow_meta VALUES (1, 'fixture-store', 38)",
+        "INSERT INTO workflow_meta (singleton, store_id, revision) VALUES (1, 'fixture-store', 38)",
         [],
     )
     .unwrap();
@@ -61,10 +93,10 @@ fn insert_run(
 ) {
     let archived_json: Option<&str> = archived.then_some(r#"{"actor":"actor","at":"t0"}"#);
     db.execute(
-        "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
+        "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived_json, archived, created_at, updated_at, origin_kind, origin_json)
-         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/3 monty-1.7.0', '{}', 0, 0, 0,
+         VALUES (?, ?, ?, NULL, NULL, 'bundle', 1, 'garcon-workflows/4 monty-1.7.0', '{}', 0, 0, 0,
              ?, ?, ?, ?, 'manual', NULL)",
         params![
             id,
@@ -77,6 +109,8 @@ fn insert_run(
         ],
     )
     .unwrap();
+    db.execute("INSERT INTO workflow_budgets VALUES (?,'',4,0)", [id])
+        .unwrap();
 }
 
 fn insert_simple(db: &Connection, id: &str, status: &str, updated_at: &str, archived: bool) {
@@ -139,6 +173,7 @@ fn insert_attempt(
 
 fn sidebar_run(run_id: &str) -> SidebarRun {
     SidebarRun {
+        is_archived: false,
         run_id: run_id.to_owned(),
         name: String::new(),
         status: RunStatus::Active,
@@ -166,7 +201,7 @@ fn plan(db: &Connection, sql: &str, params: impl rusqlite::Params) -> String {
 #[test]
 fn empty_journal_returns_revision_and_no_runs() {
     let db = database();
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert!(snapshot.runs.is_empty());
     assert!(!snapshot.has_more_terminal);
@@ -225,7 +260,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
         "2026-01-01T00:00:02.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -234,6 +269,8 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
     assert_eq!(
         ids,
         vec![
+            "archived-terminal",
+            "archived-live",
             "terminal-new",
             "blocked-mid",
             "terminal-tie-b",
@@ -246,7 +283,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
 }
 
 #[test]
-fn terminal_page_keeps_latest_fifty_and_reports_more() {
+fn terminal_history_includes_all_unarchived_runs() {
     let db = database();
     for index in 0..50 {
         insert_simple(
@@ -257,8 +294,8 @@ fn terminal_page_keeps_latest_fifty_and_reports_more() {
             false,
         );
     }
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
-    assert_eq!(snapshot.runs.len(), TERMINAL_SIDEBAR_LIMIT);
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    assert_eq!(snapshot.runs.len(), 50);
     assert!(!snapshot.has_more_terminal);
 
     insert_simple(
@@ -268,12 +305,12 @@ fn terminal_page_keeps_latest_fifty_and_reports_more() {
         "2026-01-01T00:00:00.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
-    assert_eq!(snapshot.runs.len(), TERMINAL_SIDEBAR_LIMIT);
-    assert!(snapshot.has_more_terminal);
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    assert_eq!(snapshot.runs.len(), 51);
+    assert!(!snapshot.has_more_terminal);
     assert_eq!(snapshot.runs.first().unwrap().run_id, "run-00");
-    assert_eq!(snapshot.runs.last().unwrap().run_id, "run-49");
-    assert!(!snapshot.runs.iter().any(|run| run.run_id == "run-50"));
+    assert_eq!(snapshot.runs.last().unwrap().run_id, "run-50");
+    assert!(snapshot.runs.iter().any(|run| run.run_id == "run-50"));
 }
 
 #[test]
@@ -295,7 +332,7 @@ fn updated_older_run_is_eligible_independent_of_creation_order() {
         "2026-01-01T00:00:01.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -321,7 +358,7 @@ fn summaries_report_run_fields_and_independent_revision() {
         false,
     );
     db.execute(
-        "UPDATE workflow_runs SET definition_id = 'definition', revision = 1, journal_version = 7,
+        "UPDATE execution_state SET definition_id = 'definition', revision = 1, journal_version = 7,
              origin_kind = 'schedule', origin_json = ? WHERE id = 'published-run'",
         [r#"{"kind":"schedule","scheduleId":"schedule","slotUtc":"2026-01-01T00:00:00.000Z"}"#],
     )
@@ -334,7 +371,7 @@ fn summaries_report_run_fields_and_independent_revision() {
         "2026-01-01T00:00:03.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert_eq!(snapshot.runs.len(), 2);
     let published = &snapshot.runs[0];
@@ -521,12 +558,12 @@ fn cancelled_signal_returns_cancelled_without_a_snapshot() {
     insert_simple(&db, "run", "active", "2026-01-01T00:00:00.000Z", false);
     let signal = CancellationToken::new();
     signal.cancel();
-    let error = sidebar_runs(&db, &signal).unwrap_err();
+    let error = first_page(&db, &signal).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 1);
 }
 
@@ -547,14 +584,13 @@ fn attention_cancellation_is_a_domain_error() {
 #[test]
 fn sidebar_queries_use_the_expected_indexes() {
     let db = database();
-    let live = plan(&db, LIVE_RUNS_SQL, []);
-    assert!(live.contains("workflow_runs_live"), "{live}");
-    let terminal = plan(&db, TERMINAL_RUNS_SQL, [TERMINAL_SIDEBAR_LIMIT as i64 + 1]);
-    assert!(
-        terminal.contains("workflow_runs_sidebar_terminal"),
-        "{terminal}"
-    );
-    assert!(!terminal.contains("TEMP B-TREE"), "{terminal}");
+    for query in [
+        plan(&db, super::HISTORY_SQL, [257, 0]),
+        plan(&db, super::CONTINUE_SQL, params!["t0", "run", 257]),
+    ] {
+        assert!(query.contains("workflow_history"), "{query}");
+        assert!(!query.contains("TEMP B-TREE"), "{query}");
+    }
     let status = plan(&db, ATTENTION_STATUS_SQL, ["run"]);
     assert!(
         status.contains("COVERING INDEX workflow_operations_status"),

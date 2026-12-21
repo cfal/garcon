@@ -2,12 +2,10 @@ use std::path::Path;
 use std::{cell::Cell, future::poll_fn, pin::pin, task::Poll};
 
 use garcon_base::json_file_store::ReadJsonStateError;
-use garcon_contract::settings::TranscriptSearchFeatureSettings;
 use garcon_interface::diagnostics::error_metadata;
 use serde_json::json;
 use tokio::{sync::Notify, task::LocalSet};
 
-use super::super::SettingsFeaturePatch;
 use super::*;
 use garcon_base::json_file_store::AtomicWriteFailure;
 
@@ -49,6 +47,36 @@ fn saved_search_fixture() -> SavedChatSearch {
         show_in_search_dialog: false,
         created_at: "2026-11-28T00:00:00.000Z".into(),
         updated_at: "2026-11-28T00:00:00.000Z".into(),
+    }
+}
+
+#[tokio::test]
+async fn stale_local_script_policy_does_not_grant_standard_rules_or_erase_other_settings() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("project-settings.json");
+    let denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
+    for raw in [
+        json!({"scriptsEnabled":false,"scriptDefaults":{},"localScriptLimits":{"allowWorkspaceReads":false},"cliDefaults":{}}),
+        json!({"initialScript":ExecutorScriptRules::standard(),"initialCli":{"scope":"this-executor","rules":{}}}),
+    ] {
+        let settings = json!({"scriptPermissions":raw,"remoteSettingsVersion":17,"ui":{"appIdentity":{"title":"Synthetic"}}});
+        tokio::fs::write(&path, settings.to_string()).await.unwrap();
+        let store = SettingsStore::open(root.path(), Default::default())
+            .await
+            .unwrap();
+        assert_eq!(store.ui_settings()["appIdentity"]["title"], "Synthetic");
+        let policy = store.script_policy().unwrap();
+        assert_eq!(policy.policy_revision, "17");
+        assert_eq!(policy.local_script, denied);
+        assert_eq!(policy.initial_cli, Default::default());
+        assert_eq!(
+            policy.initial_script,
+            if raw.get("initialScript").is_some() {
+                ExecutorScriptRules::standard()
+            } else {
+                denied.clone()
+            }
+        );
     }
 }
 
@@ -156,14 +184,12 @@ async fn held_script_policy_write_refuses_editor_reads_until_durable_release() {
             .await
             .unwrap();
             let initial = store.script_policy_editor().unwrap();
-            assert!(initial.policy.cli_defaults.rules.is_empty());
+            assert!(initial.policy.initial_cli.rules.is_empty());
             let request = SetWorkspaceScriptPermissionsRequest {
                 policy_revision: initial.policy.policy_revision.clone(),
-                configure_script_policy: false,
-                scripts_enabled: initial.policy.scripts_enabled,
-                script_defaults: initial.policy.script_defaults.clone(),
-                local_script_limits: initial.policy.local_script_limits,
-                cli_defaults: CliDefaults {
+                local_script: initial.policy.local_script.clone(),
+                initial_script: initial.policy.initial_script.clone(),
+                initial_cli: CliDefaults {
                     rules: [(CliPermissionKey::Execution, CliPermissionValue::Allow)].into(),
                     ..Default::default()
                 },
@@ -187,22 +213,19 @@ async fn held_script_policy_write_refuses_editor_reads_until_durable_release() {
             assert_eq!(
                 confirmed
                     .policy
-                    .cli_defaults
+                    .initial_cli
                     .rules
                     .get(&CliPermissionKey::Execution),
                 Some(&CliPermissionValue::Allow)
             );
-            assert_eq!(confirmed.policy.cli_defaults.rules.len(), 1);
-            assert_eq!(
-                confirmed.policy.script_policy_configured,
-                initial.policy.script_policy_configured
-            );
+            assert_eq!(confirmed.policy.initial_cli.rules.len(), 1);
+            assert_eq!(confirmed.policy.local_script, initial.policy.local_script);
             let reopened = SettingsStore::open(root.path().to_str().unwrap(), Default::default())
                 .await
                 .unwrap();
             let persisted = reopened.script_policy_editor().unwrap();
             assert_eq!(persisted.policy.policy_revision, "1");
-            assert_eq!(persisted.policy.cli_defaults, confirmed.policy.cli_defaults);
+            assert_eq!(persisted.policy.initial_cli, confirmed.policy.initial_cli);
         })
         .await;
 }
@@ -236,7 +259,7 @@ impl AtomicJsonWriter<ProjectSettings> for FaultWriter {
 }
 
 #[tokio::test]
-async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_authority() {
+async fn uncertain_local_rule_change_withholds_authority_until_confirmed() {
     use garcon_contract::script_permissions::SetWorkspaceScriptPermissionsRequest;
 
     LocalSet::new()
@@ -252,120 +275,23 @@ async fn uncertain_script_cutover_does_not_reenable_legacy_or_publish_script_aut
             .unwrap();
             let before = store.script_policy().unwrap();
             let generation = store.script_authority_generation().unwrap();
-            assert!(before.uses_legacy_categories());
             writer.failure.set(Some(true));
             assert!(
                 store
                     .set_script_policy(SetWorkspaceScriptPermissionsRequest {
-                        policy_revision: before.policy_revision,
-                        configure_script_policy: true,
-                        scripts_enabled: true,
-                        script_defaults: before.script_defaults,
-                        local_script_limits: before.local_script_limits,
-                        cli_defaults: before.cli_defaults,
+                        local_script: Default::default(),
+                        ..before
                     })
                     .await
                     .is_err()
             );
             assert!(store.script_policy().is_none());
             assert!(store.script_authority_generation().is_none());
-            assert!(!store.feature_settings().agent_commands.scripts_enabled);
-            assert!(
-                !store
-                    .feature_settings()
-                    .agent_commands
-                    .script_policy_configured
-            );
             writer.failure.set(None);
             store.confirm_durability().await.unwrap();
             let confirmed = store.script_policy().unwrap();
             assert_ne!(generation, store.script_authority_generation().unwrap());
-            assert!(confirmed.scripts_enabled);
-            assert!(
-                store
-                    .feature_settings()
-                    .agent_commands
-                    .script_policy_configured
-            );
-            assert!(!confirmed.uses_legacy_categories());
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn uncertain_profile_write_waits_for_durability_without_rotating_authority() {
-    use garcon_contract::script_permissions::{
-        ScriptPermissionKey, ScriptPermissionProfile, ScriptPermissionProfileChange,
-        SetScriptPermissionProfileRequest,
-    };
-
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let writer = Rc::new(FaultWriter::default());
-            let store = SettingsStore::open_with_writer(
-                root.path().to_str().unwrap(),
-                Default::default(),
-                writer.clone(),
-            )
-            .await
-            .unwrap();
-            let generation = store.script_authority_generation().unwrap();
-            let notifications = Rc::new(RefCell::new(Vec::new()));
-            let stop = store.on_change({
-                let notifications = Rc::clone(&notifications);
-                Rc::new(move |change| {
-                    notifications.borrow_mut().push(change.clone());
-                    Ok(())
-                })
-            });
-            let mut rules = serde_json::Map::new();
-            for key in ScriptPermissionKey::ALL {
-                rules.insert(
-                    serde_json::to_value(key)
-                        .unwrap()
-                        .as_str()
-                        .unwrap()
-                        .to_owned(),
-                    json!("allow"),
-                );
-            }
-            let profile: ScriptPermissionProfile = serde_json::from_value(json!({
-                "id": "00000000-0000-4000-8000-000000000001",
-                "name": "Support",
-                "rules": rules,
-            }))
-            .unwrap();
-            let request = SetScriptPermissionProfileRequest {
-                policy_revision: "0".into(),
-                change: ScriptPermissionProfileChange::Create(profile),
-            };
-            writer.failure.set(Some(true));
-            assert!(store.set_script_permission_profile(request).await.is_err());
-            assert!(store.script_policy_editor().is_none());
-            assert!(store.script_policy().is_none());
-            assert!(store.script_authority_generation().is_none());
-            assert!(notifications.borrow().is_empty());
-            writer.failure.set(None);
-            store.confirm_durability().await.unwrap();
-            let confirmed = store.script_policy_editor().unwrap();
-            assert_eq!(confirmed.profiles.len(), 1);
-            assert_eq!(confirmed.profiles[0].name, "Support");
-            assert_eq!(confirmed.policy.policy_revision, "1");
-            assert_eq!(store.script_authority_generation().unwrap(), generation);
-            assert_eq!(&*notifications.borrow(), &[SettingsChange::RemoteSettings]);
-            let persisted: serde_json::Value = garcon_js::json::from_slice(
-                &std::fs::read(root.path().join("project-settings.json")).unwrap(),
-            )
-            .unwrap();
-            assert_eq!(
-                persisted["scriptPermissionProfiles"]
-                    .as_array()
-                    .unwrap()
-                    .len(),
-                1
-            );
-            drop(stop);
+            assert_eq!(confirmed.local_script, Default::default());
         })
         .await;
 }
@@ -446,10 +372,7 @@ async fn fences_provider_references_and_holds_events_until_an_uncertain_write_is
     assert!(store.references_api_provider("candidate"));
     store.confirm_durability().await.unwrap();
     drop(stop);
-    store
-        .set_feature_settings(SettingsFeaturePatch::default())
-        .await
-        .unwrap();
+    store.set_transcript_search_enabled(false).await.unwrap();
     assert_eq!(notifications.borrow().len(), 1);
 }
 
@@ -464,10 +387,7 @@ async fn serializes_settings_writes_on_one_cache_and_preserves_unrelated_fields(
     let patch = json!({"arbitraryUiPreference":{"1":1.0,"0":false},"appIdentity":{"title":" Tool & Team "}});
     let (ui, features) = tokio::join!(
         store.set_ui_settings(patch.as_object().unwrap()),
-        store.set_feature_settings(SettingsFeaturePatch {
-            transcript_search: Some(TranscriptSearchFeatureSettings { enabled: true }),
-            ..Default::default()
-        })
+        store.set_transcript_search_enabled(true)
     );
     ui.unwrap();
     features.unwrap();
@@ -748,15 +668,7 @@ async fn bun_and_rust_mutate_each_others_settings_without_losing_owned_fields() 
         serde_json::to_value(&snapshot.execution_defaults).unwrap()["byAgent"]["codex"]["thinkingMode"],
         "high"
     );
-    store
-        .set_feature_settings(crate::settings::SettingsFeaturePatch {
-            transcript_search: Some(garcon_contract::settings::TranscriptSearchFeatureSettings {
-                enabled: true,
-            }),
-            ..Default::default()
-        })
-        .await
-        .unwrap();
+    store.set_transcript_search_enabled(true).await.unwrap();
     drop(store);
     let store = SettingsStore::open(workspace, SettingsStoreOptions::default())
         .await
@@ -1418,10 +1330,7 @@ mod desired_archive_state {
         assert_eq!(
             serde_json::to_value(&*snapshot).unwrap(),
             json!({
-                "features": {"transcriptSearch": {"enabled": false}, "agentCommands": {
-                    "enabled": true, "chatIdDiscovery": true, "sendMessage": true,
-                    "startAgent": true, "resumeAgent": true, "schedule": true, "tickets": true
-                }},
+                "features": DEFAULT_REMOTE_FEATURE_SETTINGS,
                 "ui": {}, "paths": {}, "chatNames": {}, "remoteSettingsVersion": 0,
                 "pinnedChatIds": [], "normalChatIds": [], "archivedChatIds": [],
                 "recentAgentSettings": [], "executionDefaults": {

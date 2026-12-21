@@ -78,9 +78,20 @@ impl ExecutionGhService for Gh {
     ) -> ExecutorResult<ExecutionGhResult<PullRequestListResult>> {
         self.record(GhRequests::ListPullRequests(request), options);
         Ok(self.wrap(PullRequestListResult {
-            pulls: vec![],
-            repo: None,
-            viewer_login: None,
+            pulls: vec![serde_json::from_value(json!({
+                "number":42,"title":"Fixture","state":"open","isDraft":false,
+                "author":"synthetic-user","headRefName":"feature","baseRefName":"main",
+                "additions":0,"deletions":0,"changedFiles":0,"createdAt":"2026-01-01T00:00:00.000Z",
+                "updatedAt":"2026-01-01T00:00:00.000Z","url":"https://github.example.com/acme/app/pull/42",
+                "reviewDecision":null,"checksState":"none","headRefOid":"synthetic-oid",
+                "isCrossRepository":false,"authorAssociation":"member","authorIsBot":false,
+                "authoredByViewer":true,"labels":[],"reviewRequest":null
+            })).unwrap()],
+            repo: Some(gh::PullRequestRepository {
+                name_with_owner: "acme/app".into(),
+                url: "https://github.example.com/acme/app".into(),
+            }),
+            viewer_login: Some("synthetic-user".into()),
         }))
     }
 
@@ -97,33 +108,14 @@ impl ExecutionGhService for Gh {
             "deletions":0,"changedFiles":0,"createdAt":"2026-01-01T00:00:00.000Z",
             "updatedAt":"2026-01-01T00:00:00.000Z","url":"https://github.example.com/acme/app/pull/42",
             "headRefOid":"synthetic-oid","mergeable":"unknown","reviewDecision":null,
-            "checks":[],"files":[],"fileBodies":{},"threads":[]
+            "checks":[],"files":[],"fileBodies":{},"threads":[{
+                "id":"thread-1","path":"src/main.rs","side":"after","line":1,
+                "diffHunk":"@@ -1 +1 @@","isOutdated":false,
+                "comments":[{"id":1,"author":"reader","body":"Existing comment",
+                    "createdAt":"2026-01-01T00:00:00.000Z"}]
+            }]
         })).unwrap();
         Ok(self.wrap(detail))
-    }
-
-    async fn get_pull_request_review_target(
-        &self,
-        _: gh::GetPullRequestReviewTargetRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestReviewTarget>> {
-        panic!("a browser read must not query the review target");
-    }
-
-    async fn create_pull_request_comment(
-        &self,
-        _: gh::CreatePullRequestCommentRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestCommentRef>> {
-        panic!("a browser read must not write a comment");
-    }
-
-    async fn minimize_pull_request_comment(
-        &self,
-        _: gh::MinimizePullRequestCommentRequest,
-        _: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestCommentMinimized>> {
-        panic!("a browser read must not minimize a comment");
     }
 }
 
@@ -176,7 +168,6 @@ fn operations() -> [(&'static str, &'static str, GhRequests, f64); 3] {
             "project=%2Fproject",
             GhRequests::ListPullRequests(ListPullRequestsRequest {
                 project_path: "/project".into(),
-                repository: None,
             }),
             GH_DETAIL_TIMEOUT_MS as f64,
         ),
@@ -194,6 +185,39 @@ fn operations() -> [(&'static str, &'static str, GhRequests, f64); 3] {
             GH_DETAIL_TIMEOUT_MS as f64,
         ),
     ]
+}
+
+#[tokio::test]
+async fn project_pull_requests_and_inline_comments_are_read_only() {
+    let gh = Gh::new(EXECUTOR, INSTANCE, false);
+    let routes = routes(&gh, EXECUTOR, GH_DETAIL_TIMEOUT_MS as f64);
+    for path in ["/api/v1/gh/pull-requests", "/api/v1/gh/pull-request"] {
+        assert_eq!(routes[path].len(), 1);
+        assert!(routes[path].contains_key(&Method::GET));
+    }
+    let project = format!("executorId={EXECUTOR}&project=%2Fproject");
+    let (status, body) = get(&routes, "pull-requests", &project, CancellationToken::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    let list: ExecutionGhResult<PullRequestListResult> = serde_json::from_value(body).unwrap();
+    let repo = list.result.repo.unwrap();
+    assert_eq!(repo.name_with_owner, "acme/app");
+    let url = Url::parse(&repo.url).unwrap();
+    let query = format!(
+        "{project}&number={}&repositoryHost={}&repositoryName={}",
+        list.result.pulls[0].number.0,
+        url.host_str().unwrap(),
+        repo.name_with_owner
+    );
+    let (status, body) = get(&routes, "pull-request", &query, CancellationToken::new()).await;
+    assert_eq!(status, StatusCode::OK);
+    let detail: ExecutionGhResult<PullRequestDetail> = serde_json::from_value(body).unwrap();
+    assert_eq!(detail.scope, list.scope);
+    assert_eq!(detail.result.number, list.result.pulls[0].number);
+    assert_eq!(
+        detail.result.threads[0].comments[0].body,
+        "Existing comment"
+    );
+    assert_eq!(gh.calls.borrow().len(), 2);
 }
 
 #[tokio::test]
@@ -305,6 +329,16 @@ async fn rejects_invalid_s_fields_before_resolving_an_executor() {
         ("status", "project=/project"),
         ("status", "executorId=local&executorId=local"),
         ("pull-requests", ""),
+        ("pull-requests", "project=/project&project=/other"),
+        ("pull-requests", "project=/project&connectionId=synthetic"),
+        (
+            "pull-request",
+            "project=/project&number=42&repositoryHost=github.com&repositoryName=acme/app&body=comment",
+        ),
+        (
+            "pull-request",
+            "project=/project&number=0&repositoryHost=github.com&repositoryName=acme/app",
+        ),
         ("pull-requests", "project=/project&number=42"),
         ("pull-request", "project=/project&number=0"),
         ("pull-request", "project=/project&number=1&number=2"),

@@ -327,7 +327,7 @@ to maintain a second implementation or to keep unobservable JS quirks.
   bounded reads on the loop with `busy_timeout = 0` and
   `wal_autocheckpoint = 0`, and runs its cold open, close, background
   `PASSIVE` checkpoints and handoff `FULL` checkpoint off the loop.
-  `tickets.sqlite`, pull-request reviews, `garcon-search` and
+  `tickets.sqlite`, `garcon-search` and
   `ShellNativeStore` run on off-loop workers.
 - Node's `path.resolve`, `join`, `normalize`, and `relative` normalize `.` and
   `..` lexically; `std::path` does not. Use `garcon_js::path`, which mirrors

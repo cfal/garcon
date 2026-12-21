@@ -32,7 +32,7 @@ impl ForkSource {
         let ownership = scope.chats.chat_ownership(id, &source.executor_id)?;
         let parent = scope.chats.get_chat(&caller_id)?;
         let entry = scope.chats.get_chat(id)?;
-        let workspace = scope.policy(false)?;
+        let workspace = scope.policy()?;
         let parent_ceiling =
             DelegatedScriptCeiling::capture(&scope.executors, &workspace, &caller.executor_id)?;
         let ceiling =
@@ -57,10 +57,9 @@ impl ForkSource {
         };
         (parent_ceiling.permits_child(
             &ceiling,
-            &workspace,
             &origin.permissions,
             origin.profile,
-            &entry.script_permissions,
+            &entry.script_permissions.intersect(&origin.permissions),
         ) && delegated_provider_mode_allowed(
             directory,
             &parent,
@@ -197,6 +196,7 @@ impl Operations {
             .fork_script_chat(
                 key,
                 target.clone(),
+                origin.permissions.clone(),
                 input.allow_handoff_fork,
                 request.signal.clone(),
                 guard,

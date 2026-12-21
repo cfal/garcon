@@ -27,8 +27,8 @@ use serde_json::Value;
 use uuid::Uuid;
 
 use super::{
-    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, PreparedRemoval, RegistryError,
-    RegistryEvent, State, provider_ids,
+    ChatRegistry, ChatRegistrySnapshot, ChatRemovalReason, RegistryError, RegistryEvent, State,
+    provider_ids,
 };
 use crate::{
     ShutdownFlushPhase, ShutdownFlushProgress,
@@ -284,13 +284,6 @@ struct Update {
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
     revoke_script_launch: bool,
-    script_policy: Option<ScriptPolicyUpdate>,
-}
-
-#[derive(Clone)]
-struct ScriptPolicyUpdate {
-    expected_revision: u64,
-    permissions: ScriptPermissions,
 }
 
 #[derive(Debug)]
@@ -403,23 +396,8 @@ impl WriteTarget {
         {
             return Err(stale_write());
         }
-        if update.script_policy.is_some()
-            && self.original.script_policy_generation != current.script_policy_generation
-        {
-            return Err(script_policy_changed());
-        }
         Ok(())
     }
-}
-
-fn script_policy_changed() -> RegistryError {
-    DomainError::new(
-        ErrorCode::SCRIPT_POLICY_CHANGED,
-        "Chat script policy changed",
-        409,
-        false,
-    )
-    .into()
 }
 
 struct DelegationWrite {
@@ -508,7 +486,6 @@ impl Update {
             || self.executor_id.is_some()
             || self.parent.is_some()
             || self.revoke_script_launch
-            || self.script_policy.is_some()
         {
             self.apply(Rc::make_mut(&mut candidate));
         }
@@ -526,20 +503,14 @@ impl Update {
         });
         if executor_changed {
             entry.ownership = Rc::new(());
+            entry.entry.script_permissions = ScriptPermissions::default();
         }
         entry.script_policy_generation += u64::from(
             self.patch
                 .agent_ownership_epoch
                 .as_ref()
                 .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
-                || self
-                    .executor_id
-                    .as_ref()
-                    .is_some_and(|executor| *executor != entry.entry.executor_id)
-                || self
-                    .script_policy
-                    .as_ref()
-                    .is_some_and(|policy| policy.permissions != entry.entry.script_permissions),
+                || executor_changed,
         );
         self.patch.apply(entry);
         if let Some(path) = &self.project_path {
@@ -554,12 +525,6 @@ impl Update {
         }
         if let Some(parent) = &self.parent {
             entry.set_parent(parent.clone());
-        }
-        if let Some(policy) = &self.script_policy {
-            entry
-                .entry
-                .script_permissions
-                .clone_from(&policy.permissions);
         }
     }
 
@@ -586,9 +551,6 @@ impl Update {
             events.push(RegistryEvent::ChatParentUpdated(id.clone()));
         } else if before.script_launch.is_some() && after.script_launch.is_none() {
             events.push(RegistryEvent::ChatScriptLaunchRevoked(id.clone()));
-        }
-        if before.script_permissions != after.script_permissions {
-            events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
         }
         if before.agent_ownership_epoch != after.agent_ownership_epoch
             || before.executor_id != after.executor_id
@@ -713,8 +675,184 @@ fn retain<'a>(
         .transpose()
 }
 
+struct PendingRun(Rc<ChatRegistry>, ChatId);
+
+impl Drop for PendingRun {
+    fn drop(&mut self) {
+        self.0.state.borrow_mut().pending_runs.remove(&self.1);
+    }
+}
+
+#[derive(Debug)]
+pub struct WorkflowChildReservation {
+    registry: std::rc::Weak<ChatRegistry>,
+    id: ChatId,
+    claimed: std::cell::Cell<bool>,
+}
+
+impl Drop for WorkflowChildReservation {
+    fn drop(&mut self) {
+        if !self.claimed.get()
+            && let Some(registry) = self.registry.upgrade()
+        {
+            registry
+                .state
+                .borrow_mut()
+                .pending_children
+                .remove(&self.id);
+        }
+    }
+}
+
 impl ChatRegistry {
+    pub fn reserve_workflow_run(
+        self: &Rc<Self>,
+        id: ChatId,
+    ) -> Result<impl Drop + use<>, RegistryError> {
+        self.persistence.check()?;
+        if self.id_in_use(&id) {
+            return Err(invalid("Workflow run ID already in use"));
+        }
+        self.state.borrow_mut().pending_runs.insert(id.clone());
+        Ok(PendingRun(self.clone(), id))
+    }
+
+    pub async fn register_workflow_run(
+        self: &Rc<Self>,
+        id: ChatId,
+        run: crate::registry_contracts::WorkflowRunEntry,
+    ) -> Result<(), RegistryError> {
+        self.persistence.check()?;
+        {
+            let mut state = self.state.borrow_mut();
+            if state.snapshot.sessions.contains_key(&id)
+                || state.pending_children.contains_key(&id)
+                || run.definition_id.is_empty()
+                || (!run.project_path.is_empty() && run.executor_id.is_empty())
+            {
+                return Err(invalid("Invalid workflow run identity"));
+            }
+            if let Some(existing) = state.snapshot.workflow_runs.get(&id) {
+                if existing != &run {
+                    return Err(invalid("Conflicting workflow run identity"));
+                }
+            } else {
+                let snapshot = Rc::make_mut(&mut state.snapshot);
+                snapshot.observe_run(&id);
+                snapshot.workflow_runs.insert(id, run);
+                state.dirty();
+            }
+        }
+        self.flush().await
+    }
+
+    pub fn reserve_workflow_child(
+        self: &Rc<Self>,
+        id: ChatId,
+        run: &str,
+    ) -> Result<WorkflowChildReservation, RegistryError> {
+        self.persistence.check()?;
+        let mut state = self.state.borrow_mut();
+        let Some((parent, _)) = state.snapshot.workflow_runs.get_key_value(run) else {
+            return Err(invalid("Unknown workflow run"));
+        };
+        let parent = parent.clone();
+        if state.snapshot.sessions.contains_key(&id)
+            || state.snapshot.workflow_runs.contains_key(&id)
+            || state.pending_runs.contains(&id)
+            || state.pending_children.contains_key(&id)
+        {
+            return Err(invalid("Workflow child ID already in use"));
+        }
+        state.pending_children.insert(id.clone(), parent);
+        Ok(WorkflowChildReservation {
+            registry: Rc::downgrade(self),
+            id,
+            claimed: std::cell::Cell::new(false),
+        })
+    }
+
+    pub async fn remove_workflow_run(self: &Rc<Self>, id: &ChatId) -> Result<(), RegistryError> {
+        self.persistence.check()?;
+        {
+            let mut state = self.state.borrow_mut();
+            if state.pending_children.values().any(|parent| parent == id) {
+                return Err(invalid("Workflow has pending children"));
+            }
+            let snapshot = Rc::make_mut(&mut state.snapshot);
+            if snapshot.workflow_runs.shift_remove(id).is_some() {
+                snapshot.retire_run(id);
+                snapshot.workflow_descendants.retain(|_, owner| owner != id);
+                snapshot.workflow_parents.retain(|_, parent| parent != id);
+                state.workflow_branches.remove(id);
+                state.dirty();
+            }
+        }
+        self.flush().await
+    }
+
+    pub fn workflow_owned_branch(&self, run: &str) -> Vec<ChatId> {
+        self.state
+            .borrow()
+            .workflow_branches
+            .get(run)
+            .into_iter()
+            .flatten()
+            .cloned()
+            .collect()
+    }
+
+    pub fn can_register_chat(
+        self: &Rc<Self>,
+        id: &ChatId,
+        reservation: Option<&WorkflowChildReservation>,
+    ) -> bool {
+        let state = self.state.borrow();
+        if self.has_entry(id) || state.pending_runs.contains(id) {
+            return false;
+        }
+        let pending = state.pending_children.contains_key(id);
+        match reservation {
+            None => !pending,
+            Some(child) => {
+                pending
+                    && child.id == *id
+                    && !child.claimed.get()
+                    && child.registry.ptr_eq(&Rc::downgrade(self))
+            }
+        }
+    }
+
     pub fn add_chat(self: &Rc<Self>, new: NewChatRegistryEntry) -> Result<bool, RegistryError> {
+        self.register_chat(new, None)
+    }
+
+    pub fn register_chat(
+        self: &Rc<Self>,
+        new: NewChatRegistryEntry,
+        reservation: Option<&WorkflowChildReservation>,
+    ) -> Result<bool, RegistryError> {
+        self.insert_chat(new, reservation, None)
+    }
+
+    pub fn add_delegated_chat(
+        self: &Rc<Self>,
+        new: NewChatRegistryEntry,
+    ) -> Result<bool, RegistryError> {
+        let parent = new
+            .entry
+            .parent_chat_id
+            .clone()
+            .ok_or_else(parent_not_found)?;
+        self.insert_chat(new, None, Some(parent))
+    }
+
+    fn insert_chat(
+        self: &Rc<Self>,
+        new: NewChatRegistryEntry,
+        reservation: Option<&WorkflowChildReservation>,
+        delegated_by: Option<ChatId>,
+    ) -> Result<bool, RegistryError> {
         self.persistence.check()?;
         let NewChatRegistryEntry { id, mut entry } = new;
         if entry.agent_id.is_empty() {
@@ -730,7 +868,7 @@ impl ChatRegistry {
         if entry.project_path.is_empty() {
             return Err(invalid("Project path not specified"));
         }
-        if self.has_chat(&id) {
+        if !self.can_register_chat(&id, reservation) {
             return Err(invalid(format!("Chat with ID {id} already exists")));
         }
         if entry
@@ -797,12 +935,44 @@ impl ChatRegistry {
             entry.executor_id = OptionalNullable::ABSENT;
         }
         entry.last_read_at = OptionalNullable::ABSENT;
+        if !self.can_register_chat(&id, reservation) {
+            return Err(invalid(format!("Chat with ID {id} already exists")));
+        }
+        if let Some(child) = reservation {
+            child.claimed.set(true);
+        }
         let stored = Rc::new(StoredEntry::added(entry));
         {
             let mut state = self.state.borrow_mut();
-            Rc::make_mut(&mut state.snapshot)
-                .sessions
-                .insert(id.clone(), stored.clone());
+            if let Some(parent) = &delegated_by
+                && !state.snapshot.sessions.contains_key(parent)
+            {
+                return Err(parent_not_found());
+            }
+            let direct = state.pending_children.remove(&id);
+            let within_issued_range = state.last_issued.as_ref().is_some_and(|last| &id <= last);
+            let snapshot = Rc::make_mut(&mut state.snapshot);
+            if within_issued_range && snapshot.highest_id.as_ref().is_none_or(|high| &id > high) {
+                snapshot.highest_id = Some(id.clone());
+                snapshot.allocation_high_water = Some(id.clone());
+            }
+            snapshot.sessions.insert(id.clone(), stored.clone());
+            if let Some(run) = direct {
+                snapshot.workflow_parents.insert(id.clone(), run);
+            } else if let Some(run) = delegated_by
+                .as_ref()
+                .and_then(|parent| snapshot.workflow_owner(parent))
+                .cloned()
+            {
+                snapshot.workflow_descendants.insert(id.clone(), run);
+            }
+            if let Some(owner) = snapshot.workflow_owner(&id).cloned() {
+                state
+                    .workflow_branches
+                    .entry(owner)
+                    .or_default()
+                    .insert(id.clone());
+            }
             state.dirty();
             state.ownership_revision += 1;
         }
@@ -811,38 +981,6 @@ impl ChatRegistry {
             self.same_incarnation(&id, &stored.incarnation)
         });
         Ok(true)
-    }
-
-    pub fn remove_chat(
-        self: &Rc<Self>,
-        chat_id: &str,
-        reason: ChatRemovalReason,
-    ) -> Result<bool, RegistryError> {
-        self.remove_chat_with(chat_id, reason, None)
-    }
-
-    pub async fn remove_chat_prepared(
-        self: &Rc<Self>,
-        chat_id: &str,
-        reason: ChatRemovalReason,
-    ) -> Result<bool, RegistryError> {
-        let Some(prepare) = self.removal_preparer.get() else {
-            return self.remove_chat(chat_id, reason);
-        };
-        self.persistence.check()?;
-        let (id, incarnation) = {
-            let state = self.state.borrow();
-            let Some((id, stored)) = state.snapshot.sessions.get_key_value(chat_id) else {
-                return Ok(false);
-            };
-            stored.check_handoff_edit(None)?;
-            (id.clone(), stored.incarnation.clone())
-        };
-        let prepared = prepare(id.clone()).await;
-        if !self.same_incarnation(&id, &incarnation) {
-            return Ok(false);
-        }
-        self.remove_chat_with(&id, reason, prepared)
     }
 
     fn same_incarnation(&self, chat_id: &ChatId, incarnation: &ChatIncarnation) -> bool {
@@ -854,11 +992,10 @@ impl ChatRegistry {
             .is_some_and(|stored| Rc::ptr_eq(&stored.incarnation, incarnation))
     }
 
-    fn remove_chat_with(
+    pub fn remove_chat(
         self: &Rc<Self>,
         chat_id: &str,
         reason: ChatRemovalReason,
-        prepared: Option<PreparedRemoval>,
     ) -> Result<bool, RegistryError> {
         self.persistence.check()?;
         let mut state = self.state.borrow_mut();
@@ -871,6 +1008,16 @@ impl ChatRegistry {
         else {
             return Ok(false);
         };
+        let snapshot = Rc::make_mut(&mut state.snapshot);
+        let owner = snapshot
+            .workflow_parents
+            .shift_remove(&id)
+            .or_else(|| snapshot.workflow_descendants.shift_remove(&id));
+        if let Some(owner) = owner
+            && let Some(branch) = state.workflow_branches.get_mut(&owner)
+        {
+            branch.shift_remove(&id);
+        }
         let mut detached = Vec::new();
         for (child_id, child) in &mut Rc::make_mut(&mut state.snapshot).sessions {
             if child.entry.parent_chat_id.as_ref() == Some(&id) {
@@ -901,9 +1048,6 @@ impl ChatRegistry {
             }
         }
         drop(state);
-        if let Some(prepared) = prepared {
-            (prepared.0)();
-        }
         self.schedule_save();
         self.notify_live(RegistryEvent::ChatRemoved(id.clone(), reason), || {
             !self.has_chat(id.as_str())
@@ -1641,25 +1785,6 @@ impl ChatRegistry {
         .await
     }
 
-    pub async fn set_script_permissions(
-        self: &Rc<Self>,
-        id: &str,
-        expected_revision: u64,
-        permissions: ScriptPermissions,
-    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
-        self.update_phased(
-            id,
-            Update {
-                script_policy: Some(ScriptPolicyUpdate {
-                    expected_revision,
-                    permissions,
-                }),
-                ..Default::default()
-            },
-        )
-        .await
-    }
-
     pub async fn update_observed_project_path(
         self: &Rc<Self>,
         id: &str,
@@ -1841,11 +1966,6 @@ impl ChatRegistry {
             if state.unknown.contains(id) {
                 return Err(RegistryError::DurabilityUnknown(id.clone()));
             }
-            if let Some(policy) = &update.script_policy
-                && existing.script_policy_generation != policy.expected_revision
-            {
-                return Err(script_policy_changed());
-            }
             if let Some(parent) = &update.parent {
                 validate_parent(&state, id, &existing.entry, parent.as_ref())?;
             }
@@ -1973,9 +2093,7 @@ impl ChatRegistry {
             durability,
             changed,
         };
-        let retained = matches!(mode, WriteMode::Phased)
-            && update.project_path.is_none()
-            && update.script_policy.is_none();
+        let retained = matches!(mode, WriteMode::Phased) && update.project_path.is_none();
         let events = if (durability == RegistryDurability::Durable || retained)
             && (changed || matches!(mode, WriteMode::Ordinary))
         {

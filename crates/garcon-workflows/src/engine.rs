@@ -28,7 +28,7 @@ use crate::journal::{
     Subscription,
 };
 use crate::limits::{Interrupt, Limits};
-use crate::output::SuccessfulOutput;
+use crate::output::{bounded_agent_result, completed_chat_result};
 
 use crate::sandbox::{Host, Request};
 use garcon_eval_protocol::{
@@ -37,6 +37,10 @@ use garcon_eval_protocol::{
 };
 use std::time::Instant;
 mod pass;
+mod turn;
+use garcon_contract::workflows::{
+    WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult, WorkflowTurnStatus,
+};
 mod source;
 mod workspace;
 
@@ -188,6 +192,11 @@ struct Group {
     joined: bool,
 }
 
+struct ObservedTurn {
+    attempt: u32,
+    result: WorkflowTurnResult,
+}
+
 struct Op {
     key: OperationKey,
     id: String,
@@ -201,6 +210,8 @@ struct Op {
     source: Option<WorkflowSourceRef>,
     result: Option<Value>,
     checkpoint: Option<Checkpoint>,
+    receipt: Option<WorkflowTurnReceipt>,
+    turn: Option<ObservedTurn>,
     items: BTreeMap<String, WorkflowData>,
     closed: bool,
     delivery: Option<usize>,
@@ -235,6 +246,9 @@ pub(crate) struct Engine {
 
 fn observation_kind(observation: &WorkflowObservation) -> WorkflowObservationKind {
     match observation {
+        WorkflowObservation::Receipt { .. } => WorkflowObservationKind::Receipt,
+        WorkflowObservation::Turn { .. } => WorkflowObservationKind::Turn,
+        WorkflowObservation::Refused { .. } => WorkflowObservationKind::Refused,
         WorkflowObservation::Agent { .. } => WorkflowObservationKind::Agent,
         WorkflowObservation::AgentStarted {} => WorkflowObservationKind::AgentStarted,
         WorkflowObservation::Shell { .. } => WorkflowObservationKind::Shell,
@@ -265,6 +279,9 @@ fn simulated_chat(operation_id: &str, attempt: u32) -> Result<SimulatedChatId, R
 
 pub(crate) fn observation_kind_name(kind: WorkflowObservationKind) -> &'static str {
     match kind {
+        WorkflowObservationKind::Receipt => "receipt",
+        WorkflowObservationKind::Turn => "turn",
+        WorkflowObservationKind::Refused => "refused",
         WorkflowObservationKind::Agent => "agent",
         WorkflowObservationKind::AgentStarted => "agent-started",
         WorkflowObservationKind::Shell => "shell",
@@ -364,8 +381,23 @@ impl Engine {
             Domain::Simulation => "sim".into(),
             Domain::Live { run_id, .. } => run_id.clone(),
         };
+        let bundle = match &bundle.inputs {
+            Some(frozen) if frozen != inputs => {
+                return Err(Halt {
+                    status: EvaluationStatus::Invalid,
+                    diagnostics: vec![error(
+                        DiagnosticCode::HistoryMismatch,
+                        "Workflow inputs changed during replay",
+                        None,
+                    )],
+                    program: None,
+                });
+            }
+            Some(_) => bundle.clone(),
+            None => bundle.clone().with_inputs(inputs),
+        };
         let loaded = pass::load(
-            bundle,
+            &bundle,
             limits,
             interrupt,
             PassInput::Workflow {
@@ -381,9 +413,11 @@ impl Engine {
             host: Host {
                 domain: domain.clone(),
                 simulated_chats: Default::default(),
+                receipts: Default::default(),
+                selections: Default::default(),
                 checkpoints: Default::default(),
             },
-            bundle: bundle.clone(),
+            bundle,
             sources: loaded.sources,
             session: loaded.session,
             command: None,
@@ -444,6 +478,7 @@ impl Engine {
             return;
         }
 
+        self.host.approve(&self.program.inputs, inputs);
         if let Some(root) = self.spawn(BranchPath::root(), Rc::new(WorkflowCause::Entry), None) {
             self.command = Some(Command::Reply {
                 call: self.last_call,
@@ -773,6 +808,8 @@ impl Engine {
             source,
             result: None,
             checkpoint: None,
+            receipt: None,
+            turn: None,
             items: BTreeMap::new(),
             closed: false,
             delivery,
@@ -837,18 +874,62 @@ impl Engine {
         branch.tail = member_refs;
     }
 
-    fn accepts(op: &Op) -> Vec<WorkflowObservationKind> {
+    fn accepts(op: &Op, domain: &Domain) -> Vec<WorkflowObservationKind> {
+        let producer = op.group.is_some();
+        let resume = op.request.kind == WorkflowOperationKind::ResumeAgent;
+        if op.status == WorkflowOperationStatus::Failed
+            && (op.request.kind == WorkflowOperationKind::GetTurn
+                || !op.items.is_empty()
+                || op
+                    .turn
+                    .as_ref()
+                    .is_some_and(|turn| turn.result.delivery() == WorkflowDelivery::Steered))
+        {
+            return Vec::new();
+        }
         let success = match op.request.kind {
-            WorkflowOperationKind::Agent | WorkflowOperationKind::Fork => {
-                WorkflowObservationKind::Agent
+            WorkflowOperationKind::Agent if producer => WorkflowObservationKind::Agent,
+            WorkflowOperationKind::Fork => WorkflowObservationKind::Agent,
+            WorkflowOperationKind::StartAgent => WorkflowObservationKind::Receipt,
+            WorkflowOperationKind::ResumeAgent
+                if !op.request.kind.blocks_on_turn(&op.request.data) =>
+            {
+                WorkflowObservationKind::Receipt
             }
-            WorkflowOperationKind::StartAgent => WorkflowObservationKind::AgentStarted,
-            WorkflowOperationKind::Shell => WorkflowObservationKind::Shell,
+            WorkflowOperationKind::Agent
+            | WorkflowOperationKind::Shell
+            | WorkflowOperationKind::ResumeAgent
+            | WorkflowOperationKind::GetTurn => WorkflowObservationKind::Turn,
             WorkflowOperationKind::UserDecision => WorkflowObservationKind::Decision,
             WorkflowOperationKind::Timer => WorkflowObservationKind::TimerFired,
             WorkflowOperationKind::Workspace => WorkflowObservationKind::Workspace,
         };
-        let producer = op.group.is_some();
+
+        let mut kinds = vec![success];
+        if op.status != WorkflowOperationStatus::Unknown
+            && (matches!(
+                op.request.kind,
+                WorkflowOperationKind::Agent
+                    | WorkflowOperationKind::StartAgent
+                    | WorkflowOperationKind::Fork
+                    | WorkflowOperationKind::Shell
+            ) || resume)
+        {
+            kinds.push(WorkflowObservationKind::Refused)
+        }
+
+        if *domain == Domain::Simulation {
+            match op.request.kind {
+                WorkflowOperationKind::Agent if !producer => {
+                    kinds.push(WorkflowObservationKind::Agent)
+                }
+                WorkflowOperationKind::Shell => kinds.push(WorkflowObservationKind::Shell),
+                WorkflowOperationKind::StartAgent => {
+                    kinds.push(WorkflowObservationKind::AgentStarted)
+                }
+                _ => {}
+            }
+        }
         match op.status {
             WorkflowOperationStatus::BudgetLimited | WorkflowOperationStatus::Stopped => Vec::new(),
             WorkflowOperationStatus::Completed if producer && !op.closed => {
@@ -858,11 +939,13 @@ impl Engine {
                 ]
             }
             WorkflowOperationStatus::Completed => Vec::new(),
-            WorkflowOperationStatus::Unknown => vec![success, WorkflowObservationKind::Failure],
+            WorkflowOperationStatus::Unknown => {
+                kinds.push(WorkflowObservationKind::Failure);
+                kinds
+            }
             WorkflowOperationStatus::Pending
             | WorkflowOperationStatus::Running
             | WorkflowOperationStatus::Failed => {
-                let mut kinds = vec![success];
                 if producer {
                     kinds.push(WorkflowObservationKind::Signal);
                 }
@@ -925,6 +1008,8 @@ impl Engine {
         }
         let op = &mut self.ops[index];
         let settled = WorkflowTraceAttempt {
+            can_retry: false,
+            can_abandon: false,
             number,
             status,
             outstanding_unknown: None,
@@ -966,7 +1051,7 @@ impl Engine {
             ));
         }
         let kind = observation_kind(&entry.observation);
-        if !Self::accepts(op).contains(&kind) {
+        if !Self::accepts(op, &self.domain).contains(&kind) {
             return Err(Rejection::observation(format!(
                 "Operation {id} ({}) does not accept {} observations while {}.",
                 op.request.kind.as_str(),
@@ -982,6 +1067,12 @@ impl Engine {
             )));
         }
         match &entry.observation {
+            WorkflowObservation::Receipt { receipt } => self.receipt(index, entry, receipt.clone()),
+            WorkflowObservation::Turn { result } => self.turn(index, entry, result.clone()),
+            WorkflowObservation::Refused { message } => {
+                self.settle_problem(index, attempt, WorkflowOperationStatus::Failed, message);
+                Ok(())
+            }
             WorkflowObservation::TimerFired { due_at_ms } => {
                 if self.ops[index]
                     .request
@@ -998,58 +1089,71 @@ impl Engine {
             }
             WorkflowObservation::Workspace { result } => self.apply_workspace(index, entry, result),
             WorkflowObservation::AgentStarted {} => {
-                let mut simulated = None;
-                let names = match (&self.domain, &entry.agent_chat_id, &entry.admitted_turn_id) {
-                    (Domain::Live { .. }, Some(chat), Some(turn))
-                        if !turn.is_empty() && turn.len() <= 512 =>
-                    {
-                        (chat.to_string(), turn.clone())
-                    }
-                    (Domain::Simulation, None, None) => {
-                        let chat = simulated_chat(&id, attempt)?;
-                        let turn = format!("sim-turn:{}", chat.as_str().trim_start_matches("sim:"));
-                        let names = (chat.as_str().to_owned(), turn.clone());
-                        simulated = Some((chat, turn));
-                        names
-                    }
-                    _ => {
-                        return Err(Rejection::observation(
-                            "The agent admission has no exact chat and turn receipt.",
-                        ));
-                    }
+                let chat = simulated_chat(&id, attempt)?;
+                let kind = if self.program.actions.iter().any(|a| {
+                    a.id == op.request.action_id
+                        && a.kind == garcon_contract::workflows::WorkflowActionKind::Shell
+                }) {
+                    WorkflowTurnKind::Shell
+                } else {
+                    WorkflowTurnKind::Chat
                 };
-                if entry.checkpoint.is_some() {
-                    return Err(Rejection::observation(
-                        "An admitted turn cannot supply a settled checkpoint.",
-                    ));
-                }
-                if let Some((chat, turn)) = simulated {
-                    self.host.issue_simulated_chat(chat, Some(turn));
-                }
-                self.complete_host_operation(
+                self.receipt(
                     index,
-                    attempt,
-                    json!({"chat_id": names.0, "turn_id": names.1}),
+                    entry,
+                    WorkflowTurnReceipt {
+                        receipt_id: format!("sim-receipt:{id}:{attempt}"),
+                        chat_id: chat.as_str().into(),
+                        turn_id: format!("sim-turn:{}", chat.as_str().trim_start_matches("sim:")),
+                        kind,
+                        delivery: WorkflowDelivery::Started,
+                    },
                 )
             }
             WorkflowObservation::Agent { text } => {
+                if op.group.is_none() {
+                    let chat = match &self.domain {
+                        Domain::Simulation => simulated_chat(&id, attempt)?.as_str().to_owned(),
+                        Domain::Live { .. } => entry
+                            .agent_chat_id
+                            .as_ref()
+                            .ok_or_else(|| Rejection::observation("Missing fork chat"))?
+                            .to_string(),
+                    };
+                    let turn_id = match &self.domain {
+                        Domain::Simulation => {
+                            format!("sim-turn:{}", chat.trim_start_matches("sim:"))
+                        }
+                        Domain::Live { .. } => entry
+                            .admitted_turn_id
+                            .clone()
+                            .ok_or_else(|| Rejection::observation("Missing fork turn"))?,
+                    };
+                    let checkpoint = if self.domain == Domain::Simulation {
+                        Some(id)
+                    } else {
+                        entry.checkpoint.clone()
+                    };
+                    return self.turn(
+                        index,
+                        entry,
+                        completed_chat_result(chat, turn_id, text.clone(), checkpoint),
+                    );
+                }
+
                 let mut simulated = None;
-                let output = match (&self.domain, &entry.agent_chat_id) {
-                    (Domain::Live { .. }, Some(chat_id)) => SuccessfulOutput::AgentWithChat {
-                        text,
-                        chat_id: chat_id.as_str(),
-                    },
-                    (Domain::Simulation, None) => SuccessfulOutput::AgentWithChat {
-                        text,
-                        chat_id: simulated.insert(simulated_chat(&id, attempt)?).as_str(),
-                    },
+                let chat_id = match (&self.domain, &entry.agent_chat_id) {
+                    (Domain::Live { .. }, Some(chat_id)) => chat_id.as_str(),
+                    (Domain::Simulation, None) => {
+                        simulated.insert(simulated_chat(&id, attempt)?).as_str()
+                    }
                     _ => {
                         return Err(Rejection::observation(format!(
                             "The chat identity for {id} does not match its workflow semantics or domain."
                         )));
                     }
                 };
-                match output.bounded_result(self.limits.max_value_bytes) {
+                match bounded_agent_result(text, chat_id, None, self.limits.max_value_bytes) {
                     Ok(result) => {
                         self.apply_agent(index, attempt, result, entry)?;
                         if let Some(chat) = simulated {
@@ -1068,47 +1172,35 @@ impl Engine {
                     }
                 }
             }
-            WorkflowObservation::Shell { exit_code, .. } if *exit_code != 0 => {
-                self.settle_problem(
-                    index,
-                    attempt,
-                    WorkflowOperationStatus::Failed,
-                    COMMAND_UNSUCCESSFUL,
-                );
-                Ok(())
-            }
             WorkflowObservation::Shell {
-                complete: false, ..
+                exit_code,
+                output,
+                complete,
             } => {
-                self.settle_problem(
-                    index,
-                    attempt,
-                    WorkflowOperationStatus::Unknown,
-                    COMMAND_INCOMPLETE,
-                );
-                Ok(())
-            }
-            WorkflowObservation::Shell { output, .. } => {
-                let result = match SuccessfulOutput::Shell(output)
-                    .bounded_result(self.limits.max_value_bytes)
-                {
-                    Ok(result) => result,
-                    Err(reason) => {
-                        self.settle_problem(
-                            index,
-                            attempt,
-                            WorkflowOperationStatus::Unknown,
-                            reason,
-                        );
-                        return Ok(());
-                    }
+                let chat = simulated_chat(&id, attempt)?;
+                let (status, error) = if *exit_code != 0 {
+                    (
+                        WorkflowTurnStatus::Failed,
+                        Some(COMMAND_UNSUCCESSFUL.into()),
+                    )
+                } else if !complete {
+                    (WorkflowTurnStatus::Unknown, Some(COMMAND_INCOMPLETE.into()))
+                } else {
+                    (WorkflowTurnStatus::Completed, None)
                 };
-                self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
-                self.complete(
+                self.turn(
                     index,
-                    result,
-                    None,
-                    WorkflowCause::Completion { operation_id: id },
+                    entry,
+                    WorkflowTurnResult::Shell {
+                        chat_id: chat.as_str().into(),
+                        turn_id: format!("sim-turn:{}", chat.as_str().trim_start_matches("sim:")),
+                        delivery: WorkflowDelivery::Started,
+                        status,
+                        error,
+                        exit_code: Some(*exit_code),
+                        output: Some(output.clone()),
+                        complete: Some(*complete),
+                    },
                 )
             }
             WorkflowObservation::Decision { choice, fields } => {
@@ -1125,9 +1217,15 @@ impl Engine {
                 check_workflow_record(&declared.fields, fields, &format!("The {choice} answer"))
                     .map_err(Rejection::observation)?;
                 let mut result = Map::new();
-                result.insert("choice".to_owned(), Value::String(choice.clone()));
+                self.host.approve(&declared.fields, fields);
+                if !choice.is_empty() {
+                    result.insert("choice".to_owned(), Value::String(choice.clone()));
+                }
                 for (name, value) in fields {
-                    result.insert(name.clone(), value.clone());
+                    result.insert(
+                        name.clone(),
+                        crate::records::field(declared.fields.get(name), value),
+                    );
                 }
                 self.settle_attempt(index, attempt, WorkflowOperationStatus::Completed, None);
                 self.complete(
@@ -1499,7 +1597,7 @@ impl Engine {
                 let accepts = if halted {
                     Vec::new()
                 } else {
-                    Self::accepts(&op)
+                    Self::accepts(&op, &self.domain)
                 };
                 let next_attempt = Self::next_attempt(&op);
                 let trace = WorkflowTraceOperation {
@@ -1511,6 +1609,10 @@ impl Engine {
                     status: op.status,
                     data: op.request.data.clone(),
                     result: op.result,
+                    turn: op
+                        .turn
+                        .filter(|turn| op.attempts.last().is_some_and(|a| a.number == turn.attempt))
+                        .map(|turn| turn.result),
                     attempts: op.attempts,
                     causes: op.causes,
                     fork_from: op
@@ -1519,6 +1621,8 @@ impl Engine {
                         .as_ref()
                         .map(|checkpoint| self.domain.operation_id(&checkpoint.operation)),
                     source: op.source,
+                    receipt: op.receipt,
+                    resolved_settings: None,
                 };
                 EvaluatedOperation {
                     key: op.key,

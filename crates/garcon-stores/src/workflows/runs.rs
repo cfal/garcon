@@ -1,20 +1,19 @@
 use garcon_contract::workflows::{
-    WorkflowOperationKind, WorkflowOperationStatus, WorkflowRunOrigin, WorkflowRunOriginKind,
-    WorkflowSemanticsVersion,
+    WorkflowRunOrigin, WorkflowRunOriginKind, WorkflowSemanticsVersion,
 };
 use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use super::{
-    codes::{read_operation_kind, read_operation_status, read_run_status, run_status},
+    codes::{read_run_status, run_status},
     definitions::{page, put_bundle, revision, upper},
     errors::{FaultResult, conflict, invalid, limit_reached, not_found, stale_version},
-    limits::{MAX_LAUNCH_BUDGET, MAX_LIVE_RUNS, MAX_SNAPSHOT_BYTES},
+    limits::{MAX_LIVE_RUNS, MAX_SNAPSHOT_BYTES},
     receipts::with_receipt,
     records::{
         AbandonRequest, AbandonedRun, ArchiveRequest, ArchivedRun, AttemptRef, BudgetExtended,
-        BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page, RunAttention, RunBudget,
-        RunDetail, RunFilter, RunMark, RunOutstanding, RunSnapshot, RunSource, RunStatus,
-        RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page, RunBudget, RunDetail,
+        RunFilter, RunMark, RunOutstanding, RunSnapshot, RunSource, RunStatus, RunSummary,
+        StartRunRequest, StartedRun, StopRequest, StoppedRun,
     },
     store::{
         Changes, RESERVATION_COLUMNS, append_event, json_column, optional_json_column, reservation,
@@ -44,7 +43,7 @@ pub(crate) fn run_state(db: &Connection, run_id: &str) -> FaultResult<RunState> 
     let (tag, run) = db
         .prepare_cached(
             "SELECT status, archived, journal_version, evaluator_version
-             FROM workflow_runs WHERE id = ?",
+             FROM execution_state WHERE id = ?",
         )?
         .query_row([run_id], |row| {
             Ok((
@@ -70,8 +69,14 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
     }
     validation::id("evaluatorVersion", &snapshot.evaluator_version)?;
     validation::id("bundleDigest", &snapshot.bundle_digest)?;
-    validation::id("targetExecutorId", &snapshot.target.executor_id)?;
-    validation::id("targetAgentId", &snapshot.target.agent_id)?;
+    for (field, id) in [
+        ("targetExecutorId", &snapshot.target.executor_id),
+        ("targetAgentId", &snapshot.target.agent_id),
+    ] {
+        if !id.is_empty() {
+            validation::id(field, id)?;
+        }
+    }
     validation::name("name", &snapshot.name)?;
     validation::id("inputsDigest", &snapshot.inputs_digest)?;
     validation::id("previewDigest", &snapshot.consent.preview_digest)?;
@@ -100,13 +105,6 @@ fn validate_snapshot(snapshot: &RunSnapshot) -> FaultResult<String> {
 fn validate_budget(budget: &RunBudget) -> FaultResult<()> {
     for action in budget.per_action.keys() {
         validation::id("actionId", action)?;
-    }
-    for launches in std::iter::once(&budget.launches).chain(budget.per_action.values()) {
-        if *launches > MAX_LAUNCH_BUDGET {
-            return Err(limit_reached(format!(
-                "A launch budget is limited to {MAX_LAUNCH_BUDGET}."
-            )));
-        }
     }
     Ok(())
 }
@@ -180,12 +178,16 @@ pub(super) fn insert_run(
             "The launch snapshot pins different semantics than its bundle.",
         ));
     }
+    db.execute(
+        "INSERT INTO frozen_source SELECT digest,bundle_json FROM workflow_bundles WHERE digest=?",
+        [&bundle_digest],
+    )?;
     let origin_kind = origin.kind();
     let origin_json = (origin_kind != WorkflowRunOriginKind::Manual)
         .then(|| serde_json::to_string(origin))
         .transpose()?;
     db.prepare_cached(
-        "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
+        "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
                snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
                last_event, archived, created_at, updated_at, origin_kind, origin_json)
              VALUES (?, ?, 'active', ?, ?, ?, ?, ?, ?, 0, 0, 0, 0, ?, ?, ?, ?)",
@@ -205,10 +207,9 @@ pub(super) fn insert_run(
         origin_json,
     ])?;
     let targets = &request.snapshot.targets;
-    let executors = targets
-        .executors
-        .iter()
-        .chain([&request.snapshot.target.executor_id])
+    let executors = request
+        .snapshot
+        .executor_targets()
         .collect::<std::collections::BTreeSet<_>>();
     for (kind, ids) in [
         ("executor", executors),
@@ -219,6 +220,7 @@ pub(super) fn insert_run(
                 .execute(params![request.run_id, kind, id])?;
         }
     }
+    super::selections::retain(db, changes, &request.run_id, &targets.selections)?;
     let budget = &request.snapshot.budget;
     for (scope, limit) in std::iter::once((TOTAL_SCOPE, budget.launches)).chain(
         budget
@@ -228,6 +230,13 @@ pub(super) fn insert_run(
     ) {
         db.prepare_cached("INSERT INTO workflow_budgets VALUES (?, ?, ?, 0)")?
             .execute(params![request.run_id, scope, limit])?;
+    }
+    if garcon_contract::chat_id::chat_id_created_at(&request.run_id).is_ok() {
+        db.execute(
+            "UPDATE workflow_meta SET highest_run_id = max(highest_run_id, CAST(? AS INTEGER))
+             WHERE singleton = 1",
+            [&request.run_id],
+        )?;
     }
     changes.references(db, &request.run_id)?;
     Ok(StartedRun {
@@ -256,7 +265,7 @@ fn summary(db: &Connection, row: &Row<'_>) -> rusqlite::Result<(u64, RunSummary)
             revision: row.get(5)?,
             bundle_digest: row.get(6)?,
             journal_version: uint(row, 7)?,
-            attention: attention(db, &id)?,
+            attention: super::sidebar::attention::run_attention(db, &id)?,
             budget: budget_usage(db, &id)?,
             created_at: row.get(8)?,
             updated_at: row.get(9)?,
@@ -264,29 +273,6 @@ fn summary(db: &Connection, row: &Row<'_>) -> rusqlite::Result<(u64, RunSummary)
             id,
         },
     ))
-}
-
-fn attention(db: &Connection, run_id: &str) -> rusqlite::Result<RunAttention> {
-    let mut attention = RunAttention::default();
-    let mut statement = db.prepare_cached(
-        "SELECT status, kind, count(*) FROM workflow_operations WHERE run_id = ? GROUP BY status, kind",
-    )?;
-    let mut counts = statement.query([run_id])?;
-    while let Some(row) = counts.next()? {
-        let count: u32 = row.get(2)?;
-        let slot = match (read_operation_status(row, 0)?, read_operation_kind(row, 1)?) {
-            (WorkflowOperationStatus::Running, _) => &mut attention.running,
-            (WorkflowOperationStatus::Pending, WorkflowOperationKind::UserDecision) => {
-                &mut attention.awaiting_decision
-            }
-            (WorkflowOperationStatus::Failed, _) => &mut attention.failed,
-            (WorkflowOperationStatus::Unknown, _) => &mut attention.unknown,
-            (WorkflowOperationStatus::BudgetLimited, _) => &mut attention.budget_limited,
-            _ => continue,
-        };
-        *slot += count;
-    }
-    Ok(attention)
 }
 
 pub(crate) fn budget_usage(db: &Connection, run_id: &str) -> rusqlite::Result<BudgetUsage> {
@@ -303,7 +289,7 @@ pub(crate) fn budget_usage(db: &Connection, run_id: &str) -> rusqlite::Result<Bu
 
 pub(crate) fn run_summary(db: &Connection, run_id: &str) -> FaultResult<RunSummary> {
     db.prepare_cached(&format!(
-        "SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE id = ?"
+        "SELECT {SUMMARY_COLUMNS} FROM execution_state WHERE id = ?"
     ))?
     .query_row([run_id], |row| summary(db, row).map(|(_, summary)| summary))
     .optional()?
@@ -314,11 +300,13 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
     let found = db
         .prepare_cached(&format!(
             "SELECT {SUMMARY_COLUMNS}, snapshot_json, terminal_json, stopped_json, abandoned_json
-             FROM workflow_runs WHERE id = ?"
+             FROM execution_state WHERE id = ?"
         ))?
         .query_row([run_id], |row| {
             let (_, summary) = summary(db, row)?;
             Ok(RunDetail {
+                approved_scopes: Vec::new(),
+                pending_bypass: Default::default(),
                 summary,
                 snapshot: json_column(row, 12)?,
                 terminal: optional_json_column(row, 13)?,
@@ -335,6 +323,20 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
     if WorkflowSemanticsVersion::from_tag(&detail.snapshot.evaluator_version).is_none() {
         return Err(invalid("Unsupported workflow snapshot semantics."));
     }
+    detail.snapshot.targets.selections =
+        super::selections::accumulated(db, detail.snapshot.targets.selections)?;
+    for (id, settings, approved) in super::store::rows(
+        db,
+        "SELECT operation_id,settings,approved FROM bypass_scopes ORDER BY operation_id",
+        [],
+        |r| Ok((r.get(0)?, json_column(r, 1)?, r.get::<_, bool>(2)?)),
+    )? {
+        if approved {
+            detail.approved_scopes.push(settings);
+        } else {
+            detail.pending_bypass.insert(id, settings);
+        }
+    }
     detail.outstanding = outstanding(
         db,
         run_id,
@@ -342,6 +344,20 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
         detail.summary.archived_at.is_some(),
     )?;
     Ok(Some(detail))
+}
+
+pub(super) fn pending_stop(db: &Connection, run_id: &str, status: RunStatus) -> FaultResult<bool> {
+    Ok(status == RunStatus::Stopped
+        && db
+            .prepare_cached(
+                "SELECT 1 FROM turn_evidence t INDEXED BY unresolved_turns
+                 CROSS JOIN workflow_attempts a INDEXED BY turn_subscribers
+                 WHERE t.outcome IS NULL AND t.detached=0
+                   AND t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn
+                   AND a.run_id=?
+                   AND json_extract(a.receipt_json,'$.delivery')='started' LIMIT 1",
+            )?
+            .exists([run_id])?)
 }
 
 pub(crate) fn outstanding(
@@ -358,7 +374,7 @@ pub(crate) fn outstanding(
             .query_row([run_id], |row| row.get(0))?)
     };
     let claimed = count("status = 'claimed'")?;
-    let unknown = count(OUTSTANDING_UNKNOWN)?;
+    let unknown = count(UNRESOLVED)?;
     Ok(RunOutstanding {
         claimed_attempts: claimed,
         unknown_attempts: unknown,
@@ -370,14 +386,15 @@ pub(crate) fn outstanding(
                     | RunStatus::Stopped
                     | RunStatus::Abandoned
             )
+            && !pending_stop(db, run_id, status)?
             && claimed == 0
             && (status == RunStatus::Abandoned || unknown == 0),
-        can_abandon: !archived
-            && (matches!(
-                status,
-                RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            ) || (status == RunStatus::Failed && super::pr_reviews::is_pr_run(db, run_id)?))
-            && unknown > 0,
+        can_abandon: db
+            .prepare_cached(&format!(
+                "SELECT 1 FROM workflow_attempts WHERE run_id=? AND ({}) LIMIT 1",
+                can_abandon_sql()
+            ))?
+            .exists([run_id])?,
     })
 }
 
@@ -400,11 +417,11 @@ pub(crate) fn runs(
     let items = rows(
         db,
         &format!(
-            "SELECT {SUMMARY_COLUMNS} FROM workflow_runs WHERE archived = ?1 AND sequence < ?2{clause}
+            "SELECT sequence,summary_json FROM workflow_runs WHERE archived = ?1 AND sequence < ?2{clause}
              ORDER BY sequence DESC LIMIT ?3"
         ),
         &parameters[..if origin.is_some() { 4 } else { 3 }],
-        |row| summary(db, row),
+        |row| Ok((uint(row,0)?,json_column(row,1)?)),
     )?;
     Ok(page(items))
 }
@@ -415,6 +432,20 @@ pub(crate) fn claimed_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec
 
 fn outstanding_unknown_attempts(db: &Connection, run_id: &str) -> FaultResult<Vec<AttemptRef>> {
     run_attempts(db, run_id, OUTSTANDING_UNKNOWN)
+}
+
+pub(super) const UNRESOLVED: &str = "((status='unknown' AND late_outcome_json IS NULL)
+    OR EXISTS(SELECT 1 FROM turn_evidence t
+        WHERE t.chat_id=workflow_attempts.chat_id AND t.turn_id=accepted_turn AND t.uncertain=1))";
+
+pub(super) fn can_abandon_sql() -> String {
+    format!(
+        "EXISTS(SELECT 1 FROM execution_state e WHERE e.id=workflow_attempts.run_id
+        AND e.archived=0 AND e.status IN ('active','blocked','stopped','completed','failed'))
+        AND ({UNRESOLVED} OR (status='failed' AND EXISTS(SELECT 1 FROM workflow_operations o
+            WHERE o.id=workflow_attempts.operation_id AND o.kind='get_turn'
+              AND o.status='failed' AND o.attempts=workflow_attempts.number)))"
+    )
 }
 
 pub(crate) const OUTSTANDING_UNKNOWN: &str = "status = 'unknown' AND late_outcome_json IS NULL";
@@ -457,7 +488,9 @@ fn set_status(
     mark: &RunMark,
 ) -> FaultResult<()> {
     db.execute(
-        &format!("UPDATE workflow_runs SET status = ?, {column} = ?, updated_at = ? WHERE id = ?"),
+        &format!(
+            "UPDATE execution_state SET status = ?, {column} = ?, updated_at = ? WHERE id = ?"
+        ),
         params![
             run_status(status),
             serde_json::to_string(mark)?,
@@ -488,6 +521,7 @@ pub(crate) fn stop(db: &Connection, request: &StopRequest, now: &str) -> FaultRe
                     &mark,
                 )?;
                 fence_pending(db, &request.run_id)?;
+                super::journal::turns::detach(db, &request.run_id, RunStatus::Stopped, now)?;
                 append_event(
                     db,
                     &request.run_id,
@@ -518,15 +552,6 @@ pub(crate) fn abandon(
 ) -> FaultResult<AbandonedRun> {
     with_receipt(db, &request.receipt, || {
         let state = run_state(db, &request.run_id)?;
-        if state.archived
-            || !(matches!(
-                state.status,
-                RunStatus::Active | RunStatus::Blocked | RunStatus::Stopped
-            ) || (state.status == RunStatus::Failed
-                && super::pr_reviews::is_pr_run(db, &request.run_id)?))
-        {
-            return Err(conflict("The run can no longer be abandoned."));
-        }
         if state.journal_version != request.expected_version {
             return Err(stale_version(
                 request.expected_version,
@@ -536,7 +561,8 @@ pub(crate) fn abandon(
         let outstanding = db
             .prepare_cached(&format!(
                 "SELECT 1 FROM workflow_attempts
-                 WHERE run_id = ? AND operation_id = ? AND number = ? AND {OUTSTANDING_UNKNOWN}"
+                 WHERE run_id = ? AND operation_id = ? AND number = ? AND ({})",
+                can_abandon_sql()
             ))?
             .exists(params![
                 request.run_id,
@@ -544,7 +570,7 @@ pub(crate) fn abandon(
                 request.attempt
             ])?;
         if !outstanding {
-            return Err(conflict("The attempt is no longer in an unknown state."));
+            return Err(conflict("The attempt is not eligible for abandonment."));
         }
         let mark = RunMark {
             actor: request.receipt.actor.clone(),
@@ -558,6 +584,7 @@ pub(crate) fn abandon(
             &mark,
         )?;
         fence_pending(db, &request.run_id)?;
+        super::journal::turns::detach(db, &request.run_id, RunStatus::Abandoned, now)?;
         let (_, version) = append_event(
             db,
             &request.run_id,
@@ -581,6 +608,7 @@ pub(crate) fn archive(
     db: &Connection,
     changes: &mut Changes,
     request: &ArchiveRequest,
+    children: Option<Vec<String>>,
     now: &str,
 ) -> FaultResult<ArchivedRun> {
     with_receipt(db, &request.receipt, || {
@@ -597,16 +625,9 @@ pub(crate) fn archive(
                 "Reconcile or abandon attempts with unknown outcomes before archiving the run."
             }));
         }
-        let mark = RunMark {
-            actor: request.receipt.actor.clone(),
-            at: now.to_owned(),
-        };
-        db.prepare_cached(
-            "UPDATE workflow_runs SET archived = 1, archived_json = ?, updated_at = ? WHERE id = ?",
-        )?
-        .execute(params![serde_json::to_string(&mark)?, now, request.run_id])?;
-        changes.references(db, &request.run_id)?;
+        mark_archived(db, changes, &request.run_id, &request.receipt.actor, now)?;
         Ok(ArchivedRun {
+            pending_archive: children.map(|ids| (request.run_id.clone(), ids)),
             archived_at: now.to_owned(),
         })
     })
@@ -694,4 +715,23 @@ pub(crate) fn extend_budget(
             released,
         })
     })
+}
+
+pub(super) fn mark_archived(
+    db: &Connection,
+    changes: &mut Changes,
+    run_id: &str,
+    actor: &str,
+    now: &str,
+) -> FaultResult<()> {
+    let mark = RunMark {
+        actor: actor.to_owned(),
+        at: now.to_owned(),
+    };
+    db.prepare_cached(
+        "UPDATE execution_state SET archived = 1, archived_json = ?, updated_at = ? WHERE id = ?",
+    )?
+    .execute(params![serde_json::to_string(&mark)?, now, run_id])?;
+    changes.references(db, run_id)?;
+    Ok(())
 }

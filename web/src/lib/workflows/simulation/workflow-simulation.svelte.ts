@@ -1,7 +1,7 @@
 import {
 	WORKFLOW_DEFAULT_MAX_OPERATIONS,
 	type WorkflowBundle,
-	type WorkflowSchema,
+	type WorkflowProgram,
 	type WorkflowSimulateRequest,
 	type WorkflowSimulateResponse,
 } from '$shared/workflow-types';
@@ -28,7 +28,7 @@ export interface WorkflowSimulationDeps {
 	simulate(request: WorkflowSimulateRequest, signal: AbortSignal): Promise<WorkflowSimulateResponse>;
 	currentBundle(): WorkflowBundle;
 	currentRevision(): number;
-	inputSchema(): WorkflowSchema | null;
+	program(): WorkflowProgram | undefined;
 	onResult?(): void;
 }
 
@@ -79,15 +79,16 @@ export class WorkflowSimulationState {
 	async run(options: { pinned?: boolean } = {}): Promise<void> {
 		if (this.#disposed) return;
 		const pinned = options.pinned ? this.result : null;
+		const bundle = pinned?.request.bundle ?? this.deps.currentBundle();
 		const inputs = pinned ? { ok: true as const, value: pinned.request.inputs }
-			: this.scenario.inputsFor(this.deps.inputSchema());
+			: this.scenario.inputsFor(this.deps.program(), bundle.runDefaults);
 		if (!inputs.ok) {
 			this.problem = { kind: 'input', field: inputs.field };
 			return;
 		}
 		const request: WorkflowSimulateRequest = {
 			draftRevision: pinned?.request.draftRevision ?? this.deps.currentRevision(),
-			bundle: pinned?.request.bundle ?? this.deps.currentBundle(),
+			bundle,
 			inputs: inputs.value,
 			scenario: [...this.scenario.fixtures],
 			limits: { maxOperations: WORKFLOW_DEFAULT_MAX_OPERATIONS },

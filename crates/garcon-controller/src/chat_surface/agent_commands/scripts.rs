@@ -23,9 +23,8 @@ use garcon_contract::{
     script::{ScriptStepReply, ScriptStepRequest},
     script_library::ScriptLibrary,
     script_permissions::{
-        DenialCause, ScriptPermissionKey, ScriptPermissionMode, ScriptPermissionValue,
-        ScriptTurnProfile, WorkspaceScriptPolicySnapshot, resolve_script_policy,
-        script_policy_denial_cause,
+        DenialCause, ScriptPermissionKey, ScriptPermissionValue, ScriptTurnProfile,
+        WorkspaceScriptPolicySnapshot, resolve_script_policy, script_policy_denial_cause,
     },
     script_result::{
         ScriptOutcomeStored, ScriptResultEnvelope, ScriptResultStatus, ScriptReturnKind,
@@ -39,7 +38,7 @@ use garcon_execution::{
 use garcon_interface::resources::{ExecutorCallOptions, ExecutorResult};
 use garcon_ledger::{
     contracts::{RunOrigin, RunOutcome, TranscriptViewId},
-    garcon_command_publication::{CommittedLegacyCommand, CommittedScript, GarconCommandDispatch},
+    garcon_command_publication::{CommittedLegacyCommand, CommittedScript},
     service::{
         TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService, TranscriptNoticeInput,
     },
@@ -174,66 +173,52 @@ struct Scope {
     preambles: Rc<garcon_stores::preambles::store::PreambleStore>,
 }
 
-enum WorkspacePolicy {
-    Enabled(WorkspaceScriptPolicySnapshot),
-    Disabled,
-    Unavailable,
-}
-
 impl Scope {
-    fn workspace_policy(&self, legacy: bool) -> WorkspacePolicy {
-        let Some(mut policy) = self.settings.script_policy() else {
-            return WorkspacePolicy::Unavailable;
-        };
-        if !policy.master_enabled || !(policy.scripts_enabled || legacy) {
-            return WorkspacePolicy::Disabled;
+    fn policy(&self) -> Option<WorkspaceScriptPolicySnapshot> {
+        let mut policy = self.settings.script_policy()?;
+        policy.policy_revision = self.settings.script_authority_generation()?;
+        Some(policy)
+    }
+    fn generation(&self, executor: &str) -> Option<String> {
+        if executor == garcon_contract::executors::LOCAL_EXECUTOR_ID {
+            return self.settings.script_authority_generation();
         }
-        let Some(revision) = self.settings.script_authority_generation() else {
-            return WorkspacePolicy::Unavailable;
-        };
-        policy.policy_revision = revision;
-        WorkspacePolicy::Enabled(policy)
+        let config = self.executors.config.require(executor).ok()?;
+        config.enabled.then_some(config.script_policy_revision)
     }
 
-    fn policy(&self, legacy: bool) -> Option<WorkspaceScriptPolicySnapshot> {
-        match self.workspace_policy(legacy) {
-            WorkspacePolicy::Enabled(policy) => Some(policy),
-            WorkspacePolicy::Disabled | WorkspacePolicy::Unavailable => None,
-        }
-    }
-
-    fn policy_denial(&self, chat: &str, legacy: bool) -> Option<DenialCause> {
-        match self.workspace_policy(legacy) {
-            WorkspacePolicy::Disabled => return Some(DenialCause::WorkspaceDisabled),
-            WorkspacePolicy::Unavailable => return None,
-            WorkspacePolicy::Enabled(_) => {}
-        }
+    fn policy_denial(&self, chat: &str) -> Option<DenialCause> {
         let authority = self.chats.script_policy(chat)?;
-        (authority.script_permissions.mode() == ScriptPermissionMode::Off)
-            .then_some(DenialCause::Rule)
+        let workspace = self.policy()?;
+        let (rules, _) = crate::script_permissions::executor_policy(
+            &self.executors,
+            &workspace,
+            &authority.executor_id,
+        )?;
+        resolve_script_policy(
+            &rules,
+            &authority.script_permissions,
+            ScriptTurnProfile::Interactive,
+        )
+        .values()
+        .all(|rule| rule.value == ScriptPermissionValue::Deny)
+        .then_some(DenialCause::Rule)
     }
-
     fn allows(&self, origin: &ScriptInvocationOrigin, key: ScriptPermissionKey) -> bool {
         if !self.is_current(origin) {
             return false;
         }
-        let Some(policy) = self.policy(origin.legacy) else {
+        let Some(policy) = self.policy() else {
             return false;
         };
-        let limits = crate::script_permissions::executor_policy(
+        let Some((limits, _)) = crate::script_permissions::executor_policy(
             &self.executors,
             &policy,
             &origin.scope.executor_id,
-        )
-        .map(|(limits, _)| limits)
-        .unwrap_or_default();
-        let effective = resolve_script_policy(
-            true,
-            &policy.script_defaults,
-            &origin.permissions,
-            limits,
-            origin.profile,
-        );
+        ) else {
+            return false;
+        };
+        let effective = resolve_script_policy(&limits, &origin.permissions, origin.profile);
         effective
             .get(&key)
             .is_some_and(|rule| rule.value == ScriptPermissionValue::Allow)
@@ -243,32 +228,18 @@ impl Scope {
         if !self.is_current_for_authority(origin) {
             return None;
         }
-        match self.workspace_policy(origin.legacy) {
-            WorkspacePolicy::Disabled => Some(DenialCause::WorkspaceDisabled),
-            WorkspacePolicy::Unavailable => None,
-            WorkspacePolicy::Enabled(policy) => {
-                if policy.policy_revision != origin.policy_revision {
-                    return None;
-                }
-                let limits = crate::script_permissions::executor_policy(
-                    &self.executors,
-                    &policy,
-                    &origin.scope.executor_id,
-                )
-                .map(|(limits, _)| limits)
-                .unwrap_or_default();
-                let effective = resolve_script_policy(
-                    true,
-                    &policy.script_defaults,
-                    &origin.permissions,
-                    limits,
-                    origin.profile,
-                );
-                script_policy_denial_cause(&effective, &[ScriptPermissionKey::ChatId])
-            }
+        let policy = self.policy()?;
+        if self.generation(&origin.scope.executor_id)? != origin.policy_revision {
+            return None;
         }
+        let (rules, _) = crate::script_permissions::executor_policy(
+            &self.executors,
+            &policy,
+            &origin.scope.executor_id,
+        )?;
+        let effective = resolve_script_policy(&rules, &origin.permissions, origin.profile);
+        script_policy_denial_cause(&effective, &[ScriptPermissionKey::ChatId])
     }
-
     async fn publish<T>(
         &self,
         origin: &ScriptInvocationOrigin,
@@ -292,8 +263,8 @@ impl Scope {
     }
 
     fn is_current(&self, origin: &ScriptInvocationOrigin) -> bool {
-        self.policy(origin.legacy)
-            .is_some_and(|policy| policy.policy_revision == origin.policy_revision)
+        self.generation(&origin.scope.executor_id)
+            .is_some_and(|generation| generation == origin.policy_revision)
             && self.is_current_for_authority(origin)
     }
 
@@ -382,6 +353,19 @@ type AdmittedOrigin = (
 );
 
 impl Ports {
+    fn observe_script(
+        &self,
+        origin: &mut ScriptInvocationOrigin,
+        ordinal: u64,
+    ) -> Option<Subscription> {
+        self.coordinator.managed_observer()?.track_script(
+            origin.ledger_key.chat_id(),
+            &origin.run_id,
+            ordinal,
+            &mut origin.lifetime,
+        )
+    }
+
     fn denyable_producer(
         &self,
         registry: &AgentRegistry,
@@ -421,22 +405,8 @@ impl Ports {
         managed: bool,
         legacy: bool,
     ) -> Result<AdmittedOrigin, OriginRefusal> {
-        let policy = match self.scope.workspace_policy(legacy) {
-            WorkspacePolicy::Enabled(policy) => Some(policy),
-            WorkspacePolicy::Disabled => None,
-            WorkspacePolicy::Unavailable => return Err(OriginRefusal::Unavailable),
-        };
         let authority = self.scope.chats.script_policy(chat);
-        let denial = if policy.is_none() {
-            Some(DenialCause::WorkspaceDisabled)
-        } else if authority.as_ref().is_some_and(|authority| {
-            authority.script_permissions.mode() == ScriptPermissionMode::Off
-        }) {
-            Some(DenialCause::Rule)
-        } else {
-            None
-        };
-        if let Some(cause) = denial {
+        if let Some(cause) = self.scope.policy_denial(chat) {
             let producer = self
                 .denyable_producer(registry, chat, view, run)
                 .ok_or(OriginRefusal::Unavailable)?;
@@ -445,9 +415,6 @@ impl Ports {
                 producer: Box::new(producer),
             });
         }
-        let Some(policy) = policy else {
-            return Err(OriginRefusal::Unavailable);
-        };
         let Some(authority) = authority else {
             return Err(OriginRefusal::Unavailable);
         };
@@ -498,12 +465,11 @@ impl Ports {
             reply_chain,
             managed,
             legacy,
-            profile: if managed {
-                ScriptTurnProfile::Unattended
-            } else {
-                producer.profile
-            },
-            policy_revision: policy.policy_revision,
+            profile: producer.profile,
+            policy_revision: self
+                .scope
+                .generation(&producer.scope.executor_id)
+                .ok_or(OriginRefusal::Unavailable)?,
             permissions: authority.script_permissions,
         };
         Ok((origin, producer))
@@ -525,7 +491,7 @@ impl Ports {
         {
             return Ok(());
         }
-        let Some(cause) = self.scope.policy_denial(chat, false) else {
+        let Some(cause) = self.scope.policy_denial(chat) else {
             return Ok(());
         };
         outcomes.retain(|outcome| outcome.denial_cause == Some(cause));
@@ -534,17 +500,6 @@ impl Ports {
         }
         self.ledger.append_script_outcomes(chat, view, &outcomes)?;
         Ok(())
-    }
-
-    fn legacy_compatibility(&self, chat: &str) -> bool {
-        self.scope
-            .settings
-            .script_policy()
-            .is_some_and(|workspace| {
-                self.scope.chats.script_policy(chat).is_some_and(|chat| {
-                    workspace.uses_legacy_categories_for(chat.script_permissions.mode())
-                })
-            })
     }
 
     async fn deliver_follow_up(
@@ -561,7 +516,7 @@ impl Ports {
             suppress(ScriptFollowUpSuppression::Limit);
             return Ok(());
         }
-        let guard = ScriptControlCheck::for_reply(
+        let mut guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,
             origin.reply_chain.clone(),
@@ -571,7 +526,16 @@ impl Ports {
                 move || scope.is_current(&origin) && disclosure_current()
             },
         );
-        self.coordinator
+        let script = self.coordinator.managed_observer().and_then(|observer| {
+            observer.script(
+                origin.ledger_key.chat_id(),
+                &origin.run_id,
+                invocation.ordinal,
+            )
+        });
+        guard.managed_script = script.clone();
+        let disposition = self
+            .coordinator
             .deliver_script_control_input(
                 origin.ledger_key.chat_id(),
                 &origin.run_id,
@@ -589,6 +553,13 @@ impl Ports {
             )
             .await
             .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
+        if matches!(
+            disposition,
+            garcon_execution::types::ServerControlDisposition::Delivered
+        ) && let Some(script) = script
+        {
+            script.complete();
+        }
         Ok(())
     }
 }
@@ -724,6 +695,16 @@ impl ScriptInvocationPorts for Ports {
                 return Ok(());
             }
         }
+        if !expects_reply {
+            if let Some(script) = self
+                .coordinator
+                .managed_observer()
+                .and_then(|observer| observer.script(chat, &origin.run_id, invocation.ordinal))
+            {
+                script.complete();
+            }
+            return Ok(());
+        }
         let Some(content) = result.to_control_input() else {
             suppress(ScriptFollowUpSuppression::Unavailable);
             return Ok(());
@@ -758,6 +739,7 @@ impl ChatScripts {
         search: Rc<dyn garcon_chats::workspace_reads::ChatSearchDep>,
         services: super::super::ScriptChatServices,
         forks: Rc<garcon_execution::fork_commands::ForkCommands>,
+        terminals: Rc<dyn garcon_chats::agent_child_turn_replies::ChildTurnTerminals>,
     ) -> Self {
         let chats = execution.session_commands.support.chats.clone();
         let scope = Rc::new(Scope {
@@ -779,6 +761,7 @@ impl ChatScripts {
             ledger.clone(),
             execution.runtime.coordinator.clone(),
             execution.runtime.command_ledger.clone(),
+            terminals,
             usage.clone(),
         ));
         let ports = Rc::new(Ports {
@@ -832,7 +815,7 @@ impl ChatScripts {
                 if event.emit_only {
                     return Ok(());
                 }
-                let legacy = if event.managed || ports.legacy_compatibility(event.chat_id) {
+                let legacy = if event.managed {
                     &[][..]
                 } else {
                     &event.legacy_commands
@@ -848,19 +831,23 @@ impl ChatScripts {
                         event.managed,
                         is_legacy,
                     ) {
-                        Ok((origin, producer)) => {
+                        Ok((mut origin, producer)) => {
                             if !producer.admit() {
                                 break;
                             }
                             let queued = match operation {
-                                CommittedOperation::Script(script) => driver.enqueue_script(
-                                    &origin,
-                                    script.invocation_id,
-                                    script.request_ordinal,
-                                    script.at,
-                                    script.source,
-                                    script.kind,
-                                ),
+                                CommittedOperation::Script(script) => {
+                                    let observation =
+                                        ports.observe_script(&mut origin, script.request_ordinal);
+                                    driver.enqueue_script(
+                                        &origin,
+                                        script.invocation_id,
+                                        script.request_ordinal,
+                                        script.at,
+                                        script.source,
+                                        observation,
+                                    )
+                                }
                                 CommittedOperation::Legacy(command) => driver.enqueue_legacy(
                                     &origin,
                                     command.request_ordinal,
@@ -927,7 +914,6 @@ impl ChatScripts {
                     RegistryEvent::ChatRemoved(chat, _)
                     | RegistryEvent::ChatScriptLaunchRevoked(chat)
                     | RegistryEvent::ChatParentUpdated(chat)
-                    | RegistryEvent::ChatScriptPermissionsUpdated(chat)
                     | RegistryEvent::ChatScriptAuthorityUpdated(chat) => chat.as_str(),
                     RegistryEvent::ChatProjectPathUpdated(change) => change.chat_id.as_str(),
                     _ => return Ok(()),
@@ -1001,16 +987,6 @@ impl ChatScripts {
                 input,
             ],
         }
-    }
-
-    pub(super) fn legacy_compatibility(&self, dispatch: &GarconCommandDispatch<'_>) -> bool {
-        let chat = match dispatch {
-            GarconCommandDispatch::Request { source, .. } => source.chat_id,
-            GarconCommandDispatch::ChatIdRequest { chat_id, .. }
-            | GarconCommandDispatch::Rejected { chat_id, .. } => chat_id,
-            GarconCommandDispatch::InterAgentMessage { source_chat_id, .. } => source_chat_id,
-        };
-        self.ports.legacy_compatibility(chat)
     }
 
     pub(super) fn shutdown(&self) {

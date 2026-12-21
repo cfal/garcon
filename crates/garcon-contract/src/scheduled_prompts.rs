@@ -922,6 +922,10 @@ mod tests {
         assert!(
             matches!(prompt.target, ScheduledPromptTarget::PublishedWorkflow(target) if target.remaining_firings == 0 && target.inputs["number"].as_f64() == Some(1.0))
         );
+        row["target"]["budget"] = json!({"maxLaunches":0});
+        assert!(normalize_scheduled_prompt(&row).is_none());
+        row["target"]["budget"] = json!({});
+        assert!(normalize_scheduled_prompt(&row).is_some());
         row["enabled"] = json!(true);
         assert!(normalize_scheduled_prompt(&row).is_none());
     }

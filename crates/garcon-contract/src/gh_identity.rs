@@ -39,21 +39,6 @@ pub fn is_gh_repository_identity(value: &Value) -> bool {
             .is_some_and(|(host, name_with_owner)| is_repository_identity(host, name_with_owner))
 }
 
-pub fn is_gh_actor_identity(value: &Value) -> bool {
-    let Some(input) = value.as_object() else {
-        return false;
-    };
-    let is_identifier = |value: Option<&Value>| {
-        value.and_then(Value::as_str).is_some_and(|text| {
-            let length = utf16::len(text);
-            length > 0 && length <= 256 && !text.contains('\0')
-        })
-    };
-    input.keys().all(|key| key == "id" || key == "login")
-        && is_identifier(input.get("id"))
-        && is_identifier(input.get("login"))
-}
-
 pub fn gh_repository_identity(name_with_owner: &str, url: &str) -> Option<GhRepositoryIdentity> {
     let url = url::Url::parse(url).ok()?;
     let identity = GhRepositoryIdentity {
@@ -134,13 +119,6 @@ mod tests {
         ));
         assert!(!is_gh_repository_identity(
             &json!({ "nameWithOwner": "acme/app" })
-        ));
-        assert!(is_gh_actor_identity(
-            &json!({ "id": "actor-a", "login": "viewer" })
-        ));
-        assert!(!is_gh_actor_identity(&json!({ "login": "viewer" })));
-        assert!(!is_gh_actor_identity(
-            &json!({ "id": "", "login": "viewer" })
         ));
         assert!(!is_gh_repository_identity(&json!(null)));
         assert!(!is_gh_repository_identity(&json!("acme/app")));

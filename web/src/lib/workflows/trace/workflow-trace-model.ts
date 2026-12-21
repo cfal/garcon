@@ -134,10 +134,10 @@ function causeEdges(operation: WorkflowTraceOperation): WorkflowTraceEdge[] {
 
 function liveCapabilities(
 	operation: WorkflowTraceOperation,
-	awaiting: boolean,
+	pending: WorkflowPendingFixture | undefined,
 	context: WorkflowLiveTraceContext,
 ): WorkflowTraceCapabilities {
-	let confirmedChat = null;
+	let confirmedChat = liveWorkflowChatId(operation.turn?.chatId ?? operation.receipt?.chatId);
 	for (let index = operation.attempts.length - 1; index >= 0 && !confirmedChat; index -= 1) {
 		confirmedChat = liveWorkflowChatId(operation.attempts[index].chatId);
 	}
@@ -145,18 +145,9 @@ function liveCapabilities(
 	return {
 		kind: 'live',
 		chatId: confirmedChat,
-		canDecide: context.runActive && awaiting && operation.kind === 'user_decision',
-		retryAttempt:
-			context.runActive &&
-			operation.status === 'failed' &&
-			latest?.status === 'failed' &&
-			!(operation.kind === 'workspace' && operation.actionId === WORKFLOW_STOP_ACTION_ID)
-				? latest.number
-				: null,
-		abandonAttempt:
-			context.runAbandonable && latest?.status === 'unknown' && latest.outstandingUnknown === true
-				? latest.number
-				: null,
+		canDecide: context.runActive && !!pending && (operation.kind === 'user_decision' || !!pending.pendingBypass),
+		retryAttempt: context.runActive && latest?.canRetry === true ? latest.number : null,
+		abandonAttempt: context.runAbandonable && latest?.canAbandon === true ? latest.number : null,
 		addActionIds:
 			context.runActive && operation.status === 'completed' ? (context.additions?.actionIds ?? []) : [],
 		openSignals: context.runActive ? (context.additions?.openSignals[operation.id] ?? []) : [],
@@ -176,7 +167,7 @@ export function buildWorkflowTraceModel(
 				operationIds: new Set(trace.map((operation) => operation.id)),
 				laneCounts: new Map<number, number>(),
 			};
-	const awaitingIds = new Set(pending.map((entry) => entry.operationId));
+	const pendingById = new Map(pending.map((entry) => [entry.operationId, entry]));
 	const edges: WorkflowTraceEdge[] = [];
 	const nodes: WorkflowTraceNode[] = [];
 	const byId = new Map<string, WorkflowTraceNode>();
@@ -192,7 +183,7 @@ export function buildWorkflowTraceModel(
 			lane = graph.laneCounts.get(layer) ?? 0;
 			graph.laneCounts.set(layer, lane + 1);
 		}
-		const awaiting = awaitingIds.has(operation.id);
+		const awaiting = pendingById.has(operation.id);
 		const node: WorkflowTraceNode = {
 			id: operation.id,
 			kind: operation.kind,
@@ -207,7 +198,7 @@ export function buildWorkflowTraceModel(
 			forkFrom: operation.forkFrom ?? null,
 			resultText: resultText(operation.result),
 			capabilities:
-				origin === 'simulation' ? { kind: 'simulation' } : liveCapabilities(operation, awaiting, live),
+				origin === 'simulation' ? { kind: 'simulation' } : liveCapabilities(operation, pendingById.get(operation.id), live),
 			operation,
 		};
 		nodes.push(node);

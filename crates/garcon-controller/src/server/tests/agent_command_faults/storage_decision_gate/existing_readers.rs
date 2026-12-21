@@ -8,7 +8,10 @@ use garcon_ledger::{
 };
 
 use super::{
-    super::{http_queue::start_held_run, transcript_publication::Browser},
+    super::{
+        ScriptPermissionKey, grant_local_rules, http_queue::start_held_run,
+        script_policy_denials::publish_active_batch, transcript_publication::Browser,
+    },
     held::{CellEvidence, CellTrial, observe_sqlite, run_cell, wait_for_sqlite_hold},
     lifecycle_report::LifecycleCapture,
     physical_lifecycle::{serving_gate, start_managed_controller},
@@ -352,6 +355,7 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
         .run_until(async {
             timeout(WAIT, async {
                 let fixture = open_managed_reply_fixture().await;
+                grant_local_rules(&fixture.controller, &[ScriptPermissionKey::WriteTickets]).await;
                 let mut browser = Browser::connect(&fixture.controller).await;
                 browser.send(json!({
                     "type": "chat-subscribe", "chatId": CHAT, "clientRequestId": "delayed-reply",
@@ -361,6 +365,24 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
                 assert_eq!(subscribed["type"], "chat-subscribed", "{subscribed}");
 
                 let (turn, finish) = start_held_run(&fixture).await;
+                let (entered, entering) = oneshot::channel();
+                let (release, result) = oneshot::channel();
+                let hook = Cell::new(Some((entered, result)));
+                fixture.provider.ticket_default.replace(Some(Rc::new(move |_, _| {
+                    let first = hook.take();
+                    async move {
+                        if let Some((entered, result)) = first {
+                            entered.send(()).unwrap();
+                            result.await?;
+                        }
+                        Ok(TicketProjectDefault {
+                            project: "Synthetic fixture project".into(),
+                            kind: TicketProjectKind::Folder,
+                        })
+                    }.boxed_local()
+                })));
+                publish_active_batch(&fixture, &[r#"<garcon-ticket-create ref="after-finished">{"title":"Synthetic delayed ticket"}</garcon-ticket-create>"#.into()]);
+                entering.await.unwrap();
                 finish.send(()).unwrap();
                 let mut terminal_ordinal = None;
                 loop {
@@ -381,28 +403,13 @@ async fn delayed_ticket_reply_and_its_fanout_survive_source_eviction_after_finis
                 let terminal_ordinal = terminal_ordinal.unwrap();
                 fixture.ledger.close_producer(CHAT).unwrap();
 
-                let (entered, entering) = oneshot::channel();
-                let (release, result) = oneshot::channel();
-                let hook = Cell::new(Some((entered, result)));
-                fixture.provider.ticket_default.replace(Some(Rc::new(move |_, _| {
-                    let (entered, result) = hook.take().expect("one project resolution");
-                    async move {
-                        entered.send(()).unwrap();
-                        Ok(result.await?)
-                    }.boxed_local()
-                })));
-                fixture.publish(r#"<garcon-ticket-create ref="after-finished">{"title":"Synthetic delayed ticket"}</garcon-ticket-create>"#);
-                entering.await.unwrap();
                 let key = fixture.store.capture_chat_key(CHAT).unwrap();
                 fixture.store.evict_if_idle(&key).await.unwrap();
                 assert!(matches!(
                     fixture.store.pin_installed(&key),
                     Err(PinInstalledError::Admission(LedgerAdmissionError::NotInstalled))
                 ), "The source must be physically evicted before releasing the reply.");
-                release.send(TicketProjectDefault {
-                    project: "Synthetic fixture project".into(),
-                    kind: TicketProjectKind::Folder,
-                }).unwrap();
+                release.send(()).unwrap();
 
                 let outcome = loop {
                     let frame = browser.next_matching(&["chat-messages"]).await;

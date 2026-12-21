@@ -1,5 +1,7 @@
 <script lang="ts">
+	import { isWorkflowTurnReceipt, isWorkflowTurnResult } from '$shared/workflow-types';
 	import { untrack } from 'svelte';
+	import WorkflowLaunchInputs from './WorkflowLaunchInputs.svelte';
 	import Copy from '@lucide/svelte/icons/copy';
 	import { isRecord, type JsonObject } from '$shared/json';
 	import type {
@@ -12,11 +14,14 @@
 	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
 	import { decodeWorkflowWorkspaceFixtureResult } from '$lib/api/workflow-decoders.js';
 	import { isSimulatedWorkflowChatId, isSimulatedWorkflowTurnId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+	import { createRandomId } from '$lib/utils/random-id.js';
 	import { copyToClipboard } from '$lib/utils/clipboard.js';
 	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
 
 	let {
+		operationId,
+		turnKind = 'chat',
 		formId,
 		accepts,
 		choices,
@@ -26,10 +31,13 @@
 		workspaceIntent,
 		submitLabel,
 		disabled = false,
+		liveDecision = false,
 		onsubmit,
 		ondecisiondraft,
 		oncancel,
 	}: {
+		operationId?: string;
+		turnKind?: 'chat' | 'shell';
 		formId: string;
 		accepts: readonly WorkflowObservationKind[];
 		choices: readonly WorkflowChoice[];
@@ -39,22 +47,24 @@
 		workspaceIntent?: JsonObject;
 		submitLabel: string;
 		disabled?: boolean;
+		liveDecision?: boolean;
 		onsubmit: (observation: WorkflowObservation) => void;
 		ondecisiondraft?: (draft: WorkflowDecisionDraft) => void;
 		oncancel?: () => void;
 	} = $props();
 
-	const seed = untrack(() => ({ initial, accepts, choices, signals, timerDeadline }));
+	const seed = untrack(() => ({ initial, accepts, choices, signals, timerDeadline, liveDecision }));
 	const initialKind = seed.initial ? observationKind(seed.initial) : undefined;
 	const start = seed.initial as
 		| Partial<Record<WorkflowObservationKind, Record<string, unknown>>>
 		| undefined;
-	let kind = $state<WorkflowObservationKind>(initialKind ?? seed.accepts[0] ?? 'agent');
+	const simpleResult = seed.accepts.find((entry) => entry === 'agent' || entry === 'shell');
+	let kind = $state<WorkflowObservationKind>(initialKind ?? simpleResult ?? seed.accepts[0] ?? 'agent');
 	let text = $state(String(start?.agent?.text ?? ''));
 	let exitCode = $state(String(start?.shell?.exitCode ?? '0'));
 	let output = $state(String(start?.shell?.output ?? ''));
 	let complete = $state(start?.shell?.complete !== false);
-	let choice = $state(String(start?.decision?.choice ?? seed.choices[0]?.id ?? ''));
+	let choice = $state(String(start?.decision?.choice ?? (seed.liveDecision ? '' : seed.choices[0]?.id ?? '')));
 	let choiceFields = $state<Record<string, string>>(
 		Object.fromEntries(
 			Object.entries((start?.decision?.fields as JsonObject | undefined) ?? {}).map(([key, value]) => [
@@ -71,8 +81,26 @@
 	let timerMs = $state(String(seed.initial && 'timerFired' in seed.initial ? seed.initial.timerFired.dueAtMs : seed.timerDeadline ?? ''));
 	let workspaceResult = $state(start?.workspace?.result ? JSON.stringify(start.workspace.result, null, 2) : '');
 	let message = $state(
-		String(start?.failure?.message ?? start?.unknown?.message ?? start?.stopped?.message ?? ''),
+		String(start?.refused?.message ?? start?.failure?.message ?? start?.unknown?.message ?? start?.stopped?.message ?? ''),
 	);
+	const mock = untrack(() => {
+		const receipt = workspaceIntent?.receipt;
+		const candidate = operationId ?? 'sim/1';
+		const suffix = isSimulatedWorkflowChatId(`sim:${candidate}:1`)
+			? candidate
+			: `sim/mock-${createRandomId()}`;
+		const identity = isWorkflowTurnReceipt(receipt) ? receipt : {
+			kind: turnKind, delivery: 'started', receiptId: `sim-receipt:${suffix}:1`,
+			chatId: workspaceIntent?.chat_id ?? workspaceIntent?.chatId ?? `sim:${suffix}:1`, turnId: `sim-turn:${suffix}:1`,
+		};
+		const { kind, delivery, chatId, turnId } = identity;
+		const output = kind === 'shell' ? { exitCode: 0, output: '', complete: true } : { text: '', checkpoint: null };
+		return {
+			receipt: start?.receipt?.receipt ?? identity,
+			turn: start?.turn?.result ?? { kind, delivery, chatId, turnId, status: 'completed', error: null, ...output },
+		};
+	});
+	let mockValues = $state({ receipt: JSON.stringify(mock.receipt, null, 2), turn: JSON.stringify(mock.turn, null, 2) });
 	let error = $state<string | null>(null);
 	let copyResult = $state<'copied' | 'failed' | null>(null);
 	const pendingChatId = $derived(workspaceIntent?.chatId ?? (isRecord(workspaceIntent?.request) ? workspaceIntent.request.chatId : undefined));
@@ -81,6 +109,7 @@
 	const pendingTurnId = $derived(workspaceIntent?.turnId);
 	const kinds = $derived(accepts.length > 0 ? accepts : (['agent'] as const));
 	const selectedChoice = $derived(choices.find((entry) => entry.id === choice) ?? null);
+	const submitDisabled = $derived(disabled || (liveDecision && !selectedChoice));
 
 	async function copyAddress(value: string): Promise<void> {
 		copyResult = await copyToClipboard(value) ? 'copied' : 'failed';
@@ -88,6 +117,9 @@
 
 	function kindLabel(value: WorkflowObservationKind): string {
 		switch (value) {
+			case 'turn': return m.workflow_kind_turn();
+			case 'receipt': return m.workflow_receipt();
+			case 'refused': return m.workflow_refused();
 			case 'agent':
 				return m.workflow_observation_agent();
 			case 'agent-started':
@@ -115,6 +147,25 @@
 
 	function build(): WorkflowObservation | string {
 		switch (kind) {
+			case 'receipt':
+			case 'turn': {
+				let value: unknown;
+				try {
+					value = JSON.parse(mockValues[kind]);
+				} catch {
+					return m.workflow_fixture_invalid_json();
+				}
+				if (kind === 'receipt' && isWorkflowTurnReceipt(value)) return { receipt: { receipt: value } };
+				if (kind === 'turn' && isWorkflowTurnResult(value)) {
+					const receipt = workspaceIntent?.receipt;
+					if (workspaceIntent && value.status === 'running' && workspaceIntent.wait !== false) return m.workflow_invalid_turn();
+					if (isWorkflowTurnReceipt(receipt) && (receipt.turnId !== value.turnId || receipt.chatId !== value.chatId ||
+						receipt.kind !== value.kind || receipt.delivery !== value.delivery)) return m.workflow_invalid_turn();
+					return { turn: { result: value } };
+				}
+				return m.workflow_invalid_turn();
+			}
+			case 'refused': return { refused: { message } };
 			case 'agent':
 				return { agent: { text } };
 			case 'agent-started':
@@ -176,7 +227,7 @@
 
 	function submit(event: SubmitEvent): void {
 		event.preventDefault();
-		if (disabled) return;
+		if (submitDisabled) return;
 		const result = build();
 		if (typeof result === 'string') {
 			error = result;
@@ -209,6 +260,10 @@
 			<span class="text-muted-foreground">{m.workflow_fixture_agent_text()}</span>
 			<textarea class="workflow-input mt-1 block min-h-16 w-full" bind:value={text}></textarea>
 		</label>
+	{:else if kind === 'receipt' || kind === 'turn'}
+		<label class="grid gap-1">{kindLabel(kind)} (JSON)
+			<textarea class="workflow-input font-mono" rows="10" bind:value={mockValues[kind]}></textarea>
+		</label>
 	{:else if kind === 'agent-started'}
 		<p class="text-muted-foreground">{m.workflow_observation_agent_started()}</p>
 	{:else if kind === 'shell'}
@@ -227,21 +282,31 @@
 			<textarea class="workflow-input mt-1 block min-h-12 w-full font-mono" bind:value={output}></textarea>
 		</label>
 	{:else if kind === 'decision'}
-		<fieldset class="space-y-1">
-			<legend class="text-muted-foreground">{m.workflow_fixture_choice()}</legend>
-			{#each choices as entry (entry.id)}
-				<label class="mr-3 inline-flex items-center gap-1.5">
-					<input type="radio" name={`${formId}-choice`} value={entry.id} bind:group={choice} />
-					<span>{entry.id}</span>
-				</label>
-			{/each}
-		</fieldset>
-		{#each Object.entries(selectedChoice?.fields ?? {}) as [name, type] (name)}
-			<label class="block">
-				<span class="text-muted-foreground">{m.workflow_fixture_field({ name, type })}</span>
-				<input class="workflow-input mt-1 block w-full" bind:value={choiceFields[name]} />
-			</label>
-		{/each}
+		{#if choices.some((entry) => entry.id !== '')}
+			<fieldset class="space-y-1">
+				<legend class="text-muted-foreground">{m.workflow_fixture_choice()}</legend>
+				{#each choices as entry (entry.id)}
+					<label class={['mr-3 inline-flex max-w-full items-center gap-1.5 [overflow-wrap:anywhere]', liveDecision && 'min-h-11 min-w-11 cursor-pointer px-1 text-sm']}>
+						<input type="radio" name={`${formId}-choice`} value={entry.id} bind:group={choice} onchange={() => { choiceFields = {}; }} />
+						<span>{entry.id}</span>
+					</label>
+				{/each}
+			</fieldset>
+		{/if}
+		{#if selectedChoice}
+			{#key selectedChoice.id}
+				<WorkflowLaunchInputs
+					simulation={!liveDecision}
+					schema={selectedChoice.fields}
+					values={choiceFields}
+					{disabled}
+					onchange={(name, value) => {
+						choiceFields[name] = value;
+						saveDecisionDraft();
+					}}
+				/>
+			{/key}
+		{/if}
 	{:else if kind === 'signal' || kind === 'close'}
 		<label class="flex items-center gap-2">
 			<span class="text-muted-foreground">{m.workflow_fixture_signal()}</span>
@@ -286,7 +351,7 @@
 	{/if}
 	{#if error}<p role="alert" class="text-destructive">{error}</p>{/if}
 	<div class="flex gap-2">
-		<button type="submit" class="workflow-button workflow-button-primary" {disabled}>{submitLabel}</button>
+		<button type="submit" class={['workflow-button workflow-button-primary', liveDecision && 'min-h-11 w-full justify-center']} disabled={submitDisabled}>{submitLabel}</button>
 		{#if oncancel}
 			<button type="button" class="workflow-button" onclick={oncancel}>{m.workflow_cancel()}</button>
 		{/if}

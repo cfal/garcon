@@ -122,6 +122,28 @@ mod tests {
     }
 
     #[test]
+    fn workflow_schedule_snapshots_preserve_optional_launch_limits() {
+        let mut snapshot = creation()["snapshot"].take();
+        snapshot["prompts"][0]["target"] = json!({
+            "type":"published-workflow","definitionId":"synthetic","revision":1,
+            "target":{"executorId":"local","agentId":"shell","projectPath":"/synthetic"},
+            "inputs":{},"remainingFirings":1
+        });
+        for budget in [json!({}), json!({"maxLaunches":21})] {
+            snapshot["prompts"][0]["target"]["budget"] = budget.clone();
+            let response =
+                crate::client::response_value(&snapshot.to_string(), CliErrorPhase::Schedules)
+                    .unwrap();
+            let parsed = schedule_snapshot(&response).unwrap();
+            assert_eq!(json!(parsed)["prompts"][0]["target"]["budget"], budget);
+        }
+        for limit in [0, -1] {
+            snapshot["prompts"][0]["target"]["budget"] = json!({"maxLaunches":limit});
+            assert!(schedule_snapshot(&snapshot).is_err());
+        }
+    }
+
+    #[test]
     fn schedule_replies_require_success_and_safe_revisions() {
         let mut reply = creation();
         assert_eq!(schedule_creation(&reply).unwrap().snapshot.revision, 1);

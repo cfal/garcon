@@ -2,7 +2,6 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
@@ -30,12 +29,14 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     const { client, executionDirs } = integration;
     const settleRender = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await initializeFixtureRepository(executionDirs.project);
-    const { connection } = await client.post<PullRequestConnectionResponse>('/api/v1/pull-requests/connections', {
-      executorId: client.executorId, projectPath: executionDirs.project,
+    const chatId = integration.newChatId();
+    const accepted = await client.startDirectChat({
+      chatId, projectPath: executionDirs.project, content: 'Synthetic project chat', agent: integration.directAgents.openAi,
     });
+    await client.waitForTurnTerminal(chatId, accepted.turnId);
     const workerUrls: string[] = [];
     page.on('worker', worker => workerUrls.push(worker.url()));
-    await page.goto(integration.garcon.baseUrl);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     await collapseCanonicalFilesWindow(page);
     await clickWorkspaceWindowAddAction(page, 'Open Pull Requests');
     const panel = page.locator('[data-workspace-surface-id="singleton:pull-requests"][aria-hidden="false"]');
@@ -92,7 +93,7 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     const release = Promise.withResolvers<void>();
     let failing = false;
     let requests = 0;
-    await page.route('**/api/v1/pull-requests/detail?**', async route => {
+    await page.route('**/api/v1/gh/pull-request?**', async route => {
       requests++;
       requested.resolve();
       await release.promise;
@@ -104,11 +105,11 @@ test('retains a large highlighted threaded review through inbox refresh, failure
       await writeFile(join(executionDirs.project, 'gh-fixture.json'), JSON.stringify({
         ...githubFixture, pulls: [{ ...githubFixture.pulls[0], updatedAt: '2026-01-02T00:00:00Z' }],
       }));
-      await client.post('/api/v1/pull-requests/scan', { connectionId: connection.id });
+      await panel.getByRole('button', { name: 'Refresh pull requests', exact: true }).evaluate(element => (element as HTMLButtonElement).click());
       await requested.promise;
       await settleRender();
       await assertRetained();
-      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
+      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
       release.resolve();
       const response = await refreshed;
       expect(response.status()).toBe(200);
@@ -125,7 +126,7 @@ test('retains a large highlighted threaded review through inbox refresh, failure
       expect(requests).toBe(2);
       failing = false;
       const retry = panel.locator('[data-pr-detail]').getByRole('button', { name: 'Retry', exact: true });
-      const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
+      const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
       await retry.evaluate(element => (element as HTMLButtonElement).click());
       const retryResponse = await retried;
       expect(retryResponse.status()).toBe(200);

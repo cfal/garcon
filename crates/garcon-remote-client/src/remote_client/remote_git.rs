@@ -2,7 +2,7 @@ use std::{future::Future, pin::pin, rc::Rc, time::Duration};
 
 use async_trait::async_trait;
 use garcon_contract::{
-    gh::{self, GhMethod, is_gh_mutation},
+    gh::{self, GhMethod},
     git::*,
     git_error::{GitServiceError, GitServiceErrorCode},
     git_execution::{
@@ -59,10 +59,7 @@ impl Method {
     }
 
     fn mutation(self) -> bool {
-        match self {
-            Self::Git(method) => is_git_mutation(method),
-            Self::Gh(method) => is_gh_mutation(method),
-        }
+        matches!(self, Self::Git(method) if is_git_mutation(method))
     }
 
     fn timeout_ms(self) -> u64 {
@@ -84,12 +81,7 @@ impl Method {
             Self::Git(GitMethod::Push) => {
                 "Push could not be confirmed. Inspect the remote before pushing again."
             }
-            Self::Git(_) => {
-                "Git mutation could not be confirmed. Inspect the repository before trying again."
-            }
-            Self::Gh(_) => {
-                "GitHub change could not be confirmed. Check the pull request before trying again."
-            }
+            _ => "Git mutation could not be confirmed. Inspect the repository before trying again.",
         };
         GitServiceError::new(GitServiceErrorCode::GIT_MUTATION_OUTCOME_UNKNOWN, message)
     }
@@ -298,7 +290,4 @@ macro_rules! remote_gh {
 remote_gh! {
     list_pull_requests(gh::ListPullRequestsRequest) -> gh::PullRequestListResult = ListPullRequests;
     get_pull_request(gh::GetPullRequestRequest) -> gh::PullRequestDetail = GetPullRequest;
-    get_pull_request_review_target(gh::GetPullRequestReviewTargetRequest) -> gh::PullRequestReviewTarget = GetPullRequestReviewTarget;
-    create_pull_request_comment(gh::CreatePullRequestCommentRequest) -> gh::PullRequestCommentRef = CreatePullRequestComment;
-    minimize_pull_request_comment(gh::MinimizePullRequestCommentRequest) -> gh::PullRequestCommentMinimized = MinimizePullRequestComment;
 }

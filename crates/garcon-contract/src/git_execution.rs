@@ -124,12 +124,8 @@ pub const GH_DETAIL_TIMEOUT_MS: u64 = 60_000;
 
 pub fn gh_operation_timeout_ms(method: GhMethod) -> u64 {
     match method {
-        GhMethod::GetPullRequest
-        | GhMethod::ListPullRequests
-        | GhMethod::GetPullRequestReviewTarget => GH_DETAIL_TIMEOUT_MS,
-        GhMethod::GetStatus
-        | GhMethod::CreatePullRequestComment
-        | GhMethod::MinimizePullRequestComment => GIT_OPERATION_TIMEOUT_MS,
+        GhMethod::GetPullRequest | GhMethod::ListPullRequests => GH_DETAIL_TIMEOUT_MS,
+        GhMethod::GetStatus => GIT_OPERATION_TIMEOUT_MS,
     }
 }
 
@@ -182,9 +178,7 @@ mod tests {
         for method in GH_METHODS {
             let detail = matches!(
                 method,
-                GhMethod::GetPullRequest
-                    | GhMethod::ListPullRequests
-                    | GhMethod::GetPullRequestReviewTarget
+                GhMethod::GetPullRequest | GhMethod::ListPullRequests
             );
             assert_eq!(
                 gh_operation_timeout_ms(*method),

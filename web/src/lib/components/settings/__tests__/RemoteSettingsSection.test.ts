@@ -567,7 +567,7 @@ describe('remote settings sections', () => {
 				name: 'Test model',
 			},
 		);
-		const [titleTestStatus] = screen.getAllByRole('status');
+		const titleTestStatus = within(screen.getByRole('group', { name: 'Title model' })).getByRole('status');
 		expect(titleTestStatus.textContent).toBe('');
 		await fireEvent.click(titleTestButton);
 		await screen.findByText('Model responded in 8.4 s.');
@@ -644,11 +644,12 @@ describe('remote settings sections', () => {
 		);
 
 		render(RemoteSettingsSectionTestHost);
-		const testButton = screen.getAllByRole('button', { name: 'Test model' })[0];
+		const title = within(screen.getByRole('group', { name: 'Title model' }));
+		const testButton = title.getByRole('button', { name: 'Test model' });
 		await fireEvent.click(testButton);
 
 		await waitFor(() => expect(testButton.getAttribute('aria-busy')).toBe('true'));
-		expect(screen.getAllByRole('button', { name: 'Test model' })[0]).toBe(testButton);
+		expect(title.getByRole('button', { name: 'Test model' })).toBe(testButton);
 
 		resolveTest({ success: true, target: 'chatTitle', durationMs: 10 });
 		await screen.findByText('Model responded in 10 ms.');
@@ -852,6 +853,10 @@ describe('remote settings sections', () => {
 		});
 	});
 
+	function promptSaveButton(): HTMLButtonElement {
+		return within(screen.getByRole('dialog')).getByRole<HTMLButtonElement>('button', { name: 'Save' });
+	}
+
 	it('edits the commit generation prompt transactionally in a dialog', async () => {
 		const store = new RemoteSettingsStore();
 		store.applySnapshot(
@@ -895,7 +900,7 @@ describe('remote settings sections', () => {
 		await fireEvent.input(prompt, {
 			target: { value: 'Summarize {{files}} with {{diff}}' },
 		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
@@ -967,7 +972,7 @@ describe('remote settings sections', () => {
 
 		await fireEvent.input(prompt, { target: { value: 'Rewrite this draft.' } });
 		expect(screen.getByText('The generation prompt must include {{USER_PROMPT}}.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 
 		await fireEvent.input(prompt, {
 			target: { value: 'x'.repeat(GENERATION_PROMPT_TEMPLATE_MAX_LENGTH + 1) },
@@ -975,7 +980,7 @@ describe('remote settings sections', () => {
 		expect(screen.getByText('The generation prompt cannot exceed 32000 characters.')).toBeTruthy();
 
 		await fireEvent.input(prompt, { target: { value: 'Rewrite: {{USER_PROMPT}}' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenCalledWith({
 				ui: {
@@ -1006,13 +1011,13 @@ describe('remote settings sections', () => {
 
 		await fireEvent.input(prompt, { target: { value: 'Fix it.' } });
 		expect(screen.getByText('The generation prompt must include {{ticket_id}}.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 
 		await fireEvent.input(prompt, { target: { value: '{{ticket_id}} {{ticket}}' } });
 		expect(screen.getByText('Unknown template variable. Use the ticket variables listed below.')).toBeTruthy();
-		expect((screen.getByRole('button', { name: 'Save' }) as HTMLButtonElement).disabled).toBe(true);
+		expect(promptSaveButton().disabled).toBe(true);
 		await fireEvent.input(prompt, { target: { value: 'Fix: {{ticket_id}}' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenLastCalledWith({
 				ui: {
@@ -1024,7 +1029,7 @@ describe('remote settings sections', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit ticket chat prompt' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Restore default' }));
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		await waitFor(() => {
 			expect(updateRemoteSettings).toHaveBeenLastCalledWith({
 				ui: { ticketChat: { customPrompt: '' } },
@@ -1045,7 +1050,7 @@ describe('remote settings sections', () => {
 		await fireEvent.click(editCommitPrompt);
 		const prompt = screen.getByRole('textbox', { name: 'Edit commit generation prompt' });
 		await fireEvent.input(prompt, { target: { value: 'Keep this private draft.' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 
 		expect(await screen.findByText('Settings are unavailable.')).toBeTruthy();
 		expect((prompt as HTMLTextAreaElement).value).toBe('Keep this private draft.');
@@ -1071,7 +1076,7 @@ describe('remote settings sections', () => {
 		await fireEvent.click(editCommitPrompt);
 		const prompt = screen.getByRole('textbox', { name: 'Edit commit generation prompt' });
 		await fireEvent.input(prompt, { target: { value: 'Keep this private draft.' } });
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		await fireEvent.click(promptSaveButton());
 		const dialog = screen.getByRole('dialog');
 		await screen.findByRole('button', { name: 'Saving...' });
 		await fireEvent.keyDown(dialog, { key: 'Escape' });

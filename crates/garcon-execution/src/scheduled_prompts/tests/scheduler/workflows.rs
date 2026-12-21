@@ -11,6 +11,7 @@ mod updates;
 
 #[derive(Default)]
 struct WorkflowDispatch {
+    deleted: Cell<bool>,
     revoked: Cell<bool>,
     plan: Cell<u8>,
     calls: RefCell<Vec<(WorkflowScheduleGrant, String, String)>>,
@@ -55,10 +56,22 @@ impl ScheduledWorkflowDispatch for WorkflowDispatch {
                 }))
                 .unwrap(),
             ],
+            controller_actions: garcon_contract::workflows::WorkflowControllerActions::workspace(),
             requires_bypass_confirmation: false,
             budget: config.budget.clone(),
             diagnostics: vec![],
         })
+    }
+
+    async fn retain_pinned_revision(
+        &self,
+        _: &WorkflowScheduleConfig,
+        _: &CancellationToken,
+    ) -> ExecutorResult<ReferenceLease> {
+        if self.deleted.get() {
+            return Err("Workflow deleted".into());
+        }
+        Ok(ReferenceLease::new(|| {}))
     }
 
     async fn retain_update_head(
@@ -503,7 +516,7 @@ fn workflow_prompt_grant() -> garcon_stores::scheduled_prompts::store::WorkflowP
         ownership_epoch: "synthetic-epoch".into(),
         executor_id: REMOTE.into(),
         permission_mode: garcon_contract::chat_modes::PermissionMode::Default,
-        script_permissions: garcon_contract::script_permissions::ScriptPermissions::OFF,
+        script_permissions: garcon_contract::script_permissions::ScriptPermissions::default(),
         policy_revision: "synthetic-policy".into(),
         api_provider_id: Some(PROVIDER.into()),
     }
@@ -660,11 +673,39 @@ async fn preview_binds_the_exact_config_and_resume_needs_browser_revalidation() 
     );
     assert!(!f.store.get(&id).unwrap().enabled);
     dispatch.plan.set(1);
+    assert!(
+        !f.scheduler
+            .has_enabled_workflow_schedule("synthetic-workflow")
+            .await
+            .unwrap()
+    );
+    dispatch.deleted.set(true);
+    assert!(try_enroll(&f, 2).await.is_err());
+    assert!(
+        f.scheduler
+            .set_enabled_from_browser_checked(enable(true), &signal, || Ok(()))
+            .await
+            .is_err()
+    );
+    assert!(!f.store.get(&id).unwrap().enabled);
+    dispatch.deleted.set(false);
     f.scheduler
         .set_enabled_from_browser_checked(enable(true), &signal, || Ok(()))
         .await
         .unwrap();
     assert!(f.store.get(&id).unwrap().enabled);
+    assert!(
+        f.scheduler
+            .has_enabled_workflow_schedule("synthetic-workflow")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !f.scheduler
+            .has_enabled_workflow_schedule("other")
+            .await
+            .unwrap()
+    );
 }
 
 #[tokio::test]

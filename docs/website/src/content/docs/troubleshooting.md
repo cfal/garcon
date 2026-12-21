@@ -39,6 +39,14 @@ Check the selected machine's CLI installation and native login. **Other Agents**
 
 Inspect the queue pause reason, pending approval or structured question, executor readiness and last turn outcome. Manual pause, turn failure and completion uncertainty are different conditions. Correct the cause, review queued prompts and resume deliberately. Do not bypass a safety decision just to make the queue run.
 
+## A workflow will not start
+
+Check that the selected executor is ready and the project folder exists there. Choose **Save and run** to start a draft from a new saved revision.
+
+## A Script request is refused
+
+Open **Settings > Server > Executors**, choose the executor's **Permissions** and check the rule for that operation. A denied Script row in the chat links to those permissions. **Deny** is final. **Ask** waits for a person to answer in the chat, and an unattended turn cannot. A request that names a chat or executor on another machine needs a wider scope under **Where can Script work**. A legacy command uses the same rule as its Script function.
+
 ## A result is unknown
 
 A lost connection or response may occur after the operation succeeded. Inspect current chat status, transcript, Git state or executor configuration before repeating a mutation. Preserve exact turn handles for CLI waits. Worker restart, expired reconnect grace and controller restart do not guarantee recovery of active execution.

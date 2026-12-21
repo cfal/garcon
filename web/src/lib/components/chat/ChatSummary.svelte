@@ -48,7 +48,8 @@
 	let sidebarIndicatorStatus = $derived.by<ChatIndicatorStatus | null>(() => {
 		if (!isSidebar) return null;
 		const { isProcessing, activityStatus } = session;
-		if (isProcessing) return activityStatus === 'pending-user-action' ? activityStatus : 'working';
+		if (activityStatus === 'pending-user-action') return activityStatus;
+		if (isProcessing) return 'working';
 		return activityStatus === 'error' ? activityStatus : null;
 	});
 	let isUnread = $derived(session.isUnread && !(suppressUnread ?? isSelected));

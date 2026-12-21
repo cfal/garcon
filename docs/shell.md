@@ -44,8 +44,8 @@ the confirmed directory after startup and disables Unix shell job control
 before executing the submission. Terminal-dependent profile code may behave
 differently or block.
 
-A [workflow](workflow-engine.md) `shell` action passes its argument record to
-the command as one JSON object in `GARCON_WORKFLOW_INPUT_JSON`, never as shell
+A [workflow](workflow-engine.md#shell-commands) Shell call passes its `data`
+mapping to the command as one JSON object in `GARCON_WORKFLOW_INPUT_JSON`, never as shell
 source. The record is at most 16 KiB of UTF-8; Garcon refuses a larger or
 non-object record before dispatch. Notes refuse workflow input. Ordinary
 submissions never receive the variable, even if the executor inherited one;

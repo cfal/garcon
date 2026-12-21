@@ -23,6 +23,7 @@ type ReplyRefresh = Rc<dyn Fn() -> Option<(String, ScriptDisclosureGuard)>>;
 
 #[derive(Clone)]
 pub struct ScriptControlCheck {
+    pub managed_script: Option<Rc<crate::managed_operation::observer::ManagedScript>>,
     check: Rc<dyn Fn() -> bool>,
     profile: ScriptTurnProfile,
     managed: bool,
@@ -41,6 +42,7 @@ impl ScriptControlCheck {
         check: impl Fn() -> bool + 'static,
     ) -> Self {
         Self {
+            managed_script: None,
             check: Rc::new(check),
             profile,
             managed,
@@ -336,8 +338,6 @@ pub struct StoredControlInputEntry {
     pub id: String,
     #[serde(skip)]
     pub script_guard: Option<ScriptControlCheck>,
-    #[serde(skip)]
-    pub workflow_guard: Option<crate::workflow_control::WorkflowControlCheck>,
     #[serde(flatten)]
     pub input: StoredControlInput,
 }

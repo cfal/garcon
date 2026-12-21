@@ -11,10 +11,7 @@
 	import WorkflowTraceGraph from './WorkflowTraceGraph.svelte';
 	import WorkflowTraceInspector from './WorkflowTraceInspector.svelte';
 	import WorkflowTraceList from './WorkflowTraceList.svelte';
-	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import './workflows.css';
-
-	const WIDE_TRACE_PX = 640;
 
 	let {
 		model,
@@ -33,13 +30,11 @@
 		onOpenChat?: (chatId: string) => void;
 		actions?: Snippet<[WorkflowTraceNode]>;
 	} = $props();
-	let width = $state(0);
-	const wide = $derived(width >= WIDE_TRACE_PX);
 	const graphAvailable = $derived(!model.exceedsGraphBudget);
 	const showGraph = $derived(visible && graphAvailable && viewState.view === 'graph');
 </script>
 
-<div class="flex h-full min-h-0 flex-col" {@attach retainedLayoutWidth((next) => (width = next))} data-workflow-trace={traceId}>
+<div class="@container/trace flex h-full min-h-0 flex-col" data-workflow-trace={traceId}>
 	<div class="flex shrink-0 items-center gap-1 border-b border-border px-2 py-1" role="toolbar" aria-label={m.workflow_trace_view_label()}>
 		<button
 			type="button"
@@ -62,7 +57,7 @@
 			</span>
 		{/if}
 	</div>
-	<div class="flex min-h-0 flex-1" class:flex-col={!wide}>
+	<div class="flex min-h-0 flex-1 @max-[640px]/trace:flex-col">
 		<div class="relative min-h-0 min-w-0 flex-1">
 			{#if visible && model.nodes.length === 0}
 				<p class="p-3 text-xs text-muted-foreground" role="status">{m.workflow_trace_empty()}</p>
@@ -75,13 +70,7 @@
 			{/if}
 		</div>
 		{#if visible}
-			<div
-				class="min-h-0 shrink-0 border-border"
-				class:w-72={wide}
-				class:border-l={wide}
-				class:max-h-[45%]={!wide}
-				class:border-t={!wide}
-			>
+			<div class="min-h-0 shrink-0 border-border @min-[640px]/trace:w-72 @min-[640px]/trace:border-l @max-[640px]/trace:max-h-[45%] @max-[640px]/trace:border-t">
 				<WorkflowTraceInspector {model} {viewState} {onShowSource} {onOpenChat} {actions} />
 			</div>
 		{/if}

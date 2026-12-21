@@ -6,39 +6,30 @@ use garcon_workflows::{Interrupt, SimulationRun, run_simulation};
 use serde_json::{Value, json};
 
 pub(crate) const REVIEW_LOOP: &str = r#"
-writer = agent(name="write", prompt="Draft a release note about the supplied topic.")
-fixer = agent(name="fix", prompt="Revise the draft using the supplied feedback.")
-review = user_decision(name="review", prompt="Approve the note or request edits.", choices=[
-    {"id": "approved"},
-    {"id": "changes_requested", "fields": {"feedback": "text"}}
-])
-
 async def run(wf, inputs):
-    draft = await wf.run(writer, {"topic": inputs["topic"]})
+    draft = await wf.start_chat_blocking("Draft a release note about the supplied topic.", name="write", data={"topic": inputs["topic"]})
     while True:
-        verdict = await wf.ask(review, {"text": draft["text"]})
+        verdict = await wf.ask("Approve the note or request edits.", name="review", choices=[
+            {"id": "approved"},
+            {"id": "changes_requested", "fields": {"feedback": "text"}}
+        ], data={"text": draft["text"]})
         if verdict["choice"] == "approved":
             return draft
-        draft = await wf.fork(fixer, draft["checkpoint"], {"feedback": verdict["feedback"]})
+        draft = await wf.fork(draft["checkpoint"], "Revise the draft using the supplied feedback.", name="fix", data={"feedback": verdict["feedback"]})
 
 workflow(name="Review a release note", run=run, inputs={"topic": "text"})
 "#;
 
 pub(crate) const FAN_OUT: &str = r#"
-research = agent(name="research", prompt="Find claims.", signals={"finding": {"claim": "text"}})
-verifier = agent(name="verify", prompt="Verify the finding.")
-auditor = agent(name="audit", prompt="Audit the finding.")
-summary = agent(name="summary", prompt="Summarize the checked findings.")
-
 async def run(wf, inputs):
     async def verify(branch, item):
-        return (await branch.run(verifier, {"finding": item["data"]}))["text"]
+        return (await branch.start_chat_blocking("Verify the finding.", name="verify", data={"finding": item["data"]}))["text"]
 
     async def audit(branch, item):
-        return (await branch.run(auditor, {"finding": item["data"]}))["text"]
+        return (await branch.start_chat_blocking("Audit the finding.", name="audit", data={"finding": item["data"]}))["text"]
 
-    checked = await wf.each(research, "finding", inputs, {"verify": verify, "audit": audit})
-    return await wf.run(summary, {"verified": checked["verify"], "audited": checked["audit"]})
+    checked = await wf.each("Find claims.", name="research", signal="finding", schema={"claim": "text"}, subscribers={"verify": verify, "audit": audit}, data=inputs)
+    return await wf.start_chat_blocking("Summarize the checked findings.", name="summary", data={"verified": checked["verify"], "audited": checked["audit"]})
 
 workflow(name="Check findings", run=run, inputs={"topic": "text"})
 "#;
@@ -56,7 +47,7 @@ pub(crate) fn request_with_limit(
     garcon_eval_client::install_host(&garcon_cases::evaluation_host()).unwrap();
     serde_json::from_value(json!({
         "draftRevision": 1,
-        "bundle": { "semanticsVersion": "garcon-workflows/3 monty-1.7.0", "entry": "main.py", "files": { "main.py": source } },
+        "bundle": { "semanticsVersion": "garcon-workflows/4 monty-1.7.0", "entry": "main.py", "files": { "main.py": source } },
         "inputs": inputs,
         "scenario": scenario,
         "limits": { "maxOperations": max_operations },
@@ -141,4 +132,8 @@ pub(crate) fn parallel_members(count: usize, callback: &str) -> String {
         .map(|i| format!("'m{i}': {callback}"))
         .collect::<Vec<_>>()
         .join(", ")
+}
+
+pub(crate) fn receipt(chat: &str, turn: &str, delivery: &str, id: &str) -> Value {
+    json!({"receipt":{"receipt":{"kind":"chat","chatId":chat,"turnId":turn,"delivery":delivery,"receiptId":id}}})
 }

@@ -17,8 +17,6 @@
 		browser,
 		onopendraft,
 		onstart,
-		onconfigurepr,
-		onconfigureschedule,
 		onrestore,
 		onclose,
 	}: {
@@ -26,8 +24,6 @@
 		browser: WorkflowDefinitionBrowser;
 		onopendraft: (prepared: WorkflowPreparedRevision, asCopy: boolean) => void;
 		onstart: (prepared: WorkflowPreparedRevision, earlier: boolean) => void;
-		onconfigurepr?: (prepared: WorkflowPreparedRevision, earlier: boolean) => void;
-		onconfigureschedule?: (prepared: WorkflowPreparedRevision) => void;
 		onrestore: (prepared: WorkflowPreparedRevision, latest: WorkflowDefinition) => void;
 		onclose: () => void;
 	} = $props();
@@ -215,16 +211,6 @@
 	function edit(): void {
 		if (prepared === null) return;
 		onopendraft(prepared, isEarlier);
-	}
-
-	function schedule(): void {
-		if (prepared === null || blocked || prepared.program === null) return;
-		onconfigureschedule?.(prepared);
-	}
-
-	function configurePr(): void {
-		if (prepared === null || blocked) return;
-		onconfigurepr?.(prepared, isEarlier);
 	}
 
 	function openRestore(): void {
@@ -515,24 +501,6 @@
 						disabled={prepared === null || latest === null}
 						data-workflow-restore-save
 						onclick={openRestore}>{m.workflow_detail_restore()}</button
-					>
-				{/if}
-				{#if onconfigurepr}
-					<button
-						type="button"
-						class="workflow-button"
-						disabled={prepared === null || blocked}
-						data-workflow-configure-pr
-						onclick={configurePr}>{m.workflow_detail_pr_trigger()}</button
-					>
-				{/if}
-				{#if onconfigureschedule}
-					<button
-						type="button"
-						class="workflow-button"
-						disabled={prepared === null || prepared.program === null || blocked}
-						data-workflow-configure-schedule
-						onclick={schedule}>{m.workflow_detail_schedule()}</button
 					>
 				{/if}
 				<button

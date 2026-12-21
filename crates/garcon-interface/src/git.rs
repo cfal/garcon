@@ -83,19 +83,4 @@ pub trait ExecutionGhService {
         request: gh::GetPullRequestRequest,
         options: Option<ExecutorCallOptions>,
     ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestDetail>>;
-    async fn get_pull_request_review_target(
-        &self,
-        request: gh::GetPullRequestReviewTargetRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestReviewTarget>>;
-    async fn create_pull_request_comment(
-        &self,
-        request: gh::CreatePullRequestCommentRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestCommentRef>>;
-    async fn minimize_pull_request_comment(
-        &self,
-        request: gh::MinimizePullRequestCommentRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<gh::PullRequestCommentMinimized>>;
 }

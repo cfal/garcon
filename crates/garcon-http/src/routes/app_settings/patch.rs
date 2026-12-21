@@ -9,18 +9,17 @@ use garcon_contract::{
         parse_hidden_bash_command_patterns,
     },
     settings::{
-        AGENT_COMMAND_SETTING_KEYS, APP_TITLE_MAX_LENGTH, AgentCommandsFeatureSettings,
-        CliSearchFeatures, CliSearchSettings, GENERATION_UI_SETTING_KEYS,
+        APP_TITLE_MAX_LENGTH, CliSearchFeatures, CliSearchSettings, GENERATION_UI_SETTING_KEYS,
         generation_selection_executor_error, normalize_agent_switch_compaction_ui_settings,
         normalize_chat_title_ui_settings, normalize_commit_message_ui_settings,
-        normalize_prompt_refinement_ui_settings, normalize_remote_feature_settings,
-        normalize_ticket_chat_ui_settings, parse_executor_project_preferences_patch,
+        normalize_prompt_refinement_ui_settings, normalize_ticket_chat_ui_settings,
+        parse_executor_project_preferences_patch,
     },
     ticket_chat::{TICKET_CHAT_TOKENS, TicketChatPromptError, ticket_chat_prompt_error},
 };
 use garcon_interface::resources::ExecutorResult;
 use garcon_js::{trim, utf16};
-use garcon_stores::settings::{SettingsFeaturePatch, SettingsStore};
+use garcon_stores::settings::SettingsStore;
 use http::StatusCode;
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{Map, Value, json};
@@ -60,12 +59,10 @@ struct SettingsInput {
 }
 
 #[derive(Deserialize, Default)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct FeatureInput {
     #[serde(deserialize_with = "supplied")]
     transcript_search: Option<Value>,
-    #[serde(deserialize_with = "supplied")]
-    agent_commands: Option<Value>,
 }
 
 #[derive(Deserialize)]
@@ -123,7 +120,6 @@ struct Patch {
     paths: Option<Map<String, Value>>,
     ui: Option<Map<String, Value>>,
     transcript_search: Option<bool>,
-    agent_commands: Map<String, Value>,
 }
 
 pub(super) async fn apply(
@@ -138,7 +134,6 @@ pub(super) async fn apply(
         paths,
         ui,
         transcript_search,
-        agent_commands,
     } = match parse(input) {
         Ok(patch) => patch,
         Err(error) => {
@@ -149,13 +144,6 @@ pub(super) async fn apply(
     if let Some(ui) = &ui {
         host.assert_generation_selections_supported(ui).await?;
     }
-    let features = SettingsFeaturePatch {
-        transcript_search: None,
-        agent_commands: merge_agent_commands(
-            settings.feature_settings().agent_commands,
-            agent_commands,
-        ),
-    };
     if transcript_search.is_some() {
         disable_idle_timeout();
     }
@@ -165,7 +153,7 @@ pub(super) async fn apply(
     let rejected = context
         .workspace_write(async move {
             if let Some(enabled) = transcript_search {
-                match mutation_host.set_search_enabled(enabled, features).await {
+                match mutation_host.set_search_enabled(enabled).await {
                     Ok(()) => (),
                     Err(SearchSettingsError::Lifecycle { code, message }) => {
                         return Ok(Some(
@@ -180,8 +168,6 @@ pub(super) async fn apply(
                     }
                     Err(SearchSettingsError::Other(error)) => return Err(error),
                 }
-            } else if features.agent_commands.is_some() {
-                settings.set_feature_settings(features).await?;
             }
             if let Some(ui) = ui {
                 settings.set_ui_settings(&ui).await?;
@@ -253,54 +239,25 @@ fn parse(input: Value) -> Result<Patch, InvalidPatch> {
     }
     let ui = sanitize_ui_patch(input.ui)?;
     let mut transcript_search = None;
-    let mut agent_commands = Map::new();
     if let Some(features) = input.features {
         let invalid_search =
             || InvalidPatch::settings("features.transcriptSearch.enabled must be a boolean");
         if !features.is_object() {
             return Err(invalid_search());
         }
-        let features =
-            serde_json::from_value::<FeatureInput>(features).map_err(|_| invalid_search())?;
+        let features = serde_json::from_value::<FeatureInput>(features)
+            .map_err(|_| InvalidPatch::settings("Unknown feature setting."))?;
         if let Some(search) = features.transcript_search {
             let search = garcon_contract::strict_json::decode::<EnabledInput>(&search)
                 .map_err(|_| invalid_search())?;
             transcript_search = Some(search.enabled);
-        }
-        if let Some(commands) = features.agent_commands {
-            let commands = commands.as_object().ok_or_else(|| {
-                InvalidPatch::settings("features.agentCommands must be an object")
-            })?;
-            for key in AGENT_COMMAND_SETTING_KEYS {
-                if let Some(value) = commands.get(key) {
-                    if !value.is_boolean() {
-                        return Err(InvalidPatch::settings(format!(
-                            "features.agentCommands.{key} must be a boolean"
-                        )));
-                    }
-                    agent_commands.insert(key.into(), value.clone());
-                }
-            }
         }
     }
     Ok(Patch {
         paths,
         ui,
         transcript_search,
-        agent_commands,
     })
-}
-
-fn merge_agent_commands(
-    current: AgentCommandsFeatureSettings,
-    patch: Map<String, Value>,
-) -> Option<AgentCommandsFeatureSettings> {
-    if patch.is_empty() {
-        return None;
-    }
-    let mut current = json!(current).as_object().cloned().unwrap_or_default();
-    current.extend(patch);
-    Some(normalize_remote_feature_settings(&json!({"agentCommands": current})).agent_commands)
 }
 
 fn sanitize_ui_patch(raw: Value) -> Result<Option<Map<String, Value>>, InvalidPatch> {
@@ -429,4 +386,21 @@ fn generation_prompt_error(ui: &Value) -> Option<String> {
                 .join(", ")
         ),
     })
+}
+
+#[cfg(test)]
+mod feature_tests {
+    use super::*;
+
+    #[test]
+    fn rejects_unknown_features_even_alongside_valid_search_settings() {
+        for unknown in [Value::Null, json!({"manualStarts":true})] {
+            assert!(
+                parse(
+                    json!({"features":{"automation":unknown,"transcriptSearch":{"enabled":true}}})
+                )
+                .is_err()
+            );
+        }
+    }
 }

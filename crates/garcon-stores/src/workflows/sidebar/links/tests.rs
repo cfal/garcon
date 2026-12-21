@@ -5,11 +5,11 @@ use tokio_util::sync::CancellationToken;
 use super::super::super::{
     errors::{Fault, FaultResult, WorkflowStoreErrorKind},
     records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
-    schema::WORKFLOW_SCHEMA,
+    schema::JOURNAL_SCHEMA,
 };
 use super::super::check_cancelled;
 use super::{
-    FIRST_LINK_BATCH_SQL, MAX_SIDEBAR_BYTES, OLDER_LINK_BATCH_SQL, RunLinkCandidates,
+    MAX_LINKS_PER_RUN, MAX_SIDEBAR_BYTES, RUN_LINKS_SQL, RunLinkCandidates,
     SNAPSHOT_ENVELOPE_BYTES, admit_links, apply_admitted, collect_run_links, reserve_link_bytes,
     summary_bound,
 };
@@ -17,21 +17,18 @@ use super::{
 fn database() -> Connection {
     let db = Connection::open_in_memory().unwrap();
     db.execute_batch("PRAGMA foreign_keys = ON").unwrap();
-    db.execute_batch(&WORKFLOW_SCHEMA.join(";\n")).unwrap();
-    db.execute(
-        "INSERT INTO workflow_bundles VALUES ('bundle', '{}', 2, 't0')",
-        [],
-    )
-    .unwrap();
+    db.execute_batch(&JOURNAL_SCHEMA.join(";\n")).unwrap();
+    db.execute("INSERT INTO frozen_source VALUES ('bundle', '{}')", [])
+        .unwrap();
     db
 }
 
 fn ensure_run(db: &Connection, run_id: &str) {
     db.execute(
-        "INSERT INTO workflow_runs (id, name, status, definition_id, revision, bundle_digest,
+        "INSERT INTO execution_state (id, name, status, definition_id, revision, bundle_digest,
              snapshot_version, evaluator_version, snapshot_json, journal_version, journal_bytes,
              last_event, archived, created_at, updated_at, origin_kind, origin_json)
-         VALUES (?, ?, 'active', NULL, NULL, 'bundle', 1, 'garcon-workflows/3 monty-1.7.0', '{}',
+         VALUES (?, ?, 'active', NULL, NULL, 'bundle', 1, 'garcon-workflows/4 monty-1.7.0', '{}',
              0, 0, 0, 0, 't0', 't0', 'manual', NULL)
          ON CONFLICT(id) DO NOTHING",
         params![run_id, format!("Run {run_id}")],
@@ -72,8 +69,8 @@ fn insert_checkpoint_source(
     .unwrap();
     db.execute(
         "INSERT INTO workflow_checkpoints (run_id, id, operation_id, attempt, executor_id,
-             chat_id, view_id, ordinal, source_turn_id, anchor_ordinal, agent_ownership_epoch)
-         VALUES (?, ?, ?, 1, 'executor', 'checkpoint-chat', 'view', 0, 'turn', 0, 'epoch')",
+             chat_id, view_id, ordinal, source_turn_id, anchor_ordinal, agent_ownership_epoch, route)
+         VALUES (?, ?, ?, 1, 'executor', 'checkpoint-chat', 'view', 0, 'turn', 0, 'epoch', '{\"agentId\":\"test\",\"selection\":{\"model\":\"model\"}}')",
         params![run_id, checkpoint_id, source_id],
     )
     .unwrap();
@@ -150,6 +147,7 @@ fn insert_attempt(db: &Connection, attempt: &AttemptSpec<'_>) {
 
 fn sidebar_run(run_id: &str, status: RunStatus) -> SidebarRun {
     SidebarRun {
+        is_archived: false,
         run_id: run_id.to_owned(),
         name: "Run".to_owned(),
         status,
@@ -334,7 +332,7 @@ fn confirmed_launch_links_exclude_other_operations_and_unconfirmed_attempts() {
 }
 
 #[test]
-fn counts_older_retries_past_a_batch_boundary() {
+fn counts_all_retries_for_a_retained_chat() {
     let db = database();
     insert_operation(&db, "run", "op", 1, "agent");
     for number in 1..=300u32 {
@@ -579,7 +577,7 @@ fn exactly_thirty_two_distinct_chats_are_not_truncated() {
 }
 
 #[test]
-fn sparse_confirmed_links_are_found_beyond_two_unconfirmed_batches() {
+fn sparse_confirmed_links_survive_newer_unconfirmed_attempts() {
     let db = database();
     insert_operation(&db, "run", "op", 1, "agent");
     for number in 1..=3u32 {
@@ -627,6 +625,7 @@ fn max_run(index: usize) -> SidebarRun {
     let run_id = format!("{index:03}{}", "\"".repeat(253));
     let id = "\"".repeat(256);
     SidebarRun {
+        is_archived: false,
         run_id,
         name: "\u{0001}".repeat(512),
         status: if index.is_multiple_of(2) {
@@ -634,12 +633,9 @@ fn max_run(index: usize) -> SidebarRun {
         } else {
             RunStatus::Completed
         },
-        origin: WorkflowRunOrigin::PullRequest {
-            trigger_id: id.clone(),
-            claim_id: id.clone(),
-            repo_id: id.clone(),
-            pr_number: u32::MAX,
-            observed_head: "a".repeat(64),
+        origin: WorkflowRunOrigin::Schedule {
+            schedule_id: id.clone(),
+            slot_utc: "2026-01-01T00:00:00.000Z".into(),
         },
         definition_id: Some(id),
         updated_at: "2026-01-01T00:00:00.000Z".to_owned(),
@@ -663,7 +659,7 @@ fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
     let operation_id = "\"".repeat(256);
     let chat_id = "\"".repeat(256);
     let mut runs = Vec::new();
-    for index in 0..306usize {
+    for index in 0..350usize {
         let run = max_run(index);
         insert_operation(&db, &run.run_id, &operation_id, 1, "agent");
         insert_attempt(
@@ -719,7 +715,7 @@ fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
         assert_eq!(run.updated_at, "2026-01-01T00:00:00.000Z");
         assert_eq!(run.journal_version, u64::MAX);
         assert_eq!(run.attention.budget_limited, u32::MAX);
-        assert!(matches!(run.origin, WorkflowRunOrigin::PullRequest { .. }));
+        assert!(matches!(run.origin, WorkflowRunOrigin::Schedule { .. }));
     }
     let snapshot = SidebarSnapshot {
         revision: u64::MAX,
@@ -775,18 +771,320 @@ fn cancelled_signal_returns_cancelled_domain_fault_without_links() {
 }
 
 #[test]
-fn link_queries_use_reverse_attempt_index_without_sorting() {
+fn link_projection_cost_stays_bounded_as_unrelated_history_grows() {
+    use rusqlite::StatementStatus;
     let db = database();
-    let first = plan(&db, FIRST_LINK_BATCH_SQL, params!["run", 256i64]);
+    let details = plan(&db, RUN_LINKS_SQL, params!["run", MAX_LINKS_PER_RUN]);
+    for index in [
+        "confirmed_recent",
+        "workflow_attempts_claimed",
+        "turn_subscribers",
+        "unresolved_turns",
+    ] {
+        assert!(details.contains(index), "{details}");
+    }
+    let measure = || {
+        let mut query = db.prepare(RUN_LINKS_SQL).unwrap();
+        let mut rows = query.query(params!["run", MAX_LINKS_PER_RUN]).unwrap();
+        let mut chats = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            assert!(row.get::<_, bool>(6).unwrap());
+            chats.push(row.get::<_, String>(3).unwrap());
+        }
+        drop(rows);
+        assert_eq!(chats.len(), usize::try_from(MAX_LINKS_PER_RUN).unwrap());
+        assert_eq!(chats.last().unwrap(), "chat-0");
+        query.get_status(StatementStatus::VmStep)
+    };
+    let append = |range: std::ops::Range<u32>| {
+        for index in range {
+            let op = format!("op-{index}");
+            insert_operation(&db, "run", &op, index + 1, "agent");
+            insert_attempt(
+                &db,
+                &AttemptSpec {
+                    run_id: "run",
+                    operation_id: &op,
+                    number: 1,
+                    status: "succeeded",
+                    executor_id: Some("executor"),
+                    chat_id: Some(&format!("chat-{index}")),
+                    chat_confirmed: true,
+                    late_outcome_json: None,
+                },
+            );
+        }
+    };
+    append(0..64);
+    db.execute_batch("UPDATE workflow_attempts SET accepted_turn='turn',receipt_json='{}' WHERE operation_id='op-0';
+        INSERT INTO turn_evidence(chat_id,turn_id) VALUES ('chat-0','turn')").unwrap();
+    let small = measure();
+    append(64..4096);
+    let large = measure();
     assert!(
-        first.contains("workflow_attempts_run (run_id=?)"),
-        "{first}"
+        large <= small * 2,
+        "VM steps grew from {small} to {large}: {details}"
     );
-    assert!(first.contains("PRIMARY KEY (run_id=? AND id=?)"), "{first}");
-    assert!(!first.contains("TEMP B-TREE"), "{first}");
-    let older = plan(&db, OLDER_LINK_BATCH_SQL, params!["run", 100i64, 256i64]);
-    assert!(older.contains("workflow_attempts_run"), "{older}");
-    assert!(older.contains("sequence<?"), "{older}");
-    assert!(older.contains("PRIMARY KEY (run_id=? AND id=?)"), "{older}");
-    assert!(!older.contains("TEMP B-TREE"), "{older}");
+}
+
+#[test]
+fn repeated_resume_projection_keeps_exact_counts_with_bounded_vm_steps() {
+    use crate::workflows::{journal::confirm_link, records::ConfirmLinkRequest, store::Changes};
+    use rusqlite::StatementStatus;
+
+    let db = database();
+    let confirm = |number: u32, chat: &str| {
+        confirm_link(
+            &db,
+            &mut Changes::default(),
+            &ConfirmLinkRequest {
+                run_id: "run".into(),
+                operation_id: format!("resume-{number}"),
+                attempt: 1,
+                chat_id: chat.into(),
+            },
+        )
+    };
+    let append = |numbers: std::ops::RangeInclusive<u32>| {
+        for number in numbers {
+            let op = format!("resume-{number}");
+            insert_operation(&db, "run", &op, number, "resume_agent");
+            insert_attempt(
+                &db,
+                &AttemptSpec {
+                    run_id: "run",
+                    operation_id: &op,
+                    number: 1,
+                    status: "claimed",
+                    executor_id: Some("executor"),
+                    chat_id: Some("external"),
+                    chat_confirmed: false,
+                    late_outcome_json: None,
+                },
+            );
+            if number != 1 {
+                confirm(number, "external").unwrap();
+            }
+            db.execute(
+                "UPDATE workflow_attempts SET status='succeeded',settled_at='t1'
+                WHERE run_id='run' AND operation_id=? AND number=1",
+                [&op],
+            )
+            .unwrap();
+        }
+    };
+    let measure = |count: u32| {
+        let mut query = db.prepare(RUN_LINKS_SQL).unwrap();
+        let mut rows = query.query(params!["run", MAX_LINKS_PER_RUN]).unwrap();
+        let row = rows.next().unwrap().unwrap();
+        assert_eq!(row.get::<_, String>(1).unwrap(), format!("resume-{count}"));
+        assert_eq!(row.get::<_, u32>(5).unwrap(), count);
+        assert!(!row.get::<_, bool>(6).unwrap());
+        assert!(rows.next().unwrap().is_none());
+        drop(rows);
+        query.get_status(StatementStatus::VmStep)
+    };
+    append(1..=64);
+    confirm(1, "external").unwrap();
+    confirm(1, "external").unwrap();
+    assert!(
+        matches!(confirm(1, "other"), Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Conflict)
+    );
+    let small = measure(64);
+    db.execute_batch("SAVEPOINT resume").unwrap();
+    append(65..=65);
+    db.execute_batch("ROLLBACK TO resume; RELEASE resume")
+        .unwrap();
+    measure(64);
+    append(65..=4096);
+    let large = measure(4096);
+    assert!(large <= small * 2, "VM steps grew from {small} to {large}");
+}
+
+fn projection_database() -> Connection {
+    let db = database();
+    db.execute_batch(&crate::workflows::schema::WORKFLOW_SCHEMA.join(";"))
+        .unwrap();
+    ensure_run(&db, "run");
+    db.execute("INSERT INTO workflow_budgets VALUES ('run','',4,0)", [])
+        .unwrap();
+    db
+}
+
+fn projected(db: &Connection) -> RunLinkCandidates {
+    crate::workflows::store::files::project(db, "run", None).unwrap();
+    super::super::tests::read_links(db, "run").unwrap()
+}
+
+#[test]
+fn external_resumes_count_both_deliveries_and_keep_older_activity_without_ownership() {
+    use crate::workflows::{journal::turns, store::Changes};
+    use garcon_contract::workflows::{
+        WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
+        WorkflowTurnStatus,
+    };
+
+    let db = projection_database();
+    insert_operation(&db, "run", "resume", 1, "resume_agent");
+    for number in 1..=257 {
+        insert_attempt(
+            &db,
+            &AttemptSpec {
+                run_id: "run",
+                operation_id: "resume",
+                number,
+                status: "succeeded",
+                executor_id: Some("executor"),
+                chat_id: Some("external"),
+                chat_confirmed: true,
+                late_outcome_json: None,
+            },
+        );
+    }
+    db.execute_batch(
+        "UPDATE workflow_attempts SET settings_json='{}',
+        accepted_turn=CASE WHEN number=1 THEN 'first' ELSE 'later' END,
+        receipt_json=json_object('delivery',CASE WHEN number=1 THEN 'started' ELSE 'steered' END);
+        INSERT INTO turn_evidence(chat_id,turn_id,outcome) VALUES
+          ('external','first',NULL),('external','later','{}')",
+    )
+    .unwrap();
+    let receipt = WorkflowTurnReceipt {
+        receipt_id: "request".into(),
+        chat_id: "external".into(),
+        turn_id: "first".into(),
+        kind: WorkflowTurnKind::Chat,
+        delivery: WorkflowDelivery::Started,
+    };
+    db.execute(
+        "UPDATE workflow_attempts SET turn_reserved=1, receipt_json=? WHERE number=1",
+        [serde_json::to_string(&receipt).unwrap()],
+    )
+    .unwrap();
+    let initial = projected(&db);
+    assert_eq!(initial.links.len(), 1);
+    let link = &initial.links[0];
+    assert_eq!(link.chat_id, "external");
+    assert_eq!(link.attempt, 257);
+    assert_eq!(link.attempt_count, 257);
+    assert!(link.active);
+    assert!(super::link_bytes(link) >= serde_json::to_vec(link).unwrap().len());
+    assert!(!initial.has_unresolved_attempts);
+    turns::detach(&db, "run", RunStatus::Completed, "t2").unwrap();
+    assert!(!projected(&db).links[0].active);
+    turns::detach(&db, "run", RunStatus::Stopped, "t3").unwrap();
+    assert!(projected(&db).links[0].active);
+    assert!(turns::owned(&db, "external").unwrap().is_none());
+    db.execute("UPDATE execution_state SET status='stopped'", [])
+        .unwrap();
+    assert!(projected(&db).has_unresolved_attempts);
+    turns::recover(&db).unwrap();
+    let recovered = projected(&db);
+    assert!(recovered.has_unresolved_attempts);
+    assert!(!recovered.links[0].active);
+    let interrupted = WorkflowTurnResult::Chat {
+        chat_id: receipt.chat_id.clone(),
+        turn_id: receipt.turn_id.clone(),
+        delivery: receipt.delivery,
+        status: WorkflowTurnStatus::Interrupted,
+        error: Some("Stopped".into()),
+        text: None,
+        checkpoint: None,
+    };
+    turns::save(
+        &db,
+        &mut Changes::default(),
+        "run",
+        &receipt,
+        interrupted,
+        None,
+        "t4",
+    )
+    .unwrap();
+    let settled = projected(&db);
+    assert!(!settled.has_unresolved_attempts);
+    assert!(!settled.links[0].active);
+}
+
+#[test]
+fn read_claims_and_unknown_resolution_refresh_flags_without_invalidating_links() {
+    let db = projection_database();
+    insert_operation(&db, "run", "launch", 1, "agent");
+    insert_attempt(
+        &db,
+        &AttemptSpec {
+            run_id: "run",
+            operation_id: "launch",
+            number: 1,
+            status: "claimed",
+            executor_id: Some("executor"),
+            chat_id: Some("chat"),
+            chat_confirmed: true,
+            late_outcome_json: None,
+        },
+    );
+    assert!(projected(&db).links[0].active);
+    db.execute(
+        "UPDATE workflow_attempts SET status='succeeded',settled_at='t1'",
+        [],
+    )
+    .unwrap();
+    let settled = projected(&db);
+    assert!(!settled.links[0].active);
+    for (ordinal, id, check) in [(2, "unchecked", false), (3, "checked", true)] {
+        insert_operation(&db, "run", id, ordinal, "get_turn");
+        db.execute(
+            "UPDATE workflow_operations SET data_json=? WHERE id=?",
+            params![serde_json::json!({"check":check}).to_string(), id],
+        )
+        .unwrap();
+        insert_attempt(
+            &db,
+            &AttemptSpec {
+                run_id: "run",
+                operation_id: id,
+                number: 1,
+                status: "claimed",
+                executor_id: None,
+                chat_id: None,
+                chat_confirmed: false,
+                late_outcome_json: None,
+            },
+        );
+        let verify = |claimed: bool, pending| {
+            assert!(
+                !db.prepare("SELECT 1 FROM changed_attempts")
+                    .unwrap()
+                    .exists([])
+                    .unwrap()
+            );
+            let current = projected(&db);
+            assert_eq!(current.has_unresolved_attempts, pending);
+            assert_eq!(
+                db.query_row(
+                    "SELECT claimed FROM workflow_runs WHERE id='run'",
+                    [],
+                    |row| row.get::<_, bool>(0)
+                )
+                .unwrap(),
+                claimed
+            );
+            assert_eq!(current.links, settled.links);
+        };
+        verify(true, true);
+        db.execute(
+            "UPDATE workflow_attempts SET status=?,settled_at='t1' WHERE operation_id=?",
+            params![if check { "unknown" } else { "succeeded" }, id],
+        )
+        .unwrap();
+        verify(false, check);
+        if check {
+            db.execute(
+                "UPDATE workflow_attempts SET late_outcome_json='{}' WHERE operation_id=?",
+                [id],
+            )
+            .unwrap();
+            verify(false, false);
+        }
+    }
 }

@@ -24,9 +24,8 @@ async function showApproval(allowsSession: boolean, durationMs = 60_000) {
 		...target,
 		approval,
 		policyRevision: 'synthetic-revision',
-		scriptPermissions: { mode: 'global' },
 		effective: {
-			read_chat: { value: 'ask', globalValue: 'ask' },
+			read_chat: { value: 'ask' },
 		} as ChatScriptPolicySnapshot['effective'],
 		sessionGrants: [],
 		activities: [],

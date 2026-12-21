@@ -101,6 +101,14 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
             let invalid_input = handle(&server, "git.getStatus", request).await.unwrap_err();
             assert_invalid(&invalid_input, "Invalid Git getStatus request");
             let github_limit = gh_operation_timeout_ms(GhMethod::GetPullRequest);
+            let invalid_list = handle(
+                &server,
+                "gh.listPullRequests",
+                json!({"input":{"projectPath":"/project","repository":{"host":"github.com","nameWithOwner":"acme/app"}},"budgetMs":github_limit}),
+            )
+            .await
+            .unwrap_err();
+            assert_invalid(&invalid_list, "Invalid GitHub listPullRequests request");
             let beyond = handle(
                 &server,
                 "gh.getPullRequest",
@@ -123,7 +131,7 @@ async fn validates_the_deadline_before_the_operation_and_uses_the_github_detail_
 
 #[cfg(unix)]
 #[tokio::test]
-async fn serves_github_reads_and_writes_from_the_executor_environment() {
+async fn serves_github_reads_from_the_executor_environment() {
     use std::os::unix::fs::symlink;
 
     use garcon_cases::fixtures::write_executable;
@@ -183,10 +191,14 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
             let info = api.get_info(None).await.unwrap();
             let server = GitRpcServer::new(api);
             let invoke = async |method: GhMethod, input: Value| {
-                let reply = handle(&server, method.rpc_method(), json!({"input":input,"budgetMs":gh_operation_timeout_ms(method)}))
-                    .await
-                    .unwrap_or_else(|error| panic!("{}: {error}", method.rpc_method()))
-                    .unwrap();
+                let reply = handle(
+                    &server,
+                    method.rpc_method(),
+                    json!({"input":input,"budgetMs":gh_operation_timeout_ms(method)}),
+                )
+                .await
+                .unwrap_or_else(|error| panic!("{}: {error}", method.rpc_method()))
+                .unwrap();
                 assert_eq!(reply["executorId"], info.executor_id);
                 assert_eq!(reply["instanceId"], info.instance_id);
                 reply
@@ -195,19 +207,14 @@ async fn serves_github_reads_and_writes_from_the_executor_environment() {
             assert_eq!(status["login"], "synthetic");
             let list = invoke(GhMethod::ListPullRequests, json!({"projectPath":path})).await;
             assert_eq!(list["pulls"][0]["number"].as_f64(), Some(1.0));
-            let repository = json!({"host":"git.example.invalid","nameWithOwner":"synthetic/repository"});
-            let actor = json!({"id":"actor:synthetic","login":"synthetic"});
-            let detail = invoke(GhMethod::GetPullRequest, json!({"projectPath":path,"repository":repository,"number":1})).await;
+            let repository =
+                json!({"host":"git.example.invalid","nameWithOwner":"synthetic/repository"});
+            let detail = invoke(
+                GhMethod::GetPullRequest,
+                json!({"projectPath":path,"repository":repository,"number":1}),
+            )
+            .await;
             assert_eq!(detail["number"].as_f64(), Some(1.0));
-            let marker = "garcon-review synthetic/repository#1 ";
-            let head = "a".repeat(40);
-            let body = format!("Synthetic review\n<!-- {marker}{head} -->");
-            let posted = invoke(GhMethod::CreatePullRequestComment, json!({"projectPath":path,"repository":repository,"actor":actor,"number":1,"body":body,"expected":{"state":"open","headRefOid":head}})).await;
-            assert_eq!(posted["id"], "comment-1");
-            let review = invoke(GhMethod::GetPullRequestReviewTarget, json!({"projectPath":path,"repository":repository,"number":1,"marker":marker})).await;
-            assert_eq!(review["markedComments"][0]["id"], posted["id"]);
-            let minimized = invoke(GhMethod::MinimizePullRequestComment, json!({"projectPath":path,"repository":repository,"actor":actor,"commentId":posted["id"]})).await;
-            assert_eq!(minimized["minimized"], true);
         })
         .await;
 }

@@ -1,3 +1,4 @@
+import { stableJsonStringify } from '$shared/json';
 import {
 	normalizeCreateScheduledPromptResponse,
 	type CreateScheduledPromptResponse,
@@ -34,7 +35,7 @@ function publishedWorkflowScheduleReceipt(value: unknown, config: WorkflowSchedu
 	const receipt = normalizeCreateScheduledPromptResponse(value);
 	const target = receipt?.scheduledPrompt.target;
 	if (!receipt || target?.type !== 'published-workflow' || target.definitionId !== config.definitionId ||
-		target.revision !== config.revision) throw new WorkflowDecodeError('workflowSchedule');
+		target.revision !== config.revision || stableJsonStringify(target.target) !== stableJsonStringify(config.target)) throw new WorkflowDecodeError('workflowSchedule');
 	return receipt;
 }
 

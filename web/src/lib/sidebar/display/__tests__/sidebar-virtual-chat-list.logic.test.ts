@@ -1,3 +1,4 @@
+import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { describe, expect, it } from 'vitest';
 import type { VirtualItem } from '$lib/virt/virtual-list-types';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
@@ -5,24 +6,17 @@ import { buildSidebarRowModel } from '../sidebar-row-model';
 import {
 	COMPACT_CHAT_ROW_HEIGHT,
 	DESKTOP_CHAT_ROW_HEIGHT,
-	SIDEBAR_WORKFLOW_BAND_KEY,
-	SIDEBAR_WORKFLOW_GROUP_KEY_PREFIX,
 	SIDEBAR_WORKFLOW_RUN_KEY_PREFIX,
 	SINGLE_LINE_CHAT_ROW_HEIGHT,
-	WORKFLOW_BAND_ROW_HEIGHT,
-	WORKFLOW_GROUP_ROW_HEIGHT,
 	WORKFLOW_RUN_ROW_HEIGHT,
 	computeSidebarSeparatorItems,
 	estimateSidebarVirtualRowSize,
 	showsSidebarTreeGuides,
 	sidebarDisplayRows,
 	sidebarTreeInset,
-	sidebarWorkflowGroupKey,
 	sidebarWorkflowRunKey,
 	type SidebarVirtualRow,
 	type SidebarVirtualChatRow,
-	type SidebarVirtualWorkflowBandRow,
-	type SidebarVirtualWorkflowGroupRow,
 	type SidebarVirtualWorkflowRunRow,
 } from '../sidebar-virtual-chat-list';
 import { chat, projectionInput } from './sidebar-fixtures';
@@ -39,6 +33,12 @@ function workflowRun(id = 'run-1'): WorkflowSidebarRun {
 		hasUnresolvedAttempts: false,
 		links: [],
 		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 	};
 }
 
@@ -47,6 +47,7 @@ function workflowRunRow(
 ): SidebarVirtualWorkflowRunRow {
 	return {
 		type: 'workflow-run',
+		sortable: sortableRun(workflowRun()),
 		key: sidebarWorkflowRunKey('run-1'),
 		depth: 0,
 		run: workflowRun(),
@@ -61,55 +62,17 @@ function workflowRunRow(
 	};
 }
 
-function workflowGroupRow(
-	overrides: Partial<SidebarVirtualWorkflowGroupRow> = {},
-): SidebarVirtualWorkflowGroupRow {
-	return {
-		type: 'workflow-group',
-		key: sidebarWorkflowGroupKey('["definition","schedule","schedule-1"]'),
-		depth: 0,
-		name: 'Routine runs',
-		count: 2,
-		isCollapsed: false,
-		containsChat: () => false,
-		unread: 0,
-		processing: 0,
-		selected: false,
-		...overrides,
-	};
-}
-
-function workflowBandRow(
-	overrides: Partial<SidebarVirtualWorkflowBandRow> = {},
-): SidebarVirtualWorkflowBandRow {
-	return {
-		type: 'workflow-band',
-		key: SIDEBAR_WORKFLOW_BAND_KEY,
-		depth: 0,
-		count: 3,
-		isCollapsed: false,
-		containsChat: () => false,
-		...overrides,
-	};
-}
-
 describe('workflow sidebar row keys', () => {
 	it('uses typed prefixes that cannot collide with chat row keys', () => {
 		expect(SIDEBAR_WORKFLOW_RUN_KEY_PREFIX).toBe('run:');
-		expect(SIDEBAR_WORKFLOW_GROUP_KEY_PREFIX).toBe('run-group:');
-		expect(SIDEBAR_WORKFLOW_BAND_KEY).toBe('workflow-band');
 		expect(sidebarWorkflowRunKey('shared-id')).toBe('run:shared-id');
-		expect(sidebarWorkflowGroupKey('stable-identity')).toBe('run-group:stable-identity');
 		expect(sidebarWorkflowRunKey('shared-id')).not.toBe('chat:shared-id');
-		expect(sidebarWorkflowRunKey('run-1')).not.toBe(sidebarWorkflowGroupKey('run-1'));
 	});
 });
 
 describe('workflow sidebar row estimates', () => {
 	it('exports the single-line run base height', () => {
 		expect(WORKFLOW_RUN_ROW_HEIGHT).toBe(SINGLE_LINE_CHAT_ROW_HEIGHT);
-		expect(WORKFLOW_GROUP_ROW_HEIGHT).toBe(32);
-		expect(WORKFLOW_BAND_ROW_HEIGHT).toBe(28);
 	});
 
 	it.each([
@@ -119,22 +82,10 @@ describe('workflow sidebar row estimates', () => {
 	] as const)('estimates workflow run rows like chat rows in %s layout', (layout, height) => {
 		const row = workflowRunRow();
 		expect(estimateSidebarVirtualRowSize(row, layout, false, 1)).toBe(height);
-		expect(estimateSidebarVirtualRowSize(row, layout, true, 1)).toBe(height);
+		expect(estimateSidebarVirtualRowSize(row, layout, true, 1)).toBe(height + 18);
 		expect(estimateSidebarVirtualRowSize(row, layout, false, 1.25)).toBe(Math.ceil(height * 1.25));
 		expect(estimateSidebarVirtualRowSize(row, layout, false, 0.5)).toBe(height);
 	});
-
-	it.each(['single-line', 'compact', 'detailed'] as const)(
-		'keeps workflow group and band estimates fixed in %s layout',
-		(layout) => {
-			expect(estimateSidebarVirtualRowSize(workflowGroupRow(), layout, true, 2)).toBe(
-				WORKFLOW_GROUP_ROW_HEIGHT,
-			);
-			expect(estimateSidebarVirtualRowSize(workflowBandRow(), layout, true, 2)).toBe(
-				WORKFLOW_BAND_ROW_HEIGHT,
-			);
-		},
-	);
 
 	it('keeps the undefined row fallback and chat path line unchanged', () => {
 		expect(estimateSidebarVirtualRowSize(undefined, 'single-line', false, 1)).toBe(
@@ -156,8 +107,6 @@ describe('workflow sidebar row estimates', () => {
 describe('workflow sidebar tree insets', () => {
 	it('insets root workflow rows like root chat items', () => {
 		expect(sidebarTreeInset(workflowRunRow())).toBe(12);
-		expect(sidebarTreeInset(workflowGroupRow())).toBe(12);
-		expect(sidebarTreeInset(workflowBandRow())).toBe(12);
 	});
 
 	it('steps each nested workflow level by one rail step', () => {
@@ -167,7 +116,7 @@ describe('workflow sidebar tree insets', () => {
 		});
 		expect(sidebarTreeInset(run, 0)).toBe(12);
 		expect(sidebarTreeInset(run)).toBe(24);
-		const group = workflowGroupRow({
+		const group = workflowRunRow({
 			depth: 2,
 			tree: { parentDepth: 1, delegationDepth: 2, isLastChild: true, continuations: null },
 		});
@@ -245,14 +194,9 @@ describe('workflow sidebar display projection', () => {
 });
 
 describe('workflow sidebar separators', () => {
-	it('emits separators only for chat rows while workflow rows stay in the list', () => {
+	it('emits separators for chats and runs', () => {
 		const chats = buildSidebarRowModel(projectionInput([chat('root'), chat('other')])).rows;
-		const rows: SidebarVirtualRow[] = [
-			workflowBandRow(),
-			workflowRunRow(),
-			workflowGroupRow(),
-			...chats,
-		];
+		const rows: SidebarVirtualRow[] = [workflowRunRow(), ...chats];
 		const virtualItems: VirtualItem[] = rows.map((row, index) => ({
 			key: row.key,
 			index,
@@ -261,9 +205,9 @@ describe('workflow sidebar separators', () => {
 			end: (index + 1) * 62,
 		}));
 		const separators = computeSidebarSeparatorItems(virtualItems, rows, 1, 1);
-		expect(separators.map((separator) => separator.key)).toEqual(chats.map((row) => row.key));
+		expect(separators.map((separator) => separator.key)).toEqual(rows.map((row) => row.key));
 		expect(separators[0]).toMatchObject({ left: 12, height: 1 });
-		expect(separators[0].top).toBe(3 * 62 + 61);
-		expect(separators[1].top).toBe(4 * 62 + 61);
+		expect(separators[0].top).toBe(61);
+		expect(separators[1].top).toBe(62 + 61);
 	});
 });

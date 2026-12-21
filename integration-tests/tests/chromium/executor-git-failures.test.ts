@@ -18,13 +18,6 @@ async function openChat(fixture: ChromiumFixture) {
   await collapseCanonicalFilesWindow(fixture.page);
 }
 
-async function connectReviewRepository(fixture: ChromiumFixture) {
-  const { client, executionDirs } = fixture.integration;
-  await client.post('/api/v1/pull-requests/connections', {
-    executorId: client.executorId, projectPath: executionDirs.project,
-  });
-}
-
 function assertOnlyExpectedHttpErrors(fixture: ChromiumFixture, failures: number) {
   fixture.consumeExpectedBrowserErrors(Array(failures).fill('console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)'));
 }
@@ -245,15 +238,13 @@ test('repository reconnect preserves the worktree result and filter focus', asyn
 test('failed PR detail refresh waits for an explicit retry', async () => {
   await withChromiumFixture('git-pr-detail-retry', async (fixture, phase) => {
     const { page, integration } = fixture;
-    const { client, executionDirs } = integration;
-    await initializeFixtureRepository(executionDirs.project);
-    await connectReviewRepository(fixture);
+    await initializeFixtureRepository(integration.executionDirs.project);
     await openChat(fixture);
     await clickWorkspaceWindowAddAction(page, 'Open Pull Requests');
     const panel = page.locator('[data-workspace-surface-id="singleton:pull-requests"][aria-hidden="false"]');
     let requests = 0;
     let failing = false;
-    await page.route('**/api/v1/pull-requests/detail?**', async route => {
+    await page.route('**/api/v1/gh/pull-request?**', async route => {
       requests++;
       if (failing) await route.fulfill({ status: 503, json: { error: 'Synthetic PR detail unavailable', errorCode: 'GH_OPERATION_FAILED' } });
       else await route.continue();
@@ -269,7 +260,7 @@ test('failed PR detail refresh waits for an explicit retry', async () => {
     expect(requests).toBe(2);
     phase('explicit detail retry');
     failing = false;
-    const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
+    const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
     await panel.locator('[data-pr-detail]').getByRole('button', { name: 'Retry', exact: true }).click();
     expect((await retried).status()).toBe(200);
     expect(requests).toBe(3);

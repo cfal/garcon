@@ -1,6 +1,6 @@
 # Garcon Script interactive API
 
-[Writing a block](garcon-script.md) · [Permission matrix](script-permissions.md#script-rules-and-defaults) · [Complete Python types](garcon_script.pyi)
+[Writing a block](garcon-script.md) · [Rule matrix](script-permissions.md#presets) · [Complete Python types](garcon_script.pyi)
 
 The 49 interactive functions accept required arguments by position or name.
 For example, `start_chat("Review this", notify=True)` and
@@ -26,6 +26,12 @@ Garcon supplies `args: dict[str, Value]` (empty in ordinary blocks) and,
 only with permission, `persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values.
+
+Each function needs its rule to be Allow or Ask on the executor where the
+chat runs. Set the rules under **Settings > Server > Executors**. A rule that
+targets another chat or executor also needs that target inside the executor's
+Script scope. An unattended turn cannot Ask. See
+[Script permissions](script-permissions.md).
 
 ## Notes and messages
 
@@ -145,11 +151,13 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
   when selecting an agent or provider. Target changes require `change_target`.
-  Check the [cross-provider approval rules](script-permissions.md#script-rules-and-defaults)
+  Check the [cross-provider approval rules](script-permissions.md#delegation)
   before selecting a different integration.
   Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
   in `preambles` (default `[]`) for the first input.
-  Child [permissions](script-permissions.md) may narrow authority.
+  Child [permissions](script-permissions.md#launch-restrictions) may narrow
+  authority. `script_permissions` takes `{"mode": "off"}` or
+  `{"mode": "custom", "rules": {...}}` with Allow, Ask or Deny values.
   By default, the child starts with a fresh conversation. Set `copy_history=True`
   to copy the parent's conversation through the request that starts the child.
   This requires the `copy_history` rule. The snapshot excludes display-only
@@ -167,7 +175,7 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
 - `stop_chat(chat_id)` stops work in a direct child and keeps the chat.
 - `delete_chat(chat_id)` deletes a direct child, its transcript and queued
   work. Use it only on explicit instruction. It requires only the
-  `delete_chat` rule, which defaults to Ask and offers no session grant.
+  `delete_chat` rule and offers no session grant.
 
 Stop and delete accept only the child ID and return only `{chat_id}`.
 
@@ -220,10 +228,10 @@ return start_chat(
 
 ## Schedule prompts
 
-Schedule calls require an interactive turn in an existing conversation and
-**Allow workspace reads** on the originating executor. Reads require
-`read_schedules`. All writes require `manage_schedules`. Creating, updating
-and enabling also require `schedule`.
+Schedule calls require an interactive turn in an existing conversation. Reads
+require `read_schedules`. Creating a schedule requires `schedule`. Changing an
+existing schedule requires `manage_schedules`, and updating or enabling also
+requires `schedule`.
 
 - `create_schedule(*, after?, at?, every?, end_at?, busy?, body?, expected_revision?)`
   returns `{schedule_id, revision, next_run_at}`.

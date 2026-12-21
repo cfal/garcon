@@ -45,7 +45,7 @@ export const GIT_OPERATION_TIMEOUT_MS = 30_000;
 export const GH_DETAIL_TIMEOUT_MS = 60_000;
 
 export function ghOperationTimeoutMs(method: keyof GhResults): number {
-  return method === 'getPullRequest' || method === 'listPullRequests' || method === 'getPullRequestReviewTarget'
+  return method === 'getPullRequest' || method === 'listPullRequests'
     ? GH_DETAIL_TIMEOUT_MS : GIT_OPERATION_TIMEOUT_MS;
 }
 export const GIT_MAX_RESULT_BYTES = 4 * 1024 * 1024;

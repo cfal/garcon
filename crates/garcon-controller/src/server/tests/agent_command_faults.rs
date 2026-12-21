@@ -17,7 +17,6 @@ pub(super) mod provider;
 mod read_fold_matrix;
 mod registry_session_cache;
 mod resend_restart;
-mod review_storage;
 mod scheduled_start;
 mod script_handoff;
 mod script_policy_denials;
@@ -55,6 +54,7 @@ use garcon_contract::{
     chat_types::{ChatMessage, parse_chat_message},
     garcon_command_results::garcon_command_result_content,
     preambles::ChatPreambleSelection,
+    script_permissions::ScriptPermissionKey,
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_execution::{
@@ -105,6 +105,35 @@ const AT: &str = "2030-01-01T00:00:00.000Z";
 const RESULT_AT: &str = "2030-01-01T00:01:00.000Z";
 const WAIT: Duration = Duration::from_secs(10);
 const START: &str = "<garcon-start-agent ref=\"task\" agent=\"test\" model=\"synthetic-model\" title=\"Synthetic task\">Synthetic task.</garcon-start-agent>";
+
+const CHILD_START_RULES: &[ScriptPermissionKey] = &[
+    ScriptPermissionKey::StartChat,
+    ScriptPermissionKey::ChangeTarget,
+];
+
+fn allow_local_rules(policy: Value, keys: &[ScriptPermissionKey]) -> Value {
+    use garcon_contract::script_permissions::{
+        ScriptPermissionValue, WorkspaceScriptPolicySnapshot,
+    };
+
+    let mut policy: WorkspaceScriptPolicySnapshot = serde_json::from_value(policy).unwrap();
+    for key in keys {
+        policy
+            .local_script
+            .rules
+            .insert(*key, ScriptPermissionValue::Allow);
+    }
+    json!(policy)
+}
+
+async fn grant_local_rules(controller: &Controller, keys: &[ScriptPermissionKey]) {
+    let path = "/script-permissions/workspace";
+    let (status, policy) = http_runs::request_json_at(controller, "GET", path, &Value::Null).await;
+    assert_eq!(status, 200, "{policy}");
+    let policy = allow_local_rules(policy, keys);
+    let (status, updated) = http_runs::request_json_at(controller, "PUT", path, &policy).await;
+    assert_eq!(status, 200, "{updated}");
+}
 
 fn fixture_writer(store: &TranscriptLedgerStore, chat: &str) -> ExecutorResult<LedgerPin> {
     Ok(store.pin_installed(&store.capture_chat_key(chat)?)?)
@@ -535,38 +564,44 @@ fn notice_value(row: &LedgerRow) -> Option<Value> {
 async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_read_fenced() {
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::open(false).await;
+            let fixture = Fixture::open(true).await;
+            grant_local_rules(&fixture.controller, CHILD_START_RULES).await;
+            let (_, finish_parent) = http_queue::start_held_run(&fixture).await;
             let scope = realpath(fixture._root.path()).await.unwrap();
             let terminal_waits = test_fault::count(AGENT_COMMAND_TURN_TERMINAL_WAIT, &scope);
-            let (enter, entered) = oneshot::channel();
-            fixture.provider.start.set(Some(enter));
-            let (release, held) = oneshot::channel();
-            fixture.provider.start_release.set(Some(held));
-            let fenced = Rc::new(Cell::new(false));
+            let (accepted, acceptance) = oneshot::channel();
             let subscription = fixture.execution().on_input_accepted({
                 let db = fixture.db.clone();
                 let store = fixture.store.clone();
-                let fenced = fenced.clone();
-                move |chat, _| {
+                let accepted = Cell::new(Some(accepted));
+                move |chat, turn| {
                     assert_ne!(
                         chat, CHAT,
                         "read-fenced parent must not receive an acknowledgment control turn"
                     );
-                    assert!(!fenced.replace(true));
                     rusqlite::Connection::open(&db)
                         .unwrap()
                         .execute_batch("DROP TABLE transcript_rows")
                         .unwrap();
                     assert!(store.current_rows(CHAT).is_err());
+                    accepted
+                        .take()
+                        .expect("only one child accepted")
+                        .send((chat.to_owned(), turn.unwrap().to_owned()))
+                        .unwrap();
                     Ok(())
                 }
             });
-            fixture.publish(START);
-            let child = timeout(WAIT, entered)
-                .await
-                .expect("accepted child was not released after parent read fence")
-                .unwrap();
-            assert!(fenced.get());
+            script_policy_denials::publish_active_batch(&fixture, &[START.into()]);
+            let (child, turn) = timeout(WAIT, acceptance).await.unwrap().unwrap();
+            timeout(WAIT, async {
+                while fixture.execution().owns_execution(&child) {
+                    tokio::task::yield_now().await;
+                }
+                fixture.execution().wait_for_dispatches().await.unwrap();
+            })
+            .await
+            .expect("accepted child was not released after parent read fence");
             let surface = fixture.controller.chats();
             assert_eq!(terminal_waits.count(), 1);
             let lock = &surface
@@ -576,14 +611,14 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
                 .chat_mutation_lock;
             assert!(
                 lock.run_exclusive_many(
-                    &[&format!("chat:{CHAT}"), &format!("chat:{}", child.chat)],
+                    &[&format!("chat:{CHAT}"), &format!("chat:{child}")],
                     || ready(())
                 )
                 .now_or_never()
                 .is_some(),
-                "dispatch must start after both mutation locks are released"
+                "failed dispatch must release both mutation locks"
             );
-            let rows = fixture.rows(&child.chat).unwrap();
+            let rows = fixture.rows(&child).unwrap();
             assert_eq!(
                 rows.iter()
                     .filter(|row| matches!(row.data, LedgerRowData::UserInput { .. }))
@@ -594,30 +629,31 @@ async fn releases_accepted_child_work_after_the_parent_sqlite_ledger_becomes_rea
                 .execution
                 .runtime
                 .command_ledger
-                .get_turn_record(&child.chat, &child.run)
+                .get_turn_record(&child, &turn)
                 .await
                 .unwrap();
-            assert_eq!(record.turn_id.as_deref(), Some(child.run.as_str()));
-            assert_eq!(record.status, CommandLedgerStatus::Scheduled);
-            assert_eq!(fixture.provider.start_count.get(), 1);
-            assert!(fixture.provider.resumed.borrow().is_empty());
+            assert_eq!(record.turn_id.as_deref(), Some(turn.as_str()));
+            assert_eq!(record.status, CommandLedgerStatus::Failed);
+            assert_eq!(fixture.provider.start_count.get(), 0);
+            assert_eq!(fixture.provider.resumed.borrow().len(), 1);
+            drop(finish_parent);
             drop(subscription);
-            release.send(()).unwrap();
-            fixture.execution().wait_for_dispatches().await.unwrap();
-            assert_eq!(terminal_waits.count(), 1);
             fixture.close().await;
         })
         .await;
 }
 
 async fn preserves_committed_failure(interrupt: bool) {
-    let fixture = Fixture::open(false).await;
+    let fixture = Fixture::open(true).await;
+    grant_local_rules(&fixture.controller, CHILD_START_RULES).await;
+    let (_, finish_parent) = http_queue::start_held_run(&fixture).await;
     let (enter, entered) = oneshot::channel();
     fixture.provider.start.set(Some(enter));
     let (release, held) = oneshot::channel();
     fixture.provider.start_release.set(Some(held));
-    fixture.publish(START);
+    script_policy_denials::publish_active_batch(&fixture, &[START.into()]);
     let child = timeout(WAIT, entered).await.unwrap().unwrap();
+    finish_parent.send(()).unwrap();
     fixture
         .ledger
         .fail_run(&child.chat, &child.run, None)
@@ -668,7 +704,9 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
     const NOTICE: &str = "Agent startup failed. The chat and task have been retained.";
     LocalSet::new()
         .run_until(async {
-            let fixture = Fixture::open(false).await;
+            let fixture = Fixture::open(true).await;
+            grant_local_rules(&fixture.controller, CHILD_START_RULES).await;
+            let (_, finish_parent) = http_queue::start_held_run(&fixture).await;
             let mut browser = transcript_publication::Browser::connect(&fixture.controller).await;
             let (entered, child) = oneshot::channel();
             fixture
@@ -684,8 +722,9 @@ async fn delegated_startup_notice_uses_the_committed_failure_without_its_diagnos
                     )
                     .into())
                 })));
-            fixture.publish(START);
+            script_policy_denials::publish_active_batch(&fixture, &[START.into()]);
             let chat = timeout(WAIT, child).await.unwrap().unwrap();
+            finish_parent.send(()).unwrap();
             timeout(WAIT, fixture.execution().wait_for_dispatches())
                 .await
                 .unwrap()

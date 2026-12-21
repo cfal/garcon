@@ -1,7 +1,8 @@
 use garcon_contract::{
+    agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
     chat_command_contracts::{ChatStartOrigin, CommandRoutingOverrides},
     chat_id::ChatId,
-    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind, workflow_data_json},
+    workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind},
 };
 use garcon_execution::{
     managed_operation::{
@@ -47,6 +48,7 @@ pub(super) struct Dispatch<'a> {
     pub(super) reservation: &'a Reservation,
     pub(super) source: Option<&'a CheckpointCapture>,
     pub(super) fence: &'a ManagedAttemptFence,
+    pub(super) script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub(super) fork_permissions: garcon_execution::managed_operation::ManagedForkPermissionPolicy,
 }
 
@@ -54,6 +56,8 @@ pub(super) struct Dispatch<'a> {
 pub(super) enum CommandError {
     #[error("The declaration has no prompt.")]
     MissingPrompt,
+    #[error("The approved provider route is incomplete.")]
+    InvalidProviderRoute,
     #[error("The declaration has no script.")]
     MissingScript,
     #[error("The producer declaration has no schema for the subscribed signal.")]
@@ -70,25 +74,28 @@ pub(super) enum CommandError {
 
 pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest, CommandError> {
     match (dispatch.kind, dispatch.source) {
-        (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None) => {
-            Ok(fresh_start(
+        (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None)
+            if dispatch.launch.agent_id != "shell" =>
+        {
+            fresh_start(
                 dispatch,
                 agent_command(dispatch.action, dispatch.signal, dispatch.data)?,
                 ManagedStartKind::Agent,
-            ))
+            )
         }
-        (WorkflowOperationKind::Shell, None) => {
+        (WorkflowOperationKind::Shell | WorkflowOperationKind::StartAgent, None) => {
             let script = dispatch
                 .action
                 .script
                 .as_ref()
                 .ok_or(CommandError::MissingScript)?;
-            let input = WorkflowInputJson::parse(&workflow_data_json(dispatch.data))?;
-            Ok(fresh_start(
-                dispatch,
-                script.clone(),
-                ManagedStartKind::Shell(input),
-            ))
+            let input = WorkflowInputJson::parse(
+                &dispatch
+                    .data
+                    .get("data")
+                    .map_or_else(|| "{}".to_owned(), canonical_input),
+            )?;
+            fresh_start(dispatch, script.clone(), ManagedStartKind::Shell(input))
         }
         (WorkflowOperationKind::Fork, Some(source)) => point_fork(
             dispatch,
@@ -99,12 +106,30 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
     }
 }
 
+fn canonical_input(value: &serde_json::Value) -> String {
+    let mut input = value.clone();
+    input.sort_all_objects();
+    input.to_string()
+}
+
+pub(super) fn append_workflow_input(prompt: &mut String, data: &WorkflowData) {
+    if let Some(input) = data.get("data") {
+        prompt.push_str("\n\nWorkflow input (JSON):\n");
+        prompt.push_str(&canonical_input(input));
+    }
+}
+
 fn agent_command(
     action: &WorkflowAction,
     signal: Option<&str>,
     data: &WorkflowData,
 ) -> Result<String, CommandError> {
-    let mut prompt = action.prompt.clone().ok_or(CommandError::MissingPrompt)?;
+    let mut prompt = data
+        .get("prompt")
+        .and_then(|v| v.as_str())
+        .map(str::to_owned)
+        .or_else(|| action.prompt.clone())
+        .ok_or(CommandError::MissingPrompt)?;
     if let Some(signal) = signal {
         let schema = action
             .signals
@@ -115,11 +140,28 @@ fn agent_command(
 
 For this turn, use only emit_signal("{signal}", key, data) in a Python <garcon-script> block. Use one block per message on its own lines. Give each item a unique string key and a dictionary matching this schema {fields}."#));
     }
-    if !data.is_empty() {
-        prompt.push_str("\n\nWorkflow input (JSON):\n");
-        prompt.push_str(&workflow_data_json(data));
-    }
+    append_workflow_input(&mut prompt, data);
     Ok(prompt)
+}
+
+fn launch_fence(dispatch: &Dispatch<'_>) -> Result<ManagedAttemptFence, CommandError> {
+    let model = &dispatch.launch.selection.model_selection;
+    match (
+        &model.api_provider_id,
+        &model.model_endpoint_id,
+        dispatch.launch.provider_revision,
+    ) {
+        (None, None, None) => Ok(dispatch.fence.clone()),
+        (Some(provider), Some(endpoint), Some(revision)) => Ok(dispatch
+            .fence
+            .with_approved_endpoint(AgentCredentialReference {
+                kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                api_provider_id: provider.clone(),
+                endpoint_id: endpoint.clone(),
+                revision,
+            })),
+        _ => Err(CommandError::InvalidProviderRoute),
+    }
 }
 
 fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
@@ -131,10 +173,15 @@ fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     }
 }
 
-fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind) -> ManagedRequest {
+fn fresh_start(
+    dispatch: &Dispatch<'_>,
+    command: String,
+    kind: ManagedStartKind,
+) -> Result<ManagedRequest, CommandError> {
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
-    ManagedRequest::Start(Box::new(ManagedChatStart {
+    Ok(ManagedRequest::Start(Box::new(ManagedChatStart {
+        script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         turn_id: reservation.turn_id.clone(),
         approved_project_path: launch.project_path.clone(),
@@ -160,8 +207,8 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind)
             ordered_preamble_ids: None,
         },
         kind,
-        fence: dispatch.fence.clone(),
-    }))
+        fence: launch_fence(dispatch)?,
+    })))
 }
 
 fn point_fork(
@@ -174,10 +221,11 @@ fn point_fork(
     let reservation = dispatch.reservation;
     Ok(ManagedRequest::Fork(Box::new(ManagedPointFork {
         permission_policy: dispatch.fork_permissions,
-        expected_source_agent_id: launch.agent_id.clone(),
-        expected_source_model: launch.selection.model_selection.clone(),
+        child_agent_id: launch.agent_id.clone(),
+        script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         checkpoint: ManagedCheckpoint {
+            route: source.route.clone(),
             source: ManagedTurnKey {
                 chat_id,
                 turn_id: source.source_turn_id.clone(),
@@ -202,7 +250,7 @@ fn point_fork(
             model: Some(launch.selection.model_selection.model.clone()),
             routing: routing(launch),
         },
-        fence: dispatch.fence.clone(),
+        fence: launch_fence(dispatch)?,
     })))
 }
 
@@ -224,7 +272,7 @@ mod tests {
             ]
             .into(),
         );
-        let data = WorkflowData::from([("topic".into(), serde_json::json!("sample"))]);
+        let data = WorkflowData::from([("data".into(), serde_json::json!({"topic":"sample"}))]);
         let command = agent_command(action, Some("finding"), &data).unwrap();
         assert_eq!(
             command,

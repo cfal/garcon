@@ -296,23 +296,7 @@ struct Fixture {
 
 impl Fixture {
     async fn open(remote: bool) -> Self {
-        Self::open_with_chats(remote, false).await
-    }
-
-    async fn open_with_chats(remote: bool, fill_allocator_range: bool) -> Self {
         let root = tempfile::tempdir().unwrap();
-        if fill_allocator_range {
-            let occupied = serde_json::to_value(chat(CHILD).entry).unwrap();
-            let sessions: serde_json::Map<String, Value> = (NOW_MS * 1000..NOW_MS * 1000 + 10_000)
-                .map(|id| (id.to_string(), occupied.clone()))
-                .collect();
-            tokio::fs::write(
-                root.path().join("chats.json"),
-                serde_json::to_vec(&json!({"version": 6, "sessions": sessions})).unwrap(),
-            )
-            .await
-            .unwrap();
-        }
         let registry = ChatRegistry::open(root.path()).await.unwrap();
         let mut parent = chat(SOURCE);
         parent.entry.permission_mode = PermissionMode::BypassPermissions;
@@ -486,10 +470,17 @@ async fn rejects_ambiguous_provider_names_with_a_correlated_result_and_no_child_
 async fn acknowledges_allocator_exhaustion_without_admitting_child_work() {
     LocalSet::new()
         .run_until(async {
-            let f = Fixture::open_with_chats(false, true).await;
+            const MAX_CHAT_ID: u64 = 9_007_199_254_740_991;
+            let f = Fixture::open(false).await;
+            f.allocator.observe_committed_run(MAX_CHAT_ID - 1);
+            let last = f
+                .allocator
+                .allocate(|id| f.probe.registry.has_chat(id))
+                .unwrap();
+            assert_eq!(last.as_str(), MAX_CHAT_ID.to_string());
             assert!(matches!(
                 f.allocator.allocate(|id| f.probe.registry.has_chat(id)),
-                Err(AllocationError::Exhausted)
+                Err(AllocationError::Invalid(_))
             ));
             f.request("agent=\"test\" model=\"test-model\"");
             f.drain().await;

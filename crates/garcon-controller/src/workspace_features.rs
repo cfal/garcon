@@ -1,38 +1,19 @@
 use std::rc::Rc;
 
-use async_trait::async_trait;
-use garcon_base::{keyed_lock::KeyedLock, subscription::Subscription, tracked_tasks::TrackedTasks};
-use garcon_chats::{
-    chat_id_allocator::ChatIdAllocator, metadata_store::MetadataIndex, store::ChatRegistry,
-};
-use garcon_contract::ws_revision_invalidations::PullRequestReviewsInvalidatedMessage;
-use garcon_execution::{
-    generation_config_source::AgentGenerationSource, listener_dispatch::ListenerWork,
-};
+use garcon_base::tracked_tasks::TrackedTasks;
+use garcon_chats::{metadata_store::MetadataIndex, store::ChatRegistry};
+use garcon_execution::generation_config_source::AgentGenerationSource;
 use garcon_http::{
     compose_routes::{RouteMap, compose_routes},
     http_route_types::Route,
     routes::{
         app_settings::create_app_settings_routes,
-        pull_request_browser::create_pull_request_browser_routes,
-        pull_request_reviews_worker::create_pull_request_review_routes,
         telegram::{TelegramRouteServices, create_telegram_routes},
     },
     ws::{BrowserSockets, CHAT_TOPIC},
 };
 use garcon_interface::resources::ExecutorResult;
-use garcon_js::Clock;
-use garcon_stores::{
-    api_providers::store::ApiProviderStore, settings::SettingsStore,
-    telegram_settings_store::TelegramSettingsStore,
-};
-
-use garcon_pull_request_reviews::{
-    commands::WorkspaceReviewCommands,
-    host::WorkspaceReviewHost,
-    scanner_worker::ArchiveReviewChat,
-    setup_worker::{PreparedPullRequestReviews, PullRequestReviewsDeps, PullRequestReviewsRuntime},
-};
+use garcon_stores::{settings::SettingsStore, telegram_settings_store::TelegramSettingsStore};
 
 use crate::{
     attention_tracker::{AttentionTracker, WorkspaceAttentionHost},
@@ -46,23 +27,18 @@ mod settings_broadcast;
 use settings_broadcast::SettingsBroadcast;
 
 pub(crate) struct WorkspaceFeaturesOptions<'a> {
-    pub prepared_reviews: PreparedPullRequestReviews,
     pub execution: &'a ExecutionHandles,
     pub registry: Rc<ChatRegistry>,
-    pub chat_ids: Rc<ChatIdAllocator>,
     pub settings: Rc<SettingsStore>,
     pub metadata: Rc<MetadataIndex>,
     pub sockets: Rc<BrowserSockets>,
     pub telegram: Rc<TelegramSettingsStore>,
-    pub providers: Rc<ApiProviderStore>,
-    pub clock: Rc<dyn Clock>,
     pub project_base_path: String,
     pub search_settings: Rc<TranscriptSearchSettingsCoordinator>,
     pub telegram_transport: Option<crate::telegram::TelegramTransport>,
 }
 
 pub(crate) struct WorkspaceFeatures {
-    reviews: Rc<PullRequestReviewsRuntime>,
     telegram_requests: TrackedTasks,
     telegram_writes: tokio_util::task::TaskTracker,
     telegram_persistence: garcon_stores::persistence::Persistence,
@@ -71,7 +47,6 @@ pub(crate) struct WorkspaceFeatures {
 }
 
 struct Observers {
-    reviews: Option<Subscription>,
     tracker: Rc<AttentionTracker>,
     settings_broadcast: SettingsBroadcast,
 }
@@ -80,64 +55,16 @@ pub(crate) fn compose_workspace_features(
     options: WorkspaceFeaturesOptions<'_>,
 ) -> ExecutorResult<WorkspaceFeatures> {
     let WorkspaceFeaturesOptions {
-        prepared_reviews,
         execution,
         registry,
-        chat_ids,
         settings,
         metadata,
         sockets,
         telegram,
-        providers,
-        clock,
         project_base_path,
         search_settings,
         telegram_transport,
     } = options;
-    let reviews = Rc::new(PullRequestReviewsRuntime::bind(
-        prepared_reviews,
-        PullRequestReviewsDeps {
-            executors: execution.runtime.manager.clone(),
-            host: Rc::new(WorkspaceReviewHost {
-                directory: execution.runtime.directory.clone(),
-                endpoints: execution.runtime.endpoints.clone(),
-                chats: registry.clone(),
-                providers: Some(providers),
-            }),
-            commands: Rc::new(WorkspaceReviewCommands {
-                start: execution.start_commands.clone(),
-                session: execution.session_commands.clone(),
-                chat_ids,
-                chats: registry.clone(),
-                settings: settings.clone(),
-                cancel_handoff: Rc::new({
-                    let handoffs = execution.handoffs.clone();
-                    move |chat_id| handoffs.cancel_preparation(chat_id)
-                }),
-            }),
-            turns: execution.runtime.command_ledger.clone(),
-            archive: Rc::new(WorkspaceReviewArchive {
-                settings: settings.clone(),
-                registry: registry.clone(),
-                chat_mutation_lock: execution.start_commands.support.chat_mutation_lock.clone(),
-            }),
-            retain_executor_references: Some(execution.runtime.manager.retain_references()),
-            on_invalidated: invalidated(&sockets),
-            clock,
-        },
-    ));
-    let off_transcript = execution
-        .runtime
-        .registry
-        .subscribe_transcript_commits(Rc::new({
-            let reviews = Rc::downgrade(&reviews);
-            move |event| {
-                if let Some(reviews) = reviews.upgrade() {
-                    let _ = reviews.handle_transcript_commit(event);
-                }
-                ListenerWork::Synchronous(Ok(()))
-            }
-        }));
     let notifier = match telegram_transport {
         Some(transport) => TelegramNotifier::with_transport(telegram.bot_token(), transport),
         None => TelegramNotifier::new(telegram.bot_token()),
@@ -147,7 +74,7 @@ pub(crate) fn compose_workspace_features(
         WorkspaceAttentionHost {
             settings: settings.clone(),
             telegram_settings: telegram.clone(),
-            chats: registry.clone(),
+            chats: registry,
             metadata,
             agents: execution.runtime.directory.clone(),
         },
@@ -181,20 +108,7 @@ pub(crate) fn compose_workspace_features(
             }
         }),
     );
-    registry.set_removal_preparer(Rc::new({
-        let reviews = Rc::downgrade(&reviews);
-        move |chat| {
-            let reviews = reviews.clone();
-            Box::pin(async move {
-                reviews
-                    .upgrade()?
-                    .prepare_chat_removal(chat.to_string())
-                    .await
-            })
-        }
-    }));
     let observers = Observers {
-        reviews: Some(off_transcript),
         tracker,
         settings_broadcast,
     };
@@ -202,8 +116,6 @@ pub(crate) fn compose_workspace_features(
     let telegram_writes = tokio_util::task::TaskTracker::new();
     let telegram_persistence = telegram.persistence();
     let routes = compose_routes([
-        &create_pull_request_browser_routes(reviews.clone()),
-        &create_pull_request_review_routes(reviews.clone()),
         &create_app_settings_routes(settings.clone(), remote_settings.clone()),
         &create_telegram_routes(TelegramRouteServices {
             delivery: notifier.clone(),
@@ -215,7 +127,6 @@ pub(crate) fn compose_workspace_features(
         }),
     ])?;
     Ok(WorkspaceFeatures {
-        reviews,
         telegram_requests,
         telegram_writes,
         telegram_persistence,
@@ -224,55 +135,10 @@ pub(crate) fn compose_workspace_features(
     })
 }
 
-struct WorkspaceReviewArchive {
-    settings: Rc<SettingsStore>,
-    registry: Rc<ChatRegistry>,
-    chat_mutation_lock: Rc<KeyedLock>,
-}
-
-#[async_trait(?Send)]
-impl ArchiveReviewChat for WorkspaceReviewArchive {
-    async fn archive_chat(&self, chat_id: &str) -> ExecutorResult<()> {
-        let (settings, registry) = (&self.settings, &self.registry);
-        self.chat_mutation_lock
-            .run_exclusive(
-                &format!("chat:{chat_id}"),
-                || async move {
-                    if !settings.is_archived(chat_id) {
-                        let registry = registry.clone();
-                        settings
-                            .set_archived(chat_id.to_owned(), true, move |id| registry.has_chat(id))
-                            .await?;
-                    }
-                    Ok(())
-                },
-                None,
-            )
-            .await?
-    }
-}
-
-fn invalidated(sockets: &Rc<BrowserSockets>) -> Rc<dyn Fn(u64) -> ExecutorResult<()>> {
-    let sockets = Rc::downgrade(sockets);
-    Rc::new(move |revision| {
-        if let Some(sockets) = sockets.upgrade() {
-            let payload = serde_json::to_vec(&PullRequestReviewsInvalidatedMessage::new(revision))?;
-            sockets.publish(CHAT_TOPIC, &payload.into());
-        }
-        Ok(())
-    })
-}
-
 impl WorkspaceFeatures {
-    pub(crate) fn start(&self) -> ExecutorResult<()> {
-        self.reviews.start()
-    }
-
     pub(crate) fn stop(&mut self) {
-        self.observers.reviews.take();
         self.observers.tracker.stop();
         self.observers.settings_broadcast.stop();
-        self.reviews.stop();
     }
 
     pub(crate) async fn drain_telegram_routes(&self) {
@@ -287,16 +153,6 @@ impl WorkspaceFeatures {
         self.telegram_persistence.clone()
     }
 
-    pub(crate) async fn close(&self) {
-        self.observers.tracker.cancel_pending();
-        self.observers.settings_broadcast.cancel_pending();
-        self.reviews.close().await;
-    }
-
-    pub(crate) fn reviews(&self) -> Rc<PullRequestReviewsRuntime> {
-        self.reviews.clone()
-    }
-
     pub(crate) fn routes(&self) -> &RouteMap<Route> {
         &self.routes
     }
@@ -307,6 +163,5 @@ impl Drop for WorkspaceFeatures {
         self.stop();
         self.observers.tracker.cancel_pending();
         self.observers.settings_broadcast.cancel_pending();
-        self.reviews.close_blocking();
     }
 }

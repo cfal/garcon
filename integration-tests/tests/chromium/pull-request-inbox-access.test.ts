@@ -3,13 +3,12 @@ import { expect as browserExpect } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { GhStatusResponse } from '../../../contract/gh.js';
-import type { ConnectPullRequestRepository } from '../../../contract/pull-request-browser.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 import { expectServedWebBuild } from '../../support/workflow-browser.js';
 
-test('mobile opens the global PR inbox despite a cached failed GitHub check', async () => {
-  await withChromiumFixture('pull-request-inbox-access', async ({ page, integration, assertNoBrowserErrors }) => {
+test('mobile opens the project PR inbox despite a cached failed GitHub check', async () => {
+  await withChromiumFixture('pull-request-inbox-access', async ({ page, integration, assertNoBrowserErrors, consumeExpectedBrowserErrors }) => {
     let statusChecks = 0;
     await page.route('**/api/v1/gh/status?*', route => {
       statusChecks++;
@@ -22,7 +21,13 @@ test('mobile opens the global PR inbox despite a cached failed GitHub check', as
       await mkdir(directory, { recursive: true });
       await page.screenshot({ path: join(directory, `${name}.png`) });
     };
-    await page.goto(integration.garcon.baseUrl);
+    const { client, executionDirs } = integration;
+    const chatId = integration.newChatId();
+    const accepted = await client.startDirectChat({
+      chatId, projectPath: executionDirs.project, content: 'Synthetic project chat', agent: integration.directAgents.openAi,
+    });
+    await client.waitForTurnTerminal(chatId, accepted.turnId);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     await page.getByRole('button', { name: 'More actions', exact: true }).click();
     await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
     const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
@@ -37,51 +42,53 @@ test('mobile opens the global PR inbox despite a cached failed GitHub check', as
     await capture('inbox-access-menu-mobile');
     await page.getByRole('menuitem', { name: 'Open PRs', exact: true }).click();
     const inbox = page.locator('[data-workspace-surface-id="singleton:pull-requests"][aria-hidden="false"]');
-    await browserExpect(inbox.locator('[data-pr-inbox-connect]')).toBeVisible();
+    await browserExpect(inbox.locator('[data-pr-inbox-row$="#7"]')).toBeVisible();
     expect(statusChecks).toBe(1);
     await capture('inbox-access-mobile');
     await page.setViewportSize({ width: 1440, height: 900 });
-    await page.getByRole('tab', { name: 'PRs', exact: true }).click();
-    await browserExpect(inbox.locator('[data-pr-inbox-connect]')).toBeVisible();
+    const prsTab = page.getByRole('tab', { name: 'PRs', exact: true });
+    await prsTab.click();
+    await browserExpect(inbox.locator('[data-pr-inbox-row$="#7"]')).toBeVisible();
     await capture('inbox-access-desktop');
 
-    const { client, executionDirs } = integration;
     await expectServedWebBuild(integration.garcon.baseUrl);
     await page.reload();
-    await browserExpect(inbox.locator('[data-pr-inbox-connect]')).toBeVisible();
+    await browserExpect(prsTab).toHaveAttribute('aria-selected', 'false');
+    await prsTab.click();
+    await browserExpect(prsTab).toHaveAttribute('aria-selected', 'true');
+    await browserExpect(inbox.locator('[data-pr-inbox-row$="#7"]')).toBeVisible();
     const requests: string[] = [];
-    page.on('request', request => requests.push(new URL(request.url()).pathname));
-    await inbox.locator('[data-pr-inbox-connect]').click();
-    const dialog = page.locator('[data-pr-connections]');
-    await dialog.getByRole('combobox', { name: 'Executor', exact: true }).selectOption('local');
-    await dialog.getByRole('textbox', { name: 'Absolute checkout path', exact: true }).fill(executionDirs.project);
-    const connecting = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/connections');
-    await dialog.getByRole('button', { name: 'Connect repository', exact: true }).click();
-    const connected = await connecting;
-    expect(connected.status()).toBe(200);
-    expect(connected.request().postDataJSON()).toEqual({
-      executorId: 'local', projectPath: executionDirs.project,
-    } satisfies ConnectPullRequestRepository);
-    await browserExpect(dialog.locator('[data-pr-connection]')).toContainText('@synthetic-viewer');
-    await browserExpect(dialog.getByRole('link', { name: 'git.example.invalid/demo/browser' })).toBeVisible();
-    await browserExpect(dialog.getByRole('button', { name: 'Disconnect', exact: true })).toHaveCount(0);
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    const row = inbox.locator('[data-pr-inbox-row]');
+    page.on('request', request => requests.push(request.method() + ' ' + new URL(request.url()).pathname));
+    const row = inbox.locator('[data-pr-inbox-row$="#7"]');
     await browserExpect(row).toContainText('Synthetic browser pull');
-
+    const refresh = inbox.getByRole('button', { name: 'Refresh pull requests', exact: true });
+    await page.route('**/api/v1/gh/pull-requests?**', route => route.fulfill({
+      status: 503, json: { error: 'Synthetic list failure', errorCode: 'GH_OPERATION_FAILED' },
+    }), { times: 1 });
+    await refresh.click();
+    await browserExpect(inbox.getByRole('alert')).toContainText('Synthetic list failure');
+    await browserExpect(row).toContainText('Synthetic browser pull');
+    consumeExpectedBrowserErrors(['console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)']);
     await writeFile(join(executionDirs.project, 'gh-fixture.json'), JSON.stringify({
-      ...githubFixture, fail: { 'api graphql': 'Synthetic scan failure' },
+      ...githubFixture, pulls: [{ number: 7, title: 'Updated browser pull' }],
     }));
-    await inbox.locator('[data-pr-repositories-button]').click();
-    const scan = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/scan');
-    await dialog.getByRole('button', { name: 'Scan now', exact: true }).click();
-    expect((await scan).status()).toBe(202);
-    await browserExpect(dialog.locator('[data-pr-connection] [role="status"]')).toContainText('Synthetic scan failure');
-    await dialog.getByRole('button', { name: 'Close', exact: true }).click();
-    await browserExpect(row).toContainText('Synthetic browser pull');
-    expect(requests.filter(path => path.startsWith('/api/v1/workflows') || path.startsWith('/api/v1/pull-request-reviews'))).toEqual([]);
-    expect((await client.listChats()).sessions).toEqual([]);
-    expect(await Bun.file(join(executionDirs.project, 'gh-comments.json')).exists()).toBe(false);
+    const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-requests');
+    await inbox.getByRole('button', { name: 'Retry', exact: true }).click();
+    const response = await refreshed;
+    expect(response.status()).toBe(200);
+    expect(response.request().method()).toBe('GET');
+    expect(Object.fromEntries(new URL(response.url()).searchParams)).toMatchObject({
+      executorId: 'local', project: executionDirs.project,
+    });
+    await browserExpect(row).toContainText('Updated browser pull');
+    await row.click();
+    await inbox.locator('[data-pr-tab="checks"]').click();
+    await browserExpect(inbox.getByText('Synthetic build', { exact: true })).toBeVisible();
+    await inbox.locator('[data-pr-tab="changes"]').click();
+    await browserExpect(inbox.getByText('+changed', { exact: true })).toBeVisible();
+    await browserExpect(inbox.locator('[data-pr-detail] textarea')).toHaveCount(0);
+    expect(requests.filter(path => path.includes('/api/v1/workflows') || (path.includes('/api/v1/gh/') && !path.startsWith('GET ')))).toEqual([]);
+    expect((await client.listChats()).sessions).toHaveLength(1);
     assertNoBrowserErrors();
   }, undefined, {
     executionBackend: 'local',
@@ -104,4 +111,5 @@ const githubFixture = {
   owner: 'demo',
   repository: 'browser',
   pulls: [{ number: 7, title: 'Synthetic browser pull' }],
+  statusChecks: [{ __typename: 'CheckRun', name: 'Synthetic build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
 };

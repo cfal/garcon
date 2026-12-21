@@ -21,7 +21,6 @@ use garcon_stores::workflows::{
 use super::{
     WorkflowDriver,
     observe::{Intake, Recorded, Watched},
-    pr_permissions::wait_for_expiry,
 };
 
 const SIGNAL_SCRIPT_DEADLINE: Duration = Duration::from_secs(3);
@@ -102,7 +101,6 @@ impl WorkflowDriver {
             biased;
             () = self.cancel.cancelled() => false,
             () = watched.live.cancelling.cancelled() => false,
-            () = wait_for_expiry(watched.permissions.as_ref()) => false,
             () = tokio::time::sleep_until(deadline) => false,
             ready = async {
                 self.wait_signal_admission(watched, intake).await
@@ -127,7 +125,6 @@ impl WorkflowDriver {
             biased;
             () = self.cancel.cancelled() => None,
             () = cancel.cancelled() => None,
-            () = wait_for_expiry(watched.permissions.as_ref()) => None,
             () = tokio::time::sleep_until(deadline) => None,
             reply = executor.step(ScriptStepRequest {
                 libraries: vec![],

@@ -8,7 +8,8 @@ use garcon_contract::{
     garcon_agent_request::GarconAgentRequestOptions,
     garcon_agent_result::{
         AgentChildAdmissionOutcome, AgentChildOutcome, AgentChildOutcomeNoticeDetail,
-        AgentChildRejectionReason, ChildResultBase,
+        AgentChildRejectionReason, ChildResultBase, bound_agent_child_result,
+        parse_agent_child_outcome,
     },
     garcon_command_results::{
         AgentCommandCorrelation, AgentCommandOutcomeNoticeDetail, AgentScheduleFailureReason,
@@ -66,6 +67,7 @@ impl Ports {
                             TranscriptNoticeDetail::ChatIdDisclosure,
                             chat_id_disclosure_content(&id),
                         ),
+                        None,
                     )
                     .await?;
                 }
@@ -117,7 +119,11 @@ impl Ports {
                                     .cloned()
                                     .map(|chat_id| InterAgentMessageResult::Failed {
                                         chat_id,
-                                        reason: InterAgentMessageFailureReason::Disabled,
+                                        reason: if ScriptUsage::is_denial(&error) {
+                                            InterAgentMessageFailureReason::Disabled
+                                        } else {
+                                            InterAgentMessageFailureReason::TargetUnavailable
+                                        },
                                     })
                                     .collect(),
                                 None,
@@ -134,6 +140,7 @@ impl Ports {
                         TranscriptNoticeDetail::InterAgentMessageOutcome { results },
                         String::new(),
                     ),
+                    None,
                 )
                 .await?;
                 return Ok(());
@@ -251,64 +258,34 @@ impl Ports {
                 AgentScheduleOutcomeNoticeDetail::new(correlation, outcome),
             );
             return self
-                .legacy_reply(invocation, signal, disclosure, formatted(detail)?)
+                .legacy_reply(invocation, signal, disclosure, formatted(detail)?, None)
                 .await;
         }
-        let mut result = self.operations.call(request).await;
-        let detail = if let Some((kind, legacy)) = kind.zip(legacy_child) {
-            let outcome = match result.answer {
-                Ok(
-                    ScriptCallResult::StartChat(receipt) | ScriptCallResult::ResumeChat(receipt),
-                ) => AgentChildAdmissionOutcome::Accepted {
-                    chat_id: receipt.chat_id.to_string(),
-                },
-                _ if result
-                    .effect
-                    .as_ref()
-                    .is_some_and(|effect| effect.status() == ScriptEffectStatus::Unknown) =>
-                {
-                    let chat_id = match result.effect.as_ref() {
-                        Some(ScriptEffect::StartChat { chat_id, .. }) => {
-                            chat_id.as_ref().map(ToString::to_string)
-                        }
-                        Some(ScriptEffect::ResumeChat { chat_id, .. }) => Some(chat_id.to_string()),
-                        _ => None,
-                    };
-                    AgentChildAdmissionOutcome::OutcomeUnknown { chat_id }
-                }
-                _ => AgentChildAdmissionOutcome::Rejected {
-                    reason: if result.effect.is_some() {
-                        AgentChildRejectionReason::ActionFailed
-                    } else {
-                        AgentChildRejectionReason::Disabled
-                    },
-                    chat_id: None,
-                },
-            };
-            Some(child_detail(
-                kind,
-                ChildResultBase {
-                    request: legacy,
-                    correlation,
-                    outcome: AgentChildOutcome::Admission(outcome),
-                },
-            ))
-        } else {
-            None
+        let mut admission = None;
+        let result = self
+            .operations
+            .call_with_admission(request, &mut admission)
+            .await;
+        let Some((kind, legacy)) = kind.zip(legacy_child) else {
+            return Ok(());
         };
-        if let Some(detail) = detail {
-            self.legacy_reply(
-                invocation,
-                signal,
-                result.disclosure.take(),
-                formatted(detail)?,
-            )
-            .await?;
-        }
-        if let Some(notify) = result.after_result {
-            notify();
-        }
-        Ok(())
+        let outcome = child_admission(admission, &result);
+        let detail = child_detail(
+            kind,
+            ChildResultBase {
+                request: legacy,
+                correlation,
+                outcome: AgentChildOutcome::Admission(outcome),
+            },
+        );
+        self.legacy_reply(
+            invocation,
+            signal,
+            result.disclosure,
+            formatted(detail)?,
+            result.after_result,
+        )
+        .await
     }
 
     async fn legacy_ticket(
@@ -369,19 +346,12 @@ impl Ports {
             outcome,
         )?;
         let projected = serde_json::to_value(projected)?;
-        let content = garcon_ticket_result_content(&projected);
-        let detail = parse_ticket_command_outcome(ticket_command_outcome(&projected).as_value())
-            .ok_or("Invalid legacy ticket outcome")?;
         self.legacy_reply(
             invocation,
             signal,
             result.disclosure,
-            (
-                "Ticket command",
-                ticket_command_notice_text(&detail),
-                TranscriptNoticeDetail::TicketCommandOutcome(detail),
-                content,
-            ),
+            ticket_reply(&projected)?,
+            None,
         )
         .await
     }
@@ -391,7 +361,8 @@ impl Ports {
         invocation: &ScriptInvocation,
         signal: &CancellationToken,
         proof: Option<ScriptDisclosureGuard>,
-        (title, summary, detail, content): LegacyReply,
+        (title, summary, detail, content): LegacyReply<impl Into<Option<&'static str>>>,
+        after_result: Option<Box<dyn FnOnce()>>,
     ) -> ExecutorResult<()> {
         let origin = &invocation.origin;
         let chat = origin.ledger_key.chat_id();
@@ -414,7 +385,7 @@ impl Ports {
                         chat,
                         &origin.view_id,
                         TranscriptNoticeInput {
-                            title: Some(title),
+                            title: title.into(),
                             content: &summary,
                             detail: Some(&detail),
                             at: Some(&invocation.at),
@@ -423,27 +394,60 @@ impl Ports {
                     Ok(())
                 },
             )
+            .await;
+        let delivery = async {
+            if !expects_reply {
+                return Ok(());
+            }
+            let proof = proof.clone();
+            self.deliver_follow_up(
+                invocation,
+                signal,
+                ScriptUsageKind::Legacy,
+                content,
+                move || proof.as_ref().is_none_or(|proof| proof()),
+            )
             .await
-            .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?;
-        if published.is_none() {
-            suppress(ScriptFollowUpSuppression::Stale);
-            return Ok(());
-        }
-        if !expects_reply {
-            return Ok(());
-        }
-        self.deliver_follow_up(
-            invocation,
-            signal,
-            ScriptUsageKind::Legacy,
-            content,
-            move || proof.as_ref().is_none_or(|proof| proof()),
+        };
+        finish_legacy_reply(
+            published,
+            suppress,
+            delivery,
+            || {
+                !signal.is_cancelled()
+                    && self.scope.is_current(origin)
+                    && proof.as_ref().is_none_or(|proof| proof())
+            },
+            after_result,
         )
         .await
     }
 }
 
-type LegacyReply = (&'static str, String, TranscriptNoticeDetail, String);
+async fn finish_legacy_reply(
+    published: ExecutorResult<Option<()>>,
+    suppress: impl Fn(ScriptFollowUpSuppression),
+    delivery: impl Future<Output = ExecutorResult<()>>,
+    current: impl FnOnce() -> bool,
+    after_result: Option<Box<dyn FnOnce()>>,
+) -> ExecutorResult<()> {
+    if published
+        .inspect_err(|_| suppress(ScriptFollowUpSuppression::Unavailable))?
+        .is_none()
+    {
+        suppress(ScriptFollowUpSuppression::Stale);
+        return Ok(());
+    }
+    let delivered = delivery.await;
+    if let Some(notify) = after_result
+        && current()
+    {
+        notify();
+    }
+    delivered
+}
+
+type LegacyReply<T = &'static str> = (T, String, TranscriptNoticeDetail, String);
 
 fn formatted(detail: AgentCommandOutcomeNoticeDetail) -> ExecutorResult<LegacyReply> {
     Ok((
@@ -465,7 +469,7 @@ pub(super) fn child_terminal(
     result: &ScriptChildResult,
     request: GarconAgentRequestOptions,
 ) -> Option<LegacyReply> {
-    formatted(child_detail(
+    let detail = child_detail(
         result.kind,
         ChildResultBase {
             request,
@@ -475,6 +479,240 @@ pub(super) fn child_terminal(
             },
             outcome: AgentChildOutcome::Terminal(result.outcome.clone()),
         },
+    );
+    let bounded = bound_agent_child_result(&serde_json::to_value(detail).ok()?);
+    formatted(AgentCommandOutcomeNoticeDetail::Child(
+        parse_agent_child_outcome(&bounded)?,
     ))
     .ok()
+}
+
+fn ticket_reply(
+    projected: &serde_json::Value,
+) -> ExecutorResult<LegacyReply<Option<&'static str>>> {
+    let content = garcon_ticket_result_content(projected);
+    let detail = parse_ticket_command_outcome(ticket_command_outcome(projected).as_value())
+        .ok_or("Invalid legacy ticket outcome")?;
+    Ok((
+        None,
+        ticket_command_notice_text(&detail),
+        TranscriptNoticeDetail::TicketCommandOutcome(detail),
+        content,
+    ))
+}
+
+fn child_admission(
+    admission: Option<AgentChildAdmissionOutcome>,
+    result: &ScriptHostOutcome,
+) -> AgentChildAdmissionOutcome {
+    admission.unwrap_or_else(|| match &result.answer {
+        Ok(ScriptCallResult::StartChat(receipt) | ScriptCallResult::ResumeChat(receipt)) => {
+            AgentChildAdmissionOutcome::Accepted {
+                chat_id: receipt.chat_id.to_string(),
+            }
+        }
+        _ if result
+            .effect
+            .as_ref()
+            .is_some_and(|effect| effect.status() == ScriptEffectStatus::Unknown) =>
+        {
+            let chat_id = match result.effect.as_ref() {
+                Some(ScriptEffect::StartChat { chat_id, .. }) => {
+                    chat_id.as_ref().map(ToString::to_string)
+                }
+                Some(ScriptEffect::ResumeChat { chat_id, .. }) => Some(chat_id.to_string()),
+                _ => None,
+            };
+            AgentChildAdmissionOutcome::OutcomeUnknown { chat_id }
+        }
+        _ => AgentChildAdmissionOutcome::Rejected {
+            reason: if result.answer.as_ref().is_err_and(ScriptUsage::is_denial) {
+                AgentChildRejectionReason::Disabled
+            } else {
+                AgentChildRejectionReason::ActionFailed
+            },
+            chat_id: None,
+        },
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn published_admission_starts_completion_after_one_uncertain_delivery() {
+        let events = Rc::new(RefCell::new(Vec::new()));
+        let notified = events.clone();
+        let result = finish_legacy_reply(
+            Ok(Some(())),
+            |_| panic!("published notice was suppressed"),
+            async {
+                events.borrow_mut().push("attempt");
+                tokio::task::yield_now().await;
+                events.borrow_mut().push("uncertain");
+                Err("unknown steering outcome".into())
+            },
+            || true,
+            Some(Box::new(move || notified.borrow_mut().push("completion"))),
+        )
+        .await;
+        assert_eq!(result.unwrap_err().to_string(), "unknown steering outcome");
+        assert_eq!(*events.borrow(), ["attempt", "uncertain", "completion"]);
+    }
+
+    #[tokio::test]
+    async fn unpublished_admission_never_delivers_or_starts_completion() {
+        for publication in [Ok(None), Err("append failed".into())] {
+            let failed = publication.is_err();
+            let result = finish_legacy_reply(
+                publication,
+                |reason| {
+                    assert!(matches!(
+                        (failed, reason),
+                        (true, ScriptFollowUpSuppression::Unavailable)
+                            | (false, ScriptFollowUpSuppression::Stale)
+                    ))
+                },
+                async { panic!("unpublished acknowledgment") },
+                || unreachable!(),
+                Some(Box::new(|| panic!("unpublished completion"))),
+            )
+            .await;
+            assert_eq!(result.is_err(), failed);
+        }
+    }
+
+    #[tokio::test]
+    async fn revocation_during_acknowledgment_prevents_completion() {
+        let current = std::cell::Cell::new(true);
+        finish_legacy_reply(
+            Ok(Some(())),
+            |_| unreachable!(),
+            async {
+                current.set(false);
+                Ok(())
+            },
+            || current.get(),
+            Some(Box::new(|| panic!("revoked completion"))),
+        )
+        .await
+        .unwrap();
+    }
+
+    #[test]
+    fn completed_child_receipts_bound_output_in_both_notice_and_control_input() {
+        use garcon_contract::garcon_agent_result::{
+            AgentChildCompleteness, AgentChildOutput, AgentChildOutputReason,
+            AgentChildTerminalOutcome, GARCON_AGENT_OUTPUT_MAX_BYTES, parse_garcon_agent_result,
+        };
+
+        let limit = GARCON_AGENT_OUTPUT_MAX_BYTES;
+        for (kind, text, oversized) in [
+            (ScriptChildKind::StartChat, "x".repeat(limit), false),
+            (ScriptChildKind::StartChat, "x".repeat(limit + 1), true),
+            (
+                ScriptChildKind::ResumeChat,
+                "界".repeat(limit / 3 + 1),
+                true,
+            ),
+            (ScriptChildKind::ResumeChat, "&".repeat(limit), true),
+        ] {
+            let request = GarconAgentRequestOptions {
+                reference: "startup".into(),
+                asynchronous: false,
+            };
+            let output = AgentChildOutput::Available {
+                completeness: AgentChildCompleteness::Complete,
+                text,
+            };
+            let completed = |output| AgentChildTerminalOutcome::Completed {
+                chat_id: "1796000000000501".into(),
+                output,
+            };
+            let result = ScriptChildResult {
+                request_view_id: "00000000-0000-4000-8000-000000000001".into(),
+                request_ordinal: 30,
+                call_index: 0,
+                kind,
+                turn_id: "synthetic-turn".into(),
+                reference: Some(request.reference.clone()),
+                outcome: completed(output.clone()),
+            };
+            let (_, _, notice, content) = child_terminal(&result, request.clone()).unwrap();
+            let expected = ChildResultBase {
+                request,
+                correlation: AgentCommandCorrelation {
+                    request_view_id: result.request_view_id,
+                    request_ordinal: 30,
+                },
+                outcome: AgentChildOutcome::Terminal(completed(if oversized {
+                    AgentChildOutput::Unavailable {
+                        reason: AgentChildOutputReason::TooLarge,
+                    }
+                } else {
+                    output
+                })),
+            };
+            let expected = match kind {
+                ScriptChildKind::StartChat => {
+                    AgentChildOutcomeNoticeDetail::AgentStartOutcome(expected)
+                }
+                ScriptChildKind::ResumeChat => {
+                    AgentChildOutcomeNoticeDetail::AgentResumeOutcome(expected)
+                }
+            };
+            let TranscriptNoticeDetail::AgentCommandOutcome(
+                AgentCommandOutcomeNoticeDetail::Child(actual),
+            ) = notice
+            else {
+                panic!("missing child outcome");
+            };
+            assert_eq!(actual, expected);
+            assert_eq!(parse_garcon_agent_result(&content), Some(expected));
+        }
+    }
+
+    #[test]
+    fn ticket_outcomes_have_no_title_and_retain_the_result() {
+        let result = serde_json::json!({
+            "requestViewId":"00000000-0000-4000-8000-000000000001",
+            "requestOrdinal":1,"command":"list","status":"ok","data":[]
+        });
+        let (title, _, detail, reply) = ticket_reply(&result).unwrap();
+        assert_eq!(title, None);
+        assert!(matches!(
+            detail,
+            TranscriptNoticeDetail::TicketCommandOutcome(_)
+        ));
+        assert_eq!(reply, garcon_ticket_result_content(&result));
+    }
+
+    #[test]
+    fn selection_rejections_are_distinct_from_permission_denials() {
+        use AgentChildRejectionReason::{AmbiguousProvider, Disabled, UnknownModel};
+        let rejected = |reason| AgentChildAdmissionOutcome::Rejected {
+            reason,
+            chat_id: None,
+        };
+        let mut result = ScriptHostOutcome {
+            answer: Err(operations::error(
+                0,
+                "start_chat",
+                "START_REFUSED",
+                "Unavailable",
+            )),
+            effect: None,
+            disclosure: None,
+            after_result: None,
+        };
+        for reason in [UnknownModel, AmbiguousProvider] {
+            assert_eq!(
+                child_admission(Some(rejected(reason)), &result),
+                rejected(reason)
+            );
+        }
+        result.answer = Err(operations::error(0, "start_chat", "USER_DENIED", "Denied"));
+        assert_eq!(child_admission(None, &result), rejected(Disabled));
+    }
 }

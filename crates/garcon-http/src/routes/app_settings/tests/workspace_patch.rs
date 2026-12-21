@@ -55,23 +55,6 @@ async fn rejects_malformed_transcript_search_settings() {
 }
 
 #[tokio::test]
-async fn rejects_malformed_agent_command_settings_without_mutation() {
-    let f = Fixture::new().await;
-    for commands in [
-        json!(false),
-        json!({"enabled":"no"}),
-        json!({"sendMessage":0}),
-    ] {
-        reject_patch(
-            &f,
-            json!({"features":{"agentCommands":commands}}),
-            "INVALID_REMOTE_SETTINGS",
-        )
-        .await;
-    }
-}
-
-#[tokio::test]
 async fn rejects_invalid_generation_prompt_patches_before_persistence() {
     let f = Fixture::new().await;
     for ui in [
@@ -154,11 +137,7 @@ impl AppSettingsHost for SelectionHost {
         .into())
     }
 
-    async fn set_search_enabled(
-        &self,
-        _: bool,
-        _: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, _: bool) -> Result<(), SearchSettingsError> {
         panic!("the settings patch does not request maintenance")
     }
 }
@@ -208,7 +187,7 @@ async fn rejects_unsupported_generation_efforts_before_mutating_settings() {
     let selection = json!({"agentId":"amp","model":"medium","thinkingMode":"high"});
     for target in garcon_contract::settings::GENERATION_UI_SETTING_KEYS {
         let input = json!({"ui":{(target):selection},
-            "paths":{"lastDir":"/must-not-write"}, "features":{"agentCommands":{"enabled":false}}});
+            "paths":{"lastDir":"/must-not-write"}, "features":{"transcriptSearch":{"enabled":true}}});
         let (status, body) = call(
             &routes,
             Method::PUT,
@@ -279,29 +258,16 @@ impl AppSettingsHost for SearchHost {
         panic!("the feature patch does not change a generation selection")
     }
 
-    async fn set_search_enabled(
-        &self,
-        enabled: bool,
-        patch: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, enabled: bool) -> Result<(), SearchSettingsError> {
         assert!(self.idle_disabled.get());
         assert!(enabled);
-        assert!(patch.transcript_search.is_none());
-        assert_eq!(
-            json!(patch.agent_commands.unwrap()),
-            json!({
-                "enabled":true, "chatIdDiscovery":true, "sendMessage":false,
-                "startAgent":true, "resumeAgent":true, "schedule":true, "tickets":true,
-            })
-        );
         self.updates.set(self.updates.get() + 1);
         Ok(())
     }
 }
 
 #[tokio::test]
-async fn forwards_the_complete_agent_command_object_through_unbounded_transcript_search_maintenance()
- {
+async fn disables_idle_timeout_before_transcript_search_maintenance() {
     let f = Fixture::new().await;
     let before = f.store.feature_settings();
     let host = Rc::new(SearchHost {
@@ -313,7 +279,7 @@ async fn forwards_the_complete_agent_command_object_through_unbounded_transcript
         f.store.clone(),
         host.clone(),
         json!({"features":{
-            "transcriptSearch":{"enabled":true}, "agentCommands":{"sendMessage":false},
+            "transcriptSearch":{"enabled":true},
         }}),
         || host.idle_disabled.set(true),
         &HttpRouteContext::new(Some(ServerPrincipal::Local), ([127, 0, 0, 1], 12345).into()),
