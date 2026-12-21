@@ -40,7 +40,12 @@ fn spawn_fork(
     permission: Option<PermissionMode>,
 ) -> JoinHandle<ExecutorResult<String>> {
     let runtime = runtime.clone();
-    spawn_local(async move { runtime.fork_session(SOURCE, options, permission).await })
+    spawn_local(async move {
+        runtime
+            .fork_session(SOURCE, options, permission)
+            .await
+            .map(|fork| fork.id)
+    })
 }
 
 fn fork_options(signal: Option<AbortSignal>) -> OpenCodeForkOptions {
@@ -61,6 +66,7 @@ fn protected_fork(
             runtime
                 .fork_session(SOURCE, fork_options(signal), None)
                 .await
+                .map(|fork| fork.id)
         }
     })
 }

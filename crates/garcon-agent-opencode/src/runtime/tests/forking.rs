@@ -342,6 +342,42 @@ async fn retargets_a_preserved_seed_receipt_onto_the_forked_session() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn rejects_late_fork_replies_after_process_replacement() {
+    LocalSet::new()
+        .run_until(async {
+            let replies = [
+                (OpenCodeRequest::SessionFork, json!({"id":CHILD})),
+                (OpenCodeRequest::SessionUpdate, json!({})),
+                (OpenCodeRequest::SessionGet, json!({"directory":DIRECTORY})),
+                (OpenCodeRequest::SessionMessages, stored_seed()),
+            ];
+            for (index, (stage, reply)) in replies.iter().enumerate() {
+                let mut first = ScriptedEndpoint::new();
+                let mut second = ScriptedEndpoint::new();
+                let runtime = runtime(&[&first.instance, &second.instance]);
+                let outcome = spawn_fork(&runtime, seeded_fork_request());
+                for (operation, data) in &replies[..index] {
+                    first.request(*operation).await.success(data.clone());
+                }
+                let pending = first.request(*stage).await;
+                let mut retired = first.exit(&runtime).await;
+                runtime.get_client().await.unwrap();
+                pending.success(reply.clone());
+                delete_scoped_child(&mut second).await;
+                let failure = outcome.await.unwrap().unwrap_err();
+                assert!(
+                    failure.to_string().contains("retired"),
+                    "{stage:?}: {failure}"
+                );
+                assert!(retired.try_recv().is_err());
+                assert!(second.requests.try_recv().is_err());
+                runtime.shutdown().await;
+            }
+        })
+        .await;
+}
+
+#[tokio::test(start_paused = true)]
 async fn deletes_the_child_when_successful_seed_loading_races_admission_cancellation() {
     LocalSet::new()
         .run_until(async {

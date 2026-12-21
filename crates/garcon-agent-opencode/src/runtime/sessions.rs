@@ -7,7 +7,7 @@ use garcon_interface::{
 
 use super::{
     super::{
-        endpoint_coordinator::OpenCodeForkOptions,
+        endpoint_coordinator::{OpenCodeFork, OpenCodeForkOptions},
         permissions::map_permission_mode,
         runtime_types::OpenCodeSessionSettingsPatch,
         sdk_result::{
@@ -168,12 +168,12 @@ impl OpenCodeRuntime {
         self.endpoint.run_protected_native_fork(operation)
     }
 
-    pub async fn fork_session(
+    pub(crate) async fn fork_session(
         self: &Rc<Self>,
         source_id: &str,
         options: OpenCodeForkOptions,
         permission_mode: Option<PermissionMode>,
-    ) -> ExecutorResult<String> {
+    ) -> ExecutorResult<OpenCodeFork> {
         if self
             .session(garcon_js::trim(source_id))
             .is_some_and(|session| {
@@ -194,12 +194,15 @@ impl OpenCodeRuntime {
         }
         let scope = create_open_code_request_scope(options.project_path.as_deref());
         let signal = options.signal.clone();
-        let id = self
+        let fork = self
             .endpoint
             .fork_session(
                 source_id,
                 options,
-                |request| self.run_request(request),
+                |instance, request| async move {
+                    self.assert_instance_current(&instance)?;
+                    self.run_request(request).await
+                },
                 |client, id, scope| async move {
                     self.delete_session_best_effort(id, scope, Some((client, None)))
                         .await;
@@ -207,60 +210,54 @@ impl OpenCodeRuntime {
                 },
             )
             .await?;
-        if let Some(signal) = signal.as_ref().filter(|signal| signal.aborted()) {
-            self.delete_session_best_effort(id.clone(), scope.clone(), None)
-                .await;
-            signal.throw_if_aborted()?;
-        }
-        if let Some(mode) = permission_mode {
-            let update = self
-                .with_client_lease(
-                    |client| async {
-                        let mut params = session_params(&id);
-                        params.insert(
-                            "permission".to_owned(),
-                            json!(map_permission_mode(mode.as_str())),
-                        );
-                        let result = self
-                            .scoped_request(
-                                "OpenCode fork permission update",
-                                client,
-                                OpenCodeRequest::SessionUpdate,
-                                params,
-                                &scope,
-                                OpenCodeRequestControl {
-                                    signal: signal.clone(),
-                                    timeout: OpenCodeRequestTimeout::Unbounded,
-                                },
-                            )
-                            .await?;
-                        throw_open_code_result_error(
-                            &result,
-                            "Failed to apply OpenCode fork permission mode",
-                        )?;
-                        if let Some(signal) = &signal {
-                            signal.throw_if_aborted()?;
-                        }
-                        Ok(())
-                    },
-                    signal.clone(),
-                )
-                .await;
-            if let Err(failure) = update {
-                self.delete_session_best_effort(id, scope, None).await;
-                if let Some(signal) = &signal {
-                    signal.throw_if_aborted()?;
-                }
-                return Err(AgentIntegrationError::new(
-                    Code::TRANSCRIPT_UNAVAILABLE,
-                    failure.to_string(),
-                    true,
-                    None,
-                )
-                .into());
+        let update: ExecutorResult<()> = async {
+            self.assert_instance_current(fork.instance())?;
+            if let Some(signal) = &signal {
+                signal.throw_if_aborted()?;
             }
+            let Some(mode) = permission_mode else {
+                return Ok(());
+            };
+            let mut params = session_params(&fork.id);
+            params.insert(
+                "permission".to_owned(),
+                json!(map_permission_mode(mode.as_str())),
+            );
+            let result = self
+                .scoped_request(
+                    "OpenCode fork permission update",
+                    fork.instance().client.clone(),
+                    OpenCodeRequest::SessionUpdate,
+                    params,
+                    &scope,
+                    OpenCodeRequestControl {
+                        signal: signal.clone(),
+                        timeout: OpenCodeRequestTimeout::Unbounded,
+                    },
+                )
+                .await?;
+            if let Some(signal) = &signal {
+                signal.throw_if_aborted()?;
+            }
+            self.assert_instance_current(fork.instance())?;
+            throw_open_code_result_error(&result, "Failed to apply OpenCode fork permission mode")?;
+            Ok(())
         }
-        Ok(id)
+        .await;
+        if let Err(failure) = update {
+            self.delete_session_best_effort(fork.id, scope, None).await;
+            if let Some(signal) = &signal {
+                signal.throw_if_aborted()?;
+            }
+            return Err(AgentIntegrationError::new(
+                Code::TRANSCRIPT_UNAVAILABLE,
+                failure.to_string(),
+                true,
+                None,
+            )
+            .into());
+        }
+        Ok(fork)
     }
 
     pub async fn discard_session(self: &Rc<Self>, id: &str, project_path: Option<&str>) {
