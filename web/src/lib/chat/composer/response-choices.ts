@@ -178,7 +178,6 @@ function precedingPrompt(lines: readonly string[], start: number, boundary: numb
 
 function adjacentPrompt(lines: readonly string[], block: ChoiceBlock, before: NearbyPrompt | null, afterBoundary: number): NearbyPrompt | null {
 	const after = lines.slice(block.end + 1, afterBoundary).filter((line) => line.trim());
-	// A later question or substantial prose makes an earlier list ambiguous.
 	if (after.length > 2 || after.join('\n').length > MAX_PROMPT_LENGTH) return null;
 	if (after.some((line) => /^(?:\s*(?:[-+*]\s|\d+[.)]\s|[A-Za-z][.)]\s|>|\|)| {4}|\t)/.test(line)))
 		return null;
@@ -192,7 +191,6 @@ function adjacentPrompt(lines: readonly string[], block: ChoiceBlock, before: Ne
 	return before ?? (trailingPrompt ? { index: lines.indexOf(trailingPrompt, block.end + 1), prompt: displayText(trailingPrompt) } : null);
 }
 
-// Bounds work and refuses Markdown structures whose list meaning is ambiguous.
 export function parseResponseChoices(content: string): ResponseChoiceSet | null {
 	if (content.length > MAX_CONTENT_LENGTH || !content.trim()) return null;
 	if (/^\s*(?:`{3,}|~{3,}|\|)/m.test(content)) return null;

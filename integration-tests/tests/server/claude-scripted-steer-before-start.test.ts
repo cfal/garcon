@@ -21,8 +21,6 @@ async function apiFailure(request: Promise<unknown>): Promise<GarconApiError> {
   throw new Error('Expected the request to fail');
 }
 
-// Each chat's first turn waits in Claude's SessionStart hook until the test opens the gate, so
-// the turn is admitted and running in Garcon while Claude cannot take steering input yet.
 describe('scripted Claude steering before the turn can take it', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
 

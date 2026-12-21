@@ -14,7 +14,6 @@
 		count: number;
 		isCollapsed: boolean;
 		containsSelectedChat?: boolean;
-		/** Draws a rule above the header to separate it from the preceding group. */
 		separated?: boolean;
 		icon?: Snippet;
 		label: Snippet;
@@ -36,7 +35,6 @@
 		...rest
 	}: SidebarGroupHeaderProps = $props();
 
-	// Executors are the top of the tree; projects and section labels recede so chats stay prominent.
 	const levelClasses: Record<SidebarGroupHeaderLevel, string> = {
 		executor: 'gap-2 text-[13px] font-semibold text-foreground',
 		project: 'gap-1.5 text-xs font-medium text-muted-foreground',
@@ -53,7 +51,6 @@
 	)}
 	data-sidebar-group-header
 >
-	<!-- Actions sit outside the heading so its accessible name stays the group label. -->
 	<div class="h-full min-w-0 flex-1" role="heading" aria-level={depth + 2}>
 		<button
 			type="button"
@@ -76,7 +73,6 @@
 			/>
 			{@render icon?.()}
 			{@render label()}
-			<!-- An expanded group lists its chats, so only a collapsed group summarizes them. -->
 			{#if isCollapsed}
 				<span
 					class={cn(

@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { ApiError } from '$lib/api/client';
 import { PreamblesStore } from '../preambles-store.svelte';
-import type { Preamble, PreamblesSnapshot } from '$shared/preambles';
+import { PREAMBLE_ERROR_CODES, type Preamble, type PreamblesSnapshot } from '$shared/preambles';
 
 function preamble(id: string): Preamble {
 	return {
@@ -20,6 +20,13 @@ function preamble(id: string): Preamble {
 function snapshot(revision: number, ids: string[]): PreamblesSnapshot {
 	return { revision, preambles: ids.map(preamble) };
 }
+
+const editedDefinition = {
+	enabled: true,
+	title: 'Edited preamble a',
+	content: 'Edited content a',
+	scope: { type: 'global' as const },
+};
 
 describe('PreamblesStore', () => {
 	it('publishes invalidations without eagerly loading the catalog', async () => {
@@ -92,18 +99,7 @@ describe('PreamblesStore', () => {
 		const store = new PreamblesStore({ get, update });
 		store.applySnapshot(snapshot(3, ['a']));
 
-		await expect(
-			store.update(
-				'a',
-				{
-					enabled: true,
-					title: 'Edited preamble a',
-					content: 'Edited content a',
-					scope: { type: 'global' },
-				},
-				3,
-			),
-		).rejects.toBe(conflict);
+		await expect(store.update('a', editedDefinition, 3)).rejects.toBe(conflict);
 
 		expect(update).toHaveBeenCalledWith(expect.objectContaining({ expectedRevision: 3 }));
 		expect(get).toHaveBeenCalledOnce();
@@ -119,16 +115,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refresh();
 
-		const updating = store.update(
-			'a',
-			{
-				enabled: true,
-				title: 'Edited preamble a',
-				content: 'Edited content a',
-				scope: { type: 'global' },
-			},
-			3,
-		);
+		const updating = store.update('a', editedDefinition, 3);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		resolvers[0]!(snapshot(3, ['a']));
 		await refreshing;
@@ -157,16 +144,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refresh().catch((error) => error);
 
-		const updating = store.update(
-			'a',
-			{
-				enabled: true,
-				title: 'Edited preamble a',
-				content: 'Edited content a',
-				scope: { type: 'global' },
-			},
-			3,
-		);
+		const updating = store.update('a', editedDefinition, 3);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		rejectRefresh(refreshFailure);
 
@@ -193,16 +171,7 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(3, ['a']));
 		const refreshing = store.refreshIfLoaded();
 
-		const updating = store.update(
-			'a',
-			{
-				enabled: true,
-				title: 'Edited preamble a',
-				content: 'Edited content a',
-				scope: { type: 'global' },
-			},
-			3,
-		);
+		const updating = store.update('a', editedDefinition, 3);
 		await vi.waitFor(() => expect(update).toHaveBeenCalledOnce());
 		rejectRefresh(new Error('refresh unavailable'));
 
@@ -233,5 +202,153 @@ describe('PreamblesStore', () => {
 		store.applySnapshot(snapshot(4, ['a', 'b']));
 		store.applySnapshot(snapshot(3, ['a']));
 		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b']));
+	});
+
+	it('ignores a stale overtaken refresh and preserves newer state when an overtaken refresh fails', async () => {
+		let resolveOvertaken!: (value: PreamblesSnapshot) => void;
+		let rejectOvertaken!: (error: Error) => void;
+		const get = vi
+			.fn()
+			.mockImplementationOnce(
+				() => new Promise<PreamblesSnapshot>((resolve) => { resolveOvertaken = resolve; }),
+			)
+			.mockImplementationOnce(
+				() => new Promise<PreamblesSnapshot>((_resolve, reject) => { rejectOvertaken = reject; }),
+			);
+		const store = new PreamblesStore({ get });
+		store.applySnapshot(snapshot(1, ['a']));
+
+		const overtaken = store.refresh();
+		store.applySnapshot(snapshot(4, ['a', 'b', 'c']));
+		resolveOvertaken(snapshot(2, ['a', 'b']));
+		await expect(overtaken).resolves.toEqual(snapshot(4, ['a', 'b', 'c']));
+		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b', 'c']));
+
+		const failingOvertaken = store.refresh().catch((error) => error);
+		store.applySnapshot(snapshot(5, ['a', 'b', 'c', 'd']));
+		const readError = new Error('network blip');
+		rejectOvertaken(readError);
+		expect(await failingOvertaken).toBe(readError);
+		expect(store.snapshot).toEqual(snapshot(5, ['a', 'b', 'c', 'd']));
+		expect(store.error).toBeNull();
+		expect(store.status).toBe('ready');
+	});
+
+	it('serializes concurrent failed reorders back to the confirmed order', async () => {
+		const rejectors: Array<(error: Error) => void> = [];
+		const firstFailure = new Error('first failed');
+		const secondFailure = new Error('second failed');
+		const reorder = vi.fn(
+			() =>
+				new Promise<{ success: true; snapshot: PreamblesSnapshot }>((_resolve, reject) => {
+					rejectors.push(reject);
+				}),
+		);
+		const store = new PreamblesStore({ reorder });
+		store.applySnapshot(snapshot(1, ['a', 'b', 'c']));
+
+		const firstMove = store.move('c', 'up');
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(1));
+		const secondMove = store.move('c', 'up');
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(reorder).toHaveBeenCalledTimes(1);
+		expect(store.preambles.map((entry) => entry.id)).toEqual(['a', 'c', 'b']);
+
+		rejectors[0]!(firstFailure);
+		await expect(firstMove).rejects.toBe(firstFailure);
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(2));
+		rejectors[1]!(secondFailure);
+		await expect(secondMove).rejects.toBe(secondFailure);
+
+		expect(store.preambles.map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
+	});
+
+	it('queues a second move to use the revision and order acknowledged by the first move', async () => {
+		const resolvers: Array<(value: { success: true; snapshot: PreamblesSnapshot }) => void> = [];
+		const reorder = vi.fn(
+			() =>
+				new Promise<{ success: true; snapshot: PreamblesSnapshot }>((resolve) => {
+					resolvers.push(resolve);
+				}),
+		);
+		const store = new PreamblesStore({ reorder });
+		store.applySnapshot(snapshot(1, ['a', 'b', 'c']));
+
+		const firstMove = store.move('c', 'up');
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(1));
+		const secondMove = store.move('c', 'up');
+		await Promise.resolve();
+		await Promise.resolve();
+		expect(reorder).toHaveBeenCalledTimes(1);
+		expect(reorder).toHaveBeenNthCalledWith(1, {
+			expectedRevision: 1,
+			orderedPreambleIds: ['a', 'c', 'b'],
+		});
+
+		resolvers[0]!({ success: true, snapshot: snapshot(2, ['a', 'c', 'b']) });
+		await firstMove;
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(2));
+		expect(reorder).toHaveBeenNthCalledWith(2, {
+			expectedRevision: 2,
+			orderedPreambleIds: ['c', 'a', 'b'],
+		});
+
+		resolvers[1]!({ success: true, snapshot: snapshot(3, ['c', 'a', 'b']) });
+		await secondMove;
+		expect(store.snapshot).toEqual(snapshot(3, ['c', 'a', 'b']));
+	});
+
+	it('forwards caller-supplied expectedRevision on remove', async () => {
+		const remove = vi.fn().mockResolvedValue({ success: true, snapshot: snapshot(5, []) });
+		const store = new PreamblesStore({ remove });
+		store.applySnapshot(snapshot(4, ['a']));
+
+		await store.remove('a', 2);
+
+		expect(remove).toHaveBeenCalledWith({ expectedRevision: 2, id: 'a' });
+	});
+
+	it('refreshes on PREAMBLE_NOT_FOUND while preserving the original error', async () => {
+		const notFound = new ApiError(404, 'Preamble not found', PREAMBLE_ERROR_CODES.notFound);
+		const get = vi.fn().mockResolvedValueOnce(snapshot(1, []));
+		const remove = vi.fn().mockRejectedValueOnce(notFound);
+		const store = new PreamblesStore({ get, remove });
+		store.applySnapshot(snapshot(1, ['a']));
+
+		await expect(store.remove('a', 1)).rejects.toBe(notFound);
+		expect(get).toHaveBeenCalledOnce();
+		expect(store.snapshot).toEqual(snapshot(1, []));
+		expect(store.status).toBe('ready');
+	});
+
+	it('preserves a newer GET snapshot when a concurrent failed move overlaps it', async () => {
+		const networkError = new Error('network failed');
+		const get1 = Promise.withResolvers<PreamblesSnapshot>();
+		const get2 = Promise.withResolvers<PreamblesSnapshot>();
+		const reorder1 = Promise.withResolvers<{ success: true; snapshot: PreamblesSnapshot }>();
+		const reorder2 = Promise.withResolvers<{ success: true; snapshot: PreamblesSnapshot }>();
+		const get = vi.fn().mockReturnValueOnce(get1.promise).mockReturnValueOnce(get2.promise);
+		const reorder = vi.fn().mockReturnValueOnce(reorder1.promise).mockReturnValueOnce(reorder2.promise);
+		const store = new PreamblesStore({ get, reorder });
+		store.applySnapshot(snapshot(3, ['a', 'b']));
+
+		const refreshing1 = store.refresh();
+		const moving1 = store.move('b', 'up');
+		get1.resolve(snapshot(4, ['a', 'b', 'c']));
+		await refreshing1;
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(1));
+		reorder1.reject(networkError);
+		await expect(moving1).rejects.toBe(networkError);
+		expect(store.snapshot).toEqual(snapshot(4, ['a', 'b', 'c']));
+
+		const moving2 = store.move('b', 'up');
+		await vi.waitFor(() => expect(reorder).toHaveBeenCalledTimes(2));
+		const refreshing2 = store.refresh();
+		get2.resolve(snapshot(5, ['a', 'b', 'c', 'd']));
+		await refreshing2;
+		reorder2.reject(networkError);
+		await expect(moving2).rejects.toBe(networkError);
+		expect(store.snapshot).toEqual(snapshot(5, ['a', 'b', 'c', 'd']));
 	});
 });

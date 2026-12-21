@@ -53,7 +53,6 @@ export class WorktreePickerSession {
 		const target = this.options.target();
 		if (!target.projectPath || this.catalogContextKey === null) return Promise.resolve();
 		this.close();
-		// Object identity distinguishes two visits to the same executor and path.
 		this.#visit = { ...target };
 		return this.syncCatalog();
 	}
@@ -113,7 +112,6 @@ export class WorktreePickerSession {
 		const context = this.catalogContextKey;
 		if (!visit || !this.canUseGit) return;
 		const key = gitProjectKey(visit);
-		// The first Local catalog can arrive before the browser's first executor snapshot.
 		const expectedInstance = this.options.servingInstanceId() ?? this.#lastCatalogInstanceId;
 		this.#pending.add(key);
 		this.createResult = null;
@@ -138,7 +136,6 @@ export class WorktreePickerSession {
 			return;
 		}
 		if (current) this.createResult = result;
-		// Even a failed create may have changed Git. A later visit needs the catalog, not this visit's result.
 		if (sameGitProject(this.#visit, visit)) void this.refresh();
 		if (!current || uncertain) return { target: visit, result };
 	}

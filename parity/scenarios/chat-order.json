@@ -1,0 +1,46 @@
+{
+  "name": "chat-order",
+  "description": "Pin, mark-read, reorder, and sort against seeded chat order and metadata.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}},\"ui\":{\"pinnedInsertPosition\":\"bottom\"},\"pinnedChatIds\":[\"1000000000003004\",\"1000000000000001\"],\"normalChatIds\":[\"1000000000001002\"],\"archivedChatIds\":[\"1000000000002003\"]}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null,\"agentOwnershipEpoch\":\"order-fixture-0\",\"lastReadAt\":\"2099-01-01T00:00:00.000Z\"},\"1000000000001002\":{\"agentId\":\"direct-openai-compatible\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null,\"agentOwnershipEpoch\":\"order-fixture-1\",\"lastReadAt\":null},\"1000000000002003\":{\"agentId\":\"direct-openai-compatible\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null,\"agentOwnershipEpoch\":\"order-fixture-2\",\"lastReadAt\":null},\"1000000000003004\":{\"agentId\":\"direct-openai-compatible\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null,\"agentOwnershipEpoch\":\"order-fixture-3\",\"lastReadAt\":null}}}"
+    }
+  },
+  "steps": [
+    {"name":"invalid-pin-state","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1000000000000001","isPinned":"true"}}},
+    {"name":"pin-absent","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1999999999999999","isPinned":true}}},
+    {"name":"already-pinned","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1000000000000001","isPinned":true}}},
+    {"name":"keep-archived","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1000000000002003","isPinned":false}}},
+    {"name":"pin-archived-at-bottom","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1000000000002003","isPinned":true}}},
+    {"name":"read-pin-bottom","http":{"method":"GET","path":"/api/v1/chats"}},
+    {"name":"toggle-missing-pin-id","http":{"method":"POST","path":"/api/v1/chats/pin","json":{}}},
+    {"name":"toggle-unknown-pin","http":{"method":"POST","path":"/api/v1/chats/pin","json":{"chatId":"1999999999999999"}}},
+    {"name":"toggle-off-query","http":{"method":"POST","path":"/api/v1/chats/pin?chatId=1000000000002003","json":{"chatId":" "}}},
+    {"name":"already-unpinned","http":{"method":"PUT","path":"/api/v1/chats/pin","json":{"chatId":"1000000000002003","isPinned":false}}},
+    {"name":"mark-none","http":{"method":"POST","path":"/api/v1/chats/read","json":{"entries":[]}}},
+    {"name":"mark-invalid-body","http":{"method":"POST","path":"/api/v1/chats/read","json":null}},
+    {"name":"mark-invalid-entry","http":{"method":"POST","path":"/api/v1/chats/read","json":{"entries":[null]}}},
+    {"name":"mark-preserves-future","http":{"method":"POST","path":"/api/v1/chats/read","json":{"entries":[{"chatId":"1999999999999999"},{"chatId":" 1000000000000001 ","lastReadAt":"ignored"},{"chatId":1000000000000001}]}}},
+    {"name":"mark-fresh","http":{"method":"POST","path":"/api/v1/chats/read","json":{"entries":[{"chatId":"1000000000001002"}]}}},
+    {"name":"reject-self-relative","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000000001","placement":{"kind":"relative","referenceChatId":"1000000000000001","position":"before"}}}},
+    {"name":"missing-source","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1999999999999999","placement":{"kind":"boundary","boundary":"top"}}}},
+    {"name":"missing-reference","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000003004","placement":{"kind":"relative","referenceChatId":"1999999999999999","position":"before"}}}},
+    {"name":"reject-cross-group","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000003004","placement":{"kind":"relative","referenceChatId":"1000000000001002","position":"before"}}}},
+    {"name":"move-pinned-bottom","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000003004","placement":{"kind":"boundary","boundary":"bottom"}}}},
+    {"name":"repeat-boundary","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000003004","placement":{"kind":"boundary","boundary":"bottom"}}}},
+    {"name":"place-normal-relative","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000001002","placement":{"kind":"relative","referenceChatId":"1000000000002003","position":"before"}}}},
+    {"name":"place-normal-relative-after","http":{"method":"POST","path":"/api/v1/chats/reorder","json":{"chatId":"1000000000001002","placement":{"kind":"relative","referenceChatId":"1000000000002003","position":"after"}}}},
+    { "name": "restart", "restart": true },
+    {"name":"read-reordered","http":{"method":"GET","path":"/api/v1/chats"}},
+    {"name":"reject-sort-key","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"unknown"}}},
+    {"name":"sort-created","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"created"}}},
+    {"name":"read-created","http":{"method":"GET","path":"/api/v1/chats"}},
+    {"name":"sort-created-no-op","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"created"}}},
+    {"name":"sort-activity-pinned-bottom","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"activity"}}},
+    {"name":"read-activity","http":{"method":"GET","path":"/api/v1/chats"}},
+    {"name":"sort-activity-no-op","http":{"method":"POST","path":"/api/v1/chats/sort","json":{"sortKey":"activity"}}}
+  ]
+}

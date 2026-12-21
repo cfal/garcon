@@ -1,14 +1,11 @@
 import { describe, expect, test } from 'bun:test';
-import { randomBytes } from 'node:crypto';
 import { join } from 'node:path';
-import { parseServerRuntimeProbe } from '../../../common/server-runtime.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   AssistantMessage,
   BashToolUseMessage,
-} from '../../../common/chat-types.js';
-import type { LedgerRowDraft } from '../../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+} from '../../../contract/chat-types.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
   assistantContents,
@@ -18,19 +15,13 @@ import {
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
-
-async function getRuntimeInstanceId(baseUrl: string): Promise<string> {
-  const challenge = randomBytes(32).toString('base64url');
-  const response = await fetch(`${baseUrl}/api/v1/runtime?challenge=${challenge}`);
-  expect(response.ok).toBe(true);
-  return parseServerRuntimeProbe(await response.json()).instanceId;
-}
+import { startAndObserveStartupPreferences, startOpenAiAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 describe('persistence lifecycle', () => {
   test('restores an idle direct chat and provider configuration after graceful restart', async () => {
     await withIntegrationFixture('idle-chat-restart', async (fixture) => {
       const chatId = fixture.newChatId();
-      const first = await fixture.client.startDirectChat({
+      const first = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId,
         content: 'restart-a',
         projectPath: fixture.dirs.project,
@@ -81,13 +72,13 @@ describe('persistence lifecycle', () => {
         'echo:restart-b',
         'restart-c',
       ]);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 
   test('builds direct context from native history while retaining ledger-only rows', async () => {
     await withIntegrationFixture('direct-context-ledger-fold', async (fixture) => {
       const chatId = fixture.newChatId();
-      const initial = await fixture.client.startDirectChat({
+      const initial = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId,
         content: 'context-initial-user',
         projectPath: fixture.dirs.project,
@@ -135,7 +126,7 @@ describe('persistence lifecycle', () => {
 
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const store = new TranscriptLedgerStore(
+          const store = new LedgerFixture(
             join(fixture.dirs.workspace, 'transcript-ledgers'),
           );
           try {
@@ -178,13 +169,13 @@ describe('persistence lifecycle', () => {
       const ordinals = transcript.messages.map((entry) => entry.ordinal);
       expect(ordinals).toEqual([...ordinals].sort((left, right) => left - right));
       expect(new Set(ordinals).size).toBe(ordinals.length);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 20_000);
 
   test('[TLV5-L04.04-SERVER-RESTART-01] deduplicates committed submissions after a crash restart', async () => {
     await withIntegrationFixture('committed-submission-restart', async (fixture) => {
       const chatId = fixture.newChatId();
-      const initial = await fixture.client.startDirectChat({
+      const initial = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId,
         content: 'idempotency-bootstrap',
         projectPath: fixture.dirs.project,
@@ -226,7 +217,7 @@ describe('persistence lifecycle', () => {
       });
       expect((await fixture.client.getMessages(chatId)).messages).toEqual(beforeRestart.messages);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 
   test('[TLV5-L03.04-SERVER-RESTART-01] drops queue control and pending input state on restart', async () => {
@@ -240,14 +231,14 @@ describe('persistence lifecycle', () => {
         agent: fixture.directAgents.openAi,
       });
       await held.received;
-      const initialInstanceId = await getRuntimeInstanceId(fixture.garcon.baseUrl);
       await fixture.client.enqueueNew(chatId, 'discard-on-restart');
       const paused = await fixture.client.pauseQueue(chatId);
-      expect(paused.control.serverInstanceId).toBe(initialInstanceId);
       expect(paused.control.queue.entries.map((entry) => entry.content)).toEqual(['discard-on-restart']);
       expect(paused.control.queue.pause?.kind).toBe('manual');
       const initialReconnect = await fixture.client.reconnectState([chatId]);
-      expect(initialReconnect.serverInstanceId).toBe(initialInstanceId);
+      const initialInstanceId = initialReconnect.serverInstanceId;
+      expect(initialInstanceId).not.toBe('');
+      expect(paused.control.serverInstanceId).toBe(initialInstanceId);
       const initialControl = initialReconnect.controlResults[0];
       if (!initialControl || initialControl.outcome !== 'snapshot') {
         throw new Error('Initial reconnect did not return the queue snapshot.');
@@ -263,10 +254,10 @@ describe('persistence lifecycle', () => {
       await activeAborted;
       held.releaseTruncatedStream();
 
-      const restartedInstanceId = await getRuntimeInstanceId(fixture.garcon.baseUrl);
-      expect(restartedInstanceId).not.toBe(initialInstanceId);
       const restarted = await fixture.client.reconnectState([chatId]);
-      expect(restarted.serverInstanceId).toBe(restartedInstanceId);
+      const restartedInstanceId = restarted.serverInstanceId;
+      expect(restartedInstanceId).not.toBe('');
+      expect(restartedInstanceId).not.toBe(initialInstanceId);
       expect(restarted.processing).toEqual({
         outcome: 'snapshot',
         chats: [],
@@ -319,7 +310,7 @@ describe('persistence lifecycle', () => {
       expect(fixture.fakeProviders.openAi.requests().at(-1)?.lastUserText).toBe(
         'ephemeral-active\n\nafter-restart',
       );
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 
   test('[TLV5-A07-SERVER-RESTART-01] recomputes unanswered resend candidates after every restart', async () => {
@@ -327,12 +318,12 @@ describe('persistence lifecycle', () => {
       const chatId = fixture.newChatId();
       const prompt = 'resend-candidate-survives-client-opt-out';
       const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
-      await fixture.client.startDirectChat({
+      await startAndObserveStartupPreferences(fixture.client, fixture.client.directStartRequest({
         chatId,
         content: prompt,
         projectPath: fixture.dirs.project,
         agent: fixture.directAgents.openAi,
-      });
+      }));
       await held.received;
 
       const aborted = held.expectAbort();
@@ -352,7 +343,7 @@ describe('persistence lifecycle', () => {
       expect(secondRestart.transcriptViewId).toBe(firstRestart.transcriptViewId);
       expect(secondRestart.messages).toEqual(firstRestart.messages);
       expect(secondRestart.resendCandidates).toEqual(firstRestart.resendCandidates);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 
   test('deletes a running chat without stale provider resurrection', async () => {
@@ -382,7 +373,7 @@ describe('persistence lifecycle', () => {
   test('forks full and sequence-bounded direct histories independently', async () => {
     await withIntegrationFixture('direct-chat-fork', async (fixture) => {
       const sourceChatId = fixture.newChatId();
-      const first = await fixture.client.startDirectChat({
+      const first = await startOpenAiAndObserveStartupPreferences(fixture, {
         chatId: sourceChatId,
         content: 'fork-a',
         projectPath: fixture.dirs.project,
@@ -465,8 +456,6 @@ describe('persistence lifecycle', () => {
       expect(boundedRequest?.body.messages.map((message) => message.content)).toEqual([
         boundedInput,
       ]);
-      // Forking leaves the source conversation alone. It does rebuild the source view from that
-      // chat's own transcript, so persisted timestamps replace the ones assigned while streaming.
       const sourceAfter = await fixture.client.getMessages(sourceChatId);
       expect(conversationOf(sourceAfter.messages)).toEqual(conversationOf(sourceBefore.messages));
 
@@ -489,7 +478,7 @@ describe('persistence lifecycle', () => {
       expect(afterChildDeletion.map((chat) => chat.id)).not.toContain(fullChatId);
       expect(afterChildDeletion.find((chat) => chat.id === boundedChatId)?.lineage)
         .toEqual(boundedFork.chat.lineage);
-    });
+    }, { executorReadiness: 'primary-and-bulk' });
   });
 });
 

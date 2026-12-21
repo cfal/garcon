@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_PROMPT_REFINEMENT_PROMPT,
   PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
-} from '../../../common/generation-prompts.js';
+} from '../../../contract/generation-prompts.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -45,7 +45,7 @@ describe('Lightpanda prompt refinement', () => {
       });
 
       await app.fill(COMPOSER_SELECTOR, draft);
-      await app.clickResponsiveAction('Refine prompt');
+      await app.refinePrompt('[data-composer]');
       await held.received;
 
       expect(
@@ -147,7 +147,7 @@ describe('Lightpanda prompt refinement', () => {
       });
 
       await app.fill(NEW_CHAT_COMPOSER_SELECTOR, draft);
-      await app.clickResponsiveAction('Refine prompt', { within: '[role="dialog"]' });
+      await app.refinePrompt('[data-slot="new-chat-composer"]');
       await held.received;
 
       expect(

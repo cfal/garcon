@@ -3,7 +3,10 @@ import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import { parseChatListResponse } from '../../../contract/chat-list.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import {
   assistantContents,
   messagesOfType,
@@ -14,17 +17,22 @@ import { cliEnvironment } from '../../support/cli-environment.js';
 import {
   withCliFixture,
   cliConnectionArguments,
+  spawnCli,
   cliRuntime,
   type IntegrationFixture,
 } from '../../support/cli-fixture.js';
-import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
+import { LIVE_TURN_TIMEOUT_MS } from '../../support/live-agent.js';
+import { liveCodexStartRequest } from '../../support/live-codex.js';
+import { restartWithSeededChats, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 const REPO_ROOT = fileURLToPath(new URL('../../..', import.meta.url));
 const WORKSPACE = 'cli-integration';
 
-function spawnCli(arguments_: string[]) {
-  return Bun.spawn({
-    cmd: [process.execPath, 'cli/main.ts', ...arguments_],
+function startCliChild(arguments_: string[]) {
+  return spawnCli(arguments_, {
     cwd: REPO_ROOT,
     env: cliEnvironment(),
     stdout: 'pipe',
@@ -37,7 +45,7 @@ function startCli(arguments_: string[]): Promise<{
   stdout: string;
   stderr: string;
 }> {
-  const child = spawnCli(arguments_);
+  const child = startCliChild(arguments_);
   return Promise.all([
     child.exited,
     new Response(child.stdout).text(),
@@ -51,7 +59,7 @@ function startObservedCli(arguments_: string[]): {
   interrupt(): void;
   result: ReturnType<typeof startCli>;
 } {
-  const child = spawnCli(arguments_);
+  const child = startCliChild(arguments_);
   let resolveHandle!: (handle: { chatId: string; turnId: string }) => void;
   let rejectHandle!: (error: Error) => void;
   const acceptedHandle = new Promise<{ chatId: string; turnId: string }>((resolve, reject) => {
@@ -124,6 +132,107 @@ function controlArguments(fixture: IntegrationFixture, command: string[]): strin
 }
 
 describe('garcon-cli', () => {
+  test('lists Persistent only for Codex', async () => {
+    await withCliFixture('garcon-cli-persistent', async (fixture) => {
+      for (const agent of ['codex', fixture.directAgents.openAi.agentId]) {
+        const result = await runCli([
+          ...cliConnectionArguments(fixture),
+          'list', 'reasoning-efforts', '--agent', agent, '--json',
+        ]);
+        expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(JSON.parse(result.stdout).reasoningEfforts.includes('persistent')).toBe(agent === 'codex');
+      }
+    });
+  });
+
+  test('uses an interactive Codex effort default only on compatible CLI start and handoff models', async () => {
+    const environment = await startScriptedCodexTestEnvironment();
+    try {
+      await withCliFixture('garcon-cli-persistent-default', async (fixture) => {
+        const { client } = fixture;
+        const astra = 'gpt-6.3-astra';
+        const sol = 'gpt-6.2-sol';
+        const chatId = fixture.newChatId();
+        const savedEffort = async () => (await client.get<RemoteSettingsSnapshot>('/api/v1/app/settings'))
+          .executionDefaults.byAgent.codex?.thinkingMode;
+        const start = (model: string, ...effort: string[]) => runCli(controlArguments(fixture, [
+          'start', '--cwd', fixture.executionDirs.project, '--agent', 'codex', '--model', model,
+          ...effort, `CLI start on ${model}`,
+        ]));
+
+        environment.model.scriptTurn([codexAssistantMessage('Interactive Astra reply')]);
+        const interactive = await startAndObserveStartupPreferences(client, {
+          ...liveCodexStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Save my Codex effort.' }),
+          model: astra, thinkingMode: 'persistent',
+        });
+        expect(await client.waitForTurnTerminal(chatId, interactive.turnId, { timeoutMs: LIVE_TURN_TIMEOUT_MS }))
+          .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+        expect(await savedEffort()).toBe('persistent');
+
+        const before = (await client.listChats()).sessions.map((chat) => chat.id);
+        const beforeRefusal = environment.model.markRequests();
+        const rejected = await start(sol, '--reasoning-effort', 'persistent');
+        expect(rejected).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(rejected.stderr).toContain('Persistent reasoning requires GPT-6.3-Astra.');
+        expect(rejected.stderr).toContain('(HTTP 422, VALIDATION_FAILED)');
+        expect(environment.model.requestsSince(beforeRefusal)).toEqual([]);
+        expect((await client.listChats()).sessions.map((chat) => chat.id)).toEqual(before);
+
+        for (const [model, thinkingMode] of [[sol, 'none'], [astra, 'persistent']] as const) {
+          const reply = `CLI reply from ${model}`;
+          environment.model.scriptTurn([codexAssistantMessage(reply)]);
+          const result = await start(model);
+          expect(result).toMatchObject({ exitCode: 0, stderr: '' });
+          expect(result.stdout).toContain(reply);
+          const started = result.stdout.match(/^chat id: (\d{16})$/m)?.[1];
+          if (!started) throw new Error('CLI start omitted the chat ID.');
+          const { chat } = await client.getChatSnapshot(started);
+          expect(chat).toMatchObject({ agentId: 'codex', model, thinkingMode });
+          expect(effectiveExecutorId(chat.executorId)).toBe(client.executorId);
+          expect(await savedEffort()).toBe('persistent');
+        }
+
+        const source = fixture.newChatId();
+        const direct = await client.startDirectChat({
+          chatId: source, content: 'Source for a CLI handoff.',
+          projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi,
+        });
+        await client.waitForTurnTerminal(source, direct.turnId);
+        await client.waitForProcessing(source, false);
+        const original = (await client.getChatSnapshot(source)).chat;
+        const handoff = (...effort: string[]) => runCli(controlArguments(fixture, [
+          'resume', source, '--agent', 'codex', '--model', sol, '--permissions', 'default',
+          ...effort, 'Continue on Sol.',
+        ]));
+        const history = await client.getMessages(source);
+        const beforeHandoffRefusal = environment.model.markRequests();
+        const refusedHandoff = await handoff('--reasoning-effort', 'persistent');
+        expect(refusedHandoff).toMatchObject({ exitCode: 3, stdout: '' });
+        expect(refusedHandoff.stderr).toContain('Persistent reasoning requires GPT-6.3-Astra.');
+        expect(refusedHandoff.stderr).toContain('(HTTP 422,');
+        expect(environment.model.requestsSince(beforeHandoffRefusal)).toEqual([]);
+        expect((await client.getChatSnapshot(source)).chat.agentOwnershipEpoch).toBe(original.agentOwnershipEpoch);
+        expect((await client.getMessages(source)).messages).toEqual(history.messages);
+
+        environment.model.scriptTurn([codexAssistantMessage('CLI handoff reply')]);
+        const handedOff = await handoff();
+        expect(handedOff).toMatchObject({ exitCode: 0, stderr: '' });
+        expect(handedOff.stdout).toContain('CLI handoff reply');
+        const updated = (await client.getChatSnapshot(source)).chat;
+        expect(updated).toMatchObject({ agentId: 'codex', model: sol, thinkingMode: 'none' });
+        expect(effectiveExecutorId(updated.executorId)).toBe(client.executorId);
+        expect(updated.agentOwnershipEpoch).not.toBe(original.agentOwnershipEpoch);
+        expect(await savedEffort()).toBe('persistent');
+        environment.model.assertSettled();
+      }, {
+        serverEnvironment: { ...environment.serverEnvironment, OPENAI_API_KEY: 'garcon-scripted-catalog-key' },
+        prepareWorkspace: (directories) => environment.prepareWorkspace(directories, { useFixtureModelCatalog: false }),
+      });
+    } finally {
+      await environment.dispose();
+    }
+  }, 120_000);
+
   test('resolves provider names in catalog queries and starts, rejecting duplicate names', async () => {
     await withCliFixture('garcon-cli-provider-names', async (fixture) => {
       const agent = fixture.directAgents.openAi;
@@ -555,6 +664,41 @@ describe('garcon-cli', () => {
     }, { namedWorkspace: WORKSPACE });
   });
 
+  test('set-tags replaces loaded non-canonical tags', async () => {
+    await withCliFixture('garcon-cli-stored-tags', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      const cases = [
+        { chatId: fixture.newChatId(), stored: ['ready', 'ready'], tags: ['ready'] },
+        { chatId: fixture.newChatId(), stored: ['zeta', 'alpha'], tags: ['alpha', 'zeta'] },
+        { chatId: fixture.newChatId(), stored: ['Review'], tags: ['review'] },
+      ];
+      await restartWithSeededChats(fixture, Object.fromEntries(cases.map(({ chatId, stored }) => [
+        chatId,
+        { agentId: agent.agentId, model: agent.provider.model, tags: stored },
+      ])));
+      const outcomes: unknown[] = [];
+      for (const { chatId, tags } of cases) {
+        const result = await runCli(controlArguments(fixture, [
+          'set-tags', chatId, ...tags.flatMap((tag) => ['--tag', tag]), '--json',
+        ]));
+        outcomes.push({
+          chatId,
+          exitCode: result.exitCode,
+          stderr: result.stderr,
+          reply: result.exitCode === 0 ? JSON.parse(result.stdout) : result.stdout,
+        });
+      }
+      expect(outcomes).toEqual(cases.map(({ chatId, tags }) => ({
+        chatId,
+        exitCode: 0,
+        stderr: '',
+        reply: expect.objectContaining({ chatId, tags, changed: false }),
+      })));
+      const registry = JSON.parse(await fs.readFile(path.join(fixture.dirs.workspace, 'chats.json'), 'utf8'));
+      for (const { chatId, tags } of cases) expect(registry.sessions[chatId].tags).toEqual(tags);
+    }, { namedWorkspace: WORKSPACE });
+  });
+
   test('suppresses preambles explicitly and does not inherit a parent automation tag or selection', async () => {
     await withCliFixture('garcon-cli-preamble-controls', async (fixture) => {
       const initialCatalog = await fixture.client.get<PreamblesSnapshot>('/api/v1/preambles');
@@ -779,7 +923,6 @@ describe('garcon-cli', () => {
         'cli-target-answer',
         'cli-return-answer',
       ]);
-      // Each handoff leaves a durable boundary, so the round trip records both directions.
       expect(
         messagesOfType(history.messages, 'agent-switch').map(({ fromAgentId, toAgentId }) => ({
           fromAgentId,
@@ -975,7 +1118,6 @@ describe('garcon-cli', () => {
       );
       const restartErrors = ['transport recovery: Garcon restarted while the turn was running\n'];
       if (fixture.client.executorId !== 'local') {
-        // The retained gateway can reject the generation before transport recovery probes it.
         restartErrors.push('receipt polling: Garcon restarted; start a new CLI invocation (HTTP 409, CLI_CONTROLLER_CHANGED)\n');
       }
       expect(restartErrors).toContain(result.stderr);
@@ -1072,6 +1214,59 @@ describe('garcon-cli', () => {
       expect(wrongAgent.stderr).toContain('No chat matches the native session ID');
     }, { namedWorkspace: WORKSPACE });
   }, 20_000);
+
+  for (const field of ['apiProviderId', 'modelEndpointId'] as const) {
+    test(`status treats a stored blank ${field} as absent`, async () => {
+      await withCliFixture(`garcon-cli-status-blank-${field}`, async (fixture) => {
+        const agent = fixture.directAgents.openAi;
+        const chatId = fixture.newChatId();
+        await restartWithSeededChats(fixture, {
+          [chatId]: { agentId: agent.agentId, model: agent.provider.model, [field]: '' },
+        });
+        const status = await runCli(controlArguments(fixture, ['status', chatId, '--messages', '0']));
+        expect(status.exitCode).toBe(0);
+        expect(status.stderr).toBe('');
+        expect(status.stdout).toContain(`model: ${agent.provider.model}`);
+        expect(status.stdout).not.toMatch(/^(provider|endpoint):/m);
+        const list = parseChatListResponse(await fixture.client.listChats());
+        const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
+        const native = { id: chatId, apiProviderId: null, modelEndpointId: null };
+        expect(list.sessions.find(chat => chat.id === chatId)).toMatchObject(native);
+        expect(snapshot.chat).toMatchObject(native);
+      });
+    }, 30_000);
+  }
+
+  test('status rejects empty identity fields projected from stored chats', async () => {
+    await withCliFixture('garcon-cli-status-empty-fields', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      const fields = ['agentId', 'projectPath'] as const;
+      const cases = fields.map(field => ({ field, chatId: fixture.newChatId() }));
+      const valid = fixture.newChatId();
+      const entry = { agentId: agent.agentId, model: agent.provider.model };
+      await restartWithSeededChats(fixture, {
+        [valid]: entry,
+        ...Object.fromEntries(cases.map(({ field, chatId }) => [chatId, { ...entry, [field]: '' }])),
+      });
+      const status = (chatId: string) => runCli(controlArguments(fixture, [
+        'status', chatId, '--messages', '0',
+      ]));
+      expect((await status(valid)).exitCode).toBe(0);
+      for (const { field, chatId } of cases) {
+        const snapshot = await fixture.client.get<{ chat: Record<string, unknown> }>(
+          `/api/v1/chats/snapshot?chatId=${chatId}&limit=0`,
+        );
+        expect(snapshot.chat.id).toBe(chatId);
+        expect(snapshot.chat[field]).toBe('');
+        expect({ field, ...await status(chatId) }).toEqual({
+          field,
+          exitCode: 3,
+          stdout: '',
+          stderr: 'chat status: server returned an invalid chat snapshot\n',
+        });
+      }
+    });
+  }, 30_000);
 
   test('reports missing chats and inspects chats whose project path disappeared', async () => {
     await withCliFixture('garcon-cli-status-paths', async (fixture) => {
@@ -1298,6 +1493,145 @@ describe('garcon-cli', () => {
       expect(after.sessions.find((chat) => chat.id === chatId)?.tags).not.toContain('cli');
     }, { namedWorkspace: WORKSPACE });
   });
+
+  test('resume and resume-async apply explicit bypass only to synchronous resume across bypass modes', async () => {
+    await withCliFixture('garcon-cli-bypass-modes', async (fixture) => {
+      const agent = fixture.directAgents.openAi;
+      for (const permissionMode of ['bypassPermissions', 'manualBypass'] as const) {
+        const chatId = fixture.newChatId();
+        const initialPrompt = `bypass-initial-${permissionMode}`;
+        const initialCursor = fixture.client.markEvents();
+        const initial = await fixture.client.startChat({
+          ...fixture.client.directStartRequest({
+            chatId,
+            projectPath: fixture.executionDirs.project,
+            agent,
+            content: initialPrompt,
+          }),
+          permissionMode,
+        });
+        if (!initial.turnId) throw new Error('Direct start did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, initial.turnId, {
+          afterIndex: initialCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: initialCursor,
+          timeoutMs: 30_000,
+        });
+
+        const requestsBeforeSync = fixture.fakeProviders.openAi.requests().length;
+        const syncIdle = await runCli(controlArguments(fixture, [
+          'resume', chatId, `sync-idle-${permissionMode}`,
+        ]));
+        expect(syncIdle, syncIdle.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+        expect(syncIdle.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+        expect((await fixture.client.getExecutionControl(chatId)).queue.entries).toEqual([]);
+        expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestsBeforeSync);
+
+        const asyncPrompt = `async-idle-${permissionMode}`;
+        const asyncCursor = fixture.client.markEvents();
+        const asyncIdle = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, asyncPrompt,
+        ]));
+        expect(asyncIdle.exitCode, asyncIdle.stderr).toBe(0);
+        expect(asyncIdle.stderr).toBe('');
+        const asyncTurnId = asyncIdle.stdout.match(/^turn id: (.+)$/m)?.[1];
+        expect(asyncIdle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${asyncTurnId}\n`);
+        if (!asyncTurnId) throw new Error('resume-async did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, asyncTurnId, {
+          afterIndex: asyncCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: asyncCursor,
+          timeoutMs: 30_000,
+        });
+
+        const steerIdlePrompt = `async-steer-idle-${permissionMode}`;
+        const steerIdleCursor = fixture.client.markEvents();
+        const steerIdle = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, '--allow-steer', steerIdlePrompt,
+        ]));
+        expect(steerIdle.exitCode, steerIdle.stderr).toBe(0);
+        expect(steerIdle.stderr).toBe('');
+        const steerIdleTurnId = steerIdle.stdout.match(/^turn id: (.+)$/m)?.[1];
+        expect(steerIdle.stdout).toBe(`chat id: ${chatId}\ndelivery: new-turn\nturn id: ${steerIdleTurnId}\n`);
+        if (!steerIdleTurnId) throw new Error('resume-async --allow-steer did not return a turn identity.');
+        await fixture.client.waitForTurnTerminal(chatId, steerIdleTurnId, {
+          afterIndex: steerIdleCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: steerIdleCursor,
+          timeoutMs: 30_000,
+        });
+
+        const explicitPrompt = `sync-explicit-${permissionMode}`;
+        const explicitCursor = fixture.client.markEvents();
+        const syncExplicit = await runCli(controlArguments(fixture, [
+          'resume', chatId, '--agent', agent.agentId, '--permissions', permissionMode, explicitPrompt,
+        ]));
+        expect(syncExplicit.exitCode, syncExplicit.stderr).toBe(0);
+        expect(syncExplicit.stderr).toBe('');
+        expect(syncExplicit.stdout).toMatch(
+          new RegExp(`^chat id: ${chatId}\\nturn id: [^\\n]+\\necho:${explicitPrompt}\\n$`),
+        );
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: explicitCursor,
+          timeoutMs: 30_000,
+        });
+
+        const busyPrompt = `busy-active-${permissionMode}`;
+        const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: busyPrompt });
+        const busyCursor = fixture.client.markEvents();
+        const busyStart = await runCli(controlArguments(fixture, [
+          'resume-async', chatId, busyPrompt,
+        ]));
+        expect(busyStart.exitCode, busyStart.stderr).toBe(0);
+        const busyTurnId = busyStart.stdout.match(/^turn id: (.+)$/m)?.[1];
+        if (!busyTurnId) throw new Error('Active resume-async did not return a turn identity.');
+        try {
+          await held.received;
+          const syncBusy = await runCli(controlArguments(fixture, [
+            'resume', chatId, `sync-busy-${permissionMode}`,
+          ]));
+          if (fixture.client.executorId !== 'local') {
+            expect(syncBusy, syncBusy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+            expect(syncBusy.stderr).toContain('HTTP 409, SESSION_BUSY');
+            expect(syncBusy.stderr).not.toContain('EXPLICIT_BYPASS_REQUIRED');
+          } else {
+            expect(syncBusy, syncBusy.stderr).toMatchObject({ exitCode: 2, stdout: '' });
+            expect(syncBusy.stderr).toContain('HTTP 422, EXPLICIT_BYPASS_REQUIRED');
+          }
+          const asyncBusy = await runCli(controlArguments(fixture, [
+            'resume-async', chatId, `async-busy-${permissionMode}`,
+          ]));
+          expect(asyncBusy, asyncBusy.stderr).toMatchObject({ exitCode: 3, stdout: '' });
+          expect(asyncBusy.stderr).toContain('HTTP 409, SESSION_BUSY');
+        } finally {
+          held.releaseEcho();
+        }
+        await fixture.client.waitForTurnTerminal(chatId, busyTurnId, {
+          afterIndex: busyCursor,
+          timeoutMs: 30_000,
+        });
+        await fixture.client.waitForProcessing(chatId, false, {
+          afterIndex: busyCursor,
+          timeoutMs: 30_000,
+        });
+
+        const transcript = await fixture.client.getMessages(chatId);
+        expect(userContents(transcript.messages)).toEqual([
+          initialPrompt,
+          asyncPrompt,
+          steerIdlePrompt,
+          explicitPrompt,
+          busyPrompt,
+        ]);
+      }
+    }, { namedWorkspace: WORKSPACE });
+  }, 120_000);
 });
 
 function messageText(content: unknown): string {

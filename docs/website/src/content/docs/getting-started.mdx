@@ -1,0 +1,50 @@
+---
+title: "Getting started"
+description: "Install Garcon, create your account, connect an agent and complete your first chat in a self-hosted browser workspace."
+---
+
+import { Steps } from '@astrojs/starlight/components';
+
+Garcon runs coding agents in a browser workspace. Start on one machine, then add remote executors without moving your daily workflow to another interface.
+
+## Install and start
+
+On Linux x86-64 or macOS on Apple Silicon, install the stable bundle on the machine that will host your controller. You need Git, a modern browser and a signed-in agent CLI or API provider. Replace `~/repos` with an existing directory containing your projects.
+
+```sh
+curl -q -fsSL https://garconcode.com/install.sh | sh
+export PATH="$HOME/.local/bin:$PATH"
+garcon-controller --project-base-dir ~/repos
+```
+
+The bundle includes the native Rust controller, executor and CLI. Install any coding agent CLI separately on the machine running it. On Linux arm64, use [Docker](/installation/#docker) or [build from source](/installation/#source-installation). See [Canary updates](/installation/#updates) for prereleases.
+
+Open `http://127.0.0.1:8080`. On first launch, create your account at `/setup`. Garcon signs you in automatically and opens the workspace. Authentication is enabled by default. To use another computer's browser, configure a reachable bind address and HTTPS rather than disabling authentication. See [deployment](/deployment/).
+
+## Connect an agent
+
+Open **Settings > Server > Providers**. Sign in to Claude Code, Codex or Google Antigravity. You can also add a custom API provider. For Amp, Cursor Agent, Factory Droid, OpenCode or Pi, use **Other Agents** and configure the corresponding CLI on the machine running the agent.
+
+Provider availability belongs to an executor. On a single-machine installation, choose Local. With remote machines, select the intended executor and assign custom providers to it. A login on your laptop does not authenticate a remote worker. See [providers and models](/providers/).
+
+## Start your first chat
+
+<Steps>
+
+1. Select **New Chat**.
+2. Choose the executor, then a project directory on that machine. Local is implicit when it is the only configured executor.
+3. Choose an agent, model, supported effort level and permission mode. Select preambles if you need reusable instructions.
+4. Enter a bounded task, such as "Explain the request handler and identify its tests. Do not change files."
+5. Send the prompt. Inspect tool calls and answer approval requests in the transcript.
+
+</Steps>
+
+The project directory is an execution context, not an uploaded copy. The agent, files, terminal and Git operations run against that machine's checkout.
+
+## Review the result
+
+Open Git beside the chat to inspect changes. Use a terminal to run the relevant checks. Stage only the changes you intend to commit, then commit and push. Closing a chat view does not mean its work has stopped; use the chat's Stop control when needed.
+
+To have another agent act on the explanation, [switch agents in the same chat](/switching-agents/) and ask it to implement and test the change.
+
+For parallel work, create another chat and use a separate worktree when agents may edit the same files. [Workspace navigation](/workspace/) explains windows and tabs; [executors](/executors/) explains how to add another machine.

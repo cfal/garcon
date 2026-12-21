@@ -7,10 +7,6 @@ interface LightpandaVirtualScrollViewport extends HTMLElement {
   };
 }
 
-// Supplies the scroll geometry Lightpanda does not lay out, so a virtual list can follow its own
-// end. Without it the scroll extent is empty and every scrollTop write clamps to zero, which the
-// list adopts as its position. The viewport reports a fixed height, an extent matching the
-// sizer, and a clamped offset that shifts its reported rect as native scrolling shifts content.
 export async function installLightpandaScrollGeometry(
   page: Page,
   viewportSelector: string,

@@ -1,0 +1,60 @@
+{
+  "version": 4,
+  "revision": 3,
+  "prompts": [
+    {
+      "id": "b",
+      "enabled": true,
+      "schedule": {
+        "type": "once",
+        "nextRunAt": "2030-01-02T00:00:00.000Z"
+      },
+      "target": {
+        "type": "new-chat",
+        "agentId": "codex",
+        "projectPath": "/synthetic",
+        "model": "model",
+        "apiProviderId": "b",
+        "modelEndpointId": null,
+        "modelProtocol": null,
+        "permissionMode": "default",
+        "thinkingMode": "none",
+        "agentSettingsById": {},
+        "tags": [],
+        "preambleChoice": {
+          "mode": "defaults"
+        }
+      },
+      "prompt": "Synthetic prompt",
+      "createdAt": "2030-01-01T23:59:00.000Z",
+      "updatedAt": "2030-01-01T23:59:00.000Z"
+    },
+    {
+      "id": "a",
+      "enabled": true,
+      "schedule": {
+        "type": "once",
+        "nextRunAt": "2030-01-01T23:59:00.000Z"
+      },
+      "target": {
+        "type": "new-chat",
+        "agentId": "codex",
+        "projectPath": "/synthetic",
+        "model": "model",
+        "apiProviderId": "a",
+        "modelEndpointId": null,
+        "modelProtocol": null,
+        "permissionMode": "default",
+        "thinkingMode": "none",
+        "agentSettingsById": {},
+        "tags": [],
+        "preambleChoice": {
+          "mode": "defaults"
+        }
+      },
+      "prompt": "Synthetic prompt",
+      "createdAt": "2030-01-01T23:59:00.000Z",
+      "updatedAt": "2030-01-01T23:59:00.000Z"
+    }
+  ]
+}

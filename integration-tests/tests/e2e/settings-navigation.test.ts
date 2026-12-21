@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -50,7 +50,7 @@ test.each([
     expect(fixture.integration.fakeProviders.openAi.requests()).toHaveLength(0);
     await autoButton.dispose();
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);
 
 test('a generation toggle cannot choose an agent for an incomplete saved remote target', async () => {
@@ -92,7 +92,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickMenuItem('Settings');
     await app.waitForText('Max chat width');
     expect(await fixture.page.$eval('[role="dialog"] [role="tablist"]', element => element.getAttribute('aria-orientation'))).toBe('vertical');
-    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Authentication', 'Other Agents', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors']);
+    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors', 'Permissions', 'Browser']);
     await app.clickButton('Shortcuts');
     await app.waitForText('Send by Shift+Enter');
     await app.clickButton('Executors');
@@ -103,7 +103,7 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     for (const label of ['Local', 'Integration worker']) {
       await fixture.page.waitForFunction((name) => {
         const section = document.querySelector(`section[aria-label="${name}"]`);
-        return section?.textContent?.includes('Claude OAuth') && section.textContent.includes('OpenAI OAuth');
+        return ['Claude OAuth', 'OpenAI OAuth', 'Antigravity'].every(agent => section?.textContent?.includes(agent));
       }, {}, label);
     }
     expect(await fixture.page.$$eval('[role="dialog"] select', elements => elements.length)).toBe(0);
@@ -122,6 +122,9 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickButton('Notifications');
     await app.waitForText('Telegram notifications');
     expect(await fixture.page.$eval('[role="dialog"] [role="tabpanel"][data-state="active"]', element => element.textContent?.includes('Automatically generate chat titles'))).toBe(false);
+    await app.clickDialogButton('Browser');
+    await app.waitForText('Agent browser access');
+    await app.waitForText('No site rules. The defaults apply to every site.');
     await app.clickDialogButton('Close');
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-controller-dials' });

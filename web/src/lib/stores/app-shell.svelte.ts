@@ -1,22 +1,23 @@
-// Coordinates shell-level state and imperative action dispatch.
-
+import type { ScheduledPromptEditorRequest } from '$lib/scheduling/scheduled-prompt-editor';
 import { untrack } from 'svelte';
 import { createActionSignal } from '$lib/utils/action-signal';
 import type { NewChatDialogSeed } from '$lib/chat/new-chat/new-chat-seed';
+import type { ScriptPermissionKey } from '$shared/script-permissions';
 
-// App tabs are stored in this browser; every other tab is server-owned.
 const APP_SETTINGS_TABS = ['appearance', 'behavior', 'shortcuts'] as const;
 
 export const SETTINGS_TABS = [
 	...APP_SETTINGS_TABS,
 	'providers',
-	'authentication',
 	'other-agents',
+	'authentication',
 	'general',
 	'automation',
 	'notifications',
 	'github',
 	'executors',
+	'permissions',
+	'browser',
 ] as const;
 export type SettingsTab = (typeof SETTINGS_TABS)[number];
 
@@ -30,32 +31,58 @@ function normalizeSettingsTab(value: string): SettingsTab {
 		: 'appearance';
 }
 
-/** Captured target for the per-chat preamble selection editor. */
 export interface ChatPreambleSelectionTarget {
 	readonly chatId: string;
 	readonly transcriptViewId: string;
 }
 
+export interface DrawerComposerSelection {
+	readonly chatId: string;
+	readonly userInteractionGeneration: number;
+}
+
+export interface PermissionSettingsTarget {
+	readonly section: 'scripts' | 'executors' | 'cli';
+	readonly executorId?: string;
+	readonly ruleKey?: ScriptPermissionKey;
+}
+
+export interface PendingSettingsDiscard {
+	readonly id: number;
+	readonly returnFocus: HTMLElement | null;
+}
+
+function activeFocusTarget(): HTMLElement | null {
+	return typeof document !== 'undefined' &&
+		document.activeElement instanceof HTMLElement &&
+		document.activeElement !== document.body
+		? document.activeElement
+		: null;
+}
+
 export class AppShellStore {
 	showSettings = $state(false);
+	scheduledPromptEditor = $state.raw<ScheduledPromptEditorRequest | null>(null);
 	showScheduledPrompts = $state(false);
+	scheduledPromptFocusId = $state<string | null>(null);
 	showPreambles = $state(false);
 	showSnippets = $state(false);
 	showOnboardingWizard = $state(false);
 	chatPreambleSelectionTarget = $state<ChatPreambleSelectionTarget | null>(null);
 	settingsTab = $state<SettingsTab>('appearance');
+	permissionTarget = $state.raw<(PermissionSettingsTarget & { token: number }) | null>(null);
+	permissionsDraftDirty = $state(false);
+	pendingSettingsDiscard = $state.raw<PendingSettingsDiscard | null>(null);
 	sidebarOpen = $state(false);
 	isMobile = $state(false);
-	composerFocusRequestId = $state(0);
-	/** Height of the virtual keyboard in px, tracked via visualViewport. */
+	composerFocusRequest = $state.raw<{ id: number; drawerSelection?: DrawerComposerSelection }>({
+		id: 0,
+	});
 	keyboardHeight = $state(0);
-	/** Read-only project base path from server config. Set once on settings load. */
 	projectBasePath = $state('/');
 
-	/** Controls new-chat dialog visibility. */
 	newChatDialogOpen = $state(false);
 	newChatDialogRequestId = $state(0);
-	/** One-shot seed data (e.g. prefill text) for the dialog form. */
 	newChatDialogSeed = $state<NewChatDialogSeed | null>(null);
 
 	#newChat = createActionSignal();
@@ -64,61 +91,180 @@ export class AppShellStore {
 	#deleteSelected = createActionSignal();
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
+	#scheduledPromptReturnFocus: (() => void) | null = null;
 	#snippetsReturnFocus: (() => void) | null = null;
 	#preamblesReturnFocus: (() => void) | null = null;
+	#permissionTargetToken = 0;
+	#settingsDiscardToken = 0;
+	#pendingSettingsDiscardAction: (() => void) | null = null;
+	#executingSettingsExit = false;
 
-	openSettings(section: string = 'appearance'): void {
+	setPermissionsDraftDirty(dirty: boolean): void {
+		this.permissionsDraftDirty = dirty;
+		if (!dirty) this.dismissPendingSettingsDiscard();
+	}
+
+	dismissPendingSettingsDiscard(): void {
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+	}
+
+	requestSettingsExit(action: () => void): void {
+		this.#guardSettingsExit(action);
+	}
+
+	confirmSettingsDiscard(id: number): void {
+		const pending = this.pendingSettingsDiscard;
+		if (!pending || pending.id !== id) return;
+		const action = this.#pendingSettingsDiscardAction;
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+		if (!action) return;
+		this.#executingSettingsExit = true;
+		try {
+			action();
+		} finally {
+			this.#executingSettingsExit = false;
+		}
+	}
+
+	cancelSettingsDiscard(id: number): void {
+		const pending = this.pendingSettingsDiscard;
+		if (!pending || pending.id !== id) return;
+		this.pendingSettingsDiscard = null;
+		this.#pendingSettingsDiscardAction = null;
+		const target = pending.returnFocus;
+		if (!target?.isConnected) return;
+		queueMicrotask(() => {
+			if (target.isConnected) target.focus({ preventScroll: true });
+		});
+	}
+
+	#settingsExitNeedsConfirmation(): boolean {
+		return this.showSettings && this.settingsTab === 'permissions' && this.permissionsDraftDirty;
+	}
+
+	#guardSettingsExit(action: () => void): void {
+		if (this.#executingSettingsExit || !this.#settingsExitNeedsConfirmation()) {
+			action();
+			return;
+		}
+		if (this.pendingSettingsDiscard) return;
+		this.#pendingSettingsDiscardAction = action;
+		this.pendingSettingsDiscard = {
+			id: ++this.#settingsDiscardToken,
+			returnFocus: activeFocusTarget(),
+		};
+	}
+
+	openSettings(section: string = 'appearance', target?: PermissionSettingsTarget): void {
+		const nextTab = normalizeSettingsTab(section);
+		if (this.showSettings && this.settingsTab === 'permissions' && nextTab === 'permissions') {
+			this.#openSettings(nextTab, target);
+			return;
+		}
+		this.#guardSettingsExit(() => this.#openSettings(nextTab, target));
+	}
+
+	#openSettings(nextTab: SettingsTab, target?: PermissionSettingsTarget): void {
 		this.dismissSnippets();
-		this.showScheduledPrompts = false;
+		this.closeScheduledPrompts();
 		this.showOnboardingWizard = false;
 		this.dismissPreambles();
 		this.showSettings = true;
-		this.settingsTab = normalizeSettingsTab(section);
+		this.permissionTarget =
+			nextTab === 'permissions' && target
+				? { ...target, token: ++this.#permissionTargetToken }
+				: null;
+		this.settingsTab = nextTab;
+	}
+
+	consumePermissionTarget(token: number): void {
+		if (this.permissionTarget?.token === token) this.permissionTarget = null;
 	}
 
 	closeSettings(): void {
-		this.showSettings = false;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+		});
 	}
 
 	openOnboardingWizard(): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.showScheduledPrompts = false;
-		this.dismissPreambles();
-		this.showOnboardingWizard = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.dismissPreambles();
+			this.showOnboardingWizard = true;
+		});
 	}
 
 	closeOnboardingWizard(): void {
 		this.showOnboardingWizard = false;
 	}
 
-	openScheduledPrompts(): void {
+	#prepareScheduledPrompts(): void {
 		this.dismissSnippets();
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
 		this.dismissPreambles();
-		this.showScheduledPrompts = true;
+		this.showSettings = false;
+		this.permissionTarget = null;
+		this.showOnboardingWizard = false;
+		this.closeScheduledPrompts();
+	}
+
+	openScheduledPrompts(focusId: string | null = null): void {
+		this.#guardSettingsExit(() => {
+			this.#prepareScheduledPrompts();
+			this.showScheduledPrompts = true;
+			this.scheduledPromptFocusId = focusId;
+		});
+	}
+
+	openScheduledPromptEditor(request: ScheduledPromptEditorRequest, returnFocus: () => void): void {
+		this.#guardSettingsExit(() => {
+			this.#prepareScheduledPrompts();
+			this.scheduledPromptEditor = request;
+			this.#scheduledPromptReturnFocus = returnFocus;
+		});
+	}
+
+	closeScheduledPromptEditor(request: ScheduledPromptEditorRequest): void {
+		if (request !== this.scheduledPromptEditor) return;
+		const returnFocus = this.#scheduledPromptReturnFocus;
+		this.closeScheduledPrompts();
+		if (returnFocus) queueMicrotask(returnFocus);
 	}
 
 	closeScheduledPrompts(): void {
 		this.showScheduledPrompts = false;
+		this.scheduledPromptFocusId = null;
+		this.scheduledPromptEditor = null;
+		this.#scheduledPromptReturnFocus = null;
 	}
 
 	openPreambles(returnFocus?: () => void): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.showScheduledPrompts = false;
-		this.showOnboardingWizard = false;
-		this.#preamblesReturnFocus = returnFocus ?? null;
-		this.showPreambles = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.showOnboardingWizard = false;
+			this.#preamblesReturnFocus = returnFocus ?? null;
+			this.showPreambles = true;
+		});
 	}
 
 	openPreamblesOverScheduledPrompts(returnFocus?: () => void): void {
-		this.dismissSnippets();
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
-		this.#preamblesReturnFocus = returnFocus ?? null;
-		this.showPreambles = true;
+		this.#guardSettingsExit(() => {
+			this.dismissSnippets();
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.showOnboardingWizard = false;
+			this.#preamblesReturnFocus = returnFocus ?? null;
+			this.showPreambles = true;
+		});
 	}
 
 	closePreambles(): void {
@@ -142,12 +288,15 @@ export class AppShellStore {
 	}
 
 	openSnippets(returnFocus?: () => void): void {
-		this.showSettings = false;
-		this.showScheduledPrompts = false;
-		this.showOnboardingWizard = false;
-		this.dismissPreambles();
-		this.#snippetsReturnFocus = returnFocus ?? null;
-		this.showSnippets = true;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.closeScheduledPrompts();
+			this.showOnboardingWizard = false;
+			this.dismissPreambles();
+			this.#snippetsReturnFocus = returnFocus ?? null;
+			this.showSnippets = true;
+		});
 	}
 
 	closeSnippets(): void {
@@ -158,11 +307,14 @@ export class AppShellStore {
 	}
 
 	openSnippetsOverScheduledPrompts(returnFocus?: () => void): void {
-		this.showSettings = false;
-		this.showOnboardingWizard = false;
-		this.dismissPreambles();
-		this.#snippetsReturnFocus = returnFocus ?? null;
-		this.showSnippets = true;
+		this.#guardSettingsExit(() => {
+			this.showSettings = false;
+			this.permissionTarget = null;
+			this.showOnboardingWizard = false;
+			this.dismissPreambles();
+			this.#snippetsReturnFocus = returnFocus ?? null;
+			this.showSnippets = true;
+		});
 	}
 
 	dismissSnippets(): void {
@@ -171,14 +323,22 @@ export class AppShellStore {
 	}
 
 	setSettingsTab(tab: string): void {
-		this.settingsTab = normalizeSettingsTab(tab);
+		const nextTab = normalizeSettingsTab(tab);
+		if (nextTab === this.settingsTab) {
+			this.#setSettingsTab(nextTab);
+			return;
+		}
+		this.#guardSettingsExit(() => this.#setSettingsTab(nextTab));
+	}
+
+	#setSettingsTab(nextTab: SettingsTab): void {
+		this.settingsTab = nextTab;
+		this.permissionTarget = null;
 	}
 
 	setSidebarOpen(open: boolean): void {
 		this.sidebarOpen = open;
 	}
-
-	// Callback registration: returns an unsubscribe function.
 
 	onNewChatRequested(cb: () => void): () => void {
 		return this.#newChat.subscribe(cb);
@@ -200,32 +360,29 @@ export class AppShellStore {
 		return this.#newChatDialogSeed.subscribe(cb);
 	}
 
-	/** Requests sidebar to scroll the selected chat into view. */
 	requestSidebarRecenterToSelected(): void {
 		this.#recenter.emit();
 	}
 
-	/** Requests sidebar to open rename for the currently selected chat. */
 	requestRenameSelectedChat(): void {
 		this.#renameSelected.emit();
 	}
 
-	/** Requests sidebar to open delete confirmation for the currently selected chat. */
 	requestDeleteSelectedChat(): void {
 		this.#deleteSelected.emit();
 	}
 
-	/** Requests shell navigation to the new-chat screen. */
 	requestNewChat(): void {
 		this.#newChat.emit();
 	}
 
-	/** Requests focus on the active chat composer input. */
-	requestComposerFocus(): void {
-		this.composerFocusRequestId = untrack(() => this.composerFocusRequestId) + 1;
+	requestComposerFocus(drawerSelection?: DrawerComposerSelection): void {
+		this.composerFocusRequest = {
+			id: untrack(() => this.composerFocusRequest.id) + 1,
+			drawerSelection,
+		};
 	}
 
-	/** Opens the new-chat dialog, optionally seeding it with prefill data. */
 	openNewChatDialog(seed?: NewChatDialogSeed): void {
 		this.newChatDialogSeed = seed ?? null;
 		this.newChatDialogRequestId += 1;
@@ -233,7 +390,6 @@ export class AppShellStore {
 		this.#newChatDialogSeed.emit();
 	}
 
-	/** Closes the new-chat dialog without clearing the seed. */
 	closeNewChatDialog(): void {
 		this.newChatDialogOpen = false;
 	}
@@ -242,7 +398,6 @@ export class AppShellStore {
 		return this.#sidebarSearch.subscribe(cb);
 	}
 
-	/** Toggles the sidebar search dialog via registered callbacks. */
 	openSidebarSearch(): void {
 		this.#sidebarSearch.emit();
 	}

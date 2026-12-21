@@ -10,7 +10,11 @@ import {
 	stopChat,
 } from '$lib/api/chats.js';
 import { getGitRefs, type GitQuickSummaryReady } from '$lib/api/git.js';
-import { ToolResultMessage } from '$shared/chat-types';
+import { ToolResultMessage, type ScriptResultContent } from '$shared/chat-types';
+import { DEFAULT_REMOTE_FEATURE_SETTINGS, type AgentCommandsFeatureSettings } from '$shared/settings';
+import type { AppShellStore } from '$lib/stores/app-shell.svelte';
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
+import { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 import type { TranscriptMessage } from '$shared/chat-view';
 import type { ProjectResolutionResponse, ProjectTarget } from '$shared/project-resolution';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
@@ -565,7 +569,7 @@ describe('ConversationWorkspace Escape abort handling', () => {
 		});
 		try {
 			quickSummary.setVisibleProjects([{ executorId: 'local', projectPath: '/workspace/project', isProcessing: true }]);
-			render(ConversationWorkspaceEscapeHost, { composerStatusBarGitProjects: true, quickSummary });
+			render(ConversationWorkspaceEscapeHost, { gitControls: true, quickSummary });
 			const button = await screen.findByRole('button', { name: /^Commit/ });
 			const focusTarget = interaction === 'keyboard' ? button : screen.getByRole('button', { name: 'Abort' });
 			focusTarget.focus();
@@ -598,6 +602,44 @@ describe('ConversationWorkspace Escape abort handling', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Use unsupported agent' }));
 		await waitFor(() => expect(screen.getByTestId('queue-can-steer').textContent).toBe('false'));
+	});
+
+	it.each([true, false])('retires a pending return after deleting the switch with a remaining source entry = %s', async (keepSource) => {
+		render(ConversationWorkspaceEscapeHost);
+		const router = vi.mocked(mountConversationRouter).mock.calls.at(-1)?.[0];
+		if (!router) throw new Error('Expected a mounted workspace');
+		const { conversationUi, agentState } = router;
+		const source = {
+			agentId: 'claude', executorId: 'local', projectPath: '/workspace/project', model: 'sonnet',
+			apiProviderId: null, modelEndpointId: null, modelProtocol: null,
+			permissionMode: 'default' as const, thinkingMode: 'none' as const,
+			agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+		};
+		const head = {
+			id: 'source', content: 'Earlier input', kind: 'turn' as const, attachments: [], owner: source,
+			revision: 1, createdAt: '2026-01-01T00:00:00.000Z', updatedAt: '2026-01-01T00:00:00.000Z',
+		};
+		const tail = {
+			...head, id: 'switch', owner: { agentId: 'codex', executorId: 'local', model: 'next' },
+		};
+		const update = (version: number, switching: boolean) => {
+			conversationUi.setExecutionControlFromLiveUpdate('chat-1', {
+				serverInstanceId: 'server-instance-test', version, updatedAt: null,
+				queue: {
+					entries: [...(keepSource ? [head] : []), ...(switching ? [tail] : [])],
+					recentlyDispatched: [], steeringEntryId: null, pause: null, reorderRevision: 0,
+				},
+			});
+		};
+		update(1, true);
+		await waitFor(() => expect(agentState.agentId).toBe('codex'));
+		conversationUi.pendingAgentHandoffs.set('chat-1', {
+			selection: source, request: { expectedAgentOwnershipEpoch: 'epoch-1', target: source },
+		});
+		await waitFor(() => expect(agentState.agentId).toBe('claude'));
+		expect(conversationUi.pendingAgentHandoffs.get('chat-1')).not.toBeNull();
+		update(2, false);
+		await waitFor(() => expect(conversationUi.pendingAgentHandoffs.get('chat-1')).toBeNull());
 	});
 
 	it('uses the submit classifier processing predicate for composer queue mode', async () => {
@@ -691,5 +733,50 @@ describe('ConversationWorkspace Escape abort handling', () => {
 				),
 			);
 		}
+	});
+
+	it('opens the per-chat script editor from a current denial link and clears it when the chat stops running', async () => {
+		const openSettings = vi.fn();
+		const navigation = new ScriptPermissionDenialNavigationController({
+			appShell: { openSettings } satisfies Pick<AppShellStore, 'openSettings'>,
+			executors: new ExecutorsStore(),
+		});
+		const agentCommands: AgentCommandsFeatureSettings = {
+			...DEFAULT_REMOTE_FEATURE_SETTINGS.agentCommands,
+			scriptPolicyConfigured: true,
+			scriptsEnabled: true,
+		};
+		const content: ScriptResultContent = {
+			type: 'garcon-script-result',
+			requestViewId: 'view-1',
+			requestOrdinal: 2,
+			status: 'error',
+			returnKind: 'silent',
+			effectCount: 0,
+			denialCause: 'rule',
+		};
+
+		render(ConversationWorkspaceEscapeHost, {
+			permissionNavigation: navigation,
+			agentCommands,
+			transcriptViewId: 'view-1',
+			denialContent: content,
+		});
+
+		const button = await screen.findByRole('button', {
+			name: "Review this chat's Script permissions",
+		});
+		await fireEvent.click(button);
+		expect(await screen.findByRole('dialog', { name: 'Script permissions' })).toBeTruthy();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Set draft status' }));
+		await waitFor(() =>
+			expect(screen.queryByRole('dialog', { name: 'Script permissions' })).toBeNull(),
+		);
+		await waitFor(() =>
+			expect(
+				screen.queryByRole('button', { name: "Review this chat's Script permissions" }),
+			).toBeNull(),
+		);
 	});
 });

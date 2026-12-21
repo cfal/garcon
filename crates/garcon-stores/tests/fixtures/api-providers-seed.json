@@ -1,0 +1,44 @@
+{
+  "version": 2,
+  "legacyProviderIds": [],
+  "apiProviders": [
+    {
+      "id": "fixture_provider_000001",
+      "revision": 1,
+      "label": "Bun fixture",
+      "templateId": "openrouter",
+      "createdAt": "2026-01-01T00:00:00.000Z",
+      "updatedAt": "2026-01-01T00:00:00.000Z",
+      "endpoints": [
+        {
+          "id": "fixture_provider_000001_openai",
+          "protocol": "openai-compatible",
+          "baseUrl": "https://provider.example.invalid/v1",
+          "apiKey": "BunSyntheticKey",
+          "apiKeyLabel": "BunS...cKey",
+          "capabilities": {
+            "chatCompletions": true,
+            "responses": true
+          },
+          "defaultModel": "default",
+          "models": [
+            {
+              "value": "default",
+              "label": "default"
+            },
+            {
+              "value": "other",
+              "label": "Other"
+            }
+          ],
+          "supportsImages": true,
+          "modelDiscovery": "openrouter-models",
+          "headers": {
+            "HTTP-Referer": "https://github.com/cfal/garcon",
+            "X-OpenRouter-Title": "Garcon"
+          }
+        }
+      ]
+    }
+  ]
+}

@@ -27,8 +27,6 @@ export function resolveExecutorAvailabilityNotice(
 		: { kind: 'executor-unavailable', executorLabel: executors.label(executorId) };
 }
 
-// Executor-service surfaces report executor-level outages separately from project
-// failures, since choosing another folder cannot recover them.
 export function resolveExecutorServiceNotice(
 	executors: ExecutorAvailability & Pick<ExecutorsStore, 'filesAvailable' | 'gitAvailable'>,
 	executorId: string,

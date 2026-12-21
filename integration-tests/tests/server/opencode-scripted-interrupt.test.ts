@@ -4,9 +4,9 @@ import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import type {
   ChatMessagesMessage,
   ChatSessionStoppedMessage,
-} from '../../../common/ws-events.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
+} from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
 import {
   assistantContents,
   messagesOfType,
@@ -25,6 +25,7 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadFromNativeHistory,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -44,10 +45,8 @@ import {
   type OpenCodeProcessState,
 } from '../../support/opencode-process-supervisor.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
-// Stop flows through the real binary: Garcon's abort reaches OpenCode's session.abort, the
-// active model request or shell tool dies, and no provider failure is fabricated for a
-// user-requested stop.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
@@ -66,18 +65,22 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
     const testEnvironment = requireEnvironment();
     const stoppedReply = marker('SHOULD_NOT_COMPLETE');
     const recoveryReply = marker('RECOVERY_REPLY');
+    const stoppedPrompt = marker('HELD_PROMPT');
+    const recoveryPrompt = marker('RECOVERY_PROMPT');
     const held = testEnvironment.model.scriptHeldTurn([chatCompletionsText(stoppedReply)]);
 
     await withIntegrationFixture('opencode-interrupt-held-turn', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const active = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+      const start = scriptedOpenCodeStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
-        command: marker('HELD_PROMPT'),
-      }));
+        command: stoppedPrompt,
+      });
+      const active = await fixture.client.startChat(start);
       if (!active.turnId) throw new Error('OpenCode start response omitted its turn id.');
       const heldRequest = await held.requested;
+      expect(heldRequest.lastUserText).toBe(stoppedPrompt);
 
       const stopCursor = fixture.client.markEvents();
       const stopped = await fixture.client.stopChat({
@@ -89,8 +92,6 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         afterIndex: stopCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      // chat-session-stopped trails the idle processing update; await it explicitly before
-      // asserting the ordered sequence.
       await fixture.client.waitForEvent(
         (event): event is ChatSessionStoppedMessage =>
           event.type === 'chat-session-stopped'
@@ -99,14 +100,19 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         'opencode stop confirmation',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectOpenCodeStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,
         active.turnId,
       );
+      const ledger = transcriptLedgerPath(fixture.dirs.workspace, chatId);
+      expect(probeTranscriptLedger(ledger).at(-1)).toMatchObject({
+        kind: 'run-ended', value: { outcome: 'interrupted', origin: 'core' },
+      });
+      expect((await fixture.client.getMessages(chatId)).resendCandidates.map(({ content }) => content))
+        .toEqual([stoppedPrompt]);
 
-      // Stop confirms the request, not provider quiescence. The held response must stay
-      // unavailable until OpenCode has both persisted the abort and closed the model request.
       await waitForAbortedAssistant(fixture, chatId);
       await waitForModelRequestAbort(heldRequest);
       held.release();
@@ -114,10 +120,11 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
       testEnvironment.model.reset();
       testEnvironment.model.scriptTurn([chatCompletionsText(recoveryReply)]);
       const recoveryCursor = fixture.client.markEvents();
-      const recovery = await fixture.client.runChat(scriptedOpenCodeRunRequest({
+      const resume = scriptedOpenCodeRunRequest({
         chatId,
-        command: marker('RECOVERY_PROMPT'),
-      }));
+        command: recoveryPrompt,
+      });
+      const recovery = await fixture.client.runChat(resume);
       await waitForVisibleResponse({
         fixture,
         chatId,
@@ -125,8 +132,14 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         marker: recoveryReply,
         afterIndex: recoveryCursor,
       });
+      expect(testEnvironment.model.requests().map(({ lastUserText }) => lastUserText))
+        .toEqual([stoppedPrompt, `${stoppedPrompt}\n\n${recoveryPrompt}`]);
+      expect(probeTranscriptLedger(ledger).filter(({ kind }) => kind === 'user-input').map(({ clientMessageId }) => clientMessageId))
+        .toEqual([start.clientMessageId, resume.clientMessageId]);
+      const settled = await fixture.client.getMessages(chatId);
+      expect(userContents(settled.messages)).toEqual([stoppedPrompt, recoveryPrompt]);
+      expect(settled.resendCandidates).toEqual([]);
 
-      // No late assistant output landed under the stopped turn.
       expect(fixture.client.eventsSince(stopCursor).some((event) =>
         event.type === 'chat-messages'
         && event.chatId === chatId
@@ -134,7 +147,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
           entry.message.type === 'assistant-message'
           && entry.message.content.includes(stoppedReply))
       )).toBe(false);
-      expect(assistantContents((await fixture.client.getMessages(chatId)).messages).join('\n'))
+      expect(assistantContents(settled.messages).join('\n'))
         .not.toContain(stoppedReply);
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
@@ -196,6 +209,7 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         'opencode stop confirmation',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectOpenCodeStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,
@@ -213,11 +227,8 @@ describeOnLinux('scripted OpenCode interrupt lifecycle', () => {
         'OpenCode aborted tool publication',
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
-      // Both the command shell and its active child died before the completion marker.
       expect(await rejectionOf(access(join(fixture.dirs.project, 'stop-completed.marker')))).toMatchObject({ code: 'ENOENT' });
 
-      // OpenCode publishes the aborted tool occurrence after the run terminal but before its
-      // source retires, so the ledger retains those named rows without fabricating a failure.
       const stoppedTranscript = (await fixture.client.getMessages(chatId)).messages;
       expect(userContents(stoppedTranscript)).toContain(stoppedPrompt);
       expect(assistantContents(stoppedTranscript).join('\n')).not.toContain(stoppedReply);
@@ -380,8 +391,6 @@ describeOnLinux('scripted OpenCode unrequested native abort', () => {
 
       const native = await openCodeNativeSession(fixture, chatId);
       const interruptedCursor = fixture.client.markEvents();
-      // An out-of-band native abort reproduces the provider result, not the unknown upstream
-      // trigger. Unlike Garcon Stop, this endpoint returns after OpenCode finalizes cancellation.
       try {
         await abortOpenCodeSessionOutOfBand(fixture, native.agentSessionId);
       } finally {
@@ -408,8 +417,6 @@ describeOnLinux('scripted OpenCode unrequested native abort', () => {
       expect(messagesOfType((await fixture.client.getMessages(chatId)).messages, 'error'))
         .toHaveLength(1);
 
-      // Native history cannot distinguish this failure from an acknowledged Stop, so a native
-      // reload intentionally omits the live error while retaining the interrupted user message.
       await reloadFromNativeHistory(fixture, chatId);
       const reloaded = (await fixture.client.getMessages(chatId)).messages;
       expect(userContents(reloaded)).toContain(interruptedPrompt);
@@ -458,13 +465,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function marker(label: string): string {
@@ -532,7 +533,6 @@ function expectOpenCodeStoppedTurnEventOrder(
   }));
 }
 
-// Waits until OpenCode persisted the aborted turn's terminal assistant state.
 async function waitForAbortedAssistant(
   fixture: IntegrationFixture,
   chatId: string,

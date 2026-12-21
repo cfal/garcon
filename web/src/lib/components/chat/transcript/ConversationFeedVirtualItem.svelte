@@ -14,6 +14,11 @@
 	import type { TranscriptPageState } from '$lib/chat/transcript/transcript-page-progress.js';
 	import type { ConversationFeedRenderModel } from '$lib/chat/transcript/conversation-feed-items.js';
 	import type { ConversationVirtualFeedItem } from './conversation-feed-virtual-items.js';
+	import type { ScriptActivityState } from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
 
 	interface PermissionDecision {
@@ -25,7 +30,7 @@
 
 	interface Props {
 		isVisible: boolean;
-		item: ConversationVirtualFeedItem;
+		item: Exclude<ConversationVirtualFeedItem, { kind: 'script-approval' }>;
 		renderModel: ConversationFeedRenderModel;
 		showThinking: boolean;
 		pendingPermissionRequests: readonly PendingPermissionRequest[];
@@ -46,6 +51,8 @@
 		itemState: ConversationFeedItemState;
 		acquireTransientActivity: (close: () => void) => () => void;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
+		scriptActivityState?: ScriptActivityState;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -71,6 +78,8 @@
 		itemState,
 		acquireTransientActivity,
 		onToggleToolGroup = () => {},
+		scriptActivityState,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	function permissionRequestMessage(request: PendingPermissionRequest): PermissionRequestMessage {
@@ -82,16 +91,16 @@
 			request.reason,
 		);
 	}
+
+	const transientPermission = $derived(item.kind === 'permission'
+		? permissionRequestMessage(item.request)
+		: null);
 </script>
 
 {#if item.kind === 'viewport-start-spacer'}
 	<div aria-hidden="true" class="h-3 sm:h-4" data-chat-feed-viewport-start-spacer></div>
 {:else if item.kind === 'viewport-end-spacer'}
-	<div
-		aria-hidden="true"
-		class={item.reserveComposerCapSpace ? 'h-14' : 'h-3 sm:h-4'}
-		data-chat-feed-viewport-end-spacer
-	></div>
+	<div aria-hidden="true" class="h-3 sm:h-4" data-chat-feed-viewport-end-spacer></div>
 {:else if item.kind === 'refresh-error'}
 	<div
 		class="border-b border-border bg-destructive/5 py-2 text-center text-sm text-muted-foreground"
@@ -120,9 +129,9 @@
 	<TranscriptPageBoundary direction="later" pageState={laterPageState} onRequest={onLoadLater} />
 {:else if item.kind === 'permission'}
 	<div class:pt-2={item.leadingSpacing}>
-		{#if onPermissionDecision}
+		{#if onPermissionDecision && transientPermission}
 			<PermissionRequestRow
-				request={permissionRequestMessage(item.request)}
+				request={transientPermission}
 				onDecision={onPermissionDecision}
 				{chatContext}
 				draft={itemState.permissionDraft(item.request.permissionOccurrenceId)}
@@ -136,7 +145,7 @@
 		{/if}
 	</div>
 {:else if item.kind === 'tool-group'}
-	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} />
+	<ConversationToolGroupRow {item} onToggle={onToggleToolGroup} {renderModel} {scriptActivityState} />
 {:else}
 	<div class="flow-root">
 		<ConversationTranscriptItem
@@ -155,6 +164,8 @@
 			{canForkAtMessageNow}
 			{itemState}
 			{acquireTransientActivity}
+			{scriptActivityState}
+			{onLoadScriptRequest}
 		/>
 		{#if item.spacingAfter === 'transcript'}
 			<div aria-hidden="true" class="h-2 sm:h-3"></div>

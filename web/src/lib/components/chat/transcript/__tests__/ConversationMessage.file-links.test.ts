@@ -83,7 +83,7 @@ describe('ConversationMessage file links', () => {
 				localExecutor,
 				{
 					...remoteExecutor,
-					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true },
 				},
 			],
 		});
@@ -112,7 +112,7 @@ describe('ConversationMessage file links', () => {
 				{
 					...remoteExecutor,
 					availability: 'offline',
-					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+					executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true },
 				},
 			],
 		});
@@ -136,11 +136,50 @@ describe('ConversationMessage file links', () => {
 				fileRootPath: '/workspace',
 				relativePath: 'other/README.md',
 				origin: 'window-main',
-				reason: 'user-open',
+				reason: 'link',
 			}),
 		);
 		expect(openAuto.mock.calls[0]?.[0]).not.toHaveProperty('chatId');
 	});
+
+	it.each([
+		{ href: './assets/', role: 'link', relativePath: 'current/assets' },
+		{ href: '.', role: 'link', relativePath: 'current' },
+		{ href: 'file:///workspace/', relativePath: '.' },
+		{ href: 'file:///workspace/build.v1', relativePath: 'build.v1' },
+		{ href: 'file:///workspace/shared/preview%20one.png', relativePath: 'shared/preview one.png' },
+		{ href: 'sandbox:/mnt/data/report%20one.pdf', root: '/mnt/data', relativePath: 'report one.pdf' },
+		{ href: 'SANDBOX:/workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
+		{ href: 'FILE:///workspace/src/main.ts#L42', relativePath: 'src/main.ts', line: 42 },
+		{ href: 'file:///workspace/report%23v1%3F.md#L7', relativePath: 'report#v1?.md', line: 7 },
+		{ href: 'file:///workspace/report.md?ref=a%5Cb%2Fc#L7', relativePath: 'report.md', line: 7 },
+		{ href: '/workspace/main.ts:4%32:7', role: 'link', relativePath: 'main.ts', line: 42, col: 7 },
+		{ href: 'file:///workspace/main.ts:4%32:%37', relativePath: 'main.ts', line: 42, col: 7 },
+		{
+			href: 'file:///C:/workspace/src/main.ts:12',
+			root: 'C:/workspace',
+			relativePath: 'src/main.ts',
+			line: 12,
+		},
+	])(
+		'opens $href from the executor root',
+		async ({ href, role = 'button', root = '/workspace', relativePath, line, col }) => {
+			const openAuto = vi.fn();
+			render(ConversationMessageHost, {
+				message: new AssistantMessage(TS, `Open [file](${href})`),
+				openAuto,
+				projectBasePath: root,
+				chatProjectPath: `${root}/current`,
+			});
+
+			const action = screen.getByRole(role, { name: 'file' });
+			if (role === 'button') expect(action.closest('a[href]')).toBeNull();
+			await fireEvent.click(action);
+			expect(openAuto).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+				executorId: 'local', fileRootPath: root, relativePath, line, col, mode: 'auto', reason: 'link',
+			}));
+		},
+	);
 
 	it('carries the mobile presentation origin', async () => {
 		const openAuto = vi.fn();
@@ -289,7 +328,7 @@ describe('ConversationMessage local images', () => {
 			relativePath: 'project/capture.png',
 			mode: 'auto',
 			origin: 'window-main',
-			reason: 'user-open',
+			reason: 'link',
 		}));
 	});
 
@@ -398,6 +437,8 @@ describe('ConversationMessage local images', () => {
 	it.each([
 		['capture.png', 'project/capture.png'],
 		['/worker/shared/capture.png', 'shared/capture.png'],
+		['file:///worker/shared/capture%20%231.png', 'shared/capture #1.png'],
+		['sandbox:/worker/shared/capture.png', 'shared/capture.png'],
 	])(
 		'loads %s from the owning executor, not the selected Local executor',
 		async (href, filePath) => {
@@ -414,7 +455,7 @@ describe('ConversationMessage local images', () => {
 					localExecutor,
 					{
 						...remoteExecutor,
-						executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true },
+						executorServices: { files: true, git: false, gh: false, terminals: false, directoryCreation: true, browser: false, scriptEvaluation: true },
 					},
 				],
 			});
@@ -439,7 +480,25 @@ describe('ConversationMessage local images', () => {
 		},
 	);
 
-	it.each(['/outside/capture.png', '../../capture.png'])(
+	it.each(['?tag=%ZZ', '#%FF'])('rejects malformed file URL suffix %s', async (suffix) => {
+		const openAuto = vi.fn();
+		const href = `file:///workspace/preview.png${suffix}`;
+		render(ConversationMessageHost, {
+			message: new AssistantMessage(TS, `[file](${href})\n\n![Preview](${href})`),
+			openAuto,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'file' }));
+		expect(openAuto).not.toHaveBeenCalled();
+		expect(filesApi.readContent).not.toHaveBeenCalled();
+		expect(screen.getByRole('alert').textContent).toContain('valid file path');
+	});
+
+	it.each([
+		'/outside/capture.png',
+		'../../capture.png',
+		'file:///workspace/../outside.png',
+		'sandbox:/workspace/../outside.png',
+	])(
 		'does not request an image outside the configured root: %s',
 		async (href) => {
 			render(ConversationMessageHost, {

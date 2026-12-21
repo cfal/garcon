@@ -1,22 +1,29 @@
-import { createHash } from 'node:crypto';
+import { execFileSync } from 'node:child_process';
+import { createReadStream } from 'node:fs';
+import { createHash, randomUUID } from 'node:crypto';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isRecord, parseWellFormedJson } from '../contract/json.js';
+import { RUNTIME_BASE_PATH_TOKEN } from '../contract/runtime-shell.js';
 
 const scriptsDir = path.dirname(fileURLToPath(import.meta.url));
 export const repoRoot = path.resolve(scriptsDir, '..');
 export const webBuildDir = path.join(repoRoot, 'web', 'build');
 export const webBuildMarker = path.join(webBuildDir, '.garcon-build-input-hash');
-const webBuildMarkerVersion = 1;
+const webBuildMarkerVersion = 2;
+const tarBlockBytes = 512;
+const tarEndBytes = 2 * tarBlockBytes;
 const webBuildEnvironmentPrefixes = ['PUBLIC_', 'VITE_'];
-// Excludes Paraglide output that Vite rewrites from the canonical messages and settings inputs.
 const webBuildIgnoredInputPaths = new Set([
   path.join(repoRoot, 'web', 'src', 'lib', 'paraglide'),
 ]);
 
 export const webBuildInputs = [
+  path.join(repoRoot, 'scripts', 'build-web.js'),
+  path.join(repoRoot, 'scripts', 'web-build-cache.js'),
   path.join(repoRoot, 'scripts', 'runtime-shell.ts'),
-  path.join(repoRoot, 'common'),
+  path.join(repoRoot, 'contract'),
   path.join(repoRoot, 'web', '.env'),
   path.join(repoRoot, 'web', '.env.local'),
   path.join(repoRoot, 'web', '.env.production'),
@@ -98,38 +105,47 @@ export async function computeWebBuildHash(
     hash.update(await fs.readFile(file.absolutePath));
     hash.update('\0');
   }
-  // Captures variables that Vite and SvelteKit inline into client bundles.
   for (const [key, value] of buildEnvironmentEntries(environment)) {
     hash.update(`environment:${key}\0${value}\0`);
   }
   return hash.digest('hex');
 }
 
-async function collectBuildAssets(directory, buildDir, markerPath, assets) {
-  const entries = await fs.readdir(directory, { withFileTypes: true });
-  for (const entry of entries) {
-    const absolutePath = path.join(directory, entry.name);
-    if (entry.isDirectory()) {
-      await collectBuildAssets(absolutePath, buildDir, markerPath, assets);
-    } else if (entry.isFile() && absolutePath !== markerPath) {
-      const stat = await fs.stat(absolutePath);
-      assets.push({
-        path: path.relative(buildDir, absolutePath).split(path.sep).join('/'),
-        size: stat.size,
-      });
-    }
-  }
-}
-
 async function listBuildAssets(buildDir, markerPath) {
   const assets = [];
-  await collectBuildAssets(buildDir, buildDir, markerPath, assets);
-  return assets.sort((left, right) => left.path.localeCompare(right.path));
+  const hardLinks = new Set();
+
+  async function collect(directory) {
+    const entries = await fs.readdir(directory, { withFileTypes: true });
+    for (const entry of entries) {
+      const absolutePath = path.join(directory, entry.name);
+      if (entry.isDirectory()) {
+        await collect(absolutePath);
+        continue;
+      }
+      if (!entry.isFile()) throw new Error(`Unsupported web asset: ${absolutePath}`);
+      if (absolutePath === markerPath) continue;
+
+      const assetPath = path.relative(buildDir, absolutePath).split(path.sep).join('/');
+      if (!isSafeAssetPath(assetPath)) throw new Error(`Unsafe web asset path: ${assetPath}`);
+      const stat = await fs.stat(absolutePath, { bigint: true });
+      if (stat.nlink > 1n) {
+        const identity = `${stat.dev}:${stat.ino}`;
+        if (hardLinks.has(identity)) throw new Error(`Duplicate web asset hard link: ${assetPath}`);
+        hardLinks.add(identity);
+      }
+      assets.push({ path: assetPath, size: Number(stat.size) });
+    }
+  }
+
+  await collect(buildDir);
+  return assets.sort((left, right) => Buffer.compare(Buffer.from(left.path), Buffer.from(right.path)));
 }
 
 function isSafeAssetPath(assetPath) {
   return typeof assetPath === 'string'
-    && !path.posix.isAbsolute(assetPath)
+    && !assetPath.includes(':')
+    && !assetPath.includes('\\')
     && assetPath.split('/').every((part) => part !== '' && part !== '.' && part !== '..');
 }
 
@@ -138,6 +154,7 @@ function parseBuildMarker(contents) {
     const marker = JSON.parse(contents);
     if (
       marker?.version !== webBuildMarkerVersion
+      || typeof marker.archiveHash !== 'string'
       || typeof marker.hash !== 'string'
       || !Array.isArray(marker.assets)
       || marker.assets.length === 0
@@ -165,6 +182,73 @@ async function hasRecordedBuildAssets(buildDir, assets) {
   return stats.every((stat, index) => stat?.isFile() && stat.size === assets[index].size);
 }
 
+function webArchivePath(buildDir) {
+  return path.resolve(buildDir, '..', '..', 'garcon-web.tar');
+}
+
+async function archiveHash(file) {
+  const hash = createHash('sha256');
+  for await (const chunk of createReadStream(file)) hash.update(chunk);
+  return hash.digest('hex');
+}
+
+async function validateTarLayout(file, assets) {
+  let minimumSize = tarEndBytes;
+  for (const { size } of assets) {
+    const dataBlocks = Math.ceil(size / tarBlockBytes);
+    minimumSize += (1 + dataBlocks) * tarBlockBytes;
+  }
+  if (file.size < minimumSize || file.size % tarBlockBytes !== 0
+    || (await file.slice(file.size - tarEndBytes).bytes()).some((byte) => byte !== 0)) {
+    throw new Error('Incomplete web archive');
+  }
+}
+
+async function packWebAssets(buildDir, assets, temporary, tarCommand) {
+  const sizes = new Map(assets.map(({ path, size }) => [path, size]));
+  const names = assets.map(({ path }) => path);
+  for (const [name, limit] of [
+    ['index.html', 1024 * 1024],
+    ['site.webmanifest', 256 * 1024],
+    ['service-worker.js', Infinity],
+  ]) {
+    const size = sizes.get(name);
+    if (!size || size > limit) throw new Error(`Invalid web asset size: ${name}`);
+  }
+  const output = path.relative(buildDir, temporary);
+  const options = { cwd: buildDir, env: { ...process.env, TAR_OPTIONS: '', COPYFILE_DISABLE: '1' } };
+  execFileSync(tarCommand, ['-cf', output, '--null', '-T', '-'], {
+    ...options,
+    input: Buffer.from(names.join('\0') + '\0'),
+  });
+  await validateTarLayout(Bun.file(temporary), assets);
+  const listing = execFileSync(tarCommand, ['-tf', output], { ...options, encoding: 'utf8' });
+  if (listing.replaceAll('\r\n', '\n') !== names.join('\n') + '\n') throw new Error('Unexpected web archive contents');
+
+  const readText = (name) => {
+    const size = sizes.get(name);
+    const bytes = execFileSync(tarCommand, ['-xOf', output, name], {
+      ...options,
+      maxBuffer: size + 1,
+    });
+    if (bytes.length !== size) throw new Error(`Unexpected archived size: ${name}`);
+    return new TextDecoder('utf-8', { fatal: true, ignoreBOM: true }).decode(bytes);
+  };
+  validateRuntimeShell(readText('index.html'), sizes);
+  const manifest = parseWellFormedJson(readText('site.webmanifest').replace(/^\uFEFF/, ''));
+  if (!isRecord(manifest)) {
+    throw new Error('Expected a JSON object in site.webmanifest');
+  }
+}
+
+function validateRuntimeShell(shell, sizes) {
+  if (!shell.includes(RUNTIME_BASE_PATH_TOKEN)) throw new Error('Missing runtime base path token');
+  const references = new RegExp(`(["'])${RUNTIME_BASE_PATH_TOKEN}/(_app/[^"']*)\\1`, 'g');
+  for (const [, , name] of shell.matchAll(references)) {
+    if (!sizes.get(name)) throw new Error(`Missing or empty shell asset: ${name}`);
+  }
+}
+
 export async function isWebBuildCurrent({
   buildDir = webBuildDir,
   environment = productionWebBuildEnvironment(),
@@ -176,33 +260,56 @@ export async function isWebBuildCurrent({
     fs.stat(sourcePath).catch(() => null),
     fs.readFile(markerPath, 'utf8').catch(() => ''),
   ]);
+  const archive = webArchivePath(buildDir);
+  if (!sourceStat) {
+    const stat = await fs.stat(archive).catch(() => null);
+    if (!stat?.isFile()) return false;
+    return stat.size >= tarBlockBytes + tarEndBytes && stat.size % tarBlockBytes === 0;
+  }
   const marker = parseBuildMarker(markerContents);
   if (!marker || !await hasRecordedBuildAssets(buildDir, marker.assets)) return false;
-  // Published packages contain the compiled client but not its source tree.
-  if (!sourceStat) return true;
+  if (marker.archiveHash !== await archiveHash(archive).catch(() => null)) return false;
   return marker.hash === await computeWebBuildHash(inputs, environment);
 }
 
-export async function recordWebBuild({
+export async function publishWebBuild({
   buildDir = webBuildDir,
   environment = productionWebBuildEnvironment(),
   hash,
+  tarCommand = 'tar',
   markerPath = webBuildMarker,
   inputs = webBuildInputs,
 } = {}) {
-  await fs.mkdir(buildDir, { recursive: true });
-  const marker = {
-    version: webBuildMarkerVersion,
-    hash: hash ?? await computeWebBuildHash(inputs, environment),
-    assets: await listBuildAssets(buildDir, markerPath),
-  };
-  await fs.writeFile(markerPath, `${JSON.stringify(marker)}\n`);
+  const archive = webArchivePath(buildDir);
+  const temporary = `${archive}.${randomUUID()}.tmp`;
+  const temporaryMarker = `${temporary}.marker.tmp`;
+  const assets = await listBuildAssets(buildDir, markerPath);
+  try {
+    await packWebAssets(buildDir, assets, temporary, tarCommand);
+    const marker = {
+      version: webBuildMarkerVersion,
+      hash: hash ?? await computeWebBuildHash(inputs, environment),
+      archiveHash: await archiveHash(temporary),
+      assets,
+    };
+    await fs.writeFile(temporaryMarker, `${JSON.stringify(marker)}\n`);
+    await fs.rename(temporaryMarker, markerPath);
+    try {
+      await fs.rename(temporary, archive);
+    } catch (error) {
+      await fs.rm(markerPath, { force: true });
+      throw error;
+    }
+  } finally {
+    await fs.rm(temporary, { force: true });
+    await fs.rm(temporaryMarker, { force: true });
+  }
 }
 
 export async function assertWebBuildCurrent(options = {}) {
   if (await isWebBuildCurrent(options)) return;
   throw new Error(
-    'web/build is missing or stale for the current client sources, dependencies, patches, or build environment. ' +
+    'garcon-web.tar or staging is missing or stale for the current client sources, dependencies, patches, or build environment. ' +
       'Run `bun run build` from the repository root before browser tests. ' +
       'Do not use `bun run --cwd web build`; it does not record the Garcon build marker.',
   );

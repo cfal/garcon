@@ -1,0 +1,16 @@
+:root {
+  --sl-color-accent-low: #10372c;
+  --sl-color-accent: #35b989;
+  --sl-color-accent-high: #9fe8cb;
+}
+
+:root[data-theme='light'] {
+  --sl-color-accent-low: #d5f5e7;
+  --sl-color-accent: #0a714e;
+  --sl-color-accent-high: #08412f;
+}
+
+.sl-markdown-content a[href^="/screenshots/readme-mobile-"] img {
+  width: min(100%, 20rem);
+  height: auto;
+}

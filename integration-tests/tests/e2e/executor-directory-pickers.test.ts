@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { selectExecutor } from '../../support/executor-ui.js';
 import { SpaDriver } from '../../support/spa-driver.js';

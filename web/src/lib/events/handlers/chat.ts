@@ -1,5 +1,3 @@
-// Handles chat creation, stop acknowledgements, and WebSocket faults.
-
 import type {
 	ChatSessionCreatedMessage,
 	ChatSessionStoppedMessage,
@@ -23,7 +21,6 @@ export interface ChatEventContext {
 		| 'setPendingViewChat'
 		| 'setPendingPermissionRequests'
 	>;
-	// Startup ownership callbacks.
 	startupCoordinator: StartupCoordinator;
 	refreshChats: () => void;
 	getPendingChatId: () => string | null;
@@ -39,7 +36,6 @@ export function handleChatCreated(msg: ChatSessionCreatedMessage, ctx: ChatEvent
 	const coordinator = ctx.startupCoordinator;
 
 	if (coordinator.matchesPendingStartup(chatId)) {
-		// Local startup confirmation: this client initiated this chat.
 		coordinator.completeStartup(chatId);
 
 		ctx.setPendingChatId(chatId);

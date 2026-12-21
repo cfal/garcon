@@ -36,7 +36,6 @@ function packSide(side: GitDiffSyntaxSideResult | null): GitDiffSyntaxSideData |
 	let lineIndex = 0;
 	let segmentIndex = 0;
 	let offset = 0;
-	// Projection emits ascending diff-line indexes for binary-search hydration.
 	for (const [line, segments] of side.lines) {
 		lineNumbers[lineIndex] = line;
 		lineSegments[lineIndex++] = segmentIndex;

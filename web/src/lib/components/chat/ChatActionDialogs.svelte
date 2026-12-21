@@ -42,14 +42,12 @@
 	let renameOpen = $derived(chatRenameConfirmation !== null);
 	let detailsOpen = $derived(chatDetailsDialog !== null);
 
-	// Populates the rename field whenever a different chat opens the dialog.
 	$effect(() => {
 		if (chatRenameConfirmation) {
 			renameValue = chatRenameConfirmation.currentName;
 		}
 	});
 
-	// Selects the current title so repeated rename workflows can replace it quickly.
 	$effect(() => {
 		if (renameInputRef && chatRenameConfirmation) {
 			renameInputRef.focus();

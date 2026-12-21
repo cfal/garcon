@@ -1,0 +1,3 @@
+# The native crate does not use garcon-js and does not share
+# the workspace disallowed-methods policy.
+disallowed-methods = []

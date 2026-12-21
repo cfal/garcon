@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
 import { ApiError } from '$lib/api/client.js';
-import { saveText } from '$lib/api/files.js';
+import { getFileRevision, resolveFileIdentity, saveText } from '$lib/api/files.js';
 import { gitProjectInvalidations } from '$lib/git/surface/git-project-invalidation.svelte.js';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
@@ -16,16 +16,18 @@ import { ExecutorsStore } from '$lib/executors/executors-store.svelte';
 import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
-import type { PrimaryWsConnectionPort } from '$lib/ws/connection.svelte.js';
+import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ProjectTarget } from '$shared/project-resolution';
-import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import { fileSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
 import { windowNodeById } from '../window-tree.js';
 import type { FileLocation } from '$lib/files/navigation/file-navigation-store.svelte.js';
 import { FILE_SHORTCUT_COMMANDS } from '../workspace-shortcuts.js';
 import { FileSession } from '$lib/files/sessions/__tests__/file-session-fixture.js';
+import { DocumentPollingCoordinator } from '$lib/files/persistence/document-polling-coordinator.js';
+import type { FileOpenRequest } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { FileDocumentState } from '$lib/files/documents/file-document-state.svelte.js';
 import { CodeEditorController } from '$lib/files/editor/code-editor-controller.svelte.js';
 import {
@@ -52,6 +54,7 @@ vi.mock('$lib/api/files.js', async (importOriginal) => {
 			}) => ({
 				success: true as const,
 				identity: {
+					type: 'file' as const,
 					executorId: 'local',
 					canonicalFileRootPath: projectPath ?? '/workspace',
 					normalizedRelativePath: relativePath,
@@ -61,6 +64,10 @@ vi.mock('$lib/api/files.js', async (importOriginal) => {
 		readText: vi.fn(async ({ filePath }: { filePath: string }) => ({
 			content: '',
 			path: `/workspace/${filePath}`,
+			revision: `v1:${filePath}`,
+		})),
+		getFileRevision: vi.fn<typeof actual.getFileRevision>(async ({ filePath }) => ({
+			status: 'ready',
 			revision: `v1:${filePath}`,
 		})),
 		saveText: vi.fn<typeof actual.saveText>(async ({ projectPath, filePath }) => ({
@@ -119,6 +126,7 @@ function assembleWorkspaceServices(
 	clientId: string | null = 'test-client',
 ): {
 	services: WorkspaceServices;
+	executors: ExecutorsStore;
 	ghCapability: ReturnType<typeof createGhCapabilityStore>;
 	chatSessions: ReturnType<typeof createChatSessionsStore>;
 	notifications: ReturnType<typeof createNotificationsStore>;
@@ -129,11 +137,12 @@ function assembleWorkspaceServices(
 	ghCapability.forExecutor('local').hasChecked = true;
 	ghCapability.forExecutor('local').available = true;
 	const ws = {
+		browserPreviewParent: null,
 		isConnected: false,
 		sendMessage: () => false,
 		addMessageConsumer: () => () => undefined,
 		onConnectionChange: () => () => undefined,
-	} satisfies PrimaryWsConnectionPort;
+	} satisfies PairedConnectionPort;
 	const executors = new ExecutorsStore();
 	executors.applySnapshot([localExecutor]);
 	const services = createWorkspaceServices({
@@ -157,7 +166,25 @@ function assembleWorkspaceServices(
 		workspaceLayoutRaw: null,
 	});
 	if (clientId) void services.files.initializeRecovery('test-user');
-	return { services, ghCapability, chatSessions, notifications };
+	return { services, executors, ghCapability, chatSessions, notifications };
+}
+
+async function openPollingFile(
+	services: WorkspaceServices,
+	relativePath: string,
+	placement?: Pick<FileOpenRequest, 'target' | 'openToSide'>,
+) {
+	const session = await services.files.open({
+		fileRootPath: '/workspace',
+		relativePath,
+		mode: 'markdown',
+		origin: DEFAULT_WINDOW,
+		target: { type: 'window', windowId: DEFAULT_WINDOW },
+		reason: 'responsive-restore',
+		...placement,
+	});
+	if (!session) throw new Error(`File not opened: ${relativePath}`);
+	return session;
 }
 
 describe('createWorkspaceServices', () => {
@@ -171,20 +198,121 @@ describe('createWorkspaceServices', () => {
 		rootLocalSettings = null;
 		projectResolutionApiMocks.resolveProject.mockReset();
 		vi.mocked(saveText).mockClear();
+		vi.mocked(getFileRevision).mockClear();
 		gitProjectInvalidations.pruneExecutors(new Set());
 		vi.restoreAllMocks();
 		vi.useRealTimers();
+	});
+
+	function fileWorkspace(clientId?: string | null) {
+		rootLocalSettings = createLocalSettingsStore();
+		const workspace = assembleWorkspaceServices(rootLocalSettings, clientId);
+		services = workspace.services;
+		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
+			element: document.createElement('div'),
+			attachRetainedRenderer() {},
+			focusPrimary() {},
+		});
+		return workspace;
+	}
+
+	function pollingWorkspace() {
+		vi.useFakeTimers();
+		return fileWorkspace(null).services;
+	}
+
+	it.each([1, 40])(
+		'notifies only document visibility changes with %i parked files',
+		async (count) => {
+			const workspace = pollingWorkspace();
+			const first = await openPollingFile(workspace, 'parked-0.md');
+			for (let i = 1; i < count; i++) await openPollingFile(workspace, `parked-${i}.md`);
+			const shown = await openPollingFile(workspace, 'shown.md');
+			const visibility = vi.spyOn(DocumentPollingCoordinator.prototype, 'visibilityChanged');
+			const revision = vi.mocked(getFileRevision).mockClear();
+
+			await workspace.coordinator.enterWindowFullscreen(DEFAULT_WINDOW);
+			expect(workspace.layout.snapshot.fullscreenWindowId).toBe(DEFAULT_WINDOW);
+			expect(visibility).not.toHaveBeenCalled();
+			expect(revision).not.toHaveBeenCalled();
+
+			await workspace.coordinator.focusFileSession(first.id);
+			expect(visibility.mock.calls).toEqual([[shown.documentId], [first.documentId]]);
+			expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual(['parked-0.md']);
+			await vi.advanceTimersByTimeAsync(15_000);
+			expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual([
+				'parked-0.md',
+				'parked-0.md',
+			]);
+		},
+	);
+
+	it('keeps a shared document visible until its last presented view closes', async () => {
+		const workspace = pollingWorkspace();
+		const first = await openPollingFile(workspace, 'shared.md');
+		const visibility = vi.spyOn(DocumentPollingCoordinator.prototype, 'visibilityChanged');
+		const revision = vi.mocked(getFileRevision).mockClear();
+		const dialog = await openPollingFile(workspace, 'shared.md', {
+			target: { type: 'dialog' },
+			openToSide: true,
+		});
+		expect(dialog.documentId).toBe(first.documentId);
+		await workspace.coordinator.focusSurface('chat-view:window-main');
+		expect(visibility).not.toHaveBeenCalled();
+		expect(revision).not.toHaveBeenCalled();
+
+		await expect(workspace.coordinator.closeSurface(fileSurfaceId(dialog.id))).resolves.toBe(true);
+		expect(workspace.files.get(dialog.id)).toBeNull();
+		expect(visibility.mock.calls).toEqual([[first.documentId]]);
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(revision).not.toHaveBeenCalled();
+		await workspace.coordinator.focusFileSession(first.id);
+		expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual(['shared.md']);
+	});
+
+	it('polls the mobile presentation and checks the desktop document upon return', async () => {
+		const workspace = pollingWorkspace();
+		await openPollingFile(workspace, 'desktop.md');
+		const dialog = await openPollingFile(workspace, 'dialog.md', { target: { type: 'dialog' } });
+		const revision = vi.mocked(getFileRevision).mockClear();
+
+		await workspace.coordinator.enterMobilePresentation();
+		expect(workspace.layout.snapshot.mobileActiveSurfaceId).toBe(fileSurfaceId(dialog.id));
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual(['dialog.md']);
+		await workspace.coordinator.exitMobilePresentation();
+		expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual([
+			'dialog.md',
+			'desktop.md',
+		]);
+	});
+
+	it('keeps polling the presented document when a new view fails before publication', async () => {
+		const workspace = pollingWorkspace();
+		const shown = await openPollingFile(workspace, 'shown.md');
+		const visibility = vi.spyOn(DocumentPollingCoordinator.prototype, 'visibilityChanged');
+		const revision = vi.mocked(getFileRevision).mockClear();
+		vi.spyOn(workspace.surfaceFrames, 'beginTransfer').mockImplementationOnce(() => {
+			throw new Error('Frame preparation failed');
+		});
+		await expect(openPollingFile(workspace, 'failed.md')).rejects.toThrow('Frame preparation failed');
+		expect(workspace.files.all).toEqual([shown]);
+		expect(visibility).not.toHaveBeenCalled();
+		await vi.advanceTimersByTimeAsync(15_000);
+		expect(revision.mock.calls.map(([request]) => request.filePath)).toEqual(['shown.md']);
 	});
 
 	it.each([
 		{ root: '/workspace', relativePath: 'notes/todo.md', outcome: 'saved' },
 		{ root: '/workspace', relativePath: 'repo-b/src/file.ts', outcome: 'saved' },
 		{ root: '/workspace', relativePath: 'repo-b/src/file.ts', outcome: 'unknown' },
+		{ root: '/workspace', relativePath: 'repo-b/src/file.ts', outcome: 'aborted' },
+		{ root: '/workspace', relativePath: 'repo-b/src/file.ts', outcome: 'saved', hideRepoA: true },
 		{ root: '/', relativePath: 'repo-b/src/file.ts', outcome: 'saved' },
 		{ root: 'C:/workspace', relativePath: 'repo-b/src/file.ts', outcome: 'saved' },
 	])(
 		'refreshes all visible Git projects on the saved file host: $root/$relativePath ($outcome)',
-		async ({ root, relativePath, outcome }) => {
+		async ({ root, relativePath, outcome, hideRepoA }) => {
 			rootLocalSettings = createLocalSettingsStore();
 			({ services } = assembleWorkspaceServices(rootLocalSettings));
 			const executorId = '22222222-2222-4222-8222-222222222222';
@@ -202,7 +330,7 @@ describe('createWorkspaceServices', () => {
 				{ executorId, projectPath: repoB, isProcessing: false },
 				{ executorId: 'local', projectPath: repoB, isProcessing: false },
 			];
-			services.gitQuickSummary.visibleProjects = projects;
+			services.gitQuickSummary.visibleProjects = hideRepoA ? projects.slice(1) : projects;
 			const refresh = vi
 				.spyOn(services.gitQuickSummary, 'scheduleRefreshFor')
 				.mockReturnValue(undefined);
@@ -210,6 +338,8 @@ describe('createWorkspaceServices', () => {
 				vi.mocked(saveText).mockRejectedValueOnce(
 					new ApiError(502, 'Save unconfirmed', 'FILE_SAVE_OUTCOME_UNKNOWN'),
 				);
+			} else if (outcome === 'aborted') {
+				vi.mocked(saveText).mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'));
 			}
 
 			await expect(services.files.save(session.id)).resolves.toBe(outcome === 'saved');
@@ -221,7 +351,7 @@ describe('createWorkspaceServices', () => {
 			expect(gitProjectInvalidations.version(executorId)).toBeGreaterThan(0);
 			expect(gitProjectInvalidations.version('local')).toBe(0);
 			expect(refresh.mock.calls).toEqual([
-				[projects[0], 'invalidation', 100],
+				...(hideRepoA ? [] : [[projects[0], 'invalidation', 100]]),
 				[projects[1], 'invalidation', 100],
 			]);
 		},
@@ -397,6 +527,70 @@ describe('createWorkspaceServices', () => {
 		opened.resolve(null);
 		await pending;
 		expect(services.commands.isEnabled('file.navigate-back')).toBe(true);
+	});
+
+	const directoryLink: FileOpenRequest = {
+		executorId: 'local',
+		fileRootPath: '/workspace',
+		relativePath: 'alias',
+		mode: 'auto',
+		origin: DEFAULT_WINDOW,
+		reason: 'link',
+	};
+
+	function resolveDirectoryOnce(normalizedRelativePath: string) {
+		const identity = {
+			type: 'directory' as const,
+			executorId: 'local',
+			canonicalFileRootPath: '/workspace',
+			normalizedRelativePath,
+		};
+		vi.mocked(resolveFileIdentity).mockResolvedValueOnce({ success: true, identity });
+		return identity;
+	}
+
+	it('opens the canonical directory from a link without creating a document or a view', async () => {
+		const { services } = fileWorkspace();
+		const identity = resolveDirectoryOnce('actual');
+		const open = vi.spyOn(services.coordinator, 'openSingleton').mockResolvedValue();
+		const navigate = vi.spyOn(services.singletonSurfaces.files(), 'openDirectory');
+		await expect(services.files.open(directoryLink)).resolves.toBeNull();
+		expect(services.files.sessionCount).toBe(0);
+		expect(open).toHaveBeenCalledExactlyOnceWith('files');
+		expect(navigate).toHaveBeenCalledExactlyOnceWith(identity);
+	});
+
+	it('keeps the source dialog open and announces the Files view behind it', async () => {
+		vi.useFakeTimers();
+		const { services, notifications } = fileWorkspace(null);
+		const dialog = await openPollingFile(services, 'report.md', { target: { type: 'dialog' } });
+		vi.spyOn(services.coordinator, 'openSingleton').mockResolvedValue();
+		resolveDirectoryOnce('');
+		await services.files.open({ ...directoryLink, relativePath: '.', origin: 'dialog' });
+		expect(services.layout.snapshot.dialogFileSurfaceId).toBe(fileSurfaceId(dialog.id));
+		expect(notifications.items).toContainEqual(expect.objectContaining({
+			tone: 'info',
+			message: 'Opened Files in another view. Close this dialog to see it.',
+			key: 'file-opened-behind-dialog',
+		}));
+	});
+
+	it('ignores older directory links and rejects a replaced executor while Files opens', async () => {
+		const { services, executors, notifications } = fileWorkspace();
+		const attached = Promise.withResolvers<void>();
+		const open = vi.spyOn(services.coordinator, 'openSingleton').mockReturnValue(attached.promise);
+		const navigate = vi.spyOn(services.singletonSurfaces.files(), 'openDirectory');
+		resolveDirectoryOnce('actual');
+		resolveDirectoryOnce('actual');
+		const older = services.files.open(directoryLink);
+		const newer = services.files.open({ ...directoryLink, relativePath: 'actual' });
+		await older;
+		await vi.waitFor(() => expect(open).toHaveBeenCalledTimes(1));
+		executors.applySnapshot([{ ...localExecutor, projectBasePath: '/other' }]);
+		attached.resolve();
+		await newer;
+		expect(navigate).not.toHaveBeenCalled();
+		expect(notifications.items).toMatchObject([{ tone: 'error' }]);
 	});
 
 	it('queues Reveal after the Files surface opens even before its tree is ready', async () => {
@@ -625,7 +819,8 @@ describe('createWorkspaceServices', () => {
 
 	it('assembles the coordinator and keeps root-owned domain bindings reactive', async () => {
 		rootLocalSettings = createLocalSettingsStore();
-		rootLocalSettings.composerStatusBarGitProjects = false;
+		rootLocalSettings.composerStatusBarGitBranch = false;
+		rootLocalSettings.composerStatusBarCommit = false;
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
 		const { ghCapability } = assembled;
@@ -648,21 +843,16 @@ describe('createWorkspaceServices', () => {
 		expect(services.commands.knownFileLocations).toEqual([]);
 		expect(services.singletonSurfaces.filesIfPresent()).toBeNull();
 		expect(services.gitQuickSummary.isEnabled).toBe(false);
-		rootLocalSettings.composerStatusBarGitProjects = true;
+		rootLocalSettings.composerStatusBarCommit = true;
 		ghCapability.forExecutor('local').available = false;
 		await tick();
 
 		expect(services.gitQuickSummary.isEnabled).toBe(true);
 
-		rootLocalSettings.composerStatusBarNonGitProjects = true;
 		rootLocalSettings.composerStatusBarGitBranch = false;
 		rootLocalSettings.composerStatusBarCommit = false;
 		await tick();
 		expect(services.gitQuickSummary.isEnabled).toBe(false);
-
-		rootLocalSettings.composerStatusBarGitProjects = false;
-		await tick();
-		expect(services.gitQuickSummary.isEnabled).toBe(true);
 
 		rootLocalSettings.composerStatusBarProjectPath = false;
 		await tick();
@@ -689,7 +879,8 @@ describe('createWorkspaceServices', () => {
 			resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
 		}));
 		rootLocalSettings = createLocalSettingsStore();
-		rootLocalSettings.composerStatusBarGitProjects = false;
+		rootLocalSettings.composerStatusBarGitBranch = false;
+		rootLocalSettings.composerStatusBarCommit = false;
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
 		const entry = makeChatEntry();
@@ -745,7 +936,6 @@ describe('createWorkspaceServices', () => {
 			resolution: { kind: 'available' as const, effectiveProjectKey: target.projectPath },
 		}));
 		rootLocalSettings = createLocalSettingsStore();
-		rootLocalSettings.composerStatusBarGitProjects = true;
 		const assembled = assembleWorkspaceServices(rootLocalSettings);
 		services = assembled.services;
 		const entry = makeChatEntry({ projectPath: '/workspace/a' });

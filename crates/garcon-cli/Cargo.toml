@@ -1,0 +1,56 @@
+[package]
+name = "garcon-cli"
+version.workspace = true
+description = "Garcon's command-line client."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+base64 = "0.23"
+bytes.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-ipc.workspace = true
+garcon-js.workspace = true
+getrandom.workspace = true
+http.workspace = true
+http-body-util.workspace = true
+hyper = { workspace = true, features = ["client", "http1"] }
+hyper-util.workspace = true
+indexmap.workspace = true
+regex.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util = { workspace = true, features = ["rt"] }
+url.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+rustix = { workspace = true, features = ["fs"] }
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_Diagnostics_ToolHelp", "Win32_System_SystemInformation", "Win32_System_Threading"] }
+
+[target.'cfg(target_env = "musl")'.dependencies]
+tikv-jemallocator.workspace = true
+
+[dev-dependencies]
+garcon-cases.workspace = true
+hyper = { workspace = true, features = ["server"] }
+tempfile.workspace = true
+
+[[test]]
+name = "http_policy"
+harness = false
+
+[[example]]
+name = "ipc-restart-probe"
+path = "tests/support/ipc_restart_probe.rs"

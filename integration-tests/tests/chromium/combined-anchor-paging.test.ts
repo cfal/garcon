@@ -3,13 +3,14 @@ import { Database } from 'bun:sqlite';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
-import { AssistantMessage } from '../../../common/chat-types.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
-import { parseTranscriptAnchorResponse, isCompleteTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../common/transcript-anchor-page.js';
+import { AssistantMessage } from '../../../contract/chat-types.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
+import { parseTranscriptAnchorResponse, isCompleteTranscriptAnchorResponse, type TranscriptAnchorRequest } from '../../../contract/transcript-anchor-page.js';
 import { COMBINED_PROMPT, COMBINED_RESPONSE, seedCombinedAnchorHistory } from '../../support/combined-anchor-history.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { seedRecentTranscriptCache } from '../../support/transcript-cache-seed.js';
+import { workspaceLedgerFile, deleteRowsAfter } from '../../support/ledger-v4.js';
 
 test('a tall viewport receives prompt, tools, and answer in its first whole anchor response', async () => {
   await withChromiumFixture('combined-anchor-single-response', async ({ integration, page, context }) => {
@@ -238,7 +239,6 @@ for (const combined of [true, false]) {
       if (!combined) await browserExpect(feed.locator('[data-chat-tool-group-count="585"]')).toBeVisible();
       await browserExpect(refresh).toHaveCount(0);
       const newEndpoint = combined ? '/api/v1/chats/messages' : '/api/v1/chats/combined-messages';
-      // The pre-panel snapshot fallback remains raw even when combined paging is active.
       await browserExpect.poll(() => reads).toContain(newEndpoint);
       if (combined) expect(reads.every(path => path === newEndpoint)).toBe(true);
     });
@@ -296,7 +296,6 @@ for (const change of ['collapse', 'filter'] as const) {
         if (change === 'collapse') await group.click();
         await browserExpect.poll(() => feed.evaluate(element => element.scrollHeight / element.clientHeight)).toBeGreaterThan(3.5);
         phase('detaching during held continuation');
-        // Detaches below the earlier-page trigger without explicitly requesting history.
         await feed.evaluate(element => {
           element.dispatchEvent(new WheelEvent('wheel', { bubbles: true, deltaY: -100 }));
           element.scrollTop = element.scrollHeight - element.clientHeight - 100;
@@ -351,7 +350,7 @@ test('reconnect replay and held combined coverage preserve both the historical p
       const marker = 'Synthetic combined reconnect suffix';
       phase('restarting with a missed commit while history transport is held');
       await integration.crashAndRestartGarcon({ reusePort: true, beforeStart: async () => {
-        const store = new TranscriptLedgerStore(join(integration.dirs.workspace, 'transcript-ledgers'));
+        const store = new LedgerFixture(join(integration.dirs.workspace, 'transcript-ledgers'));
         try {
           const view = store.currentView(chatId)!;
           const at = '2026-01-01T00:00:00.000Z';
@@ -410,7 +409,6 @@ test('cold combined history refreshes commits received after its snapshot was ca
       await browserExpect(stop).toBeVisible();
       provider.releaseEcho();
       await integration.client.waitForTurnTerminal(chatId, live.turnId);
-      // Terminal handling flushes the browser's message accumulator before clearing processing.
       await browserExpect(stop).toHaveCount(0);
       await browserExpect(feed.getByText(marker, { exact: true })).toHaveCount(0);
       const beforeRelease = combined.length;
@@ -449,9 +447,9 @@ test('reconnect replaces a same-view lost tail and accepts a commit at its reuse
     }, { timeout: 60_000 });
     phase('simulating committed tail loss while the isolated controller is stopped');
     await integration.crashAndRestartGarcon({ reusePort: true, beforeStart: async () => {
-      const db = new Database(join(integration.dirs.workspace, 'transcript-ledgers', chatId, 'ledger.sqlite'));
+      const db = new Database(workspaceLedgerFile(integration.dirs.workspace, chatId));
       try {
-        expect(db.query('DELETE FROM transcript_rows WHERE view_id = ? AND ordinal = ?').run(transcriptViewId, head).changes).toBe(1);
+        expect(deleteRowsAfter(db, transcriptViewId, head - 1)).toBe(1);
       } finally { db.close(); }
     } });
     const response = await snapshot;

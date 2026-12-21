@@ -23,7 +23,6 @@ interface Probe {
 	finish(): void;
 }
 
-/** Coordinates generic notification receipts and fresh focus checks across open tabs. */
 export class BrowserNotificationCoordinator {
 	readonly #peerId = createRandomId();
 	readonly #channel: BroadcastChannel | null;
@@ -84,7 +83,6 @@ export class BrowserNotificationCoordinator {
 				replies.some((reply) => reply.focused || reply.seen)
 			)
 				return;
-			// Browsers without Web Locks elect one eligible peer instead of racing delivery.
 			if (!locks && replies.some((reply) => reply.eligible && reply.peerId < this.#peerId)) return;
 			this.#seen.add(tag);
 			while (this.#seen.size > 256) this.#seen.delete(this.#seen.values().next().value!);

@@ -6,7 +6,7 @@ import {
 	MAX_CHAT_ATTACHMENT_TOTAL_BYTES,
 	MAX_CHAT_VIDEO_ATTACHMENT_FILE_BYTES,
 	isVideoAttachmentMimeType,
-} from '@garcon/common/attachments';
+} from '@garcon/contract/attachments';
 import { mimeTypeForChatAttachment } from '$lib/chat/composer/image-attachment.svelte.js';
 
 export function errorDetail(error: unknown): string {

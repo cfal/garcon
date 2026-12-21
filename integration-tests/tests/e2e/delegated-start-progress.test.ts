@@ -39,7 +39,7 @@ describe('Lightpanda delegated startup', () => {
       await app.waitForChatProcessing(false);
       await fixture.page.waitForFunction((chatId) => {
         const browser = globalThis as typeof globalThis & {
-          __garconSpaWsEvents?: import('../../../common/ws-events.js').ServerWsMessage[];
+          __garconSpaWsEvents?: import('../../../contract/ws-events.js').ServerWsMessage[];
         };
         return browser.__garconSpaWsEvents?.some((event) => event.type === 'chat-messages'
           && event.chatId === chatId && event.messages.some(({ message }) => message.type === 'transcript-notice'

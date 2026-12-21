@@ -257,7 +257,7 @@ function createReconnectDeps(
 		},
 		setExecutionControlFromRefresh: vi.fn(),
 		markExecutionControlSocketDisconnected: vi.fn(),
-		confirmExecutionControlSocketInstance: vi.fn(() => true),
+		confirmExecutionControlSocketInstance: vi.fn(() => 'current' as const),
 		acceptsExecutionControlSocketObservation: vi.fn(() => true),
 		isExecutionControlSocketInstanceConfirmed: vi.fn(() => true),
 		getTransientFeed: vi.fn(() => null),
@@ -284,6 +284,7 @@ function createReconnectDeps(
 		panelsForChat: vi.fn((chatId: string) => (chatId === sessions.selectedChatId ? [{}] : [])),
 		hasInactiveWindow: vi.fn((_chatId: string) => false),
 		discardFullscreenHiddenPanels: vi.fn(),
+		clearResendExclusionsAfterRestart: vi.fn(),
 		invalidateChatSnapshot: vi.fn(),
 		markChatStale: vi.fn((chatId: string) => chatState.transcriptCache.markStale(chatId)),
 		handleViewReplacement: vi.fn((chatId: string) => chatState.transcriptCache.markStale(chatId)),
@@ -455,6 +456,63 @@ function snapshotRecoveryFixture(messageCount: number) {
 }
 
 describe('ChatReconnectCoordinator', () => {
+	it.each([
+		{ name: 'preserves', nextInstance: 'original', actionable: false },
+		{ name: 'clears', nextInstance: 'successor', actionable: true },
+	])('$name resend opt-outs when reconnecting to $nextInstance with the same view', async ({ nextInstance, actionable }) => {
+		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
+		const chatId = descriptor.chatId;
+		const candidate = { ordinal: 1, content: 'Unanswered input', attachmentNames: [] };
+		const currentPage = {
+			...page(1),
+			messages: [{ ordinal: 1, message: new UserMessage(TS, candidate.content) }],
+			resendCandidates: [candidate],
+		};
+		cache.replaceFromPage(chatId, currentPage);
+		const read = vi.spyOn(chatsApi, 'getChatMessages').mockResolvedValue(currentPage);
+		const conversationUi = new ConversationUiState();
+		const deps = createReconnectDeps({ selectedChatId: chatId });
+		let instance = 'original';
+		deps.ws.sendRequest.mockImplementation(async request => {
+			if ('type' in request && request.type === 'reconnect-state-query') {
+				return reconnectStateResponse([], [chatId], { [chatId]: controlState(false, instance) }, instance);
+			}
+			if ('type' in request && request.type === 'chat-subscribe') {
+				return {
+					...deltaResponse(chatId, currentPage.transcriptViewId, [], 1),
+					resendCandidates: [candidate],
+					transientFeed: { ...transientFeed(chatId, currentPage.transcriptViewId), serverInstanceId: instance },
+				};
+			}
+			throw new Error('Unexpected request');
+		});
+		const coordinator = new ChatReconnectCoordinator({ ...deps, panels, conversationUi });
+		try {
+			panels.reconcile([descriptor]);
+			await panels.loadChatSnapshot(chatId);
+			await coordinator.handleConnectionState(true);
+			panels.excludeResendCandidate(chatId, candidate.ordinal);
+			await coordinator.handleConnectionState(false);
+			expect(panels.overlayFor(chatId)?.excludedResendOrdinals).toEqual([1]);
+			instance = nextInstance;
+			await coordinator.handleConnectionState(true);
+			expect(conversationUi.isExecutionControlSocketInstanceConfirmed(nextInstance)).toBe(true);
+			expect(deps.ws.sendRequest).toHaveBeenCalledWith(expect.objectContaining({
+				type: 'chat-subscribe', chatId, transcriptViewId: currentPage.transcriptViewId, afterOrdinal: 1,
+			}));
+			expect(cache.readAppliedCursor(chatId)).toMatchObject({
+				transcriptViewId: currentPage.transcriptViewId, stale: false,
+			});
+			expect(panels.overlayFor(chatId)?.includedResendCandidates).toEqual(actionable ? [candidate] : []);
+			expect(read).toHaveBeenCalledOnce();
+		} finally {
+			read.mockRestore();
+			panels.destroy();
+			cache.remove(chatId);
+			cache.flush();
+		}
+	});
+
 	it.each(['replacement', 'unavailable', 'failed-reload', 'overtaken-reload'] as const)('recovers suppressed transient state with a mounted %s transcript', async availability => {
 		const clock = vi.spyOn(performance, 'now').mockReturnValue(10);
 		const { cache, panels, descriptor, page } = snapshotRecoveryFixture(1);
@@ -510,7 +568,7 @@ describe('ChatReconnectCoordinator', () => {
 			pong();
 			await vi.waitFor(() => expect(conversationUi.getTransientFeed('chat-1')).toEqual(snapshot.transientFeed));
 			expect(panels.overlayFor('chat-1')?.optimisticInputs).toHaveLength(availability === 'unavailable' ? 1 : 0);
-			expect(panels.overlayFor('chat-1')?.excludedResendOrdinals).toEqual(availability === 'unavailable' ? [1] : []);
+			expect(panels.overlayFor('chat-1')?.excludedResendOrdinals).toEqual([]);
 			if (availability === 'failed-reload' || availability === 'overtaken-reload') {
 				await new Promise<void>(resolve => setTimeout(resolve, 0));
 				expect(cache.readAppliedCursor('chat-1')).toMatchObject({

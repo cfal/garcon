@@ -4,6 +4,7 @@
 	import { tabbable } from 'tabbable';
 	import { ContextMenu, ContextMenuTrigger } from '$lib/components/ui/context-menu';
 	import {
+		getBrowserTabs,
 		getChatSessions,
 		getFileSessions,
 		getNotifications,
@@ -16,14 +17,17 @@
 	} from '$lib/workspace/surface-types.js';
 	import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 	import { cn } from '$lib/utils/cn';
+	import { createAnimationFrameResizeObserver } from '$lib/utils/animation-frame-resize-observer.js';
 	import {
 		DEFAULT_WINDOW_TAB_MINIMUM_LABELED_WIDTH,
-		resolveWindowTabCapacity,
+		sameTabPresentation,
+		sameVisibleTabs,
 		resolveWindowTabPresentation,
 		type WindowTabLabelMode,
 		type WindowTabPresentation,
 	} from './workspace-window-tab-layout.js';
 	import WorkspaceWindowTabMenu from './WorkspaceWindowTabMenu.svelte';
+	import WorkspaceWindowMenuRoot from './WorkspaceWindowMenuRoot.svelte';
 	import { contextMenuPrimitives } from '$lib/components/ui/menu-primitives.js';
 	import type { WorkspaceWindowSurfaceMenuItems } from './workspace-window-menu-contract.js';
 	import WorkspaceSurfaceIcon from './WorkspaceSurfaceIcon.svelte';
@@ -53,6 +57,7 @@
 		titlebarMetrics = DEFAULT_WORKSPACE_WINDOW_TITLEBAR_METRICS,
 		isChatProcessing = () => false,
 		onVisibleChange,
+		readControlsWidth,
 		onMeasureChange,
 		surfaceMenuItems,
 	}: {
@@ -67,6 +72,7 @@
 		titlebarMetrics?: WorkspaceWindowTitlebarMetrics;
 		isChatProcessing?: (surfaceId: string) => boolean;
 		onVisibleChange?: (ids: readonly string[]) => void;
+		readControlsWidth: () => number;
 		onMeasureChange?: (measure: WorkspaceWindowTabMeasure | null) => void;
 		surfaceMenuItems?: WorkspaceWindowSurfaceMenuItems;
 	} = $props();
@@ -74,15 +80,19 @@
 	const workspace = getWorkspaceCoordinator();
 	const sessions = getChatSessions();
 	const files = getFileSessions();
+	const browserTabs = getBrowserTabs();
 	const notifications = getNotifications();
 	let tabViewport: HTMLDivElement | null = $state(null);
 	let measurementRail: HTMLDivElement | null = $state(null);
 	let tabPresentation = $state.raw<WindowTabPresentation | null>(null);
+	let lastMeasure = $state.raw<WorkspaceWindowTabMeasure | null>();
+	let lastVisibleIds: readonly string[] | undefined;
 	let closeFocusReturnTarget: HTMLElement | null = null;
 	let singleTabMenuOpen = $state(false);
 	let singleTabMenuShouldRestoreTabFocus = true;
 	let singleTabMenuTarget: TabMenuTarget | null = null;
 	let tabMenuTarget = $state.raw<TabMenuTarget | null>(null);
+	const measurementTabKey = $derived(JSON.stringify(tabs.order.map((id) => [id, labelFor(id)])));
 	const displayedSurfaceIds = $derived(tabPresentation?.visibleIds ?? tabs.order);
 	const labelMode = $derived(tabPresentation?.labelMode ?? 'full');
 	const singleTabMenuSurfaceId = $derived.by(() => {
@@ -102,12 +112,12 @@
 	});
 
 	$effect(() => {
-		tabs.order.map((surfaceId) => `${surfaceId}:${labelFor(surfaceId)}`).join('|');
+		void measurementTabKey;
 		void titlebarMetrics.controlSizePx;
 		const viewport = tabViewport;
 		const rail = measurementRail;
 		if (!viewport || !rail || typeof ResizeObserver === 'undefined') return;
-		const observer = new ResizeObserver(recomputeVisibleTabs);
+		const observer = createAnimationFrameResizeObserver(recomputeVisibleTabs);
 		observer.observe(viewport);
 		observer.observe(rail);
 		for (const item of rail.querySelectorAll<HTMLElement>('[data-window-tab-measure-id]')) {
@@ -124,7 +134,18 @@
 	});
 
 	$effect(() => {
-		onVisibleChange?.(displayedSurfaceIds);
+		const measure = lastMeasure;
+		const publish = onMeasureChange;
+		if (measure === undefined || !publish) return;
+		const frame = requestAnimationFrame(() => publish(measure));
+		return () => cancelAnimationFrame(frame);
+	});
+
+	$effect(() => {
+		const ids = displayedSurfaceIds;
+		if (lastVisibleIds && sameVisibleTabs(lastVisibleIds, ids)) return;
+		lastVisibleIds = ids;
+		untrack(() => onVisibleChange?.(ids));
 	});
 
 	$effect(() => {
@@ -178,6 +199,11 @@
 		if (surface?.type === 'file') {
 			return files.get(surface.fileSessionId)?.fullPath ?? label;
 		}
+		if (surface?.type === 'browser') {
+			const url = browserTabs.tab(surface)?.url;
+			const host = browserTabs.executorLabel(surface.executorId);
+			return url ? `${label}\n${url}\n${host}` : `${label}\n${host}`;
+		}
 		if (surface?.type !== 'chat' || !surface.chatId) return label;
 		const projectPath = sessions.byId[surface.chatId]?.projectPath;
 		if (!projectPath) return label;
@@ -213,30 +239,30 @@
 		const measuredGap = Number.parseFloat(getComputedStyle(measurementRail).columnGap);
 		const tabGap = Number.isFinite(measuredGap) ? measuredGap : 2;
 		const hasCompleteMeasurements = tabs.order.every((surfaceId) => widths.has(surfaceId));
-		onMeasureChange?.(
-			hasCompleteMeasurements
-				? {
-							naturalWidth: tabs.order.reduce(
-							(sum, surfaceId, index) =>
-								sum + (widths.get(surfaceId) ?? 0) + (index > 0 ? tabGap : 0),
-							0,
-						),
-						viewportWidth,
-					}
-				: null,
-		);
-		const capacity = resolveWindowTabCapacity({
-			containerWidth: viewportWidth,
-			actionsWidth: 0,
-			auxiliaryWidth: 0,
-			gap: 0,
-			railChromeWidth: 0,
-		});
-		tabPresentation = resolveWindowTabPresentation({
+		const measure = hasCompleteMeasurements
+			? {
+					naturalWidth: tabs.order.reduce(
+						(sum, surfaceId, index) =>
+							sum + (widths.get(surfaceId) ?? 0) + (index > 0 ? tabGap : 0),
+						0,
+					),
+					viewportWidth,
+					controlsWidth: readControlsWidth(),
+				}
+			: null;
+		if (
+			lastMeasure === undefined ||
+			measure?.naturalWidth !== lastMeasure?.naturalWidth ||
+			measure?.viewportWidth !== lastMeasure?.viewportWidth ||
+			measure?.controlsWidth !== lastMeasure?.controlsWidth
+		) {
+			lastMeasure = measure;
+		}
+		const nextPresentation = resolveWindowTabPresentation({
 			order: tabs.order,
 			activeId: tabs.activeId,
 			activeTitleId: surfaceKind(tabs.activeId) === 'chat' ? tabs.activeId : null,
-			availableWidth: capacity.contentWidth,
+			availableWidth: viewportWidth,
 			widths,
 			gap: tabGap,
 			iconWidth: titlebarMetrics.controlSizePx,
@@ -248,6 +274,7 @@
 				),
 			),
 		});
+		if (!sameTabPresentation(tabPresentation, nextPresentation)) tabPresentation = nextPresentation;
 	}
 
 	function notifyFailure(error: unknown): void {
@@ -255,7 +282,6 @@
 	}
 
 	function handleKeydown(event: KeyboardEvent, surfaceId: string): void {
-		// The opened menu takes focus on its next animation frame, so an earlier Tab still reaches the tab.
 		if (singleTabMenuOpen && event.key === 'Tab') {
 			void handleSingleTabMenuKeydown(event);
 			return;
@@ -415,10 +441,12 @@
 	function restoreSingleTabMenuFocus(event: Event): void {
 		event.preventDefault();
 		if (!singleTabMenuShouldRestoreTabFocus) return;
-		// Queues behind the transient layer's Escape restoration so the selected tab wins.
 		queueMicrotask(() => {
 			const activeElement = document.activeElement;
-			if (activeElement instanceof Element && activeElement.closest('[data-slot="dialog-content"]')) {
+			if (
+				activeElement instanceof Element &&
+				activeElement.closest('[data-slot="dialog-content"]')
+			) {
 				return;
 			}
 			focusSelectedTab();
@@ -569,15 +597,18 @@
 		{#if measurement || singleTabMenuSurfaceId || !hasContextMenu(surfaceId)}
 			{@render tabButton(surfaceId, measurement, {})}
 		{:else}
-			<ContextMenu
+			<WorkspaceWindowMenuRoot
+				root={ContextMenu}
 				open={tabMenuTarget?.surfaceId === surfaceId}
 				onOpenChange={(open) => handleTabMenuOpenChange(surfaceId, open)}
 			>
-				<ContextMenuTrigger>
-					{#snippet child({ props })}
-						{@render tabButton(surfaceId, false, props)}
-					{/snippet}
-				</ContextMenuTrigger>
+				{#snippet trigger()}
+					<ContextMenuTrigger>
+						{#snippet child({ props })}
+							{@render tabButton(surfaceId, false, props)}
+						{/snippet}
+					</ContextMenuTrigger>
+				{/snippet}
 				<WorkspaceWindowTabMenu
 					menu={contextMenuPrimitives}
 					{windowId}
@@ -588,7 +619,7 @@
 					{onSelect}
 					{surfaceMenuItems}
 				/>
-			</ContextMenu>
+			</WorkspaceWindowMenuRoot>
 		{/if}
 	</div>
 {/snippet}
@@ -613,12 +644,18 @@
 {/snippet}
 
 {#if singleTabMenuSurfaceId}
-	<ContextMenu bind:open={singleTabMenuOpen} onOpenChange={handleSingleTabMenuOpenChange}>
-		<ContextMenuTrigger>
-			{#snippet child({ props })}
-				{@render tabList({ ...props, disabled: undefined })}
-			{/snippet}
-		</ContextMenuTrigger>
+	<WorkspaceWindowMenuRoot
+		root={ContextMenu}
+		bind:open={singleTabMenuOpen}
+		onOpenChange={handleSingleTabMenuOpenChange}
+	>
+		{#snippet trigger()}
+			<ContextMenuTrigger>
+				{#snippet child({ props })}
+					{@render tabList({ ...props, disabled: undefined })}
+				{/snippet}
+			</ContextMenuTrigger>
+		{/snippet}
 		<WorkspaceWindowTabMenu
 			menu={contextMenuPrimitives}
 			{windowId}
@@ -632,7 +669,7 @@
 			onContextMenuInteractOutside={handleSingleTabMenuInteractOutside}
 			onContextMenuKeydownCapture={handleSingleTabMenuKeydown}
 		/>
-	</ContextMenu>
+	</WorkspaceWindowMenuRoot>
 {:else}
 	{@render tabList({})}
 {/if}

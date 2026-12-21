@@ -49,12 +49,8 @@ async function createFailureFixture(appShell, manifest) {
   );
   await Promise.all([
     writeFile(
-      path.join(root, "docs/brand/garcon-fork-tail-carbon.svg"),
-      '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
-    ),
-    writeFile(
-      path.join(root, "docs/brand/garcon-fork-tail-carbon-maskable.svg"),
-      '<svg xmlns="http://www.w3.org/2000/svg"/>\n',
+      path.join(root, "docs/brand/garcon-jade.svg"),
+      await read("docs/brand/garcon-jade.svg"),
     ),
     writeFile(path.join(root, "web/src/app.html"), appShell),
     writeFile(path.join(root, "web/static/site.webmanifest"), manifest),
@@ -148,20 +144,26 @@ describe("Garcon brand assets", () => {
     }
   });
 
-  test("ships the documented Carbon master as the browser SVG icon", async () => {
+  test("ships RGBA PNGs for the README and square avatar", async () => {
+    const logo = await read("docs/brand/garcon-jade.png");
+    const avatar = await read("docs/brand/garcon-jade-avatar.png");
+    expect(pngSize(logo)).toEqual({ width: 2048, height: 1255 });
+    expect(pngSize(avatar)).toEqual({ width: 1024, height: 1024 });
+    const rgbaColorType = 6;
+    expect(logo[25]).toBe(rgbaColorType);
+    expect(avatar[25]).toBe(rgbaColorType);
+    expect(await readText("README.md")).toContain('src="docs/brand/garcon-jade.png"');
+  });
+
+  test("uses the same Jade artwork for the browser and in-app icons", async () => {
     const [master, staticIcon, sourceIcon] = await Promise.all([
-      read("docs/brand/garcon-fork-tail-carbon.svg"),
-      read(`web/static/icons/${await findAsset("icon", "svg")}`),
-      read("web/src/lib/assets/favicon.svg"),
+      readText("docs/brand/garcon-jade.svg"),
+      readText(`web/static/icons/${await findAsset("icon", "svg")}`),
+      readText("web/src/lib/assets/favicon.svg"),
     ]);
-    const normalizedMaster = Buffer.from(
-      master.toString("utf8").replace(/\r\n?/g, "\n"),
-    );
-    const normalizedSourceIcon = Buffer.from(
-      sourceIcon.toString("utf8").replace(/\r\n?/g, "\n"),
-    );
-    expect(staticIcon).toEqual(normalizedMaster);
-    expect(normalizedSourceIcon).toEqual(normalizedMaster);
+    expect(staticIcon).toContain('viewBox="0 0 100 100"');
+    expect(staticIcon).toContain(master.slice(master.indexOf("viewBox=")).trim());
+    expect(sourceIcon).toBe(staticIcon);
   });
 
   test("embeds each asset checksum in its filename", async () => {
@@ -173,7 +175,7 @@ describe("Garcon brand assets", () => {
       const bytes = await readFile(path.join(iconDirectory, filename));
       const actual = createHash("sha256").update(bytes).digest("hex");
       expect(actual.startsWith(match[1])).toBe(true);
-      expect(filename).not.toMatch(/carbon|forest|ink|silver|\.v\d/i);
+      expect(filename).not.toMatch(/jade|\.v\d/i);
     }
   });
 
@@ -195,11 +197,7 @@ describe("Garcon brand assets", () => {
           await read(".gitattributes"),
         ),
         writeFile(
-          path.join(root, "docs/brand/garcon-fork-tail-carbon.svg"),
-          crlfSvg,
-        ),
-        writeFile(
-          path.join(root, "docs/brand/garcon-fork-tail-carbon-maskable.svg"),
+          path.join(root, "docs/brand/garcon-jade.svg"),
           crlfSvg,
         ),
       ]);
@@ -218,7 +216,7 @@ describe("Garcon brand assets", () => {
       expect(
         await readFile(path.join(root, "web/src/lib/assets/favicon.svg")),
       ).toEqual(bytes);
-      expect(renderedSources).toHaveLength(7);
+      expect(renderedSources).toHaveLength(9);
       expect(renderedSources.every((source) => !source.includes("\r"))).toBe(true);
       const manifest = JSON.parse(await readFile(path.join(root, "web/static/site.webmanifest"), "utf8"));
       expect(manifest.icons.every(icon => icon.src.startsWith("./icons/"))).toBe(true);
@@ -230,7 +228,7 @@ describe("Garcon brand assets", () => {
         "core.autocrlf=true",
         "add",
         ".gitattributes",
-        "docs/brand/garcon-fork-tail-carbon.svg",
+        "docs/brand/garcon-jade.svg",
         `web/static/icons/${filename}`,
       );
       const filteredBytes = await runGit(
@@ -331,19 +329,6 @@ describe("Garcon brand assets", () => {
     ]) {
       expect(shell).toContain(`data-garcon-icon="${id}"`);
       expect(shell).toContain(`href="${await assetHref(stem, extension)}"`);
-    }
-  });
-
-  test("defines Ink and Silver brand tokens for every application theme", async () => {
-    for (const name of ["phosphor", "classic", "colorblind"]) {
-      const [light, dark] = await Promise.all([
-        readText(`web/src/lib/theme/profiles/${name}-light.css`),
-        readText(`web/src/lib/theme/profiles/${name}-dark.css`),
-      ]);
-      expect(light).toContain("--brand-mark-surface: 0 0% 85%");
-      expect(light).toContain("--brand-mark-foreground: 0 0% 7%");
-      expect(dark).toContain("--brand-mark-surface: 0 0% 15%");
-      expect(dark).toContain("--brand-mark-foreground: 0 0% 100%");
     }
   });
 });

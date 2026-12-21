@@ -1,0 +1,143 @@
+export interface AgentCommandImage {
+  data: string;
+  name?: string;
+  mimeType?: string;
+}
+
+function strOrNull(v: unknown): string | null {
+  return typeof v === 'string' ? v : null;
+}
+
+const MAX_RECONNECT_CONTROL_CHAT_IDS = 256;
+
+function reconnectControlChatIds(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  const result: string[] = [];
+  const seen = new Set<string>();
+  for (const item of value) {
+    if (typeof item !== 'string') continue;
+    const chatId = item.trim();
+    if (!chatId || seen.has(chatId)) continue;
+    seen.add(chatId);
+    result.push(chatId);
+    if (result.length >= MAX_RECONNECT_CONTROL_CHAT_IDS) break;
+  }
+  return result;
+}
+
+export class ReconnectStateQueryRequest {
+  readonly type = 'reconnect-state-query' as const;
+  constructor(
+    public clientRequestId: string | null,
+    public controlChatIds: string[],
+  ) { }
+
+  static fromJson(data: Record<string, unknown>): ReconnectStateQueryRequest {
+    return new ReconnectStateQueryRequest(
+      strOrNull(data.clientRequestId),
+      reconnectControlChatIds(data.controlChatIds),
+    );
+  }
+}
+
+export class ChatSubscribeRequest {
+  readonly type = 'chat-subscribe' as const;
+  constructor(
+    public clientRequestId: string | null,
+    public chatId: string | null,
+    public transcriptViewId: string,
+    public afterOrdinal: number,
+    public throughOrdinal?: number,
+  ) { }
+
+  static fromJson(data: Record<string, unknown>): ChatSubscribeRequest | null {
+    if (
+      typeof data.afterOrdinal !== 'number'
+      || !Number.isSafeInteger(data.afterOrdinal)
+      || data.afterOrdinal < 0
+      || typeof data.transcriptViewId !== 'string'
+      || data.transcriptViewId.length === 0
+    ) return null;
+    const throughOrdinal = data.throughOrdinal === undefined
+      ? undefined
+      : data.throughOrdinal;
+    if (
+      throughOrdinal !== undefined
+      && (
+        typeof throughOrdinal !== 'number'
+        || !Number.isSafeInteger(throughOrdinal)
+        || throughOrdinal < data.afterOrdinal
+      )
+    ) return null;
+    return new ChatSubscribeRequest(
+      strOrNull(data.clientRequestId),
+      strOrNull(data.chatId),
+      data.transcriptViewId,
+      data.afterOrdinal,
+      throughOrdinal,
+    );
+  }
+}
+
+export class ChatReloadRequest {
+  readonly type = 'chat-reload' as const;
+  constructor(
+    public clientRequestId: string | null,
+    public chatId: string | null,
+  ) { }
+
+  static fromJson(data: Record<string, unknown>): ChatReloadRequest {
+    return new ChatReloadRequest(strOrNull(data.clientRequestId), strOrNull(data.chatId));
+  }
+}
+
+export class ChatReloadCancelRequest {
+  readonly type = 'chat-reload-cancel' as const;
+  constructor(
+    public chatId: string | null,
+    public reloadRequestId: string | null,
+  ) { }
+
+  static fromJson(data: Record<string, unknown>): ChatReloadCancelRequest {
+    return new ChatReloadCancelRequest(strOrNull(data.chatId), strOrNull(data.reloadRequestId));
+  }
+}
+
+export class WsPingRequest {
+  readonly type = 'ws-ping' as const;
+  constructor(
+    public clientRequestId: string | null,
+    public sentAt: number,
+  ) { }
+
+  static fromJson(data: Record<string, unknown>): WsPingRequest {
+    const sentAt = typeof data.sentAt === 'number' && Number.isFinite(data.sentAt)
+      ? data.sentAt
+      : 0;
+    return new WsPingRequest(strOrNull(data.clientRequestId), sentAt);
+  }
+}
+
+export type ClientWsMessage =
+  | ReconnectStateQueryRequest
+  | ChatSubscribeRequest
+  | ChatReloadRequest
+  | ChatReloadCancelRequest
+  | WsPingRequest;
+
+export function parseClientWsMessage(data: Record<string, unknown>): ClientWsMessage | null {
+  switch (data.type) {
+    case 'reconnect-state-query':
+      return ReconnectStateQueryRequest.fromJson(data);
+    case 'chat-subscribe':
+      return ChatSubscribeRequest.fromJson(data);
+    case 'chat-reload':
+      return ChatReloadRequest.fromJson(data);
+    case 'chat-reload-cancel':
+      return ChatReloadCancelRequest.fromJson(data);
+    case 'ws-ping':
+      return WsPingRequest.fromJson(data);
+    default:
+      return null;
+  }
+}

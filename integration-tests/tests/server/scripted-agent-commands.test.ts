@@ -1,16 +1,16 @@
 import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
-import type { AgentStartOutcomeNoticeDetail } from '../../../common/garcon-agent-result.js';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
-import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
-import { garconCommandResultContent } from '../../../common/garcon-command-results.js';
-import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../common/garcon-command-rejection.js';
-import { CODEX_MODELS } from '../../../common/models.js';
+import type { StartChatCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { AgentStartOutcomeNoticeDetail } from '../../../contract/garcon-agent-result.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
+import { garconCommandResultContent } from '../../../contract/garcon-command-results.js';
+import { parseGarconCommandRejection, type GarconCommandRejection } from '../../../contract/garcon-command-rejection.js';
+import { CODEX_MODELS } from '../../../contract/models.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage, codexExecCommandCall } from '../../support/fake-codex-model.js';
-import { claudeText } from '../../support/fake-claude-model.js';
+import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { chatCompletionsText, chatCompletionsToolUse } from '../../support/fake-chat-completions-model.js';
 import { withIntegrationFixture, type IntegrationFixture, type IntegrationFixtureOptions } from '../../support/integration-fixture.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
@@ -19,39 +19,44 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../support/scripted-pi.js';
 import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
+import { witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
+import { PI_SCHEDULE_RESULT_TITLE, SERVER_TITLE_PLATFORM_LIMITS } from '../../support/server-suite-inventory.js';
 
 type StartInput = { chatId: string; projectPath: string; command: string };
+const heldTool = (path: string) => `while [ ! -f "${path}" ]; do sleep 0.05; done`;
 interface ScriptedCommands {
   fixtureOptions: IntegrationFixtureOptions;
   startRequest(input: StartInput): StartChatCommandRequest;
-  script(reply: (input: string) => string | Promise<string>): void;
+  script(reply: (input: string, fullInput?: string) => string | Promise<string>): void;
   settled(): void;
   dispose(): void | Promise<void>;
 }
 
 async function environmentFor(
   agent: string,
-  codexCommandGate?: (output: string) => string | undefined,
+  { commandGate, holdFirstResponseUntil }: {
+    commandGate?: (output: string) => string | undefined;
+    holdFirstResponseUntil?: Promise<void>;
+  } = {},
 ): Promise<ScriptedCommands> {
   if (agent === 'codex') {
     const model = CODEX_MODELS.DEFAULT;
     const environment = await startScriptedCodexTestEnvironment({
-      model, toolMode: codexCommandGate ? 'direct' : undefined,
+      model, toolMode: commandGate ? 'direct' : undefined,
     });
     return {
       fixtureOptions: {
         ...environment,
         extraDiagnostics: () => ({ codexModelIssues: environment.model.issues() }),
       },
-      // Runs synthetic shell barriers independently of host sandbox support.
       startRequest: (input) => ({ ...liveCodexStartRequest({ ...input, permissionMode: 'bypassPermissions' }), model }),
       script: (reply) => environment.model.scriptTurn(async (request) => {
         const output = await reply(request.lastUserText);
-        const gate = codexCommandGate?.(output);
+        const gate = commandGate?.(output);
         const items = [codexAssistantMessage(output)];
         if (gate) items.push(codexExecCommandCall(
           `call_command_gate_${request.id}`,
-          `while [ ! -f "${gate}" ]; do sleep 0.05; done`,
+          heldTool(gate),
         ));
         return items;
       }),
@@ -61,14 +66,26 @@ async function environmentFor(
   }
   if (agent === 'claude') {
     const environment = await startScriptedClaudeTestEnvironment();
-    return { fixtureOptions: environment, startRequest: (input) => ({ ...liveClaudeStartRequest(input), model: 'haiku' }),
-      script: (reply) => environment.model.scriptTurn(async (request) => [claudeText(await reply(request.lastUserText))]),
+    let holdEndUntil = holdFirstResponseUntil;
+    return { fixtureOptions: environment, startRequest: (input) => ({
+      ...liveClaudeStartRequest({ ...input, permissionMode: commandGate ? 'bypassPermissions' : undefined }), model: 'haiku',
+    }),
+      script: (reply) => {
+        environment.model.scriptTurn(async (request) => {
+          const output = await reply(
+            commandGate ? claudeModelInputText(request) : request.lastUserText,
+            holdFirstResponseUntil ? claudeModelInputText(request) : undefined,
+          );
+          const gate = commandGate?.(output);
+          return gate
+            ? [claudeToolUse('toolu_schedule_release', 'Bash', { command: heldTool(gate) }), claudeText(output)]
+            : [claudeText(output)];
+        }, { holdEndUntil });
+        holdEndUntil = undefined;
+      },
       settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
   }
-  const environment = startScriptedPiTestEnvironment();
-  return { fixtureOptions: environment, startRequest: scriptedPiStartRequest,
-    script: (reply) => environment.model.scriptTurn(async (request) => [chatCompletionsText(await reply(request.lastUserText))]),
-    settled: () => environment.model.assertSettled(), dispose: () => environment.dispose() };
+  throw new Error(`Unknown scripted provider: ${agent}`);
 }
 
 async function childOutcome(fixture: IntegrationFixture, chatId: string, status: string, afterIndex: number): Promise<AgentStartOutcomeNoticeDetail> {
@@ -95,10 +112,19 @@ async function waitForCommandDeliveryCount(fixture: IntegrationFixture, expected
   throw new Error(`Expected ${expected} delivered command results`);
 }
 
+async function waitForFinishedAfterAnswer(fixture: IntegrationFixture, answer: ChatMessagesMessage, turnId?: string): Promise<void> {
+  const options = { afterIndex: fixture.client.events().lastIndexOf(answer) + 1, timeoutMs: 15_000 };
+  expect(await fixture.client.waitForTurnTerminal(answer.chatId, turnId, options))
+    .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
+  await fixture.client.waitForProcessing(answer.chatId, false, options);
+}
+
 describe('scripted provider agent commands', () => {
   for (const agent of ['pi', 'opencode'] as const) {
     (agent !== 'opencode' || process.platform === 'linux' ? test : test.skip)(`${agent} receives child acknowledgment and completion at active Bash boundaries`, async () => {
-      const environment = agent === 'pi' ? startScriptedPiTestEnvironment() : startScriptedOpenCodeTestEnvironment();
+      const pi = agent === 'pi' ? startScriptedPiTestEnvironment() : undefined;
+      if (pi) pi.serverEnvironment.GARCON_LOG_LEVEL = 'debug';
+      const environment = pi ?? startScriptedOpenCodeTestEnvironment();
       const paths: string[] = [];
       let command = '';
       const acknowledgment = Promise.withResolvers<string>();
@@ -131,6 +157,7 @@ describe('scripted provider agent commands', () => {
           };
           const accepted = await childOutcome(fixture, source, 'accepted', cursor);
           await child.received;
+          if (pi) await waitForCommandDeliveryCount(fixture, 1);
           await nativePersistence(garconCommandResultContent(accepted));
           await writeFile(paths[0]!, 'release', 'utf8');
           expect(await acknowledgment.promise).toBe(garconCommandResultContent(accepted));
@@ -142,6 +169,7 @@ describe('scripted provider agent commands', () => {
           child.releaseText('Synthetic child answer with <text> & values.');
           const completed = await childOutcome(fixture, source, 'completed', cursor);
           expect(completed).toMatchObject({ output: { availability: 'available', text: 'Synthetic child answer with <text> & values.' } });
+          if (pi) await waitForCommandDeliveryCount(fixture, 2);
           await nativePersistence(garconCommandResultContent(completed));
           await writeFile(paths[1]!, 'release', 'utf8');
           expect((await terminal.requested).lastUserText).toBe(garconCommandResultContent(completed));
@@ -160,16 +188,12 @@ describe('scripted provider agent commands', () => {
   }
 
   for (const agent of ['claude', 'codex']) {
-    // Codex can acknowledge terminal-adjacent steering after its final pending-input check,
-    // then persist the input during finalization without sampling it. Command turns hold a tool
-    // until admission is delivered; admission responses wait for child completion.
-    // Tracks https://github.com/openai/codex/issues/15842; candidate fix: https://github.com/openai/codex/pull/30341.
     test(`${agent} reports exact snapshot-child results and repairs a malformed resume with literal prompts through its real binary`, async () => {
       const gates: string[] = [];
-      const environment = await environmentFor(agent, (output) => {
+      const environment = await environmentFor(agent, { commandGate: agent === 'codex' ? (output) => {
         if (output.includes('<garcon-start-agent ')) return gates[0];
         if (output.includes('<garcon-resume-agent ref="followup"')) return gates[1];
-      });
+      } : undefined });
       const admitted = Promise.withResolvers<void>();
       const resumed = Promise.withResolvers<void>();
       try {
@@ -238,11 +262,19 @@ describe('scripted provider agent commands', () => {
             await waitForCommandDeliveryCount(fixture, 3);
             await writeFile(gates[1]!, 'release', 'utf8');
           }
-          await fixture.client.waitForEvent(
+          const completed = await fixture.client.waitForEvent(
             (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
               && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic completion observed.'),
             'exact resumed result observed', { afterIndex: cursor, timeoutMs: 90_000 },
           );
+          const resumedAnswer = await fixture.client.waitForEvent(
+            (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId !== source
+              && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Only the synthetic resumed answer.'),
+            'resumed child answer', { afterIndex: cursor, timeoutMs: 15_000 },
+          );
+          await waitForFinishedAfterAnswer(fixture, resumedAnswer);
+          await waitForFinishedAfterAnswer(fixture, completed);
+          await fixture.client.ping();
           const history = await fixture.client.getMessages(source);
           const rejection = rejected as GarconCommandRejection | null;
           expect(rejection?.sourceViewId).toBe(history.transcriptViewId);
@@ -287,13 +319,24 @@ describe('scripted provider agent commands', () => {
     }, 120_000);
   }
 
-  for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false], ['pi', false]] as const) {
+  for (const [agent, createsChild] of [['claude', true], ['codex', true], ['claude', false], ['codex', false]] as const) {
     for (const selection of createsChild ? ['explicit', 'inherited', 'model-only'] : ['explicit']) {
       test(`${agent} accepts ${createsChild ? 'a child start' : 'a schedule'} with ${selection} selection and receives its private result through its real binary`, async () => {
-        const environment = await environmentFor(agent);
+        const holdScheduleTurn = !createsChild && (agent === 'claude' || agent === 'codex');
+        const holdCommandTurn = holdScheduleTurn || (agent === 'codex' && createsChild && selection === 'explicit');
+        const claudeCommandEnd = agent === 'claude' && createsChild ? Promise.withResolvers<void>() : undefined;
+        const commandPrefix = createsChild ? '<garcon-start-agent ' : '<garcon-schedule ';
+        let commandGate: string | undefined;
+        const environment = await environmentFor(agent, {
+          commandGate: holdCommandTurn ? (output) => output.startsWith(commandPrefix) ? commandGate : undefined : undefined,
+          holdFirstResponseUntil: claudeCommandEnd?.promise,
+        });
         try {
           await withIntegrationFixture(`${agent}-scripted-agent-commands`, async (fixture) => {
             const source = fixture.newChatId();
+            if (holdCommandTurn) {
+              commandGate = join(fixture.executionDirs.project, createsChild ? 'release-child-start-command' : 'release-schedule-command');
+            }
             const start = environment.startRequest({ chatId: source, projectPath: fixture.dirs.project, command: 'Issue the synthetic command.' });
             const childPrompt = 'Independent synthetic child task.';
             let selectionAttributes = '';
@@ -302,62 +345,108 @@ describe('scripted provider agent commands', () => {
             const command = createsChild
               ? `<garcon-start-agent ref="task" async="true" ${selectionAttributes}>${childPrompt}</garcon-start-agent>`
               : '<garcon-schedule every="5m" busy="skip" />';
-            const received: string[] = [];
+            const received: { input: string; fullInput: string }[] = [];
             environment.script(() => command);
-            const reply = (input: string) => {
-              received.push(input);
+            const reply = (input: string, fullInput = input) => {
+              received.push({ input, fullInput });
               return input.includes(childPrompt) ? 'Synthetic child complete.' : 'Synthetic result acknowledged.';
             };
             environment.script(reply);
             if (createsChild) environment.script(reply);
             const cursor = fixture.client.markEvents();
-            await fixture.client.startChat(start);
-            await fixture.client.waitForEvent(
+            const active = await fixture.client.startChat(start);
+            if (claudeCommandEnd) {
+              await childOutcome(fixture, source, 'accepted', cursor);
+              await waitForCommandDeliveryCount(fixture, 1);
+              claudeCommandEnd.resolve();
+            } else if (commandGate) {
+              await waitForCommandDeliveryCount(fixture, 1);
+              await writeFile(commandGate, 'release', 'utf8');
+            }
+            const acknowledgment = await fixture.client.waitForEvent(
               (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === source
                 && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic result acknowledged.'),
               'private action result acknowledged', { afterIndex: cursor, timeoutMs: 90_000 },
             );
             if (createsChild) {
-              await fixture.client.waitForEvent(
+              const childAnswer = await fixture.client.waitForEvent(
                 (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId !== source
                   && event.messages.some(({ message }) => message.type === 'assistant-message' && message.content === 'Synthetic child complete.'),
                 'independent child completed', { afterIndex: cursor, timeoutMs: 90_000 },
               );
+              await waitForFinishedAfterAnswer(fixture, childAnswer);
+              await waitForFinishedAfterAnswer(fixture, acknowledgment, holdCommandTurn || claudeCommandEnd ? active.turnId : undefined);
             }
             const transcript = await fixture.client.getMessages(source);
             expect(userContents(transcript.messages)).toEqual([start.command]);
-            const outcomes = messagesOfType(transcript.messages, 'transcript-notice').filter((notice) =>
-              notice.detail?.type === (createsChild ? 'agent-start-outcome' : 'agent-schedule-outcome'));
+            const outcomes = transcript.messages.filter(({ message }) => message.type === 'transcript-notice'
+              && message.detail?.type === (createsChild ? 'agent-start-outcome' : 'agent-schedule-outcome'));
             expect(outcomes).toHaveLength(1);
-            expect(outcomes[0]!.detail).toMatchObject({ status: createsChild ? 'accepted' : 'created' });
-            const outcome = outcomes[0]!.detail;
+            const outcomeRow = outcomes[0]!;
+            const outcome = outcomeRow.message.type === 'transcript-notice' ? outcomeRow.message.detail : null;
+            expect(outcome).toMatchObject({ status: createsChild ? 'accepted' : 'created' });
             if (outcome?.type !== 'agent-start-outcome' && outcome?.type !== 'agent-schedule-outcome') throw new Error('Missing typed outcome');
-            expect(received.some((input) => input.endsWith(garconCommandResultContent(outcome)))).toBe(true);
+            const result = garconCommandResultContent(outcome);
+            const deliveries = received.map(({ fullInput }) => fullInput).filter((input) =>
+              claudeCommandEnd || (agent === 'claude' && holdScheduleTurn)
+              ? input.includes(result)
+              : input.endsWith(result));
+            expect(deliveries).toHaveLength(1);
+            expect(deliveries[0]!.split(result)).toHaveLength(2);
+            if (claudeCommandEnd) expect(deliveries[0]).toContain(start.command);
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-start-agent');
             expect(JSON.stringify(transcript.messages)).not.toContain('<garcon-schedule');
             if (createsChild) {
               const chats = await fixture.client.listChats();
               const child = chats.sessions.find((chat) => chat.id !== source);
               expect(chats.sessions).toHaveLength(2);
+              expect(outcome).toMatchObject({ ref: 'task', chatId: child?.id });
               expect(child?.parentChatId).toEqual(source);
               expect(child).toMatchObject({
                 agentId: start.agentId, model: start.model, apiProviderId: null, modelEndpointId: null, modelProtocol: null,
                 thinkingMode: start.thinkingMode, permissionMode: start.permissionMode,
               });
-              expect(received.some((input) => input.endsWith(childPrompt))).toBe(true);
+              expect(received.some(({ input }) => input.endsWith(childPrompt))).toBe(true);
               expect(userContents((await fixture.client.getMessages(child!.id)).messages)).toEqual([childPrompt]);
+              await fixture.client.ping();
+              if (claudeCommandEnd) {
+                const answerRow = acknowledgment.messages.find(({ message }) =>
+                  message.type === 'assistant-message' && message.content === 'Synthetic result acknowledged.');
+                expect(answerRow!.ordinal).toBeGreaterThan(outcomeRow.ordinal);
+                expect(fixture.client.events().slice(cursor).filter((event) =>
+                  (event.type === 'agent-run-finished' || event.type === 'agent-run-failed') && event.chatId === source,
+                )).toMatchObject([{ type: 'agent-run-finished', turnId: active.turnId, outcome: 'finished' }]);
+              }
             } else {
               expect((await fixture.client.getScheduledPrompts()).prompts).toMatchObject([{
                 target: { type: 'existing-chat', chatId: source, busyBehavior: 'skip' },
                 schedule: { intervalMinutes: 5 }, prompt: '<garcon-schedule-action />',
               }]);
             }
+            if (holdScheduleTurn) {
+              const afterIndex = fixture.client.events().lastIndexOf(acknowledgment) + 1;
+              expect((await fixture.client.waitForTurnTerminal(source, active.turnId, { afterIndex })).type)
+                .toBe('agent-run-finished');
+              await fixture.client.waitForProcessing(source, false, { afterIndex });
+              await fixture.client.ping();
+            }
             environment.settled();
-          }, environment.fixtureOptions);
-        } finally { await environment.dispose(); }
+          }, holdCommandTurn || claudeCommandEnd ? {
+            ...environment.fixtureOptions,
+            serverEnvironment: { ...environment.fixtureOptions.serverEnvironment, GARCON_LOG_LEVEL: 'debug' },
+          } : environment.fixtureOptions);
+        } finally {
+          claudeCommandEnd?.resolve();
+          if (commandGate) await writeFile(commandGate, 'release', 'utf8').catch(() => undefined);
+          await environment.dispose();
+        }
       }, 120_000);
     }
   }
+
+  (process.platform === SERVER_TITLE_PLATFORM_LIMITS[PI_SCHEDULE_RESULT_TITLE].platform ? test : test.skip)(
+    PI_SCHEDULE_RESULT_TITLE, witnessPiScheduleResult, 120_000,
+  );
 
   (process.platform === 'linux' ? test : test.skip)('opencode accepts a schedule and consumes its result at an active tool boundary', async () => {
     const environment = startScriptedOpenCodeTestEnvironment();

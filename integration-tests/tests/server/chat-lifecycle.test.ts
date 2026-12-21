@@ -1,9 +1,10 @@
 import { describe, expect, test } from 'bun:test';
 import type {
+  ChatActivityUpdatedMessage,
   ChatMessagesMessage,
   ChatTitleUpdatedMessage,
-} from '../../../common/ws-events.js';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+} from '../../../contract/ws-events.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import { GarconApiError } from '../../support/garcon-client.js';
 import {
   assistantContents,
@@ -105,6 +106,15 @@ describe('chat lifecycle', () => {
         { role: 'user', content: 'hello-integration' },
       ]);
       await fixture.client.waitForProcessing(chatId, true, { afterIndex: eventCursor });
+      const activeOrderAt = accepted.chat?.activity.activeOrderAt;
+      expect(activeOrderAt).toBeString();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBe(activeOrderAt);
+      await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activeOrderAt === activeOrderAt,
+        'active ordering timestamp on second connection',
+        { afterIndex: observerCursor },
+      );
 
       held.releaseEcho();
       const [terminal] = await Promise.all([
@@ -112,6 +122,14 @@ describe('chat lifecycle', () => {
         observer.waitForTurnTerminal(chatId, accepted.turnId, { afterIndex: observerCursor }),
       ]);
       expect(terminal.type).toBe('agent-run-finished');
+      const completed = await observer.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+          && event.chatId === chatId && event.activityStatus === 'complete',
+        'idle activity after completion',
+        { afterIndex: observerCursor },
+      );
+      expect(completed.activeOrderAt).toBeUndefined();
+      expect((await fixture.client.listChats()).sessions[0].activity.activeOrderAt).toBeUndefined();
       const turnContract = {
         chatId,
         content: 'hello-integration',
@@ -168,7 +186,17 @@ describe('chat lifecycle', () => {
       expect(assistantContents(completed.messages)).toEqual(['Chat ID received.']);
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
         .toEqual([initialPrompt, disclosure]);
-      expect(accepted.turnId).toBeTruthy();
+      const answer = completed.messages.find(({ message }) =>
+        message.type === 'assistant-message' && message.content === 'Chat ID received.');
+      if (!answer) throw new Error('Missing disclosure response ordinal');
+      const span = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === chatId
+          && event.transcriptViewId === completed.transcriptViewId
+          && event.lastOrdinal > answer.ordinal && event.turnId !== undefined && event.turnId !== accepted.turnId,
+        'identified disclosure terminal row', { afterIndex: finishCursor },
+      );
+      expect(await fixture.client.waitForTurnTerminal(chatId, span.turnId!, { afterIndex: finishCursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
     });
   }, 120_000);
 

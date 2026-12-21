@@ -1,0 +1,342 @@
+{
+  "name": "chat-settings-patches",
+  "description": "Execution settings, model, and project path patches on a seeded chat: every required field, normalization of an unknown mode, stale ownership and path fences, and successful changes.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "projectFixture": "git",
+    "files": {
+      "project/nested/example.txt": "Synthetic project content\n",
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "settings-empty-body",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {}
+      }
+    },
+    {
+      "name": "settings-unknown-chat",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "settings-no-fields",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "settings-unknown-permission-mode",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "permissionMode": "yolo"
+        }
+      }
+    },
+    {
+      "name": "settings-unknown-thinking-mode",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "thinkingMode": "maximum"
+        }
+      }
+    },
+    {
+      "name": "settings-agent-settings-null",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "agentSettingsPatch": null
+        }
+      }
+    },
+    {
+      "name": "settings-agent-settings-scalar",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "agentSettingsPatch": "theme"
+        }
+      }
+    },
+    {
+      "name": "settings-agent-settings-unknown-key",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "agentSettingsPatch": {
+            "notASetting": true
+          }
+        }
+      }
+    },
+    {
+      "name": "settings-epoch-not-a-string",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "permissionMode": "default",
+          "expectedAgentOwnershipEpoch": 7
+        }
+      }
+    },
+    {
+      "name": "settings-plan-mode",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/execution-settings",
+        "json": {
+          "chatId": "1000000000000001",
+          "permissionMode": "plan",
+          "thinkingMode": "none"
+        }
+      }
+    },
+    {
+      "name": "model-empty-body",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {}
+      }
+    },
+    {
+      "name": "model-unknown-chat",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1999999999999999",
+          "model": "synthetic"
+        }
+      }
+    },
+    {
+      "name": "model-missing-model",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "model-blank-model",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001",
+          "model": ""
+        }
+      }
+    },
+    {
+      "name": "model-unknown-provider",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001",
+          "model": "synthetic",
+          "apiProviderId": "missing-provider"
+        }
+      }
+    },
+    {
+      "name": "model-unknown-endpoint",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001",
+          "model": "synthetic",
+          "apiProviderId": "parity_openai",
+          "modelEndpointId": "missing-endpoint"
+        }
+      }
+    },
+    {
+      "name": "model-protocol-mismatch",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001",
+          "model": "synthetic",
+          "apiProviderId": "parity_openai",
+          "modelEndpointId": "parity_openai_endpoint",
+          "modelProtocol": "anthropic-messages"
+        }
+      }
+    },
+    {
+      "name": "model-epoch-not-a-string",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/model",
+        "json": {
+          "chatId": "1000000000000001",
+          "model": "synthetic",
+          "expectedAgentOwnershipEpoch": 7
+        }
+      }
+    },
+    {
+      "name": "project-empty-body",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {}
+      }
+    },
+    {
+      "name": "project-unknown-chat",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1999999999999999",
+          "projectPath": "{{projectDir}}",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-invalid-executor",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{projectDir}}",
+          "expectedExecutorId": "Not An Executor",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-blank-path",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": " ",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-outside-base",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{workspaceDir}}",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-stale-epoch",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{projectDir}}/nested",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "old-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-stale-path",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{projectDir}}/nested",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}/other"
+        }
+      }
+    },
+    {
+      "name": "project",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{projectDir}}/nested",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "project-back",
+      "http": {
+        "method": "PATCH",
+        "path": "/api/v1/chats/project-path",
+        "json": {
+          "chatId": "1000000000000001",
+          "projectPath": "{{projectDir}}",
+          "expectedExecutorId": "local",
+          "expectedAgentOwnershipEpoch": "fixture-epoch",
+          "expectedProjectPath": "{{projectDir}}/nested"
+        }
+      }
+    },
+    {
+      "name": "details-after",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/details?chatId=1000000000000001"
+      }
+    }
+  ]
+}

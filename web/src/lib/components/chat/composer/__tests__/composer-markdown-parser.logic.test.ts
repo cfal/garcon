@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { MarkdownManager } from '@tiptap/markdown';
 import { getSchema, type JSONContent } from '@tiptap/core';
 import {
@@ -31,7 +31,6 @@ function editingManager(): MarkdownManager {
 	configureComposerMarkdown(manager);
 	return manager;
 }
-// Serializes the way the editor does after `edit` changes the parsed top-level nodes.
 function serializeAfterEdit(
 	source: string,
 	edit: (content: JSONContent[]) => JSONContent[],
@@ -54,6 +53,24 @@ function editFirstCell(table: JSONContent, text: string): JSONContent {
 }
 
 describe('composer Markdown parsing', () => {
+	it('reparses only the changed token when mapping a caret into a restored draft', () => {
+		const paragraphs = Array.from({ length: 24 }, (_, i) => `Paragraph **item ${i}**.`);
+		const source = paragraphs.join('\n\n');
+		const caret = source.indexOf('item 12') + 3;
+		const reference = parseComposerMarkdown({ source })!;
+		const parse = vi.spyOn(composerMarkdownCodec, 'parse');
+		try {
+			const restored = parseComposerMarkdown({ source, caret })!;
+			expect(restored.document).toEqual(reference.document);
+			expect(restored.sources).toEqual(reference.sources);
+			expect(restored.selection).toBeDefined();
+			expect(restored.selectionMarks?.map((mark) => mark.type)).toEqual(['bold']);
+			expect(parse).toHaveBeenCalledTimes(paragraphs.length + 1);
+		} finally {
+			parse.mockRestore();
+		}
+	});
+
 	it.each([
 		'[destination]: https://example.test/resource',
 		'Review this\n\n[destination]: https://example.test/resource',
@@ -235,7 +252,6 @@ describe('composer Markdown source preservation', () => {
 		expect(output).toBe(prompt.replace('| - | - |\n| max_tokens |', '| --- | --- |\n| top_p |'));
 	});
 	it('restores the exact draft when an edit is undone', () => {
-		// Undo yields nodes equal to the parsed ones that are no longer the same objects.
 		const undone = (content: JSONContent[]) => content.map((node) => structuredClone(node));
 		const deepEquals = (a: JSONContent, b: JSONContent) => JSON.stringify(a) === JSON.stringify(b);
 		expect(serializeAfterEdit(prompt, undone, deepEquals)).toBe(prompt);
@@ -314,6 +330,15 @@ describe('composer Markdown source preservation', () => {
 			const output = serializeComposerMarkdown(manager, paragraph(text));
 			expect(manager.parse(output)).toEqual(paragraph(text));
 		}
+	});
+	it.each([
+		['see [[left](url) and [[plain] ok [later', 'see \\[\\[left](url) and [[plain] ok [later'],
+		['[[a]x [b](y) [c][name] [d]:m [open', '[[a]x \\[b](y) \\[c][name] \\[d]:m [open'],
+		['[x] task and [x] text', '\\[x] task and [x] text'],
+	])('escapes only link-like labels and leading task markers in edited prose: %s', (text, expected) => {
+		expect(composerMarkdownCodec.serialize({
+			type: 'doc', content: [{ type: 'paragraph', content: [{ type: 'text', text }] }],
+		})).toBe(expected);
 	});
 	it('does not turn an exclamation before a link into an image', () => {
 		const document = parseDocument('Wow[x](https://example.test)');

@@ -9,7 +9,7 @@ import {
 } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import type { AgentSettingsEnvelope } from '../../../common/agent-integration.js';
+import type { AgentSettingsEnvelope } from '../../../contract/agent-integration.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import {
   type IntegrationFixture,

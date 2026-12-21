@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   DEFAULT_PROMPT_REFINEMENT_PROMPT,
   PROMPT_REFINEMENT_USER_PROMPT_TOKEN,
-} from '../../../common/generation-prompts.js';
+} from '../../../contract/generation-prompts.js';
 import {
   assertSensitiveValuesNotPersisted,
   withIntegrationFixture,

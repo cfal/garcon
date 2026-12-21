@@ -1,3 +1,8 @@
+import {
+	createAnimationFrameResizeObserver,
+	type AnimationFrameResizeObserver,
+} from '$lib/utils/animation-frame-resize-observer.js';
+
 interface FittingTagPrefixInput {
 	readonly availableWidth: number;
 	readonly agentWidth: number;
@@ -8,10 +13,39 @@ interface FittingTagPrefixInput {
 	readonly maxRows: number;
 }
 
-type ResizeListener = (entry: ResizeObserverEntry) => void;
+type ResizeMeasurement = () => (() => void) | undefined;
+type ResizeListener = (entry: ResizeObserverEntry) => ResizeMeasurement;
 
 const resizeListeners = new Map<Element, Set<ResizeListener>>();
-let sharedResizeObserver: ResizeObserver | null = null;
+let sharedResizeObserver: AnimationFrameResizeObserver | null = null;
+
+function measureResizedTagRows(entries: readonly ResizeObserverEntry[]): void {
+	const measurements = new Set<ResizeMeasurement>();
+	for (const entry of entries) {
+		for (const callback of resizeListeners.get(entry.target) ?? []) {
+			measurements.add(callback(entry));
+		}
+	}
+	const updates = Array.from(measurements, (measure) => measure());
+	for (const update of updates) update?.();
+}
+
+function cssPixels(value: string): number {
+	const pixels = Number.parseFloat(value);
+	return Number.isFinite(pixels) ? pixels : 0;
+}
+
+export function measureContentBoxWidth(element: Element): number {
+	const style = getComputedStyle(element);
+	const width = cssPixels(style.width);
+	if (style.boxSizing !== 'border-box') return Math.max(0, width);
+	const horizontalEdges =
+		cssPixels(style.paddingLeft) +
+		cssPixels(style.paddingRight) +
+		cssPixels(style.borderLeftWidth) +
+		cssPixels(style.borderRightWidth);
+	return Math.max(0, width - horizontalEdges);
+}
 
 export function observeChatAgentTagsSize(element: Element, listener: ResizeListener): () => void {
 	if (typeof ResizeObserver === 'undefined') return () => {};
@@ -19,11 +53,7 @@ export function observeChatAgentTagsSize(element: Element, listener: ResizeListe
 	if (!listeners) {
 		listeners = new Set();
 		resizeListeners.set(element, listeners);
-		sharedResizeObserver ??= new ResizeObserver((entries) => {
-			for (const entry of entries) {
-				for (const callback of resizeListeners.get(entry.target) ?? []) callback(entry);
-			}
-		});
+		sharedResizeObserver ??= createAnimationFrameResizeObserver(measureResizedTagRows);
 		sharedResizeObserver.observe(element);
 	}
 	listeners.add(listener);
@@ -41,7 +71,12 @@ export function observeChatAgentTagsSize(element: Element, listener: ResizeListe
 	};
 }
 
-function fitsRows(widths: readonly number[], availableWidth: number, gap: number, maxRows: number): boolean {
+function fitsRows(
+	widths: readonly number[],
+	availableWidth: number,
+	gap: number,
+	maxRows: number,
+): boolean {
 	let rows = 1;
 	let rowWidth = 0;
 	for (const measuredWidth of widths) {

@@ -4,9 +4,10 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { describe, expect, test } from 'bun:test';
 import type {
   AgentRunFailedMessage,
+  ChatActivityUpdatedMessage,
   ChatMessagesMessage,
   ChatSessionStoppedMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { GarconApiError, type GarconTestClient } from '../../support/garcon-client.js';
 import {
   assistantContents,
@@ -17,10 +18,11 @@ import {
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-async function waitForFile(filePath: string): Promise<void> {
+async function waitForFile(filePath: string, minimumBytes = 0): Promise<void> {
   const deadline = Date.now() + 5_000;
   while (Date.now() < deadline) {
-    if (await Bun.file(filePath).exists()) return;
+    const file = Bun.file(filePath);
+    if (await file.exists() && file.size >= minimumBytes) return;
     await Bun.sleep(10);
   }
   throw new Error(`Timed out waiting for ${filePath}`);
@@ -57,7 +59,26 @@ describe('queue lifecycle', () => {
         clientRequestId: queueRequestId,
         clientMessageId: crypto.randomUUID(),
       };
+      const readActiveOrderAt = async () => {
+        const { activity } = (await fixture.client.listChats()).sessions[0];
+        if (!activity.activeOrderAt) throw new Error('Expected an active turn in the chat list');
+        return activity.activeOrderAt;
+      };
+      const expectPublishedOrder = async (previous: string, afterIndex: number, description: string) => {
+        const current = await readActiveOrderAt();
+        expect(Date.parse(current)).toBeGreaterThanOrEqual(Date.parse(previous));
+        await fixture.client.waitForEvent(
+          (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated'
+            && event.chatId === chatId && event.activeOrderAt === current,
+          description,
+          { afterIndex },
+        );
+      };
+
+      const initial = await readActiveOrderAt();
+      const enqueueCursor = fixture.client.markEvents();
       const queuedB = await fixture.client.enqueue(queueRequest);
+      await expectPublishedOrder(initial, enqueueCursor, 'accepted queue input advances the running chat');
       const duplicateB = await fixture.client.enqueue(queueRequest);
       expect(duplicateB).toMatchObject({
         status: 'duplicate',
@@ -83,9 +104,12 @@ describe('queue lifecycle', () => {
       ]);
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual(['fifo-a']);
 
+      const beforeDequeue = await readActiveOrderAt();
+      const dequeueCursor = fixture.client.markEvents();
       heldA.releaseEcho();
       expect((await fixture.client.waitForTurnTerminal(chatId, acceptedA.turnId)).type).toBe('agent-run-finished');
       await heldB.received;
+      await expectPublishedOrder(beforeDequeue, dequeueCursor, 'next queued turn publishes a fresh ordering timestamp');
       heldB.releaseEcho();
       await heldC.received;
       await waitForQueuedInputCommit(fixture.client, chatId, 'fifo-c');
@@ -590,8 +614,6 @@ describe('queue lifecycle', () => {
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText)).toEqual([
         'already-idle-seed',
       ]);
-      // Stop responses resolve before the scheduled broadcasts flush; wait for
-      // both settlement events instead of reading the log immediately.
       await fixture.client.waitForEventCount(
         (event): event is ChatSessionStoppedMessage =>
           event.type === 'chat-session-stopped'
@@ -646,8 +668,6 @@ describe('queue lifecycle', () => {
       expect(fixture.fakeProviders.openAi.requests().map((request) => request.lastUserText))
         .toEqual(['stale-processing-seed']);
 
-      // The idle repair and stop outcome broadcasts share one ordered per-chat
-      // queue; waiting for the later stop event guarantees both are present.
       await fixture.client.waitForEvent(
         (event): event is ChatSessionStoppedMessage =>
           event.type === 'chat-session-stopped'
@@ -710,6 +730,7 @@ describe('queue lifecycle', () => {
         'interrupt-requested',
         'already-idle',
       ]);
+      await waitForFile(interruptPath, 'interrupt\n'.length);
       expect((await readFile(interruptPath, 'utf8')).trim().split('\n')).toEqual(['interrupt']);
       expect(fixture.client.eventsSince(cursor).filter((event) =>
         event.type === 'chat-session-stopped'
@@ -812,8 +833,6 @@ describe('queue lifecycle', () => {
       heldActive.releaseEcho();
       await heldB.received;
 
-      // Admission commits the drained input's user row at dispatch, so it is
-      // already durable rather than pending while the provider holds the turn.
       await waitForQueuedInputCommit(fixture.client, chatId, 'drain-stop-b');
       const duringDrain = await fixture.client.getMessages(chatId);
       expect(countUserContent(duringDrain.messages, 'drain-stop-b')).toBe(1);

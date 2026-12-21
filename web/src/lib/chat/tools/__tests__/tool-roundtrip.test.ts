@@ -1,8 +1,13 @@
 import { describe, it, expect } from 'vitest';
 import {
 	BashToolUseMessage,
+	BackgroundTaskToolUseMessage,
+	AgentMessageToolUseMessage,
+	AntigravityEnterPlanModeToolUseMessage,
+	AntigravityExitPlanModeToolUseMessage,
 	ExecToolUseMessage,
 	WaitToolUseMessage,
+	ScheduleToolUseMessage,
 	ReadToolUseMessage,
 	ListToolUseMessage,
 	EditToolUseMessage,
@@ -33,6 +38,11 @@ import {
 	AmpFindThreadToolUseMessage,
 	AmpReadThreadToolUseMessage,
 	AmpTaskListToolUseMessage,
+	FxShellToolUseMessage,
+	FxMonitorToolUseMessage,
+	FxSubagentToolUseMessage,
+	FxVisionToolUseMessage,
+	FxInstallSkillToolUseMessage,
 	ExternalToolUseMessage,
 	McpToolUseMessage,
 	RequestPermissionsToolUseMessage,
@@ -44,9 +54,6 @@ import {
 
 const TS = '2026-03-01T00:00:00.000Z';
 
-// Serializes a message via JSON.stringify and parses it back through
-// parseChatMessage, verifying the round-trip produces the same subclass
-// with equivalent fields.
 function roundTrip<T>(message: T): T {
 	const json = JSON.parse(JSON.stringify(message));
 	const parsed = parseChatMessage(json);
@@ -56,6 +63,57 @@ function roundTrip<T>(message: T): T {
 }
 
 describe('tool-use serialization round-trip', () => {
+	it('round-trips native schedule requests and rejects incomplete or unknown actions', () => {
+		for (const row of [
+			new ScheduleToolUseMessage(TS, 'timer', { action: 'wakeup', delaySeconds: 120, prompt: 'Check', timerCondition: 'any' }),
+			new ScheduleToolUseMessage(TS, 'timer-options', { action: 'wakeup', delaySeconds: 1, prompt: 'Check',
+				timerCondition: '', daemon: true, exactTiming: false, expression: '', maxIterations: 0 }),
+			new ScheduleToolUseMessage(TS, 'cron', { action: 'cron', expression: '0 9 * * *', prompt: 'Check', recurring: false, durable: false }),
+			new ScheduleToolUseMessage(TS, 'limited', { action: 'cron', expression: '0 9 * * *', prompt: 'Check', maxIterations: 1, exactTiming: false }),
+			new ScheduleToolUseMessage(TS, 'unlimited', { action: 'cron', expression: '0 9 * * *', prompt: 'Check',
+				maxIterations: 0, delaySeconds: 0, timerCondition: '' }),
+			new ScheduleToolUseMessage(TS, 'delete', { action: 'delete', jobId: 'job' }),
+			new ScheduleToolUseMessage(TS, 'stop', { action: 'stop-loop' }),
+			new ScheduleToolUseMessage(TS, 'list', { action: 'list' }, 'CronList'),
+		]) {
+			expect(roundTrip(row)).toEqual(row);
+		}
+		for (const request of [{ action: 'delete' }, { action: 'wakeup', delaySeconds: 0 }, { action: 'run' }]) {
+			expect(parseChatMessage({ type: 'schedule-tool-use', timestamp: TS, toolId: 'call', request })).toBeNull();
+		}
+	});
+	it('round-trips informational plans without coercing missing or malformed text', () => {
+		const enter = new AntigravityEnterPlanModeToolUseMessage(TS, 'enter', 'Inspect layout');
+		const exit = new AntigravityExitPlanModeToolUseMessage(TS, 'exit', '    example\n');
+		expect(roundTrip(enter)).toEqual(enter);
+		expect(roundTrip(exit)).toEqual(exit);
+		expect(parseChatMessage({ ...enter, reason: 1 })).toBeNull();
+		expect(parseChatMessage({ ...exit, plan: undefined })).toBeNull();
+	});
+	it('round-trips the agent recipient and literal message without inferring a missing destination', () => {
+		const msg = new AgentMessageToolUseMessage(TS, 'send', 'agent-2', 'Text\nwith two lines.');
+		expect(roundTrip(msg)).toEqual(msg);
+		expect(parseChatMessage({ ...msg, recipient: null })).toBeNull();
+	});
+
+	it('preserves skipped and failed plan steps and empty snapshots without widening todo statuses', () => {
+		const plan = new UpdatePlanToolUseMessage(TS, 'plan', [
+			{ content: 'First', status: 'skipped' }, { content: 'Second', status: 'failed' },
+		]);
+		expect(roundTrip(plan)).toEqual(plan);
+		expect(roundTrip(new UpdatePlanToolUseMessage(TS, 'plan', [])).todos).toEqual([]);
+		expect(parseChatMessage({ ...plan, type: 'todo-write-tool-use' })).toMatchObject({
+			todos: [{ status: 'pending' }, { status: 'pending' }],
+		});
+	});
+
+	it('preserves task targets and literal input and rejects unrecognized actions', () => {
+		const msg = new BackgroundTaskToolUseMessage(TS, 'call', 'send_input', 'job-id', '\n');
+		expect(roundTrip(msg)).toEqual(msg);
+		expect(roundTrip(new BackgroundTaskToolUseMessage(TS, 'list', 'list')).taskId).toBeUndefined();
+		expect(parseChatMessage({ ...msg, action: 'invented' })).toBeNull();
+	});
+
 	it('BashToolUseMessage preserves command and description', () => {
 		const msg = new BashToolUseMessage(TS, 'id-1', 'ls -la', 'List files');
 		const parsed = roundTrip(msg);
@@ -414,6 +472,18 @@ describe('tool-use serialization round-trip', () => {
 		expect(parsed.status).toBe('done');
 	});
 
+	it('round-trips every explicit fx tool variant and its native arguments', () => {
+		for (const message of [
+			new FxShellToolUseMessage(TS, 'fx-shell', 'interact', 'shell-1', 'next\n', 250, false),
+			new FxMonitorToolUseMessage(TS, 'fx-monitor', 'start', 'printf watch', 'Synthetic watch', 'monitor-1'),
+			new FxSubagentToolUseMessage(TS, 'fx-subagent', 'message', 'reviewer', ['reviewer'], 'Inspect', 'Stay focused', 'every_turn', 'synthetic-model', 'low', 'review'),
+			new FxVisionToolUseMessage(TS, 'fx-vision', 'Compare images', [1, 2], ['images/a.png']),
+			new FxInstallSkillToolUseMessage(TS, 'fx-install', 'example/synthetic@skill', 'skill'),
+		]) {
+			expect(roundTrip(message)).toEqual(message);
+		}
+	});
+
 	it('ExternalToolUseMessage preserves tool metadata', () => {
 		const msg = new ExternalToolUseMessage(TS, 'id-external-1', 'search', { q: 'threads' }, 'app');
 		const parsed = roundTrip(msg);
@@ -721,6 +791,17 @@ describe('malformed known-type payloads return null', () => {
 			details: {},
 		});
 		expect(msg).toBeNull();
+	});
+
+	it.each([
+		{ type: 'fx-shell-tool-use', action: 'interact' },
+		{ type: 'fx-shell-tool-use', action: 'run', sessionId: 'shell-1' },
+		{ type: 'fx-monitor-tool-use', action: 'watch' },
+		{ type: 'fx-subagent-tool-use', action: 'spawn' },
+		{ type: 'fx-vision-tool-use', imageIds: [1] },
+		{ type: 'fx-install-skill-tool-use', skill: 'skill' },
+	])('rejects a malformed explicit fx call: $type', data => {
+		expect(parseChatMessage({ ...data, timestamp: TS, toolId: 'id-bad' })).toBeNull();
 	});
 });
 

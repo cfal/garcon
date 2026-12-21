@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onDestroy } from 'svelte';
+	import { onDestroy, type Snippet } from 'svelte';
 	import type { VirtualItem } from '$lib/virt/virtual-list-types.js';
 	import ConversationFeedVirtualItem from './ConversationFeedVirtualItem.svelte';
 	import type { ConversationFeedVirtualController } from './ConversationFeedVirtualController.svelte.js';
@@ -11,6 +11,11 @@
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
 	import type { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
+	import type { ScriptActivityState } from './script-command-status.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 	import MessageRenderFallback from './MessageRenderFallback.svelte';
 
 	interface PermissionDecision {
@@ -45,6 +50,9 @@
 		canForkAtMessageNow: boolean;
 		itemState: ConversationFeedItemState;
 		onToggleToolGroup?: (memberIds: readonly string[], expanded: boolean) => void;
+		scriptApproval?: Snippet<[approvalId: string]>;
+		scriptActivityState?: ScriptActivityState;
+		onLoadScriptRequest?: (target: ScriptRequestTarget) => Promise<ScriptRequestLoadStatus>;
 	}
 
 	let {
@@ -72,6 +80,9 @@
 		canForkAtMessageNow,
 		itemState,
 		onToggleToolGroup = () => {},
+		scriptApproval,
+		scriptActivityState,
+		onLoadScriptRequest,
 	}: Props = $props();
 
 	let wrapper: HTMLDivElement;
@@ -103,30 +114,36 @@
 	{@attach controller.item(virtualItem.key)}
 >
 	<svelte:boundary>
-		<ConversationFeedVirtualItem
-			{isVisible}
-			{item}
-			{renderModel}
-			{showThinking}
-			{pendingPermissionRequests}
-			{chatContext}
-			{earlierPageState}
-			{laterPageState}
-			{loadError}
-			{onRetry}
-			{onLoadEarlier}
-			{onLoadLater}
-			{onPermissionDecision}
-			{onExitPlanMode}
-			{onForkChat}
-			{onClearBefore}
-			{onAppendToDraft}
-			{onGenerateTitleFromMessage}
-			{canForkAtMessageNow}
-			{itemState}
-			{onToggleToolGroup}
-			acquireTransientActivity={(close) => retention.acquireTransient(item.key, close)}
-		/>
+		{#if item.kind === 'script-approval'}
+			{@render scriptApproval?.(item.approvalId)}
+		{:else}
+			<ConversationFeedVirtualItem
+				{isVisible}
+				{item}
+				{renderModel}
+				{showThinking}
+				{pendingPermissionRequests}
+				{chatContext}
+				{earlierPageState}
+				{laterPageState}
+				{loadError}
+				{onRetry}
+				{onLoadEarlier}
+				{onLoadLater}
+				{onPermissionDecision}
+				{onExitPlanMode}
+				{onForkChat}
+				{onClearBefore}
+				{onAppendToDraft}
+				{onGenerateTitleFromMessage}
+				{canForkAtMessageNow}
+				{itemState}
+				{onToggleToolGroup}
+				acquireTransientActivity={(close) => retention.acquireTransient(item.key, close)}
+				{scriptActivityState}
+				{onLoadScriptRequest}
+			/>
+		{/if}
 		{#snippet failed(error)}
 			<MessageRenderFallback {error} />
 		{/snippet}

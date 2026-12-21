@@ -1,7 +1,4 @@
 <script lang="ts">
-	// Directory picker for a project path field. Mobile presents a full-screen
-	// sheet that selects only on confirmation; other layouts present a popover
-	// under the field that follows the typed path.
 
 	import { onDestroy, tick } from 'svelte';
 	import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -21,19 +18,15 @@
 	import { DirectoryBrowserState } from '$lib/project-paths/directory-browser-state.svelte.js';
 	import { splitTypedDirectoryPath } from '$lib/project-paths/directory-location.js';
 	import { transientLayerAttachment } from '$lib/workspace/transient-layer-action.js';
+	import { allocateTransientLayerId } from '$lib/workspace/transient-layer-id.js';
 
 	interface DirectoryBrowserProps {
 		executorContextKey?: string;
 		executorId?: string;
 		currentPath: string;
-		/** Confines browsing to this subtree. */
 		basePath: string;
 		onSelect: (path: string) => void;
-		onClose: () => void;
-		/**
-		 * Moves keyboard focus from the open popover back to its field. Defaults to
-		 * the element that was focused when the browser opened.
-		 */
+		onClose: (reason: 'select' | 'dismiss') => void;
 		onReturnFocus?: () => void;
 		isMobile: boolean;
 	}
@@ -49,8 +42,8 @@
 		isMobile,
 	}: DirectoryBrowserProps = $props();
 	const transientLayers = getTransientLayers();
+	const popoverId = allocateTransientLayerId('directory-browser-popover');
 	const executors = getExecutors();
-	// An executor that cannot create directories safely does not offer the controls.
 	const supportsCreation = $derived(executors.supportsDirectoryCreation(executorId));
 	const openedFrom =
 		typeof document !== 'undefined' && document.activeElement instanceof HTMLElement
@@ -62,6 +55,7 @@
 		else openedFrom?.focus();
 	}
 	const creationErrorId = $props.id();
+	let lastChosenPath: string | undefined;
 
 	const browser = new DirectoryBrowserState({
 		get executorId() {
@@ -82,15 +76,17 @@
 		get supportsCreation() {
 			return supportsCreation;
 		},
-		onSelect: (path) => onSelect(path),
-		onClose: () => onClose(),
+		onSelect: (path) => {
+			lastChosenPath = path;
+			onSelect(path);
+		},
+		onClose: () => onClose('select'),
 	});
 
 	let newDirectoryButton = $state<HTMLButtonElement | null>(null);
 	let confirmButton = $state<HTMLButtonElement | null>(null);
 	let list = $state<HTMLUListElement | null>(null);
 
-	// A creation still in flight when the browser closes must not select or refocus.
 	onDestroy(() => browser.dispose());
 
 	const rowClass = $derived(
@@ -100,7 +96,6 @@
 	);
 	const rowIconClass = $derived(isMobile ? 'size-5 shrink-0' : 'size-4 shrink-0');
 
-	/** Moves keyboard focus from the field into the popover's list; reports whether a row took it. */
 	export function focusFirstRow(): boolean {
 		const row = isMobile ? null : list?.querySelector<HTMLElement>('button');
 		if (!row) return false;
@@ -108,17 +103,14 @@
 		return true;
 	}
 
-	// Splits the path so the footer can emphasize the directory that would be selected.
 	const selectedPath = $derived.by(() => {
 		const { directory, partial } = splitTypedDirectoryPath(browser.directory);
 		return { parent: directory === '/' ? '' : directory, leaf: `/${partial}` };
 	});
 	const directoryName = $derived(browser.breadcrumbs.at(-1)?.label ?? '');
 
-	// Listing requests follow the browsed directory and are cancelled when it changes.
 	$effect(() => browser.trackListing());
 
-	// Long trails and paths scroll; their end names the current directory.
 	function keepTrailEndVisible(node: HTMLElement): void {
 		void browser.directory;
 		node.scrollLeft = node.scrollWidth;
@@ -128,10 +120,9 @@
 		node.focus();
 	}
 
-	// Backs out of the innermost step: the creation form, then the browser.
 	function dismiss(): void {
 		if (browser.creation) void cancelCreation();
-		else onClose();
+		else onClose('dismiss');
 	}
 
 	function handlePopoverKeydown(event: KeyboardEvent): void {
@@ -146,13 +137,10 @@
 		return true;
 	}
 
-	// Arrow keys move focus between the rows of the list. Above its first row,
-	// the popover hands focus back to its field.
 	function handleRowKeydown(event: KeyboardEvent): void {
 		const forward = event.key === 'ArrowDown';
 		const row = event.currentTarget;
 		if ((!forward && event.key !== 'ArrowUp') || !(row instanceof HTMLElement)) return;
-		// Steps by sibling, skipping the item that only reports an empty list.
 		let item: Element | null = row.closest('li');
 		let next: HTMLElement | null = null;
 		while (item && !next) {
@@ -165,8 +153,6 @@
 		else returnFocus();
 	}
 
-	// The popover hands focus back to its field. The sheet covers the field, so
-	// focus moves to the control that continues the task.
 	async function focusAfterCreation(sheetControl: () => HTMLElement | null): Promise<void> {
 		await tick();
 		if (isMobile) sheetControl()?.focus();
@@ -184,7 +170,6 @@
 
 	function handleCreationKeydown(event: KeyboardEvent): void {
 		if (event.key !== 'Enter' || event.isComposing) return;
-		// Enter must not submit a form that contains the path field.
 		event.preventDefault();
 		event.stopPropagation();
 		void submitCreation();
@@ -356,7 +341,7 @@
 				</div>
 				<button
 					type="button"
-					onclick={onClose}
+					onclick={() => onClose('dismiss')}
 					class="min-h-12 shrink-0 rounded px-2 text-sm text-muted-foreground hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
 				>
 					{m.chat_directory_browser_cancel()}
@@ -456,8 +441,9 @@
 	<button
 		type="button"
 		data-slot="directory-browser-dismiss"
+		tabindex="-1"
 		class="fixed inset-0 z-20 border-0 bg-transparent p-0"
-		onclick={onClose}
+		onclick={() => onClose(lastChosenPath === currentPath ? 'select' : 'dismiss')}
 		aria-label={m.editor_actions_close()}
 	></button>
 	<div
@@ -469,7 +455,7 @@
 		onkeydown={handlePopoverKeydown}
 		{@attach transientLayerAttachment({
 			registry: transientLayers,
-			id: 'directory-browser-popover',
+			id: popoverId,
 			kind: 'popover',
 			modality: 'nonmodal',
 			onEscape: handleLayerEscape,

@@ -1,4 +1,5 @@
 import type { ChatImage } from '$shared/chat-types';
+import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/chat-session-types';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
 import type { AcceptedInputSubmissionService } from './accepted-input-submission-service.js';
@@ -16,6 +17,7 @@ import * as m from '$lib/paraglide/messages.js';
 import { ApiError } from '$lib/api/client.js';
 import type { ProjectTarget } from '$shared/project-resolution';
 import { effectiveExecutorId } from '$shared/executors';
+import type { AgentHandoffRequest, QueueDestination } from '$shared/chat-command-contracts';
 
 type RouteDeps = Pick<
 	SessionControllerDeps,
@@ -23,6 +25,7 @@ type RouteDeps = Pick<
 	| 'chatState'
 	| 'composerState'
 	| 'lifecycle'
+	| 'trackTurnReply'
 	| 'conversationUi'
 	| 'startupCoordinator'
 	| 'scrollToBottom'
@@ -40,6 +43,9 @@ export interface SubmissionContext {
 	model?: string;
 	expectedAgentId?: string;
 	expectedAgentOwnershipEpoch?: string;
+	expectedQueueDestination?: QueueDestination;
+
+	handoff?: AgentHandoffRequest;
 	images: ChatImage[];
 	previousText: string;
 	previousImages: File[];
@@ -76,7 +82,6 @@ export function restoreAutomaticStartDraft(
 	deps.composerState.restoreDraftIfRevision(chatId, draft.revision, retainedText, [
 		...new Set([...attachments, ...draft.attachments]),
 	]);
-	// A blocked automatic start becomes an editable draft, never a reconnect retry.
 	deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
 }
 
@@ -100,10 +105,10 @@ export async function submitQueueRoute(
 	acceptedInputs: AcceptedInputSubmissionService,
 	queue: ConversationQueueController,
 	context: SubmissionContext,
+	trackHandoffReceipt?: (clientMessageId: string) => void,
 ): Promise<ConversationSubmissionOutcome> {
 	const sequence = queue.beginSubmission(context.chatId);
 	const response = deps.conversationUi.captureExecutionResponse();
-	// Clears before awaiting the network so typing during the request survives.
 	const clearedRevision = clearOwnedComposer(deps, context);
 	if (clearedRevision !== null) queue.recordComposerClear(context.chatId, clearedRevision);
 	const submission = acceptedInputs.enqueue({
@@ -111,18 +116,20 @@ export async function submitQueueRoute(
 		transcriptViewId: requireTranscriptView(deps, context.chatId),
 		content: context.content,
 		expectedModel: context.model,
+		...(context.expectedQueueDestination ? { expectedQueueDestination: context.expectedQueueDestination } : {}),
 		expectedAgentId: context.expectedAgentId,
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
+		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
 		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
 	});
+	trackHandoffReceipt?.(submission.clientMessageId);
 	try {
 		const result = await submission.submit();
 		response.setExecutionControlFromLiveUpdate(context.chatId, result.control);
 		deps.chatState.clearResendExclusions();
 		return 'accepted';
 	} catch (error) {
-		// Awaited so the failure is recorded before finishSubmission decides on restoration.
 		return await settleSubmissionFailure(deps, context, error, {
 			unknownNotice: m.chat_notice_queue_outcome_unconfirmed(),
 			rejectedNotice: (failure) =>
@@ -137,7 +144,12 @@ export async function submitQueueRoute(
 					images: context.previousImages,
 				}),
 			refreshControl: () => queue.startControlRefresh(context.chatId),
-			onRejected: (failure) => refreshUnavailableProject(deps, context, failure),
+			onRejected: (failure) => {
+				if (failure instanceof ApiError && failure.errorCode === 'STALE_CHAT_OWNERSHIP') {
+					void queue.startControlRefresh(context.chatId);
+				}
+				refreshUnavailableProject(deps, context, failure);
+			},
 		});
 	} finally {
 		queue.finishSubmission(context.chatId);
@@ -150,7 +162,6 @@ export async function submitSteerRoute(
 	context: SubmissionContext,
 ): Promise<ConversationSubmissionOutcome> {
 	const transcriptViewId = requireTranscriptView(deps, context.chatId);
-	// The acknowledgement stays bound to the submitting UI across the request.
 	const conversationUi = deps.conversationUi;
 	const chatId = context.chatId;
 	const response = conversationUi.captureExecutionResponse();
@@ -192,6 +203,7 @@ export async function submitSteerRoute(
 			context.chatId,
 			'error',
 			outcomeUnknown ? m.chat_notice_steer_outcome_unconfirmed() : steerFailureNotice(error),
+			'steer',
 		);
 		return outcomeUnknown ? 'unknown' : 'rejected';
 	}
@@ -268,12 +280,14 @@ export async function submitDraftRoute(
 		submission.clientMessageId,
 	);
 	deps.startupCoordinator.beginLocalStartup(chatId);
+	const pendingReply = deps.trackTurnReply(chatId);
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.sessions.applyStartEntry(response.chat);
-		if (response.status === 'accepted') deps.lifecycle.beginTurn(chatId);
-		else deps.startupCoordinator.completeStartup(chatId);
+		if (!pendingReply.apply(response)) {
+			deps.startupCoordinator.completeStartup(chatId);
+		}
 		return 'accepted';
 	} catch (error) {
 		console.error('[SessionController] Failed to start chat:', error);
@@ -290,6 +304,8 @@ export async function submitDraftRoute(
 				refreshUnavailableProject(deps, context, failure);
 			},
 		});
+	} finally {
+		pendingReply.dispose();
 	}
 }
 
@@ -303,9 +319,10 @@ export async function submitRunRoute(
 		chatId: context.chatId,
 		transcriptViewId: requireTranscriptView(deps, context.chatId),
 		command: context.text,
-		...(context.model === undefined ? {} : { model: context.model }),
+		...(context.model === undefined || context.handoff ? {} : { model: context.model }),
 		expectedAgentId: context.expectedAgentId,
 		expectedAgentOwnershipEpoch: context.expectedAgentOwnershipEpoch,
+		...(context.handoff ? { handoff: context.handoff } : {}),
 		images: context.images.length > 0 ? context.images : undefined,
 		excludedResendOrdinals: [...deps.chatState.excludedResendOrdinals],
 	});
@@ -314,11 +331,13 @@ export async function submitRunRoute(
 		context,
 		submission.clientMessageId,
 	);
+	const pendingReply = deps.trackTurnReply(context.chatId);
 	try {
 		const response = await submission.submit();
 		deps.chatState.markOptimisticUserInputDelivered(context.chatId, submission.clientMessageId);
 		deps.chatState.clearResendExclusions();
-		deps.lifecycle.beginTurn(context.chatId);
+		if (context.handoff && response.chat) reconcileRunHandoff(deps, context.handoff, response.chat);
+		pendingReply.apply(response);
 		if (response.tagMutation) {
 			void deps.sessions.observeCommandTagMutation(context.chatId, response.tagMutation);
 		}
@@ -334,7 +353,19 @@ export async function submitRunRoute(
 			refreshControl: () => queue.settleControlRefresh(queue.startControlRefresh(context.chatId)),
 			onRejected: (failure) => refreshUnavailableProject(deps, context, failure),
 		});
+	} finally {
+		pendingReply.dispose();
 	}
+}
+
+function reconcileRunHandoff(
+	deps: RouteDeps,
+	handoff: AgentHandoffRequest,
+	chat: ChatListEntry,
+): void {
+	if (deps.sessions.byId[chat.id]?.agentOwnershipEpoch !== handoff.expectedAgentOwnershipEpoch)
+		return;
+	deps.sessions.reconcileAcceptedHandoffProjection(chat);
 }
 
 function refreshUnavailableProject(
@@ -343,15 +374,19 @@ function refreshUnavailableProject(
 	error: unknown,
 ): void {
 	if (!(error instanceof ApiError) || error.errorCode !== 'PROJECT_UNAVAILABLE') return;
-	const executorId = effectiveExecutorId(context.chat.executorId);
+
+	const handoffTarget = context.handoff?.target;
+	const chatExecutorId = effectiveExecutorId(context.chat.executorId);
+	const executorId = effectiveExecutorId(handoffTarget?.executorId ?? chatExecutorId);
+	const projectPath = handoffTarget?.projectPath ?? context.chat.projectPath;
+	const chatLocation = executorId === chatExecutorId && projectPath === context.chat.projectPath;
 	const target: ProjectTarget =
-		context.chat.status === 'draft'
-			? { kind: 'path', executorId, projectPath: context.chat.projectPath }
-			: { kind: 'chat', executorId, chatId: context.chatId, projectPath: context.chat.projectPath };
+		context.chat.status === 'draft' || !chatLocation
+			? { kind: 'path', executorId, projectPath }
+			: { kind: 'chat', executorId, chatId: context.chatId, projectPath };
 	try {
 		void Promise.resolve(deps.onProjectUnavailable?.(target)).catch(() => undefined);
 	} catch {
-		// Availability refresh is ancillary to the definitive submission result.
 	}
 }
 

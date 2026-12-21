@@ -1,0 +1,218 @@
+use super::present;
+use serde::{Deserialize, Serialize};
+use serde_json::json;
+
+use crate::{
+    chat_id::ChatId,
+    chat_row_contracts::AddChatRowRequest,
+    cli_presentation::{CliCustomStyle, CliPresentation, normalize_cli_hex_color},
+    garcon_agent_request::is_agent_reference,
+};
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptAddRow {
+    pub body: String,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub chat_id: Option<ChatId>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub r#type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub markdown: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub collapsible: Option<bool>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub r#ref: Option<String>,
+}
+
+impl ScriptAddRow {
+    fn presentation(&self) -> Option<CliPresentation> {
+        match (self.r#type.as_deref(), self.color.as_deref()) {
+            (None | Some("notice"), None) => Some(CliPresentation::Notice),
+            (Some("info"), None) => Some(CliPresentation::Info),
+            (Some("error"), None) => Some(CliPresentation::Error),
+            (None | Some("custom"), Some(colors)) => {
+                let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
+                Some(CliPresentation::Custom {
+                    custom_style: CliCustomStyle {
+                        light_accent: normalize_cli_hex_color(light)?,
+                        dark_accent: normalize_cli_hex_color(dark)?,
+                    },
+                })
+            }
+            _ => None,
+        }
+    }
+
+    pub fn is_valid(&self) -> bool {
+        self.r#ref.as_deref().is_none_or(is_agent_reference)
+            && self.presentation().is_some()
+            && crate::chat_row_contracts::parse_chat_row_content(&json!(self.body)).is_ok()
+            && crate::chat_row_contracts::parse_chat_row_title(&json!(self.title)).is_ok()
+    }
+
+    pub fn row_request(
+        &self,
+        chat: &ChatId,
+        view: &str,
+        request_id: &str,
+        message_id: &str,
+    ) -> Option<AddChatRowRequest> {
+        if self
+            .chat_id
+            .as_deref()
+            .is_some_and(|id| id != chat.as_str())
+            || self
+                .r#ref
+                .as_deref()
+                .is_some_and(|value| !is_agent_reference(value))
+        {
+            return None;
+        }
+        AddChatRowRequest::decode(&json!({
+            "chatId": chat,
+            "transcriptViewId": view,
+            "clientRequestId": request_id,
+            "clientMessageId": message_id,
+            "presentation": self.presentation()?,
+            "format": if self.markdown.unwrap_or_default() { "markdown" } else { "plain" },
+            "disclosure": if self.collapsible.unwrap_or_default() { "collapsed" } else { "expanded" },
+            "title": self.title,
+            "content": self.body,
+        })).ok()
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ScriptAddRowResult {
+    pub chat_id: String,
+    pub transcript_view_id: String,
+    pub ordinal: u64,
+    pub duplicate: bool,
+}
+
+impl ScriptAddRowResult {
+    pub fn is_valid(&self) -> bool {
+        ChatId::parse_str(&self.chat_id).is_ok()
+            && !self.transcript_view_id.trim().is_empty()
+            && (1..=9_007_199_254_740_991).contains(&self.ordinal)
+            && super::script_fits_encoded(self, super::SCRIPT_MAX_VALUE_BYTES)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::cli_presentation::{CliBodyDisclosure, CliRowFormat};
+
+    #[test]
+    fn row_defaults_and_cli_normalization() {
+        let chat = ChatId::parse_str("1785337200123456").unwrap();
+        let row: ScriptAddRow = serde_json::from_value(json!({"body":" text "})).unwrap();
+        assert_eq!(
+            serde_json::to_value(&row).unwrap(),
+            json!({"body":" text "})
+        );
+        let request = row
+            .row_request(&chat, "view", "request", "message")
+            .unwrap();
+        assert_eq!(request.presentation, CliPresentation::Notice);
+        assert_eq!(request.content, " text ");
+        assert_eq!(request.format, CliRowFormat::Plain);
+        assert_eq!(request.disclosure, CliBodyDisclosure::Expanded);
+        let row: ScriptAddRow = serde_json::from_value(json!({
+            "body": "x",
+            "title": " A ",
+            "color": "ABCDEF,#123456",
+            "markdown": true,
+            "collapsible": true,
+            "ref": "step-1"
+        }))
+        .unwrap();
+        assert!(row.is_valid());
+        let request = row
+            .row_request(&chat, "view", "request", "message")
+            .unwrap();
+        assert_eq!(request.title.as_deref(), Some("A"));
+        assert_eq!(request.format, CliRowFormat::Markdown);
+        assert_eq!(request.disclosure, CliBodyDisclosure::Collapsed);
+        assert_eq!(
+            request.presentation,
+            CliPresentation::Custom {
+                custom_style: CliCustomStyle {
+                    light_accent: "#abcdef".into(),
+                    dark_accent: "#123456".into()
+                }
+            }
+        );
+    }
+
+    #[test]
+    fn receipt_requires_a_positive_ordinal_and_bounded_view() {
+        let mut receipt = ScriptAddRowResult {
+            chat_id: "1785337200123456".into(),
+            transcript_view_id: "view".into(),
+            ordinal: 1,
+            duplicate: true,
+        };
+        assert!(receipt.is_valid());
+        receipt.ordinal = 0;
+        assert!(!receipt.is_valid());
+        receipt.ordinal = 1;
+        receipt.transcript_view_id = "x".repeat(65536);
+        assert!(!receipt.is_valid());
+    }
+
+    #[test]
+    fn rejects_invalid_options() {
+        for options in [
+            json!({"body":" "}),
+            json!({"body":"x".repeat(65537)}),
+            json!({"body":"x","title":"a\nb"}),
+            json!({"body":"x","type":"custom"}),
+            json!({"body":"x","type":"info","color":"abcdef"}),
+            json!({"body":"x","color":"fff"}),
+            json!({"body":"x","chat_id":"invalid"}),
+            json!({"body":"x","chat_id":null}),
+            json!({"body":"x","ref":" "}),
+            json!({"body":"x","extra":true}),
+        ] {
+            assert!(
+                !serde_json::from_value::<ScriptAddRow>(options).is_ok_and(|row| row.is_valid())
+            );
+        }
+    }
+}

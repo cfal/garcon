@@ -11,11 +11,9 @@
 		type WorkspaceChatActions,
 	} from '$lib/context';
 	import ConversationWorkspace from './ConversationWorkspace.svelte';
-	import SubagentManagementControl from './SubagentManagementControl.svelte';
 	import CurrentChatMenu from '$lib/components/layout/CurrentChatMenu.svelte';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
-	import type { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import type {
 		UserMessageNavigatorCommand,
 		UserMessageNavigatorRegistration,
@@ -32,6 +30,7 @@
 		requestShare() {},
 		requestProjectPath() {},
 		requestParent() {},
+		toggleArchive() {},
 		configurePreambles() {},
 		fork() {},
 		reload() {},
@@ -48,7 +47,6 @@
 		onRegisterPanelActions,
 		onComposerHeightChange,
 		onComposerNoticeChange,
-		subagentToolbar,
 		chatActions = noopChatActions,
 		transcriptCache: providedTranscriptCache,
 	}: {
@@ -62,7 +60,6 @@
 		onRegisterPanelActions?: (actions: ConversationPanelActions | null) => void;
 		onComposerHeightChange?: (height: number) => void;
 		onComposerNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
-		subagentToolbar: SubagentToolbarState;
 		chatActions?: WorkspaceChatActions;
 		transcriptCache?: ChatTranscriptCache;
 	} = $props();
@@ -79,6 +76,7 @@
 	let openUserMessageNavigator = $state<UserMessageNavigatorCommand | null>(null);
 	let prepareConversationHide: (() => void) | null = $state(null);
 
+	let activeActions = $state.raw<ConversationPanelActions | null>(null);
 	const selectedChat = $derived(sessions.selectedChat);
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(selectedChat?.executorId));
 	const gitAvailable = $derived(executors.gitAvailable(selectedChat?.executorId));
@@ -89,8 +87,6 @@
 	);
 	const canRenderConversation = $derived(chatSurfacePresentation === 'conversation');
 	const conversationWorkspacePresented = $derived(isVisible && canRenderConversation);
-	// Keeps modal interactivity separate from visibility so row-owned dialogs remain mounted.
-	const conversationWorkspaceVisible = $derived(conversationWorkspacePresented);
 	const reserveMobileToolbar = $derived(isMobile && hasUsableChatContext);
 	const canUpdateSelectedProjectPath = $derived(
 		selectedChat && executors.isReady(selectedChat.executorId)
@@ -117,7 +113,7 @@
 	});
 
 	$effect.pre(() => {
-		if (conversationWorkspaceVisible) return;
+		if (conversationWorkspacePresented) return;
 		untrack(() => prepareConversationHide?.());
 	});
 
@@ -129,19 +125,10 @@
 
 <div class="relative flex h-full flex-col" inert={!isInteractive}>
 	{#if isMobile}
-		{@const toolbarModel = mobileToolbarChat ? subagentToolbar.model : null}
 		<div
 			data-mobile-chat-toolbar
-			class="pointer-events-none absolute inset-x-3 top-3 z-20 flex min-w-0 items-start justify-between gap-2"
+			class="pointer-events-none absolute inset-x-3 top-3 z-20 flex min-w-0 items-start justify-end"
 		>
-			<div class="pointer-events-auto min-w-0">
-				{#if toolbarModel}
-					<SubagentManagementControl
-						model={toolbarModel}
-						onJumpToTool={(anchorId) => subagentToolbar.jumpToTool(anchorId)}
-					/>
-				{/if}
-			</div>
 			<div data-mobile-current-chat-menu class="pointer-events-auto shrink-0">
 				<CurrentChatMenu
 					selectedChat={mobileToolbarChat}
@@ -164,6 +151,7 @@
 					onOpenPullRequests={() => void workspace.focusMobileSingleton('pull-requests')}
 					onRename={() => selectedChat && chatActions.requestRename(selectedChat)}
 					onDetails={() => selectedChat && chatActions.requestDetails(selectedChat)}
+					onFreshSession={selectedChat ? activeActions?.freshSessionAction?.(selectedChat.id) : undefined}
 					onReload={() => selectedChat && chatActions.reload(selectedChat)}
 					onShare={() => selectedChat && chatActions.requestShare(selectedChat)}
 					onConfigurePreambles={selectedTranscriptViewId
@@ -173,6 +161,10 @@
 						: undefined}
 					onProjectPath={() => selectedChat && chatActions.requestProjectPath(selectedChat)}
 					onSetParent={() => selectedChat && chatActions.requestParent(selectedChat)}
+					isArchiveMutationPending={selectedChat
+						? sessions.isArchiveMutationPending(selectedChat.id)
+						: false}
+					onToggleArchive={() => selectedChat && chatActions.toggleArchive(selectedChat)}
 					onFork={() => selectedChat && chatActions.fork(selectedChat)}
 					onDelete={() => selectedChat && chatActions.requestDelete(selectedChat)}
 				/>
@@ -182,25 +174,27 @@
 
 	<div
 		class="relative min-h-0 flex-1 overflow-hidden"
-		class:invisible={!conversationWorkspaceVisible}
-		inert={!conversationWorkspaceVisible || !isInteractive}
-		aria-hidden={!conversationWorkspaceVisible}
+		class:invisible={!conversationWorkspacePresented}
+		inert={!conversationWorkspacePresented || !isInteractive}
+		aria-hidden={!conversationWorkspacePresented}
 		data-conversation-workspace-layer
 	>
 		<ConversationWorkspace
-			{subagentToolbar}
 			isPresented={conversationWorkspacePresented}
 			onRegisterSubmit={(submit) => onRegisterSubmit?.(submit)}
 			onRegisterUserMessageNavigator={handleRegisterUserMessageNavigator}
 			onRegisterPrepareHide={(prepare) => (prepareConversationHide = prepare)}
 			onRegisterAppendToDraft={(append) => onRegisterAppendToDraft?.(append)}
 			{onRegisterReload}
-			{onRegisterPanelActions}
+			onRegisterPanelActions={(actions) => {
+				activeActions = actions;
+				onRegisterPanelActions?.(actions);
+			}}
 			{onComposerHeightChange}
 			{onComposerNoticeChange}
 			{transcriptCache}
 			{reserveMobileToolbar}
-			isVisible={conversationWorkspaceVisible}
+			isVisible={conversationWorkspacePresented}
 			onChooseProjectFolder={(chatId) => {
 				const chat = sessions.byId[chatId];
 				if (chat) chatActions.requestProjectPath(chat);

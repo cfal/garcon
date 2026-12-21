@@ -8,3 +8,6 @@ out
 .env
 executor.env
 .screenshot-fixtures/
+/target
+/garcon-web.tar
+/garcon-web.tar.*.tmp

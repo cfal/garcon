@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "messageSchemaVersion": 1,
+  "id": "11111111-1111-4111-8111-111111111111",
+  "seedSanitation": "stripped-exact",
+  "messageCount": 2,
+  "canonicalMessagesSha256": "61324ed709cf351d4875235dcfced0801c04f52d92b253786eee75e9b737ee78",
+  "pages": [
+    {
+      "file": "pages/000000.json.br",
+      "firstSequence": 0,
+      "messageCount": 2,
+      "uncompressedBytes": 197,
+      "compressedBytes": 105,
+      "sha256": "61324ed709cf351d4875235dcfced0801c04f52d92b253786eee75e9b737ee78"
+    }
+  ]
+}

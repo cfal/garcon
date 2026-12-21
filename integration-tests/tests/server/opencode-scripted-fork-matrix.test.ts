@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { BULK_BACKENDS, controllerToWorkerDirection, observePending, waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixtureOptions,
@@ -10,9 +15,11 @@ import {
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import { restartWithSeededChat, waitForPersistedNativeSession } from '../../support/persisted-chat.js';
+import { rejectionOf } from '../../support/promise-assertions.js';
 import {
   OPENCODE_TEST_MODEL,
   openCodeNativeSession,
+  readOpenCodeSessionCount,
   readOpenCodeSessionRows,
   scriptedOpenCodeRunRequest,
   scriptedOpenCodeStartRequest,
@@ -20,15 +27,9 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Fork matrix against the real binary: a fork taken while the first model
-// request is still held seeds only the committed prefix, a never-run chat
-// forks as an unmaterialized child that starts fresh, a settled fork carries
-// the materialized prefix, and a fork of a settled child preserves the chain.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
-const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
-
-describeOnLinux('scripted OpenCode fork matrix', () => {
+describe.skipIf(process.platform !== 'linux')('scripted OpenCode fork matrix', () => {
   beforeEach(() => {
     environment = startScriptedOpenCodeTestEnvironment();
   });
@@ -75,8 +76,6 @@ describeOnLinux('scripted OpenCode fork matrix', () => {
       expect(assistantContents((await fixture.client.getMessages(forkChatId)).messages))
         .not.toContain(reply);
 
-      // An unmaterialized fork seeds its committed prefix inline into the child's
-      // first command, so the provider sees one user message carrying both.
       testEnvironment.model.scriptTurn((request) => {
         expect(request.lastUserText).toContain(prompt);
         expect(request.lastUserText).toContain(childPrompt);
@@ -212,6 +211,76 @@ describeOnLinux('scripted OpenCode fork matrix', () => {
       testEnvironment.model.assertSettled();
     }, withScriptedOpenCode());
   }, 120_000);
+
+  for (const backend of BULK_BACKENDS) {
+    test(`[TLV5-A15-OPENCODE-SCRIPTED-01] controller crash before fork registration leaves only a native orphan (${backend})`, async () => {
+      const testEnvironment = requireEnvironment();
+      const prompt = 'Synthetic fork crash source';
+      const reply = 'Synthetic fork crash answer';
+      testEnvironment.model.scriptTurn([chatCompletionsText(reply)]);
+      let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
+      try {
+        await withIntegrationFixture(`opencode-fork-crash-${backend}`, async (fixture) => {
+          const sourceChatId = fixture.newChatId();
+          const targetChatId = fixture.newChatId();
+          const afterIndex = fixture.client.markEvents();
+          const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
+            chatId: sourceChatId, projectPath: fixture.executionDirs.project, command: prompt,
+          }));
+          await waitForVisibleResponse({ fixture, chatId: sourceChatId, turnId: turn.turnId, marker: reply, afterIndex });
+          const before = await fixture.client.getMessages(sourceChatId);
+          const native = await openCodeNativeSession(fixture, sourceChatId);
+          const nativeCount = readOpenCodeSessionCount(native.databasePath);
+          await waitForBulk(fixture);
+          const connectionIds = proxy!.activeConnectionIds;
+          expect(connectionIds).toHaveLength(2);
+          const bulk = proxy!.capture(connectionIds[1]!);
+
+          const targetLedger = join(fixture.dirs.workspace, 'transcript-ledgers', targetChatId);
+          expect(existsSync(targetLedger)).toBe(false);
+          const fork = { sourceChatId, chatId: targetChatId, clientRequestId: crypto.randomUUID() };
+          const direction = controllerToWorkerDirection(backend);
+          const requestBytes = bulk.received[direction] + 256;
+          bulk.hold();
+          const pending = observePending(fixture.client.forkChat(fork));
+          try {
+            await Promise.race([
+              bulk.waitForBytes(direction, requestBytes),
+              pending.result.then(() => { throw new Error('Fork replied while bulk seed import was held.'); }),
+            ]);
+            expect(pending.settled).toBe(false);
+            expect(existsSync(targetLedger)).toBe(process.env.GARCON_TEST_CONTROLLER === 'original');
+            expect(readOpenCodeSessionCount(native.databasePath)).toBe(nativeCount + 1);
+            await fixture.crashAndRestartGarcon({ preserveExecutorWorker: true, reusePort: true });
+            expect(await rejectionOf(pending.result)).not.toBeInstanceOf(GarconApiError);
+          } finally {
+            bulk.restore();
+          }
+
+          expect(existsSync(targetLedger)).toBe(false);
+          const absent = await rejectionOf(fixture.client.get(`/api/v1/chats/details?chatId=${targetChatId}`));
+          expect(absent).toMatchObject({ status: 404 });
+          const source = await fixture.client.getMessages(sourceChatId);
+          expect(source.transcriptViewId).toBe(before.transcriptViewId);
+          expect(source.messages).toEqual(before.messages);
+          expect(readOpenCodeSessionCount(native.databasePath)).toBe(nativeCount + 1);
+
+          await waitForBulk(fixture);
+          await fixture.client.forkChat(fork);
+          const child = await fixture.client.getMessages(targetChatId);
+          expect(userContents(child.messages)).toEqual([prompt]);
+          expect(assistantContents(child.messages)).toEqual([reply]);
+          expect(readOpenCodeSessionCount(native.databasePath)).toBe(nativeCount + 2);
+          testEnvironment.model.assertSettled();
+        }, {
+          ...withScriptedOpenCode(), executionBackend: backend,
+          interceptExecutorConnection: async (url) => { proxy = await tcpLinkProxy(url); return proxy.url; },
+        });
+      } finally {
+        await proxy?.close();
+      }
+    }, 120_000);
+  }
 });
 
 function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
@@ -220,13 +289,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: (directories) => testEnvironment.prepareWorkspace(directories),
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function marker(label: string): string {

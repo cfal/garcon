@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { measureDialogHeightChange, pauseDialogResize } from '../../support/dialog-resize.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`project path field retains keyboard, pin and nested picker behavior (${executionBackend})`, async () => {
     await withChromiumFixture(`project-path-field-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors, consumeExpectedBrowserErrors }, phase) => {
       const project = join(integration.executionDirs.project, 'repository ');
@@ -32,13 +32,14 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       const input = page.locator('#project-path-input');
       const field = page.locator('[data-slot="project-path-field"]');
       await browserExpect(input).toBeVisible();
-      if (executionBackend !== 'in-process') {
+      if (executionBackend !== 'local') {
         await page.getByRole('dialog').locator('[data-executor-picker]').click();
         await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
       }
       await input.fill(project);
       const prompt = page.getByPlaceholder('How can I help you today?');
       await browserExpect(field.locator('.text-status-success-foreground')).toBeVisible();
+      await browserExpect(input).toBeFocused();
       await input.press('Enter');
       await browserExpect(prompt).toBeFocused();
       const inputBounds = (await input.boundingBox())!;
@@ -66,16 +67,19 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await assertExactPreambleScope();
 
       phase('nested picker Escape leaves the new-chat form open');
-      await page.getByRole('button', { name: 'Select a different worktree', exact: true }).click();
+      const worktreeButton = field.getByRole('button', { name: 'Select a different worktree', exact: true });
+      await prompt.focus();
+      await worktreeButton.dispatchEvent('click');
       const picker = page.getByRole('dialog', { name: 'Select worktree', exact: true });
       await browserExpect(picker.getByRole('option', { name: /feature/ })).toBeVisible();
       await page.keyboard.press('Escape');
       await browserExpect(picker).toHaveCount(0);
       await browserExpect(input).toHaveValue(project);
+      await browserExpect(worktreeButton).toBeFocused();
 
       phase('worktree selection updates only the draft');
       await page.getByRole('button', { name: 'Select a different worktree', exact: true }).click();
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         const create = picker.getByRole('button', { name: 'New worktree', exact: true });
         await browserExpect(create).toBeEnabled();
         const resize = await create.evaluateHandle(pauseDialogResize);
@@ -84,10 +88,19 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await resize.dispose();
         await page.getByRole('button', { name: 'Select a different worktree', exact: true }).click();
       }
-      await picker.getByRole('option', { name: /feature/ }).click();
-      await browserExpect(input).toHaveValue(worktree);
-      await input.press('Enter');
-      await browserExpect(prompt).toBeFocused();
+      const validation = Promise.withResolvers<void>();
+      await page.route('**/api/v1/chats/validate-start?**', async route => {
+        await validation.promise;
+        await route.continue();
+      }, { times: 1 });
+      try {
+        await picker.getByRole('option', { name: /feature/ }).click();
+        await browserExpect(input).toHaveValue(worktree);
+        await browserExpect(picker).toHaveCount(0);
+        await browserExpect(prompt).toBeFocused();
+      } finally {
+        validation.resolve();
+      }
       expect((await integration.client.listChats()).sessions).toEqual([]);
       await assertExactPreambleScope();
 
@@ -139,7 +152,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       });
       await page.getByRole('button', { name: 'Select a different worktree', exact: true }).click();
       const newWorktree = picker.getByRole('button', { name: 'New worktree', exact: true });
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         await browserExpect(newWorktree).toBeEnabled();
         const { before, middle, after } = await newWorktree.evaluate(measureDialogHeightChange);
         expect(middle).toBeLessThan(before);
@@ -172,7 +185,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await browserExpect(location).toHaveValue(chosenPath);
         await browserExpect(base).toHaveValue('main');
       }
-      if (executionBackend === 'in-process') {
+      if (executionBackend === 'local') {
         for (const width of [390, 1440]) {
           await page.setViewportSize({ width, height: 900 });
           await browserExpect(create.getByRole('button', { name: 'Create worktree' })).toBeInViewport();
@@ -190,6 +203,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       }
       await create.getByRole('button', { name: 'Create worktree' }).click();
       await browserExpect(input).toHaveValue(join(project, '.worktrees', 'picker-review'));
+      await browserExpect(prompt).toBeFocused();
       expect(requests).toBe(1);
       assertNoBrowserErrors();
     }, undefined, { executionBackend, projectRoots: 'separate' });

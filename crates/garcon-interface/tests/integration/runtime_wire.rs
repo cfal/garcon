@@ -1,0 +1,62 @@
+use std::sync::OnceLock;
+
+use garcon_contract::agent_cli_update::AgentCliUpdateStatus;
+use garcon_contract::api_providers::ApiProviderModelDiscoveryResponse;
+use garcon_contract::usage::AgentUsageReport;
+use garcon_interface::{
+    cli_updates::AgentCliUpdateStatusRequest, host::*, usage_history::AgentUsageReadRequest,
+};
+use garcon_js::json::from_str;
+use serde::{Serialize, de::DeserializeOwned};
+
+fn round_trip<T: DeserializeOwned + Serialize>(wire: &str) {
+    let decoded = from_str::<T>(wire).unwrap();
+    assert_eq!(serde_json::to_string(&decoded).unwrap(), wire);
+}
+
+fn fixtures() -> &'static [String] {
+    static FIXTURES: OnceLock<Vec<String>> = OnceLock::new();
+    FIXTURES.get_or_init(|| {
+        let fixtures = include_str!("../fixtures/runtime-wire.jsonl");
+        let lines: Vec<_> = fixtures.lines().map(str::to_owned).collect();
+        assert_eq!(lines.len(), 8);
+        lines
+    })
+}
+
+#[test]
+fn host_dtos_round_trip_bun_json() {
+    let lines = fixtures();
+    round_trip::<Option<AgentResolvedCredential>>(&lines[1]);
+    round_trip::<AgentResolveCredentialRequest>(&lines[2]);
+    round_trip::<Option<AgentResolvedCredential>>(&lines[7]);
+}
+
+#[test]
+fn cli_update_dtos_round_trip_bun_json() {
+    let lines = fixtures();
+    let mut refresh: AgentCliUpdateStatusRequest = from_str(&lines[0]).unwrap();
+    assert!(refresh.signal.is_none());
+    refresh.signal = Some(tokio_util::sync::CancellationToken::new());
+    assert_eq!(serde_json::to_string(&refresh).unwrap(), lines[0]);
+    round_trip::<AgentCliUpdateStatus>(&lines[3]);
+}
+
+#[test]
+fn usage_history_dtos_round_trip_bun_json() {
+    let lines = fixtures();
+    let mut usage: AgentUsageReadRequest = from_str(&lines[4]).unwrap();
+    assert!(usage.signal.is_none());
+    let signal = garcon_interface::abort_signal::AbortSignal::new();
+    signal.abort(garcon_base::errors::SharedDiagnosticError::from_diagnostic(
+        garcon_base::errors::abort_error_with_message("Cancelled locally"),
+    ));
+    usage.signal = Some(signal);
+    assert_eq!(serde_json::to_string(&usage).unwrap(), lines[4]);
+    round_trip::<AgentUsageReport>(&lines[5]);
+}
+
+#[test]
+fn discovery_failure_has_no_models_key() {
+    round_trip::<ApiProviderModelDiscoveryResponse>(&fixtures()[6]);
+}

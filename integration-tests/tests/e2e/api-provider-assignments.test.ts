@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ApiProviderManagement } from '../../../common/api-providers.js';
+import type { ApiProviderManagement } from '../../../contract/api-providers.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -81,5 +81,5 @@ test('provider settings support offline grants and independent profiles; remote 
     await fixture.page.waitForFunction((id) => document.querySelector(`[data-api-provider-id="${id}"]`) === null, {}, duplicate.id);
     await app.clickDialogButton('Close');
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

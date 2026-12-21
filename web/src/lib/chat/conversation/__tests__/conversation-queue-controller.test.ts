@@ -115,6 +115,7 @@ function createHarness() {
 		),
 	};
 	const conversationUi = {
+		getExecutionControl: () => null,
 		captureExecutionResponse: (): ExecutionResponseReceiver => ({
 			setExecutionControlFromLiveUpdate: conversationUi.setExecutionControlFromLiveUpdate,
 			setExecutionControlFromRefresh: conversationUi.setExecutionControlFromRefresh,
@@ -431,7 +432,7 @@ describe('ConversationQueueController', () => {
 		expect(chatState.appendLocalNoticeForChat).toHaveBeenCalledTimes(1);
 	});
 
-	it('applies accepted queued steering control without duplicating pending event state', async () => {
+	it.each(['submitted', 'confirmed'] as const)('applies accepted queued steering control without duplicating pending event state (%s)', async steerAcknowledgement => {
 		const { controller, acceptedInputs, chatState, conversationUi, scrollToBottom } =
 			createHarness();
 		const control = emptyChatExecutionControlState('server-instance-test');
@@ -443,6 +444,7 @@ describe('ConversationQueueController', () => {
 			status: 'accepted' as const,
 			acceptedAt: '2026-08-02T00:00:00.000Z',
 			turnId: 'turn-active',
+			steerAcknowledgement,
 			serverInstanceId: 'server-instance-test',
 			control,
 		}));
@@ -455,6 +457,7 @@ describe('ConversationQueueController', () => {
 
 		await controller.steerEntryForChat('chat-1', entry, 7);
 
+		expect(chatState.appendLocalNoticeForChat).not.toHaveBeenCalled();
 		expect(acceptedInputs.steerQueuedEntry).toHaveBeenCalledWith({
 			chatId: 'chat-1',
 			transcriptViewId: 'view-1',
@@ -530,6 +533,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 	});
 
@@ -600,6 +604,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
 		);
 	});
 
@@ -630,6 +635,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
 		);
 	});
 
@@ -668,6 +674,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 		expect(harness.scrollToBottom).not.toHaveBeenCalled();
 		warn.mockRestore();
@@ -703,6 +710,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 		expect(harness.scrollToBottom).not.toHaveBeenCalled();
 		warn.mockRestore();
@@ -730,6 +738,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
 		);
 	});
 
@@ -761,6 +770,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 	});
 
@@ -792,6 +802,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
 		);
 	});
 
@@ -824,6 +835,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 	});
 
@@ -857,6 +869,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			m.chat_notice_steer_outcome_unconfirmed(),
+			'steer',
 		);
 		expect(harness.scrollToBottom).not.toHaveBeenCalled();
 		conversationUi.confirmExecutionControlSocketInstance('server-b');
@@ -887,6 +900,7 @@ describe('ConversationQueueController', () => {
 			'chat-1',
 			'error',
 			expect.any(String),
+			'steer',
 		);
 		expect(scrollToBottom).not.toHaveBeenCalled();
 	});

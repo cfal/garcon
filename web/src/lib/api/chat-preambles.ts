@@ -20,7 +20,6 @@ export type {
 	UpdateChatPreambleSelectionResponse,
 };
 
-/** Loads an existing chat's saved selection and its current projection. */
 export async function getChatPreambleSelection(
 	chatId: string,
 	expectedTranscriptViewId?: string,
@@ -40,11 +39,6 @@ export type UpdateChatPreambleSelectionOutcome =
 	| { readonly kind: 'committed'; readonly response: UpdateChatPreambleSelectionResponse }
 	| { readonly kind: 'partial'; readonly partial: PreambleSelectionPartialErrorBody };
 
-/**
- * Saves an existing chat's selection. A 503 body carrying
- * `selectionCommitted` is surfaced as a partial outcome rather than a thrown
- * error so the editor can adopt the committed selection honestly.
- */
 export async function updateChatPreambleSelection(
 	request: UpdateChatPreambleSelectionRequest,
 ): Promise<UpdateChatPreambleSelectionOutcome> {
@@ -69,7 +63,6 @@ export async function updateChatPreambleSelection(
 	return { kind: 'committed', response: parsed };
 }
 
-/** Side-effect-free new-chat selection preview; carries no bodies. */
 export async function preambleSelectionPreview(
 	request: PreambleSelectionPreviewRequest,
 ): Promise<PreambleSelectionPreviewResponse> {

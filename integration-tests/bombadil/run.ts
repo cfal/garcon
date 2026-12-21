@@ -60,7 +60,6 @@ export async function runBombadil(options: RunOptions): Promise<TraceSummary> {
   const env = isolatedEnvironment(join(options.privateDirectory, 'home'), {
     ...owned.environment, CHROME: chrome, RUST_LOG: 'info', XDG_CACHE_HOME: join(options.privateDirectory, 'cache'),
   });
-  // Chromium appends a singleton socket name; Linux limits the entire socket path to 108 bytes.
   if (Buffer.byteLength(env.TMPDIR) > 60) throw new Error('Chromium requires a shorter TMPDIR path');
   await mkdir(env.TMPDIR, { recursive: true });
   await mkdir(options.artifacts, { recursive: true });

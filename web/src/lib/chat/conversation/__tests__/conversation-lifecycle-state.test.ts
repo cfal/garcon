@@ -177,7 +177,6 @@ describe('ConversationLifecycleState', () => {
 
 			store.popLoadingStatus('perm-1');
 
-			// Should remove the last 'perm-1' entry (C), leaving A and B.
 			expect(store.loadingStatusStack).toHaveLength(2);
 			expect(store.loadingStatusStack[0].text).toBe('A');
 			expect(store.loadingStatusStack[1].text).toBe('B');

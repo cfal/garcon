@@ -1,0 +1,28 @@
+{
+  "name": "ticket-source",
+  "description": "Ticket transcript addresses: authentication, exact query parsing, a missing chat, an absent outcome, and a stale view.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"ticket-source-fixture\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    {"name":"no-address","http":{"method":"GET","path":"/api/v1/chats/ticket-source"}},
+    {"name":"bad-chat-id","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=invalid&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1"}},
+    {"name":"more-than-one-ordinal","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1&ordinal=2"}},
+    {"name":"extra-property","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1&other=1"}},
+    {"name":"fractional-ordinal","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1.5"}},
+    {"name":"zero-ordinal","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=0"}},
+    {"name":"leading-zero","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=01"}},
+    {"name":"oversized-ordinal","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=9007199254740992"}},
+    {"name":"invalid-view","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=invalid&ordinal=1"}},
+    {"name":"missing-chat","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1999999999999999&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1"}},
+    {"name":"without-auth","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1","auth":"none"}},
+    {"name":"target","http":{"method":"GET","path":"/api/v1/chats/rows?chatId=1000000000000001"}},
+    {"name":"unavailable-outcome","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId={{target.body.transcriptViewId}}&ordinal=1"}},
+    {"name":"reloaded-transcript","http":{"method":"GET","path":"/api/v1/chats/ticket-source?chatId=1000000000000001&transcriptViewId=11111111-1111-4111-8111-111111111111&ordinal=1"}}
+  ]
+}

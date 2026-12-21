@@ -36,7 +36,6 @@
 
 	const agentLabel = $derived(agentLabelFor(model.agentId));
 	const costUnknown = $derived(isCostUnknown(model));
-	// Unpriced cost is unknown rather than zero, so its trend charts tokens.
 	const chartMetric = $derived<UsageMetric>(costUnknown ? 'tokens' : metric);
 	const stats = $derived.by(() => {
 		const perMillion = costPerMillionTokens(model);

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
+import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { codexAssistantMessage, codexFinalAnswerMessage } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';

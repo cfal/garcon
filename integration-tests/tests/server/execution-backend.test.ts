@@ -1,6 +1,6 @@
 import { describe, expect, spyOn, test } from 'bun:test';
 import { readFile } from 'node:fs/promises';
-import { ExecutorProcess, reusableListenPort } from '../../support/execution-backend.js';
+import { ExecutorProcess, remoteLaneBackends, reusableListenPort } from '../../support/execution-backend.js';
 import { GarconProcess } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { throwingRejectionOf } from '../../support/promise-assertions.js';
@@ -61,7 +61,7 @@ describe('execution backend fixture', () => {
 
           expect(Number(new URL(fixture.garcon.baseUrl).port)).not.toBe(connection.port);
           expect(workerStarts).toHaveBeenCalledTimes(2);
-          expect(workerStarts.mock.calls[1]![0].connection).toEqual(connection);
+          expect(workerStarts.mock.calls[1]![0]).toEqual(workerStarts.mock.calls[0]![0]);
           await fixture.client.ping();
         }, { executionBackend: 'remote-controller-dials' });
       } finally {
@@ -72,7 +72,36 @@ describe('execution backend fixture', () => {
     120_000,
   );
 
-  test('retains replacement controller diagnostics when the worker cannot start', async () => {
+  test.each(['listener', 'controller'] as const)(
+    'starts the paired listener first and cleans up on %s failure',
+    async (failure) => {
+      await withIntegrationFixture(`restart-${failure}-failure`, async (fixture) => {
+        const controllerStarts = spyOn(GarconProcess, 'start');
+        const workerStarts = spyOn(ExecutorProcess, 'start');
+        const listening = spyOn(ExecutorProcess.prototype, 'listening');
+        try {
+          const error = new Error(`Synthetic ${failure} failure`);
+          if (failure === 'listener') listening.mockRejectedValueOnce(error);
+          else controllerStarts.mockRejectedValueOnce(error);
+
+          expect(await throwingRejectionOf(fixture.restartGarcon())).toThrow(error.message);
+          expect(controllerStarts).toHaveBeenCalledTimes(failure === 'listener' ? 0 : 1);
+          expect(listening).toHaveBeenCalledTimes(1);
+          const start = workerStarts.mock.results[0];
+          if (start?.type !== 'return') throw new Error('Expected worker startup');
+          const { child } = await start.value;
+          expect(child.exitCode != null || child.signalCode != null).toBe(true);
+        } finally {
+          listening.mockRestore();
+          workerStarts.mockRestore();
+          controllerStarts.mockRestore();
+        }
+      }, { executionBackend: 'remote-controller-dials' });
+    },
+    120_000,
+  );
+
+  test('retains replacement controller diagnostics when an intercepted worker cannot start', async () => {
     const controllerStarts = spyOn(GarconProcess, 'start');
     const workerStarts = spyOn(ExecutorProcess, 'start');
     try {
@@ -89,10 +118,20 @@ describe('execution backend fixture', () => {
         expect(failure.message).toContain(`Controller logs (${replacement.baseUrl}):`);
         expect(failure.message).toContain(replacement.describeLogs());
         expect(failure.message).toContain('Worker logs:');
-      }, { executionBackend: 'remote-controller-dials' });
+      }, {
+        executionBackend: 'remote-controller-dials',
+        interceptExecutorConnection: async url => url.href,
+      });
     } finally {
       workerStarts.mockRestore();
       controllerStarts.mockRestore();
     }
   }, 120_000);
+});
+
+test('worker-only tests run once on their own remote lane and never on the Local lane', () => {
+  expect(remoteLaneBackends({})).toEqual([]);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'local' })).toEqual([]);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-controller-dials' })).toEqual(['remote-controller-dials']);
+  expect(remoteLaneBackends({ GARCON_TEST_EXECUTION_BACKEND: 'remote-executor-dials' })).toEqual(['remote-executor-dials']);
 });

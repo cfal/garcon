@@ -14,8 +14,6 @@ describe('ChatPreambleSelectionInvalidationHub', () => {
 				if (event.kind !== 'selection') return;
 				calls.push(`${label}:${event.revision}`);
 				if (label === 'listener-1') {
-					// A clean editor refresh: unsubscribe and resubscribe
-					// synchronously while the dispatch is running.
 					hub.subscribe((next) => {
 						if (next.kind === 'selection') calls.push(`listener-2:${next.revision}`);
 					});
@@ -25,8 +23,6 @@ describe('ChatPreambleSelectionInvalidationHub', () => {
 		subscribe();
 
 		hub.publish({ kind: 'selection', chatId: 'chat-1', revision: 1 });
-		// Only the original listener observes this dispatch; the replacement
-		// waits for the next event instead of being visited in the same loop.
 		expect(calls).toEqual(['listener-1:1']);
 
 		hub.publish({ kind: 'selection', chatId: 'chat-1', revision: 2 });

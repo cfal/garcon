@@ -98,7 +98,6 @@ test('scheduled-chat executor and path fields align for mouse and touch input', 
           await dialog.locator('div.overflow-y-auto').evaluate((element, top) => {
             element.scrollTop = top;
           }, scrollTop);
-          // Captures one layout snapshot so scroll anchoring cannot mix field coordinates.
           const geometry = await worktreeLink.evaluate(link => {
             const element = link.closest('[role="dialog"]')!;
             const picker = element.querySelector('[data-executor-picker]')!;

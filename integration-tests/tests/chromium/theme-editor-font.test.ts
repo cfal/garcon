@@ -77,7 +77,6 @@ test("live editor fonts refresh cached metrics while preserving document, select
       });
       const originalDom = view.dom;
       const originalDoc = view.state.doc;
-      // Equal line height makes stale horizontal metrics visible rather than incidentally refreshed.
       await selectFont(true);
       const changed = measure();
       const preserved =

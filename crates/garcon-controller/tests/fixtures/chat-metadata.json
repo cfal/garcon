@@ -1,0 +1,124 @@
+{
+  "workspace/api-provider-assignments.json": {
+    "version": 1,
+    "revision": 0,
+    "assignments": {}
+  },
+  "workspace/workspace-version.json": {
+    "version": 10
+  },
+  "workspace/chats.json": {
+    "version": 6,
+    "sessions": {
+      "1000000000000001": {
+        "agentId": "codex",
+        "agentOwnershipEpoch": "epoch-a",
+        "agentSettingsById": {},
+        "projectPath": "/srv/seeded-project",
+        "carryOverSegments": [],
+        "nativeSeedReceipt": null,
+        "carryOverMigrationQuarantine": null,
+        "tags": [],
+        "parentChatId": null,
+        "lineage": {
+          "sourceChatId": "1000000000000003",
+          "kind": "fork",
+          "transcriptViewId": "view-source",
+          "ordinal": 1
+        }
+      },
+      "1000000000000002": {
+        "agentId": "codex",
+        "agentOwnershipEpoch": "epoch-b",
+        "agentSettingsById": {},
+        "projectPath": "/srv/seeded-project",
+        "carryOverSegments": [],
+        "nativeSeedReceipt": null,
+        "carryOverMigrationQuarantine": null,
+        "tags": [],
+        "parentChatId": null,
+        "lineage": null
+      },
+      "1000000000000003": {
+        "agentId": "codex",
+        "agentOwnershipEpoch": "epoch-c",
+        "agentSettingsById": {},
+        "projectPath": "/srv/seeded-project",
+        "carryOverSegments": [],
+        "nativeSeedReceipt": null,
+        "carryOverMigrationQuarantine": null,
+        "tags": [],
+        "parentChatId": null,
+        "lineage": null
+      }
+    }
+  },
+  "workspace/chat-boards.json": {
+    "version": 1,
+    "revision": 3,
+    "boards": [
+      {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "name": "Board A",
+        "columns": [
+          {
+            "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa",
+            "name": "To do",
+            "match": "all",
+            "tags": [
+              "todo"
+            ]
+          },
+          {
+            "id": "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
+            "name": "Doing",
+            "match": "any",
+            "tags": [
+              "doing",
+              "review"
+            ]
+          },
+          {
+            "id": "cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+            "name": "Done",
+            "match": "all",
+            "tags": [
+              "done"
+            ]
+          },
+          {
+            "id": "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee",
+            "name": "To do too",
+            "match": "all",
+            "tags": [
+              "todo"
+            ]
+          },
+          {
+            "id": "f000f000-f00f-4f0f-8f0f-f000f000f000",
+            "name": "Blocked",
+            "match": "any",
+            "tags": [
+              "blocked",
+              "review"
+            ]
+          }
+        ]
+      },
+      {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "name": "Board B",
+        "columns": [
+          {
+            "id": "dddddddd-dddd-4ddd-8ddd-dddddddddddd",
+            "name": "Elsewhere",
+            "match": "all",
+            "tags": [
+              "elsewhere"
+            ]
+          }
+        ]
+      }
+    ]
+  }
+}

@@ -16,7 +16,6 @@ async function createDirectChat(integration: IntegrationFixture, content: string
   return chatId;
 }
 
-// Waits for a fork to become the selected chat in a window that did not exist before it.
 async function waitForForkWindow(
   page: Page,
   app: SpaDriver,
@@ -48,7 +47,6 @@ interface WindowBox {
   height: number;
 }
 
-// Reads each window's percentage placement, which the workspace renders as inline styles.
 async function windowBoxes(page: Page): Promise<Record<string, WindowBox>> {
   return page.$$eval('[data-workspace-window-id]', (elements) =>
     Object.fromEntries(
@@ -76,7 +74,6 @@ describe('Lightpanda fork into a split window', () => {
       const sourceId = await createDirectChat(integration, 'ui-split-fork-source');
       const neighborId = await createDirectChat(integration, 'ui-split-fork-neighbor');
       const app = new SpaDriver(fixture.page, integration);
-      // Leaves room for both forks to split beside their sources.
       await app.setViewport(1_920, 1_080);
       await app.openChat(sourceId);
       await fixture.waitForSpaWebSocket();
@@ -111,8 +108,6 @@ describe('Lightpanda fork into a split window', () => {
         [commandFork.windowId]: commandFork.chatId,
       });
 
-      // The halved source is too narrow to halve again, so its next fork becomes another
-      // equal-width column of the same row.
       const chatsBeforeRowFork = await app.workspaceChatsByWindow();
       const windowsBeforeRowFork = await app.workspaceWindowIds();
       await app.openWorkspaceWindowActions(sourceWindowId);

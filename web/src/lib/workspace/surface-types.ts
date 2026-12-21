@@ -1,25 +1,26 @@
 export const TERMINAL_LAUNCHER_ID = 'terminal-launcher' as const;
 export const MAX_MOBILE_RETURN_TARGETS = 32;
-// Bounds visible transcript retention and stays within the restore depth and node budgets.
 export const WORKSPACE_WINDOW_RESOURCE_CEILING = 25;
 export const MIN_PARTITION_RATIO = 0.15;
 export const MAX_PARTITION_RATIO = 0.85;
-export const PORTABLE_SINGLETON_KINDS = [
-	'git',
-	'git-history',
-	'git-compare',
-	'pull-requests',
-	'files',
-	'commit',
-	'chat-map',
-	'chat-canvas',
-	'chat-board',
-	'tickets',
-	'usage',
-] as const;
-export const TRANSIENT_MOBILE_SINGLETON_KINDS = ['git-history', 'git-compare'] as const;
+const singletonMetadata = {
+	git: { project: true, transientMobile: false },
+	'git-history': { project: true, transientMobile: true },
+	'git-compare': { project: true, transientMobile: true },
+	'pull-requests': { project: false, transientMobile: false },
+	files: { project: true, transientMobile: false },
+	commit: { project: true, transientMobile: false },
+	'chat-map': { project: false, transientMobile: false },
+	'chat-canvas': { project: false, transientMobile: false },
+	'chat-board': { project: false, transientMobile: false },
+	tickets: { project: false, transientMobile: false },
+	usage: { project: false, transientMobile: false },
+	workflows: { project: false, transientMobile: false },
+} as const;
+export const PORTABLE_SINGLETON_KINDS = Object.keys(
+	singletonMetadata,
+) as readonly PortableSingletonKind[];
 
-// Prefixes keep durable layout identities disjoint from reserved mobile and dialog hosts.
 export type WorkspaceWindowId = `window-${string}`;
 export type WorkspacePartitionId = `partition-${string}`;
 export type WorkspacePartitionDirection = 'horizontal' | 'vertical';
@@ -38,8 +39,12 @@ export type FocusOwner =
 	| { kind: 'chat-list' }
 	| { kind: 'window-chrome'; windowId: WorkspaceWindowId; surfaceId: string };
 
-export type PortableSingletonKind = (typeof PORTABLE_SINGLETON_KINDS)[number];
-export type TransientMobileSingletonKind = (typeof TRANSIENT_MOBILE_SINGLETON_KINDS)[number];
+export type PortableSingletonKind = keyof typeof singletonMetadata;
+export type TransientMobileSingletonKind = {
+	[K in PortableSingletonKind]: (typeof singletonMetadata)[K]['transientMobile'] extends true
+		? K
+		: never;
+}[PortableSingletonKind];
 
 export type PortableSingletonDescriptor = {
 	[K in PortableSingletonKind]: {
@@ -60,10 +65,43 @@ export type SurfaceDescriptor =
 	| PortableSingletonDescriptor
 	| { id: string; type: 'terminal'; terminalId: string }
 	| { id: string; type: 'file'; fileSessionId: string }
+	| BrowserSurfaceDescriptor
+	| WorkflowEditorSurfaceDescriptor
+	| WorkflowRunSurfaceDescriptor
 	| { id: typeof TERMINAL_LAUNCHER_ID; type: 'terminal-launcher' };
 
+export interface WorkflowEditorSurfaceDescriptor {
+	readonly id: `workflow-editor:${string}`;
+	readonly type: 'workflow-editor';
+	readonly draftId: string;
+}
+
+export interface WorkflowRunSurfaceDescriptor {
+	readonly id: `workflow-run:${string}`;
+	readonly type: 'workflow-run';
+	readonly runId: string;
+}
+
+export type WorkflowSurfaceDescriptor =
+	WorkflowEditorSurfaceDescriptor | WorkflowRunSurfaceDescriptor;
+
+export interface BrowserSurfaceDescriptor {
+	readonly id: string;
+	readonly type: 'browser';
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}
+
 export type ActiveSurfaceKind =
-	PortableSingletonKind | 'chat' | 'terminal' | 'file' | 'terminal-launcher';
+	| PortableSingletonKind
+	| 'chat'
+	| 'terminal'
+	| 'file'
+	| 'workflow-editor'
+	| 'browser'
+	| 'workflow-run'
+	| 'terminal-launcher';
 
 export interface WorkspaceWindowTabState {
 	readonly order: readonly string[];
@@ -75,6 +113,11 @@ export interface WorkspaceWindowNode {
 	readonly type: 'window';
 	readonly id: WorkspaceWindowId;
 	readonly tabs: WorkspaceWindowTabState;
+}
+
+export interface WorkspaceChatTile {
+	readonly windowId: WorkspaceWindowId;
+	readonly chatId: string;
 }
 
 export interface WorkspacePartitionNode {
@@ -125,6 +168,11 @@ export interface WorkspaceLayoutCommitPort {
 }
 
 export type WorkspaceLayoutMutation =
+	| {
+			type: 'tile-chats';
+			partitionId: WorkspacePartitionId;
+			rows: readonly (readonly WorkspaceChatTile[])[];
+	  }
 	| {
 			type: 'merge-window';
 			sourceWindowId: WorkspaceWindowId;
@@ -223,7 +271,11 @@ export function portableSingletonDescriptor(
 export function isTransientMobileSingletonKind(
 	kind: PortableSingletonKind,
 ): kind is TransientMobileSingletonKind {
-	return TRANSIENT_MOBILE_SINGLETON_KINDS.includes(kind as TransientMobileSingletonKind);
+	return singletonMetadata[kind].transientMobile;
+}
+
+export function isProjectSingletonKind(kind: PortableSingletonKind): boolean {
+	return singletonMetadata[kind].project;
 }
 
 export function terminalSurfaceId(terminalId: string): string {
@@ -232,6 +284,51 @@ export function terminalSurfaceId(terminalId: string): string {
 
 export function fileSurfaceId(fileSessionId: string): string {
 	return `file:${fileSessionId}`;
+}
+
+export function workflowEditorSurface(draftId: string): WorkflowEditorSurfaceDescriptor {
+	return { id: `workflow-editor:${draftId}`, type: 'workflow-editor', draftId };
+}
+
+export function workflowRunSurface(runId: string): WorkflowRunSurfaceDescriptor {
+	return { id: `workflow-run:${runId}`, type: 'workflow-run', runId };
+}
+
+export function isWorkflowSurface(
+	surface: SurfaceDescriptor | null | undefined,
+): surface is WorkflowSurfaceDescriptor {
+	return surface?.type === 'workflow-editor' || surface?.type === 'workflow-run';
+}
+
+export function isMobileOnlyCapable(surface: SurfaceDescriptor): boolean {
+	return (
+		surface.type === 'file' ||
+		isPortableSingleton(surface) ||
+		isWorkflowSurface(surface) ||
+		surface.type === 'browser'
+	);
+}
+
+export function browserSurfaceId(tab: {
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}): string {
+	return `browser:${[tab.executorId, tab.runtimeId, tab.tabId].map(encodeURIComponent).join('/')}`;
+}
+
+export function browserSurfaceDescriptor(tab: {
+	readonly executorId: string;
+	readonly runtimeId: string;
+	readonly tabId: string;
+}): BrowserSurfaceDescriptor {
+	return {
+		id: browserSurfaceId(tab),
+		type: 'browser',
+		executorId: tab.executorId,
+		runtimeId: tab.runtimeId,
+		tabId: tab.tabId,
+	};
 }
 
 export function isPortableSingleton(

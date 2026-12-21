@@ -1,0 +1,41 @@
+{
+  "descriptor": {
+    "id": "claude",
+    "label": "Claude",
+    "icon": null,
+    "supportedPermissionModes": ["default", "acceptEdits", "manualBypass", "bypassPermissions", "plan"],
+    "supportedThinkingModes": ["none", "low", "medium", "high", "xhigh", "max", "ultra"],
+    "supportsImages": true,
+    "supportsProjectPathUpdate": true,
+    "requiresNativePathForProjectPathUpdate": false,
+    "supportedEndpointProtocols": ["anthropic-messages"],
+    "configuration": [
+      {"key": "CLAUDE_BINARY", "source": "environment", "description": "Claude CLI binary."},
+      {"key": "ANTHROPIC_API_KEY", "source": "environment", "description": "Anthropic API key."},
+      {"key": "ANTHROPIC_BASE_URL", "source": "environment", "description": "Anthropic API base URL."},
+      {"key": "CLAUDE_CONFIG_DIR", "source": "environment", "description": "Claude configuration directory."}
+    ]
+  },
+  "models": {
+    "models": [
+      {"value": "opus", "label": "Opus", "supportsImages": true},
+      {"value": "sonnet", "label": "Sonnet", "supportsImages": true},
+      {"value": "haiku", "label": "Haiku", "supportsImages": true},
+      {"value": "fable", "label": "Fable", "supportsImages": true}
+    ],
+    "defaultModel": "opus",
+    "requiresStrictModelDiscovery": false,
+    "generation": {"priority": 10, "model": "haiku"}
+  },
+  "defaults": {"ownerId": "claude", "schemaVersion": 1, "values": {"claudeThinkingMode": "auto"}},
+  "settings": [{
+    "key": "claudeThinkingMode", "type": "enum", "label": "Thinking", "labelKey": "thinking",
+    "options": [
+      {"value": "auto", "label": "Auto", "labelKey": "automatic", "description": "Lets Claude decide when extended thinking is useful.", "descriptionKey": "thinkingAutomatic"},
+      {"value": "on", "label": "On", "labelKey": "enabled", "description": "Uses extended thinking for every response.", "descriptionKey": "thinkingEnabled"},
+      {"value": "off", "label": "Off", "labelKey": "disabled", "description": "Answers without extended thinking.", "descriptionKey": "thinkingDisabled"}
+    ]
+  }],
+  "patched": {"ownerId": "claude", "schemaVersion": 1, "values": {"claudeThinkingMode": "off"}},
+  "invalid": {"code": "INVALID_SETTINGS", "message": "Invalid value for setting claudeThinkingMode"}
+}

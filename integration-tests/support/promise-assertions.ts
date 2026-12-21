@@ -1,4 +1,3 @@
-// Pending Bun matchers re-enter the event loop and can lose pipe or WebSocket events.
 export async function rejectionOf(promise: PromiseLike<unknown>): Promise<unknown> {
   try {
     await promise;

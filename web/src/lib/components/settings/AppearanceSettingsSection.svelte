@@ -16,13 +16,14 @@
 		type InlineMermaidThumbnailSize,
 		type UserMessageAlignment,
 	} from '$lib/stores/local-settings.svelte.js';
+	import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation';
+	import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs';
 	import * as m from '$lib/paraglide/messages.js';
+	import { Button } from '$lib/components/ui/button';
 	import ThemeSettingsCard from './ThemeSettingsCard.svelte';
 	import TypographySettings from './TypographySettings.svelte';
-	interface SettingRowOptions {
-		disabled?: boolean;
-		description?: string;
-	}
+
+	let { onConfigureSidebar }: { onConfigureSidebar: () => void } = $props();
 	const ls = getLocalSettings();
 	const chatMaxWidthOptions: Array<{ value: ChatMaxWidth; label: () => string }> = [
 		{ value: 'none', label: m.settings_chat_max_width_none },
@@ -66,27 +67,15 @@
 	}
 </script>
 
-{#snippet settingRow(
-	label: string,
-	checked: boolean,
-	onToggle: () => void,
-	options: SettingRowOptions = {},
-)}
+{#snippet settingRow(label: string, checked: boolean, onToggle: () => void, description?: string)}
 	<div class="flex items-center justify-between gap-4 py-2">
 		<div class="min-w-0">
 			<div class="text-sm font-medium text-foreground">{label}</div>
-			{#if options.description}
-				<div class="mt-0.5 text-xs text-muted-foreground">{options.description}</div>
+			{#if description}
+				<div class="mt-0.5 text-xs text-muted-foreground">{description}</div>
 			{/if}
 		</div>
-		<Switch
-			{checked}
-			disabled={options.disabled}
-			onCheckedChange={() => {
-				if (!options.disabled) onToggle();
-			}}
-			aria-label={label}
-		/>
+		<Switch {checked} onCheckedChange={onToggle} aria-label={label} />
 	</div>
 {/snippet}
 
@@ -110,25 +99,20 @@
 			</div>
 			<TypographySettings />
 			<h3 class="pt-4 pb-2 text-sm font-semibold">{m.settings_layout()}</h3>
+			{@render settingRow(m.settings_model_controls_left(), ls.modelControlsLeft, () =>
+				ls.toggle('modelControlsLeft'),
+			)}
 			{@render settingRow(m.settings_highlight_active_window(), ls.highlightActiveWindow, () =>
 				ls.toggle('highlightActiveWindow'),
 			)}
-			{@render settingRow(
-				m.settings_collapse_delegated_chats_by_default(),
-				ls.collapseDelegatedChatsByDefault,
-				() => ls.toggle('collapseDelegatedChatsByDefault'),
-			)}
-			{@render settingRow(
-				m.settings_fullscreen_covers_sidebar(),
-				ls.fullscreenCoversSidebar,
-				() => ls.toggle('fullscreenCoversSidebar'),
-				{
-					disabled: ls.chatListAutohide,
-					description: ls.chatListAutohide
-						? m.settings_fullscreen_covers_sidebar_autohide()
-						: undefined,
-				},
-			)}
+			<Button
+				variant="outline"
+				class="my-2 min-h-11"
+				aria-haspopup="dialog"
+				onclick={onConfigureSidebar}
+			>
+				{m.sidebar_display_configure()}
+			</Button>
 		</div>
 		<div
 			class="flex flex-col gap-2 border-t border-border py-2 sm:flex-row sm:items-center sm:justify-between sm:gap-4"
@@ -230,7 +214,7 @@
 			m.settings_overlay_backdrop_effects(),
 			ls.overlayBackdropEffects,
 			() => ls.toggle('overlayBackdropEffects'),
-			{ description: m.settings_overlay_backdrop_effects_description() },
+			m.settings_overlay_backdrop_effects_description(),
 		)}
 
 		{@render settingRow(m.settings_chat_reduce_motion(), ls.reduceMotion, () =>
@@ -238,16 +222,6 @@
 		)}
 		<section class="mt-4 border-t border-border pt-3" aria-label={m.settings_composer_status_bar()}>
 			<h3 class="pb-2 text-sm font-semibold">{m.settings_composer_status_bar()}</h3>
-			{@render settingRow(
-				m.settings_composer_status_bar_git_projects(),
-				ls.composerStatusBarGitProjects,
-				() => ls.toggle('composerStatusBarGitProjects'),
-			)}
-			{@render settingRow(
-				m.settings_composer_status_bar_non_git_projects(),
-				ls.composerStatusBarNonGitProjects,
-				() => ls.toggle('composerStatusBarNonGitProjects'),
-			)}
 			<h4 class="pt-3 pb-1 text-sm font-medium text-muted-foreground">
 				{m.settings_composer_status_bar_items()}
 			</h4>
@@ -264,6 +238,23 @@
 			{@render settingRow(m.settings_composer_status_bar_commit(), ls.composerStatusBarCommit, () =>
 				ls.toggle('composerStatusBarCommit'),
 			)}
+			{@render settingRow(
+				m.settings_always_show_scheduled_tasks(),
+				ls.composerStatusBarAlwaysShowScheduledTasks,
+				() => ls.toggle('composerStatusBarAlwaysShowScheduledTasks'),
+			)}
+		</section>
+		<section class="mt-4 border-t border-border pt-3" aria-label={m.settings_mobile_navigation()}>
+			<h3 class="text-sm font-semibold">{m.settings_mobile_navigation()}</h3>
+			<p class="mt-0.5 pb-1 text-xs text-muted-foreground">
+				{m.settings_mobile_navigation_description()}
+			</p>
+			{#each MOBILE_NAVIGATION_EXTRA_VALUES as extra (extra)}
+				{@const shown = ls.mobileNavigationExtras.includes(extra)}
+				{@render settingRow(MOBILE_NAVIGATION_EXTRA_LABELS[extra](), shown, () =>
+					ls.setMobileNavigationExtraShown(extra, !shown),
+				)}
+			{/each}
 		</section>
 	</div>
 </div>

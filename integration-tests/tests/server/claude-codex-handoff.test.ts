@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
+import type { StartChatCommandRequest } from '../../../contract/chat-command-contracts.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { claudeText } from '../../support/fake-claude-model.js';

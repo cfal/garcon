@@ -3,6 +3,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as api from '$lib/api/executors';
 import { copyToClipboard } from '$lib/utils/clipboard';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
+import { createAppShellStore } from '$lib/stores/app-shell.svelte';
 import ExecutorsDialogTestHost from './ExecutorsDialogTestHost.svelte';
 
 vi.mock('$lib/api/executors', () => ({
@@ -17,8 +18,8 @@ const connection = {
 	allowUnverifiedTls: false,
 };
 
-async function openDialog() {
-	render(ExecutorsDialogTestHost);
+async function openDialog(appShell = createAppShellStore()) {
+	render(ExecutorsDialogTestHost, { appShell });
 	const opener = screen.getByRole('button', { name: 'Open executors' });
 	opener.focus();
 	await fireEvent.click(opener);
@@ -48,7 +49,7 @@ describe('ExecutorsDialog', () => {
 		const url = await screen.findByLabelText('Connection URL') as HTMLInputElement;
 		expect(url.value).toBe(connection.connectionUrl);
 		expect(url.type).toBe('text');
-		expect(api.createExecutor).toHaveBeenCalledWith({ label: 'Build Executor', direction: 'executor-connects', noTls: false, allowUnverifiedTls: false, allowControllerCli: false, allowExecutorManagement: false });
+		expect(api.createExecutor).toHaveBeenCalledWith({ label: 'Build Executor', direction: 'executor-connects', noTls: false, allowUnverifiedTls: false });
 		await fireEvent.click(screen.getByRole('button', { name: 'Copy connection URL' }));
 		expect(copyToClipboard).toHaveBeenCalledWith(connection.connectionUrl, expect.any(HTMLElement), expect.any(Function));
 		await fireEvent.keyDown(url, { key: 'Escape' });
@@ -78,7 +79,6 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'Worker' } });
 		const direction = screen.getByLabelText('Connection direction') as HTMLSelectElement;
 		direction.options[1].selected = true;
-		// Happy DOM does not match selected options through :checked, which Svelte's binding reads.
 		const selectedOption = vi.spyOn(direction, 'querySelector').mockReturnValueOnce(direction.options[1]);
 		await fireEvent.change(direction);
 		selectedOption.mockRestore();
@@ -91,7 +91,7 @@ describe('ExecutorsDialog', () => {
 		vi.mocked(api.createExecutor).mockRejectedValueOnce(new Error('Invalid connection address'));
 		await fireEvent.submit(url.closest('form')!);
 		expect((await screen.findByText('Invalid connection address')).getAttribute('role')).toBe('alert');
-		expect(api.createExecutor).toHaveBeenCalledWith({ label: 'Worker', direction: 'controller-connects', connectionUrl: descriptor, noTls: true, allowUnverifiedTls: false, allowControllerCli: false, allowExecutorManagement: false });
+		expect(api.createExecutor).toHaveBeenCalledWith({ label: 'Worker', direction: 'controller-connects', connectionUrl: descriptor, noTls: true, allowUnverifiedTls: false });
 		expect((url as HTMLInputElement).value).toBe(descriptor);
 	});
 
@@ -129,20 +129,31 @@ describe('ExecutorsDialog', () => {
 		expect(screen.queryByLabelText('Connection URL')).toBeNull();
 	});
 
-	it('keeps the management grant separate from ordinary CLI access', async () => {
+	it('links each executor list row to its permissions target without CLI editors', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
-		vi.mocked(api.updateExecutor).mockResolvedValue([localExecutor, remoteExecutor]);
-		await openDialog();
+		const appShell = createAppShellStore();
+		await openDialog(appShell);
+		expect(screen.queryByRole('button', { name: 'CLI permissions: Worker' })).toBeNull();
+		expect(screen.queryByText('CLI defaults')).toBeNull();
+		const localLink = screen.getByRole('link', { name: 'Permissions for Local' });
+		expect(localLink.getAttribute('href')).toBe('#permissions');
+		await fireEvent.click(localLink);
+		expect(appShell.showSettings).toBe(true);
+		expect(appShell.settingsTab).toBe('permissions');
+		expect(appShell.permissionTarget).toMatchObject({
+			section: 'executors',
+			executorId: localExecutor.id,
+		});
+		await fireEvent.click(screen.getByRole('link', { name: 'Permissions for Worker' }));
+		expect(appShell.permissionTarget).toMatchObject({
+			section: 'executors',
+			executorId: remoteExecutor.id,
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Worker' }));
 		await waitFor(() => expect(screen.getByRole('button', { name: 'Save' }).hasAttribute('disabled')).toBe(false));
-		const grant = screen.getByLabelText('Allow executor management via CLI') as HTMLInputElement;
-		expect(grant.checked).toBe(false);
-		await fireEvent.click(grant);
-		expect((screen.getByLabelText('Allow workspace CLI access') as HTMLInputElement).checked).toBe(false);
-		await fireEvent.submit(grant.closest('form')!);
-		await waitFor(() => expect(api.updateExecutor).toHaveBeenCalledWith(remoteExecutor.id, {
-			label: remoteExecutor.label, allowExecutorManagement: true,
-		}));
+		expect(screen.queryByRole('link', { name: 'Permissions for Worker' })).toBeNull();
+		expect(screen.queryByLabelText('Allow executor management via CLI')).toBeNull();
+		expect(screen.queryByLabelText('Allow workspace CLI access')).toBeNull();
 	});
 
 	it('confirms deletion without saving edits, retains conflicts, then returns to the executor list', async () => {

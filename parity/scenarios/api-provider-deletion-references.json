@@ -1,0 +1,61 @@
+{
+  "name": "api-provider-deletion-references",
+  "description": "A disabled scheduled prompt retains a shared profile until the schedule is removed; deletion also removes the profile's executor assignments.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\n  \"version\": 10\n}\n",
+      "config/api-providers.json": "{\n  \"version\": 2,\n  \"legacyProviderIds\": [],\n  \"apiProviders\": [\n    {\n      \"id\": \"seeded_openai\",\n      \"revision\": 3,\n      \"label\": \"Seeded OpenAI\",\n      \"templateId\": \"custom\",\n      \"createdAt\": \"2020-01-01T00:00:00.000Z\",\n      \"updatedAt\": \"2020-01-02T00:00:00.000Z\",\n      \"endpoints\": [\n        {\n          \"id\": \"seeded_openai_openai\",\n          \"protocol\": \"openai-compatible\",\n          \"baseUrl\": \"https://seeded_openai.example.invalid/v1\",\n          \"apiKey\": \"sk-seeded-1234567890\",\n          \"defaultModel\": \"seeded-model\",\n          \"models\": [\n            {\n              \"value\": \"seeded-model\",\n              \"label\": \"Seeded model\"\n            }\n          ],\n          \"supportsImages\": true,\n          \"modelDiscovery\": \"openai-models\",\n          \"capabilities\": {\n            \"chatCompletions\": true,\n            \"responses\": true\n          }\n        }\n      ]\n    },\n    {\n      \"id\": \"seeded_anthropic\",\n      \"revision\": 3,\n      \"label\": \"Seeded Anthropic\",\n      \"templateId\": \"custom\",\n      \"createdAt\": \"2020-01-01T00:00:00.000Z\",\n      \"updatedAt\": \"2020-01-02T00:00:00.000Z\",\n      \"endpoints\": [\n        {\n          \"id\": \"seeded_anthropic_anthropic\",\n          \"protocol\": \"anthropic-messages\",\n          \"baseUrl\": \"https://seeded_anthropic.example.invalid/v1\",\n          \"apiKey\": \"\",\n          \"defaultModel\": \"seeded-model\",\n          \"models\": [\n            {\n              \"value\": \"seeded-model\",\n              \"label\": \"Seeded model\"\n            }\n          ],\n          \"supportsImages\": false,\n          \"modelDiscovery\": \"anthropic-models\"\n        }\n      ]\n    }\n  ]\n}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":4,\"assignments\":{\"local\":[\"seeded_openai\"]}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/scheduled-prompts.json": "{\"version\":4,\"revision\":0,\"prompts\":[{\"id\":\"aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa\",\"enabled\":false,\"schedule\":{\"type\":\"once\",\"nextRunAt\":\"2999-01-01T00:00:00.000Z\"},\"target\":{\"type\":\"new-chat\",\"agentId\":\"direct-openai-compatible\",\"projectPath\":\"/srv/seeded-project\",\"model\":\"seeded-model\",\"apiProviderId\":\"seeded_openai\",\"modelEndpointId\":\"seeded_openai_openai\",\"modelProtocol\":\"openai-compatible\",\"permissionMode\":\"default\",\"thinkingMode\":\"none\",\"agentSettingsById\":{},\"preambleChoice\":{\"mode\":\"defaults\"}},\"prompt\":\"Synthetic future prompt\",\"createdAt\":\"2020-01-01T00:00:00.000Z\",\"updatedAt\":\"2020-01-01T00:00:00.000Z\"}]}"
+    }
+  },
+  "steps": [
+    {
+      "name": "keep-referenced-profile",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+      }
+    },
+    {
+      "name": "remove-unreferenced-profile",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/api-providers?id=seeded_anthropic&acknowledgeSharedImpact=true"
+      }
+    },
+    {
+      "name": "remaining-profiles",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/api-providers"
+      }
+    },
+    {
+      "name": "remove-schedule",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/scheduled-prompts",
+        "json": {
+          "expectedRevision": 0,
+          "id": "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+        }
+      }
+    },
+    {
+      "name": "remove-formerly-referenced-profile",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/api-providers?id=seeded_openai&acknowledgeSharedImpact=true"
+      }
+    },
+    {
+      "name": "management-after-delete",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/api-providers"
+      }
+    }
+  ]
+}

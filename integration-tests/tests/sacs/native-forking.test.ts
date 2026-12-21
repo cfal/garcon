@@ -11,31 +11,31 @@ import {
   withIntegrationFixture,
   type IntegrationFixture,
 } from '../../support/integration-fixture.js';
-import { sacsScriptedDriverFactories } from './drivers.js';
+import { allSacsScriptedDriverFactories, sacsScriptedDriverFactories } from './drivers.js';
 import type { SacsDriverEnvironment } from './driver.js';
+import { ANTIGRAVITY_BINARY } from '../../support/scripted-antigravity.js';
 
 const SACS_TIMEOUT_MS = 120_000;
 
-// Native-fidelity fork conformance is interface-shaped: the oracle is the
-// public transcript and registry boundary, and the only provider-specific
-// piece is the unsettle hook that removes a fork point from native history.
 const EXPECTED_FORKING_DRIVER_IDS = [
   'claude',
   'codex',
   ...(process.platform === 'linux' ? ['opencode'] : []),
+  ...(ANTIGRAVITY_BINARY ? ['antigravity'] : []),
 ];
 const EXPECTED_POINT_FORKING_DRIVER_IDS = [
   'claude',
   ...(process.platform === 'linux' ? ['opencode'] : []),
+  ...(ANTIGRAVITY_BINARY ? ['antigravity'] : []),
 ];
 
 test('[TLV5-FORK.01-SACS-CAPABILITY-01] registers the native forking facet for every native-fork provider', () => {
-  expect(sacsScriptedDriverFactories
+  expect(allSacsScriptedDriverFactories
     .filter((driver) => driver.forking !== null)
     .map((driver) => driver.id)
     .toSorted())
     .toEqual([...EXPECTED_FORKING_DRIVER_IDS].toSorted());
-  expect(sacsScriptedDriverFactories
+  expect(allSacsScriptedDriverFactories
     .filter((driver) => driver.forking?.pointForks)
     .map((driver) => driver.id)
     .toSorted())
@@ -103,6 +103,55 @@ for (const driverFactory of sacsScriptedDriverFactories) {
             .toEqual([source.firstPrompt, source.secondPrompt]);
           expect(assistantContents(sourceAfter.messages))
             .toEqual([source.firstReply, source.secondReply]);
+          activeDriver.assertSettled(fixture);
+        } finally {
+          activeDriver.reset();
+        }
+      }, activeDriver.fixtureOptions);
+    }, SACS_TIMEOUT_MS);
+
+    test('[WF-POINT-01] forks at the settled boundary before a later turn and sends only that prefix to the model', async () => {
+      const activeDriver = requireDriver(driver, driverFactory.label);
+
+      await withIntegrationFixture(`${activeDriver.id}-sacs-fork-boundary`, async (fixture) => {
+        try {
+          const source = await twoTurnChat(fixture, activeDriver, 'BOUNDARY');
+          const transcript = await fixture.client.getMessages(source.chatId);
+          const laterTurn = transcript.messages.find((entry) => (
+            entry.message.type === 'user-message'
+            && entry.message.content.includes(source.secondPrompt)
+          ));
+          if (!laterTurn) throw new Error('Source transcript is missing the later user turn.');
+
+          const forkChatId = fixture.newChatId();
+          await forkChatOnceSettled(fixture, {
+            sourceChatId: source.chatId,
+            chatId: forkChatId,
+            upToOrdinal: laterTurn.ordinal - 1,
+            transcriptViewId: transcript.transcriptViewId,
+          });
+          expect(await readRegistryAgentSessionId(fixture, forkChatId)).not.toBeNull();
+
+          const prompt = marker(activeDriver.id, 'BOUNDARY_CONTINUATION');
+          const reply = marker(activeDriver.id, 'BOUNDARY_CONTINUATION_REPLY');
+          const cursor = activeDriver.markRequests(fixture);
+          activeDriver.scriptAssistant(fixture, reply);
+          const turn = await fixture.client.runChat(activeDriver.runRequest(fixture, {
+            chatId: forkChatId,
+            command: prompt,
+          }));
+          expect((await fixture.client.waitForTurnTerminal(forkChatId, turn.turnId)).type)
+            .toBe('agent-run-finished');
+          const requests = activeDriver.requestsSince(fixture, cursor);
+          expect(requests).toHaveLength(1);
+          const body = JSON.stringify(requests[0]!.body);
+          for (const included of [source.firstPrompt, source.firstReply, prompt]) {
+            expect(body).toContain(included);
+          }
+          expect(body).not.toContain(source.secondPrompt);
+          expect(body).not.toContain(source.secondReply);
+          expect(assistantContents((await fixture.client.getMessages(forkChatId)).messages))
+            .toEqual([source.firstReply, reply]);
           activeDriver.assertSettled(fixture);
         } finally {
           activeDriver.reset();
@@ -255,9 +304,6 @@ async function twoTurnChat(
   return { chatId, firstPrompt, firstReply, secondPrompt, secondReply };
 }
 
-// A row the provider has not settled into native history yet refuses with a
-// retryable 409 by contract; the point fork polls that refusal briefly. Any
-// other failure, including an untyped 500, still fails immediately.
 async function forkChatOnceSettled(
   fixture: IntegrationFixture,
   request: Parameters<IntegrationFixture['client']['forkChat']>[0],

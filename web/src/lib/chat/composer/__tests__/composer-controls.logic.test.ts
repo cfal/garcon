@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { buildThinkingOptions } from '$lib/chat/composer/composer-controls.js';
 
 describe('buildThinkingOptions', () => {
-	const allModes = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'] as const;
+	const allModes = ['none', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra', 'persistent'] as const;
 
 	it('includes every mode declared by the integration catalog', () => {
 		expect(buildThinkingOptions(allModes).map((option) => option.label)).toEqual([
@@ -13,6 +13,7 @@ describe('buildThinkingOptions', () => {
 			'X-High',
 			'Max',
 			'Ultra',
+			'Persistent',
 		]);
 	});
 

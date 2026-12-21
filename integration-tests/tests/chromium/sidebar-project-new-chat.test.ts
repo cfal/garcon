@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`sidebar project plus opens the owning environment (${executionBackend})`, async () => {
     await withChromiumFixture(`sidebar-project-plus-${executionBackend}`, async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;
@@ -19,8 +19,8 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await context.addInitScript(() => {
         const preferences = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
         localStorage.setItem('pref_local_settings', JSON.stringify({
-          ...preferences, sidebarGrouping: 'project',
-          composerStatusBarGitProjects: false, composerStatusBarNonGitProjects: false,
+          ...preferences, sidebarGroupingFields: ['executor', 'project'].map(field => ({ field, enabled: true })),
+          composerStatusBarGitBranch: false, composerStatusBarCommit: false,
         }));
       });
       await page.goto(`${integration.garcon.baseUrl}/chat/${existingId}`);
@@ -74,8 +74,8 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
 
       await page.screenshot({ path: join(artifacts, `project-plus-${executionBackend}-mobile-dialog.png`) });
       phase('submitting a new chat on the captured executor and path');
-      const modelSelector = dialog.locator('button[aria-label*=" / "]').first();
-      await expect(modelSelector).toHaveAttribute('aria-label', /Integration Echo/);
+      const modelSelector = dialog.locator('[data-slot="model-selector-trigger"]');
+      await expect(modelSelector).toHaveAccessibleName(/Integration Echo/);
       await dialog.getByRole('button', { name: 'Start session', exact: true }).click();
       await expect(dialog).toHaveCount(0);
       await expect.poll(async () => (await client.listChats()).sessions.length).toBe(2);

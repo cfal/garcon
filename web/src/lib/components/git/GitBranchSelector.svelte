@@ -1,13 +1,5 @@
-<script module lang="ts">
-	let nextBranchSelectorId = 0;
-
-	function createBranchSelectorListboxId(): string {
-		nextBranchSelectorId += 1;
-		return `git-branch-listbox-${nextBranchSelectorId}`;
-	}
-</script>
-
 <script lang="ts">
+	import type { Snippet } from 'svelte';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import LoaderCircle from '@lucide/svelte/icons/loader-circle';
@@ -30,6 +22,7 @@
 	type DropdownAlign = 'start' | 'end';
 
 	interface Props {
+		refreshIcon?: Snippet<[string]>;
 		currentBranch: string;
 		refs: GitRefOption[];
 		sort: GitRefSort;
@@ -41,6 +34,8 @@
 		side?: DropdownSide;
 		align?: DropdownAlign;
 		showCreateBranch?: boolean;
+		folded?: boolean;
+		overflowAnchor?: HTMLElement | null;
 		triggerClass?: string;
 		iconClass?: string;
 		labelClass?: string;
@@ -52,14 +47,12 @@
 		onSwitchBranch: (branch: string, refKind?: GitRefKind) => void | Promise<void>;
 		onSearchRefs?: (query: string) => void | Promise<void>;
 		onSortRefs: (key: GitRefSortKey, query: string) => void | Promise<void>;
-		// Invoked when the switch-confirmation dialog finishes closing so the
-		// hosting surface can reclaim focus (e.g. return it to the chat composer).
-		// Defaults to focusing the selector trigger when omitted.
 		onSwitchDialogClose?: () => void;
 	}
 
 	let {
 		currentBranch,
+		refreshIcon,
 		refs,
 		sort,
 		remoteStatus = null,
@@ -70,6 +63,8 @@
 		side = 'bottom',
 		align = 'start',
 		showCreateBranch = true,
+		folded = false,
+		overflowAnchor,
 		triggerClass,
 		iconClass,
 		labelClass,
@@ -92,8 +87,9 @@
 	let isSwitchingBranch = $state(false);
 	const isSwitchDialogOpen = $derived(pendingSwitchRef !== null);
 	let wasOpen = false;
+	let selectedCurrentRef = false;
 
-	const listboxId = createBranchSelectorListboxId();
+	const listboxId = $props.id();
 	const currentBranchLabel = $derived(currentBranch || remoteStatus?.branch || 'Branch');
 	const resolvedTriggerClass = $derived(
 		cn(
@@ -143,6 +139,7 @@
 		const opening = isOpen && !wasOpen;
 		wasOpen = isOpen;
 		if (opening) {
+			selectedCurrentRef = false;
 			if (!isMobile) queueMicrotask(() => searchInput?.focus());
 			return;
 		}
@@ -196,9 +193,19 @@
 	}
 
 	function requestSwitchRef(ref: GitRefOption): void {
+		selectedCurrentRef = isCurrentRef(ref);
 		onClose();
-		if (isCurrentRef(ref)) return;
-		pendingSwitchRef = ref;
+		if (!selectedCurrentRef) pendingSwitchRef = ref;
+	}
+
+	function focusTarget() {
+		return overflowAnchor ?? triggerRef;
+	}
+
+	function handlePickerCloseAutoFocus(event: Event) {
+		if (!selectedCurrentRef) return;
+		event.preventDefault();
+		focusTarget()?.focus({ preventScroll: true });
 	}
 
 	async function confirmSwitchBranch(): Promise<void> {
@@ -219,17 +226,13 @@
 		pendingSwitchRef = null;
 	}
 
-	// The confirmation dialog opens in the same tick the branch popover closes,
-	// so Bits UI's captured pre-focus element is already gone by the time the
-	// dialog closes. Take over close-focus explicitly to avoid stranding focus
-	// on document.body, which leaves surfaces like the chat composer untypeable.
 	function handleSwitchDialogCloseAutoFocus(event: Event): void {
 		event.preventDefault();
 		if (onSwitchDialogClose) {
 			onSwitchDialogClose();
 			return;
 		}
-		triggerRef?.focus();
+		focusTarget()?.focus();
 	}
 </script>
 
@@ -277,6 +280,9 @@
 <Popover.Root open={isOpen} onOpenChange={handleOpenChange}>
 	<Popover.Trigger
 		bind:ref={triggerRef}
+		hidden={folded}
+		data-composer-control="branch"
+		aria-busy={refreshIcon ? true : undefined}
 		type="button"
 		aria-haspopup="listbox"
 		aria-expanded={isOpen}
@@ -285,7 +291,11 @@
 		class={resolvedTriggerClass}
 		title={currentBranchLabel}
 	>
-		<GitBranch class={resolvedIconClass} />
+		{#if refreshIcon}
+			{@render refreshIcon(resolvedIconClass)}
+		{:else}
+			<GitBranch class={resolvedIconClass} />
+		{/if}
 		<span class={resolvedLabelClass}>{currentBranchLabel}</span>
 		{#if remoteStatus?.hasRemote}
 			<div class="flex items-center gap-0.5 text-xs">
@@ -304,6 +314,9 @@
 	</Popover.Trigger>
 
 	<Popover.Content
+		customAnchor={overflowAnchor ?? undefined}
+		getFocusReturnTarget={focusTarget}
+		onCloseAutoFocus={handlePickerCloseAutoFocus}
 		class={resolvedMenuClass}
 		{align}
 		{side}

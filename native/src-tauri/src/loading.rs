@@ -5,7 +5,7 @@ use crate::{
 use std::time::Duration;
 use tauri::Manager;
 
-pub fn refresh(app: &tauri::AppHandle) {
+pub(crate) fn refresh(app: &tauri::AppHandle) {
     if let Some(chooser) = app.get_webview_window("main") {
         let _ = chooser.eval("window.dispatchEvent(new Event('garcon-chooser-update'))");
     }
@@ -19,7 +19,7 @@ pub(crate) fn destroy(app: &tauri::AppHandle, id: u64) {
     }
 }
 
-pub fn start(app: &tauri::AppHandle, id: u64) {
+pub(crate) fn start(app: &tauri::AppHandle, id: u64) {
     let handle = app.clone();
     tauri::async_runtime::spawn(async move {
         if let Err(message) = crate::host::open_remote(&handle, id) {
@@ -59,7 +59,7 @@ fn fail(app: &tauri::AppHandle, id: u64, message: String) {
     refresh(app);
 }
 
-pub fn prepared(app: &tauri::AppHandle, id: u64, result: tauri::Result<()>) {
+pub(crate) fn prepared(app: &tauri::AppHandle, id: u64, result: tauri::Result<()>) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let preparation = (|| -> Result<(), String> {
@@ -77,7 +77,6 @@ pub fn prepared(app: &tauri::AppHandle, id: u64, result: tauri::Result<()>) {
                     .set_size(placement.size)
                     .map_err(|_| "Unable to restore window size.")?;
                 if let Some(position) = placement.position {
-                    // Compositors such as Wayland may not permit restoring position.
                     let _ = window.set_position(position);
                 }
                 if placement.maximized {
@@ -102,7 +101,7 @@ pub fn prepared(app: &tauri::AppHandle, id: u64, result: tauri::Result<()>) {
     });
 }
 
-pub fn document_started(app: &tauri::AppHandle, id: u64) {
+pub(crate) fn document_started(app: &tauri::AppHandle, id: u64) {
     {
         let binding = app.state::<Host>();
         let Ok(mut host) = binding.lock() else { return };
@@ -114,7 +113,7 @@ pub fn document_started(app: &tauri::AppHandle, id: u64) {
     refresh(app);
 }
 
-pub fn ready(app: &tauri::AppHandle, id: u64) {
+pub(crate) fn ready(app: &tauri::AppHandle, id: u64) {
     {
         let binding = app.state::<Host>();
         let Ok(mut host) = binding.lock() else { return };
@@ -127,11 +126,10 @@ pub fn ready(app: &tauri::AppHandle, id: u64) {
     reveal_when_ready(app, id);
 }
 
-pub fn chooser_focus_changed(app: &tauri::AppHandle, focused: bool) {
+pub(crate) fn chooser_focus_changed(app: &tauri::AppHandle, focused: bool) {
     let id = {
         let binding = app.state::<Host>();
         let Ok(mut host) = binding.lock() else { return };
-        // Tauri's events include WebView2 child focus; its window query does not.
         host.chooser_focused = focused;
         host.attempt.as_ref().map(|attempt| attempt.id)
     };
@@ -154,7 +152,6 @@ fn reveal_when_ready(app: &tauri::AppHandle, id: u64) {
                         .attempt(id)
                         .is_ok_and(|attempt| attempt.document == document && attempt.can_reveal())
             });
-            // Showing a window activates it on Windows/macOS; background completion waits.
             if can_present && let Err(message) = reveal(&handle, id) {
                 fail(&handle, id, message);
             }
@@ -191,14 +188,14 @@ fn reveal(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
     Ok(())
 }
 
-pub fn show(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
+pub(crate) fn show(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
     if !locked(app.state::<Host>().inner())?.attempt(id)?.can_show() {
         return Err("The server page is not available to show yet.".into());
     }
     reveal(app, id)
 }
 
-pub fn retry(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
+pub(crate) fn retry(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
     let next = locked(app.state::<Host>().inner())?.retry_attempt(id)?;
     destroy(app, id);
     refresh(app);
@@ -206,7 +203,7 @@ pub fn retry(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
     Ok(())
 }
 
-pub fn cancel(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
+pub(crate) fn cancel(app: &tauri::AppHandle, id: u64) -> Result<(), String> {
     let target = {
         let binding = app.state::<Host>();
         let mut host = locked(binding.inner())?;

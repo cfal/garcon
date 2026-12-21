@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'bun:test';
-import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../common/snippets.js';
+import type { SnippetsMutationResponse, SnippetsSnapshot } from '../../../contract/snippets.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 import type { Page } from 'puppeteer-core';

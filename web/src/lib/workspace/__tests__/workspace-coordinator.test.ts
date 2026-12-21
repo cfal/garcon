@@ -1,3 +1,7 @@
+import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
+import type { WorkflowCaptureResponse } from '$shared/workflow-capture';
+import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness';
+import CloseGuardHost from './CloseGuardHost.svelte';
 import { tick } from 'svelte';
 import { render } from '@testing-library/svelte';
 import WorkspaceFocusObserver from './WorkspaceFocusObserver.svelte';
@@ -18,6 +22,7 @@ import {
 	fileSurfaceId,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
+	workflowEditorSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceWindowId,
 } from '../surface-types';
@@ -54,6 +59,7 @@ import type {
 	ProjectResolutionSnapshot,
 } from '../project-resolution-store.svelte.ts';
 import type { ProjectResolver } from '../workspace-project-path-resolution';
+import type { WorkspaceWorkflows } from '../workspace-resource-ports';
 import { AppShellChatNavigationController } from '$lib/components/layout/app-shell-chat-navigation-controller.svelte.js';
 import { TerminalLayoutBinding } from '../terminal-layout-binding.js';
 
@@ -110,9 +116,11 @@ function createHarness(
 		includePortableTabs?: boolean;
 		resolveSplitAdmission?: WorkspaceSplitAdmissionResolver;
 		windowsFitHost?: WorkspaceWindowsFitResolver;
+		hostSize?: WorkspaceHostSize;
 		resolvePartitionRatioBounds?: WorkspacePartitionRatioBoundsResolver;
 		currentProjectTarget?: ProjectTarget | null;
 		projectResolution?: ProjectResolver;
+		workflows?: WorkspaceWorkflows;
 	} = {},
 ) {
 	const layout = createWorkspaceLayoutStore();
@@ -257,6 +265,13 @@ function createHarness(
 		workspaceInteractionGate,
 		transientLayers,
 		files,
+		workflows: options.workflows ?? {
+			needsCloseConfirmation: () => false,
+			captureDraftClose: () => null,
+			disposeSurface: () => {},
+			draft: () => null,
+			run: () => null,
+		},
 		singletons,
 		gitMutations: {
 			pendingCount: (surfaceId: string) =>
@@ -265,6 +280,7 @@ function createHarness(
 		surfaceFrames: options.surfaceFrames,
 		resolveSplitAdmission: options.resolveSplitAdmission ?? resolveUnmeasuredWorkspaceSplit,
 		windowsFitHost: options.windowsFitHost ?? (() => true),
+		getHostSize: () => options.hostSize ?? null,
 		resolvePartitionRatioBounds: options.resolvePartitionRatioBounds ?? (() => null),
 		getRouteIdentity: () => '/',
 		onLayoutChanged: options.onLayoutChanged,
@@ -282,6 +298,93 @@ function createHarness(
 		transientLayers,
 	};
 }
+
+describe('tiling chats', () => {
+	it('replaces the visible grid in one publication without losing chat bindings or other tabs', async () => {
+		const { coordinator, layout, files } = createHarness({ hostSize: { width: 720, height: 240 } });
+		await coordinator.showChatInWindow('retained', 'window-files');
+		await coordinator.placeFileSession('open', { type: 'window', windowId: 'window-files' });
+		await coordinator.openChatInNewWindow('idle', 'window-main');
+		const extra = coordinator.currentWindowId;
+		await coordinator.placeFileSession('edited', { type: 'window', windowId: extra });
+		await coordinator.enterWindowFullscreen(extra);
+		const revision = layout.revision;
+		expect(await coordinator.tileChats(['retained', 'new', 'omitted'])).toBe(2);
+		expect(layout.revision).toBe(revision + 1);
+		expect(coordinator.focusedChatId).toBe('retained');
+		expect(layout.snapshot.fullscreenWindowId).toBeNull();
+		const visible = collectWindowNodes(layout.snapshot.desktopRoot).map((window) => [
+			window.id, layout.surface(window.tabs.activeId),
+		]);
+		expect(visible).toMatchObject([
+			['window-main', { type: 'chat', chatId: 'new' }],
+			['window-files', { type: 'chat', chatId: 'retained' }],
+		]);
+		const retainedChat = chatViewSurfaceId('window-files');
+		const openFile = fileSurfaceId('open');
+		const movedFile = fileSurfaceId('edited');
+		expect(windowTabs(layout.snapshot, 'window-files')).toEqual({
+			activeId: retainedChat,
+			order: [retainedChat, CANONICAL_FILES_SURFACE_ID, openFile],
+			mru: [retainedChat, openFile, CANONICAL_FILES_SURFACE_ID],
+		});
+		expect(windowTabs(layout.snapshot, 'window-main').order.at(-1)).toBe(movedFile);
+		expect(files.destroy).not.toHaveBeenCalled();
+	});
+
+	it('leaves all panes alone while a file is being closed', async () => {
+		const guard = deferred<boolean>();
+		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
+		await coordinator.placeFileSession('edited', { type: 'window', windowId: 'window-files' });
+		const closing = coordinator.closeSurface(fileSurfaceId('edited'));
+		const revision = layout.revision;
+		await expect(coordinator.tileChats(['working'])).rejects.toThrow('Try tiling again');
+		expect(layout.revision).toBe(revision);
+		guard.resolve(false);
+		expect(await closing).toBe(false);
+	});
+
+	it('fits the current host at publication time and keeps focus on a surviving pane', async () => {
+		const options = { hostSize: { width: 360, height: 240 } };
+		const { coordinator } = createHarness(options);
+		await coordinator.showChatInWindow('focused', 'window-files');
+		const tiling = coordinator.tileChats(['one', 'focused', 'three', 'four']);
+		options.hostSize = { width: 1440, height: 240 };
+		expect(await tiling).toBe(4);
+		expect(coordinator.currentWindowId).toBe('window-files');
+		expect(coordinator.focusedChatId).toBe('focused');
+	});
+
+	it('focuses the priority chat when the previously focused pane gets a different chat', async () => {
+		const { coordinator } = createHarness({ hostSize: { width: 720, height: 240 } });
+		await coordinator.showChatInWindow('waiting', 'window-main');
+		await coordinator.showChatInWindow('previous', 'window-files');
+		expect(await coordinator.tileChats(['waiting', 'running', 'previous'])).toBe(2);
+		expect(coordinator.focusedChatId).toBe('waiting');
+		expect(coordinator.currentWindowId).toBe('window-main');
+	});
+
+	it('does nothing for an empty list and presents only the first chat on mobile', async () => {
+		const { coordinator, layout } = createHarness();
+		const revision = layout.revision;
+		expect(await coordinator.tileChats([])).toBe(0);
+		expect(layout.revision).toBe(revision);
+		await coordinator.enterMobilePresentation();
+		expect(await coordinator.tileChats(['first', 'second'])).toBe(1);
+		expect(coordinator.focusedChatId).toBe('first');
+		expect(coordinator.windowCount).toBe(2);
+	});
+
+	it('presents an already placed chat on mobile without replacing the focused chat', async () => {
+		const { coordinator, layout } = createHarness();
+		await coordinator.showChatInWindow('working', 'window-files');
+		await coordinator.showChatInWindow('focused', 'window-main');
+		await coordinator.enterMobilePresentation();
+		expect(await coordinator.tileChats(['working', 'other'])).toBe(1);
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-files'));
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({ chatId: 'focused' });
+	});
+});
 
 async function populateWindowLimitFixture(coordinator: WorkspaceCoordinator): Promise<void> {
 	await coordinator.openSingletonInNewWindow('git-history');
@@ -2192,8 +2295,6 @@ describe('WorkspaceCoordinator', () => {
 
 			const entering = coordinator.enterMobilePresentation();
 			await vi.waitFor(() => expect(coordinator.frameVersion('singleton:git')).toBe(2));
-			// The mobile frame is still unregistered, so the handoff waits here with its layout
-			// already published: the window where a user can open a menu the deferred focus would steal.
 			expect(layout.snapshot.mobileActiveSurfaceId).toBe('singleton:git');
 			const closeMenuLayer = layered ? openMenuLayer(transientLayers) : null;
 			try {
@@ -3829,7 +3930,6 @@ describe('WorkspaceCoordinator', () => {
 			`workspace-window-titlebar:${historyWindowId}`,
 		);
 		await vi.waitFor(() => expect(terminals.create).toHaveBeenCalledOnce());
-		// Simulate a restored live terminal racing the creation.
 		await coordinator.handleTerminalSessionTerminated('terminal-race').catch(() => undefined);
 		creation.resolve('terminal-race');
 		await opening;
@@ -4082,8 +4182,6 @@ describe('WorkspaceCoordinator', () => {
 			attachRetainedRenderer: attachDialog,
 			focusPrimary: vi.fn(),
 		});
-		// The canonical Files window becomes visible again on desktop return, so its
-		// frame must attach for the transition to settle.
 		frames.register('singleton:files', 'window-files', {
 			element: document.createElement('div'),
 			attachRetainedRenderer: vi.fn(),
@@ -4175,6 +4273,357 @@ describe('generic terminal creation', () => {
 			'Terminal unavailable',
 		);
 		expect(terminals.create).toHaveBeenCalledOnce();
+	});
+});
+
+describe('live workflow draft close guards', () => {
+	async function setup(
+		windowId: WorkspaceWindowId = 'window-files',
+		canvas?: Pick<CanvasController, 'prepareClose'>,
+	) {
+		const { workspace: workflows, deps } = workflowWorkspaceHarness();
+		workflows.setOwner('owner');
+		const harness = createHarness({ workflows, canvas });
+		const first = workflows.createDraft();
+		const second = workflows.createDraft();
+		for (const draft of [first, second]) {
+			await harness.coordinator.openWorkflowSurface(workflowEditorSurface(draft.id), windowId);
+		}
+		const save = deps.draftStorage.write;
+		const write = vi.spyOn(deps.draftStorage, 'write').mockImplementation((draft, expected) =>
+			draft.draftId === first.id || draft.draftId === second.id ? 'failed' : save(draft, expected),
+		);
+		first.setTitle('Alpha');
+		second.setTitle('Beta');
+		return { ...harness, workflows, deps, first, second, write };
+	}
+
+	it.each(['tabs', 'windows', 'window'])(
+		'guards a manifest captured during the second prompt when closing %s',
+		async (kind) => {
+			const windowId = kind === 'tabs' ? 'window-main' : 'window-files';
+			const { workflows, deps, coordinator, layout, second, write } = await setup(windowId);
+			const capture = deferred<WorkflowCaptureResponse>();
+			deps.manifest = {
+				documents: () => [],
+				resolveRoot: async () => '/project',
+				capture: () => capture.promise,
+			};
+			const third = workflows.createManifestDraft({
+				executorId: 'local',
+				projectPath: '/project',
+				entry: 'workflow.py',
+				helpers: [],
+			});
+			const editor = workflowEditorSurface(third.id);
+			await coordinator.openWorkflowSurface(editor, windowId);
+			third.persistNow();
+			write.mockReturnValue('failed');
+			expect(workflows.needsCloseConfirmation(editor)).toBe(false);
+			const { revision } = layout;
+			const closing =
+				kind === 'tabs'
+					? coordinator.closeOtherTabs(windowId, CANONICAL_CHAT_SURFACE_ID)
+					: kind === 'window'
+						? coordinator.closeWindow(windowId)
+						: coordinator.closeOtherWindows('window-main');
+			coordinator.resolveCloseGuard(true);
+			await vi.waitFor(() =>
+				expect(coordinator.closeGuardRequest?.surfaceId).toBe(workflowEditorSurface(second.id).id),
+			);
+			capture.resolve({
+				executorId: 'local',
+				rootPath: '/project',
+				bundleDigest: 'sha256:synthetic',
+				bundle: {
+					semanticsVersion: WORKFLOW_SEMANTICS,
+					entry: 'workflow.py',
+					files: { 'workflow.py': 'captured' },
+				},
+				files: [{ path: 'workflow.py', revision: 'revision', origin: 'file' }],
+			});
+			await vi.waitFor(() => expect(third.persistFailed).toBe(true));
+			coordinator.resolveCloseGuard(true);
+			await vi.waitFor(() => expect(coordinator.closeGuardRequest?.surfaceId).toBe(editor.id));
+			coordinator.resolveCloseGuard(false);
+			expect(await closing).toBe(false);
+			expect(layout.revision).toBe(revision);
+			expect(workflows.draft(third.id)).toBe(third);
+			workflows.destroy();
+		},
+	);
+
+	it.each(['saved', 'removed'])('skips a second draft that was %s', async (change) => {
+		const { coordinator, workflows, second, write } = await setup();
+		const closing = coordinator.closeWindow('window-files');
+		if (change === 'saved') write.mockRestore();
+		else workflows.disposeSurface(workflowEditorSurface(second.id));
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(true);
+		expect(coordinator.closeGuardRequest).toBeNull();
+		workflows.destroy();
+	});
+
+	it.each(['decline', 'throw'])('releases the canvas and reservations on %s', async (outcome) => {
+		const admission = deferred<(() => void) | null>();
+		const release = vi.fn();
+		const { coordinator, workflows, first, layout } = await setup('window-files', {
+			prepareClose: () => admission.promise,
+		});
+		await coordinator.openSingletonAsTab('chat-canvas', 'window-files');
+		const check = vi.spyOn(workflows, 'needsCloseConfirmation');
+		const dispose = vi.spyOn(workflows, 'disposeSurface');
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		expect(check).not.toHaveBeenCalled();
+		if (outcome === 'throw') {
+			check.mockImplementationOnce(() => {
+				throw new Error('save failed');
+			});
+		}
+		admission.resolve(release);
+		if (outcome === 'throw') await expect(closing).rejects.toThrow('save failed');
+		else {
+			await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+			coordinator.resolveCloseGuard(false);
+			expect(await closing).toBe(false);
+		}
+		expect(check).toHaveBeenCalledOnce();
+		expect(release).toHaveBeenCalledOnce();
+		expect(dispose).not.toHaveBeenCalled();
+		expect(layout.revision).toBe(revision);
+		expect(coordinator.isSurfaceCloseBlocked(workflowEditorSurface(first.id).id)).toBe(false);
+		expect(coordinator.isWindowCloseBlocked('window-files')).toBe(false);
+		workflows.destroy();
+	});
+
+	it('rejects approval for a replaced session with identical draft content', async () => {
+		const { coordinator, workflows, first, layout } = await setup();
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+		workflows.disposeSurface(workflowEditorSurface(first.id));
+		const replacement = workflows.openDraft(first.id);
+		replacement?.setTitle('Alpha');
+		expect(replacement?.record()).toEqual(first.record());
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(false);
+		expect(layout.revision).toBe(revision);
+		expect(workflows.draft(first.id)).toBe(replacement);
+		workflows.destroy();
+	});
+
+	it('distinguishes untitled editors by position', async () => {
+		const { coordinator, workflows, first, second } = await setup();
+		first.setTitle(' ');
+		second.setTitle(' ');
+		const closing = coordinator.closeWindow('window-files');
+		expect(coordinator.closeGuardRequest?.title).toContain('Untitled workflow');
+		expect(coordinator.closeGuardRequest?.positionLabel).toBe('Editor 1 of 2');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() =>
+			expect(coordinator.closeGuardRequest?.positionLabel).toBe('Editor 2 of 2'),
+		);
+		expect(coordinator.closeGuardRequest?.title).toContain('Untitled workflow');
+		coordinator.resolveCloseGuard(false);
+		expect(await closing).toBe(false);
+		workflows.destroy();
+	});
+
+	it('rejects a changed approval at publication after file preparation', async () => {
+		const { coordinator, workflows, first, files, layout } = await setup();
+		await coordinator.placeFileSession('file', { type: 'window', windowId: 'window-files' });
+		const release = vi.fn();
+		files.prepareDestructiveViews.mockImplementationOnce(async () => {
+			first.setTitle('Changed');
+			return release;
+		});
+		const { revision } = layout;
+		const closing = coordinator.closeWindow('window-files');
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest).not.toBeNull());
+		coordinator.resolveCloseGuard(true);
+		expect(await closing).toBe(false);
+		expect(layout.revision).toBe(revision);
+		expect(workflows.draft(first.id)).toBe(first);
+		expect(release).toHaveBeenCalledOnce();
+		workflows.destroy();
+	});
+
+	it('bounds duplicate long names separately from the editor position', async () => {
+		const { coordinator, transientLayers, workflows, first, second } = await setup();
+		const name = 'X'.repeat(160);
+		first.setTitle(name);
+		second.setTitle(name);
+		const ui = render(CloseGuardHost, { coordinator, transientLayers });
+		const closing = coordinator.closeWindow('window-files');
+		for (const position of [1, 2]) {
+			const label = `Editor ${position} of 2`;
+			const dialog = await ui.findByRole('dialog', { name: `Discard “${name}”? ${label}` });
+			const title = ui.getByText(`Discard “${name}”?`);
+			expect(title.classList.contains('[overflow-wrap:anywhere]')).toBe(true);
+			expect(title.classList.contains('max-h-24')).toBe(true);
+			expect(title.classList.contains('overflow-y-auto')).toBe(true);
+			expect(title.nextElementSibling?.textContent).toBe(label);
+			expect(dialog.scrollLeft).toBe(0);
+			ui.getByRole('button', { name: position === 1 ? 'Discard draft' : 'Cancel' }).click();
+		}
+		expect(await closing).toBe(false);
+		ui.unmount();
+		workflows.destroy();
+	});
+
+	it('names each discard, refocuses Cancel and ignores stale activation', async () => {
+		const { coordinator, transientLayers, workflows } = await setup();
+		const ui = render(CloseGuardHost, { coordinator, transientLayers });
+		const closing = coordinator.closeWindow('window-files');
+		const first = await ui.findByRole('dialog', { name: /Alpha.*1 of 2/ });
+		const discard = ui.getByRole('button', { name: 'Discard draft' });
+		await vi.waitFor(() =>
+			expect(document.activeElement).toBe(ui.getByRole('button', { name: 'Cancel' })),
+		);
+		discard.focus();
+		discard.click();
+		const second = await ui.findByRole('dialog', { name: /Beta.*2 of 2/ });
+		expect(second).not.toBe(first);
+		const cancel = ui.getByRole('button', { name: 'Cancel' });
+		await vi.waitFor(() => expect(document.activeElement).toBe(cancel));
+		discard.click();
+		ui.getByRole('button', { name: 'Discard draft' }).dispatchEvent(
+			new MouseEvent('click', { bubbles: true, detail: 2 }),
+		);
+		await tick();
+		expect(coordinator.closeGuardRequest?.title).toContain('Beta');
+		cancel.click();
+		expect(await closing).toBe(false);
+		ui.unmount();
+		workflows.destroy();
+	});
+});
+
+describe.each(['tabs', 'windows'])('closing other %s with workflow drafts', (kind) => {
+	it.each([false, true])('respects the second discard decision (%s)', async (accepted) => {
+		const drafts = ['first', 'saved', 'second'].map(workflowEditorSurface);
+		const disposeSurface = vi.fn();
+		const { coordinator, layout } = createHarness({
+			workflows: {
+				needsCloseConfirmation: (surface) => surface.id !== drafts[1].id,
+				captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
+				disposeSurface,
+				draft: () => null,
+				run: () => null,
+			},
+		});
+		const windowId = kind === 'tabs' ? 'window-main' : 'window-files';
+		for (const draft of drafts) await coordinator.openWorkflowSurface(draft, windowId);
+		const { snapshot, revision } = layout;
+		const closing =
+			kind === 'tabs'
+				? coordinator.closeOtherTabs('window-main', CANONICAL_CHAT_SURFACE_ID)
+				: coordinator.closeOtherWindows('window-main');
+		expect(coordinator.closeGuardRequest?.surfaceId).toBe(drafts[0].id);
+		coordinator.resolveCloseGuard(true);
+		await vi.waitFor(() => expect(coordinator.closeGuardRequest?.surfaceId).toBe(drafts[2].id));
+		expect(disposeSurface).not.toHaveBeenCalled();
+		expect(layout.revision).toBe(revision);
+		coordinator.resolveCloseGuard(accepted);
+		expect(await closing).toBe(accepted);
+		if (!accepted) {
+			expect(layout.snapshot).toBe(snapshot);
+			expect(layout.revision).toBe(revision);
+			expect(disposeSurface).not.toHaveBeenCalled();
+			return;
+		}
+		expect(layout.revision).toBe(revision + 1);
+		expect(disposeSurface).toHaveBeenCalledTimes(drafts.length);
+		for (const draft of drafts) {
+			expect(disposeSurface).toHaveBeenCalledWith(draft);
+			expect(layout.surface(draft.id)).toBeNull();
+		}
+	});
+});
+
+describe('closing all other tabs', () => {
+	const chat = CANONICAL_CHAT_SURFACE_ID;
+
+	it('keeps an inactive tab and closes only its siblings in one publication', async () => {
+		const { coordinator, layout, files, terminals, singletons } = createHarness();
+		await coordinator.placeFileSession('kept', { type: 'window', windowId: 'window-files' });
+		const otherTabs = windowTabs(layout.snapshot, 'window-files');
+		await coordinator.placeFileSession('closed', { type: 'window', windowId: 'window-main' });
+		const terminalId = await coordinator.createTerminal('window-main');
+		const revision = layout.revision;
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(false);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(true);
+		expect(layout.revision).toBe(revision + 1);
+		expect(windowTabs(layout.snapshot, 'window-main')).toEqual({
+			order: [chat],
+			activeId: chat,
+			mru: [chat],
+		});
+		expect(windowTabs(layout.snapshot, 'window-files')).toEqual(otherTabs);
+		expect(coordinator.currentWindowId).toBe('window-main');
+		expect(files.destroy).toHaveBeenCalledExactlyOnceWith('closed');
+		expect(singletons.disposeSurface).toHaveBeenCalledWith('git');
+		expect(layout.snapshot.unplacedTerminalIds).toContain(terminalId);
+		expect(terminals.requestTermination).not.toHaveBeenCalled();
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(true);
+	});
+
+	it('protects missing, misplaced and sole tabs and the last Chat view', async () => {
+		const { coordinator, layout } = createHarness();
+		const before = layout.snapshot;
+		for (const [windowId, kept] of [
+			['window-main', 'missing'],
+			['window-main', CANONICAL_FILES_SURFACE_ID],
+			['window-files', CANONICAL_FILES_SURFACE_ID],
+			['window-main', 'singleton:git'],
+		] as const) {
+			expect(coordinator.isOtherTabsCloseBlocked(windowId, kept)).toBe(true);
+			expect(await coordinator.closeOtherTabs(windowId, kept)).toBe(false);
+		}
+		expect(layout.snapshot).toBe(before);
+		await coordinator.showChatInWindow('another', 'window-files');
+		expect(await coordinator.closeOtherTabs('window-main', 'singleton:git')).toBe(true);
+		expect(windowTabs(layout.snapshot, 'window-main').order).toEqual(['singleton:git']);
+	});
+
+	it('prevents concurrent closes and honors a later file cancellation', async () => {
+		const confirmDestructive = vi.fn().mockResolvedValueOnce(true).mockResolvedValueOnce(false);
+		const { coordinator, layout, files, singletons } = createHarness({ confirmDestructive });
+		await coordinator.placeFileSession('first', { type: 'window', windowId: 'window-main' });
+		await coordinator.placeFileSession('second', { type: 'window', windowId: 'window-main' });
+		const before = layout.snapshot;
+		const closing = coordinator.closeOtherTabs('window-main', chat);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(false);
+		expect(await closing).toBe(false);
+		expect(confirmDestructive).toHaveBeenCalledTimes(2);
+		expect(layout.snapshot).toBe(before);
+		expect(files.destroy).not.toHaveBeenCalled();
+		expect(singletons.disposeSurface).not.toHaveBeenCalled();
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(false);
+	});
+
+	it('does not start when the tab to keep is already closing', async () => {
+		const guard = deferred<boolean>();
+		const { coordinator, layout } = createHarness({ confirmDestructive: () => guard.promise });
+		await coordinator.placeFileSession('kept', { type: 'window', windowId: 'window-files' });
+		const before = layout.snapshot;
+		const kept = fileSurfaceId('kept');
+		const closing = coordinator.closeSurface(kept);
+		expect(await coordinator.closeOtherTabs('window-files', kept)).toBe(false);
+		guard.resolve(false);
+		expect(await closing).toBe(false);
+		expect(layout.snapshot).toBe(before);
+	});
+
+	it('blocks the entire close when a sibling is busy', async () => {
+		const { coordinator, layout } = createHarness({ pendingGitSurfaceIds: ['singleton:git'] });
+		const before = layout.snapshot;
+		expect(coordinator.isOtherTabsCloseBlocked('window-main', chat)).toBe(true);
+		expect(await coordinator.closeOtherTabs('window-main', chat)).toBe(false);
+		expect(layout.snapshot).toBe(before);
 	});
 });
 
@@ -4443,7 +4892,6 @@ describe('forked chat placement', () => {
 	});
 
 	describe('in a measured workspace', () => {
-		// Opens three Chat columns in a wide host, then narrows it so that none can be halved.
 		async function threeColumns(width: number) {
 			let hostSize: WorkspaceHostSize = { width: 4000, height: 800 };
 			const harness = createHarness({
@@ -4476,7 +4924,6 @@ describe('forked chat placement', () => {
 			expect(windowCountOf(right.layout.snapshot)).toBe(4);
 			expect(Object.values(columnWidths(right.layout.snapshot))).toEqual([0.25, 0.25, 0.25, 0.25]);
 
-			// The first column is wide enough to halve downward but not sideways.
 			const below = await threeColumns(1280);
 			await below.coordinator.openForkedChat('fork-a', 'chat-a', 'split-below');
 			const destinationWindowId = forkWindowId(below.layout.snapshot, 'fork-a');
@@ -4611,5 +5058,137 @@ describe('forked chat placement', () => {
 
 		expect(windowCountOf(layout.snapshot)).toBe(windowCount);
 		expect(coordinator.currentWindowId).toBe(destinationWindowId);
+	});
+});
+
+describe('delegated chat placement', () => {
+	const request = {
+		targetChatId: 'child',
+		windowId: 'window-files',
+		sourceChatId: 'parent',
+		sourceSurfaceId: chatViewSurfaceId('window-files'),
+		mobile: false,
+		swap: false,
+		isCurrent: () => true,
+	} as const;
+
+	it.each([false, true])('respects the swap preference (%s) in fullscreen', async (swap) => {
+		const { coordinator, layout } = createHarness();
+		await coordinator.showChatInCurrentWindow('child');
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.enterWindowFullscreen('window-files');
+		await coordinator.openDelegate({ ...request, swap });
+		expect(coordinator.focusedChatId).toBe('child');
+		expect(coordinator.currentWindowId).toBe(swap ? 'window-files' : 'window-main');
+		expect(layout.surface(chatViewSurfaceId('window-files'))).toMatchObject({
+			chatId: swap ? 'child' : 'parent',
+		});
+	});
+
+	it('ignores stale parentage and changed sources without retargeting the focused window', async () => {
+		const { coordinator } = createHarness();
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.showChatInWindow('other', 'window-main');
+		for (const source of ['gone', 'parent']) {
+			await expect(
+				coordinator.openDelegate({
+					...request,
+					sourceChatId: source,
+					swap: true,
+					isCurrent: () => source !== 'parent',
+				}),
+			).resolves.toBeNull();
+			expect(coordinator.focusedChatId).toBe('other');
+		}
+		await coordinator.openDelegate(request);
+		expect(coordinator.currentWindowId).toBe('window-files');
+		expect(coordinator.focusedChatId).toBe('child');
+	});
+
+	it.each([false, true])(
+		'opens a mobile delegate without swapping, already open=%s',
+		async (existing) => {
+			const { coordinator, layout } = createHarness();
+			if (existing) await coordinator.showChatInWindow('child', 'window-main');
+			await coordinator.showChatInWindow('parent', 'window-files');
+			await coordinator.enterMobilePresentation();
+			const destination = chatViewSurfaceId(existing ? 'window-main' : 'window-files');
+			await expect(
+				coordinator.openDelegate({ ...request, mobile: true, swap: true }),
+			).resolves.toBe(destination);
+			expect(layout.snapshot.mobileActiveSurfaceId).toBe(destination);
+			expect(layout.snapshot.mobileReturnStack).toEqual([]);
+			expect(coordinator.focusedChatId).toBe('child');
+			if (existing)
+				expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+		},
+	);
+
+	it.each([false, true])(
+		'silently skips a delegate invalidated in the queue, mobile=%s',
+		async (mobile) => {
+			const onLayoutChanged = vi.fn();
+			const { coordinator, layout, appShell } = createHarness({ onLayoutChanged });
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const before = layout.snapshot;
+			onLayoutChanged.mockClear();
+			appShell.requestComposerFocus.mockClear();
+			let current = true;
+			const pending = coordinator.openDelegate({ ...request, mobile, isCurrent: () => current });
+			current = false;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.snapshot).toBe(before);
+			expect(appShell.requestComposerFocus).not.toHaveBeenCalled();
+			expect(onLayoutChanged).not.toHaveBeenCalled();
+		},
+	);
+
+	it.each([false, true])(
+		'ignores a queued selection across a mode switch, mobile=%s',
+		async (mobile) => {
+			const { coordinator, layout } = createHarness();
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const switching = mobile
+				? coordinator.exitMobilePresentation()
+				: coordinator.enterMobilePresentation();
+			const pending = coordinator.openDelegate({ ...request, mobile });
+			await switching;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+		},
+	);
+
+	it.each([false, true])(
+		'ignores a queued selection when the same surface changes chats, mobile=%s',
+		async (mobile) => {
+			const { coordinator, layout } = createHarness();
+			await coordinator.showChatInWindow('parent', 'window-files');
+			if (mobile) await coordinator.enterMobilePresentation();
+			const switching = coordinator.showChatInWindow('other', 'window-files');
+			const pending = coordinator.openDelegate({ ...request, mobile });
+			await switching;
+			await expect(pending).resolves.toBeNull();
+			expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'other' });
+		},
+	);
+
+	it('ignores a mobile selection after another surface becomes active', async () => {
+		const { coordinator, layout } = createHarness();
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.enterMobilePresentation();
+		const switching = coordinator.showChatInWindow('other', 'window-main');
+		const pending = coordinator.openDelegate({ ...request, mobile: true });
+		await switching;
+		await expect(pending).resolves.toBeNull();
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-main'));
+		expect(layout.surface(request.sourceSurfaceId)).toMatchObject({ chatId: 'parent' });
+	});
+
+	it('reports a genuine publication failure', async () => {
+		const { coordinator } = createHarness({ failLayoutPublishAt: 2 });
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await expect(coordinator.openDelegate(request)).rejects.toThrow('layout publication failed');
 	});
 });

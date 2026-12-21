@@ -41,8 +41,8 @@ bun run --cwd native tauri dev
 Tauri's development server for the launcher. Packaged builds use embedded assets;
 both modes retain the launcher's origin and route restrictions.
 
-The CLI builds the launcher and generates platform icons from the existing Carbon
-brand asset. No frontend dev server is required. Enter the complete deployment
+The CLI builds the launcher and generates platform icons from the 512 px Jade
+icon in the web manifest. No frontend dev server is required. Enter the complete deployment
 URL, such as `https://example.com/tools/garcon/`. Every cold app launch returns to
 the chooser with the last URL filled in; it never connects automatically.
 Use the server's **base URL**, not a chat, login, or share URL. The first accepted

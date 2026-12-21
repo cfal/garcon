@@ -1,7 +1,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import { assistantContents, messagesOfType } from '../../support/chat-assertions.js';
 import { withTimeout } from '../../support/deferred.js';
 import { FakeCodexModel } from '../../support/fake-codex-model.js';
@@ -49,7 +49,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     environment = undefined;
   });
 
-  // https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/test/provider/openai.test.ts#L4-L31
   test('forwards the OpenAI ultrafast service tier through the real binary', async () => {
     const responses = FakeCodexModel.start();
     const held = responses.scriptHeldTurn([]);
@@ -59,7 +58,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
         async (fixture) => {
           const chatId = fixture.newChatId();
           const prompt = 'OPENCODE_ULTRAFAST_PROMPT';
-          await fixture.client.startChat(
+          const started = await fixture.client.startChat(
             scriptedOpenCodeStartRequest({
               chatId,
               projectPath: fixture.dirs.project,
@@ -86,6 +85,10 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             afterIndex: stopCursor,
             timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
+          expect(await fixture.client.waitForTurnTerminal(chatId, started.turnId, {
+            afterIndex: stopCursor,
+            timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          })).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted', turnId: started.turnId });
         },
         withOpenCodeProvider({
           npm: '@ai-sdk/openai',
@@ -100,7 +103,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     }
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/733b2c627e5aec39cb33cc22373bdce33053ef2c/packages/opencode/src/session/message-v2.ts#L300-L315
   test('replays xAI PNG native tool attachments but omits GIFs without losing tool text', async () => {
     const testEnvironment = requireEnvironment();
     const png = ONE_PIXEL_PNG;
@@ -158,12 +160,29 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             { toolCallId: gifCall, content: 'Image read successfully' },
           ]);
           const transcript = await fixture.client.getMessages(chatId);
-          // Parallel reads publish in completion order.
-          expect(
-            messagesOfType(transcript.messages, 'read-tool-use')
-              .map((tool) => tool.toolId)
-              .sort(),
-          ).toEqual([pngCall, gifCall].sort());
+          const reads = messagesOfType(transcript.messages, 'read-tool-use');
+          expect(reads.map((tool) => tool.toolId).sort()).toEqual([pngCall, gifCall].sort());
+          expect(messagesOfType(transcript.messages, 'tool-result')).toHaveLength(2);
+          for (const [index, read] of reads.entries()) {
+            const ordinal = 3 + index * 2;
+            expect(transcript.messages.find((row) => row.ordinal === ordinal)?.message).toMatchObject({
+              type: 'read-tool-use',
+              toolId: read.toolId,
+              filePath: read.toolId === pngCall ? pngPath : gifPath,
+            });
+            expect(transcript.messages.find((row) => row.ordinal === ordinal + 1)?.message).toMatchObject({
+              type: 'tool-result',
+              toolId: read.toolId,
+              isError: false,
+            });
+          }
+          expect(transcript.messages.find((row) => row.ordinal === 7)?.message).toMatchObject({
+            type: 'assistant-message', content: reply,
+          });
+          const liveRows = fixture.client.eventsSince(cursor).flatMap((event) =>
+            event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []);
+          const readAndReply = (row: { ordinal: number }) => row.ordinal >= 3 && row.ordinal <= 7;
+          expect(liveRows.filter(readAndReply)).toEqual(transcript.messages.filter(readAndReply));
           expect(messagesOfType(transcript.messages, 'unknown-tool-use')).toHaveLength(0);
 
           const supervisors = await readExecutionSupervisorStates(fixture);
@@ -182,7 +201,7 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
               await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
             },
           });
-          await fixture.client.runChat(
+          const replayTurn = await fixture.client.runChat(
             scriptedOpenCodeRunRequest({
               chatId,
               command: 'OPENCODE_XAI_REPLAY_PROMPT',
@@ -215,13 +234,17 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
             afterIndex: stopCursor,
             timeoutMs: LIVE_TURN_TIMEOUT_MS,
           });
+          if (!replayTurn.turnId) throw new Error('OpenCode replay did not return a turn identity');
+          expect(await fixture.client.waitForTurnTerminal(chatId, replayTurn.turnId, {
+            afterIndex: stopCursor,
+            timeoutMs: LIVE_TURN_TIMEOUT_MS,
+          })).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
           testEnvironment.model.assertSettled();
         },
         {
           ...withOpenCodeProvider({ npm: '@ai-sdk/openai-compatible' }),
           resolveServerEnvironment: (directories) => ({
             ...testEnvironment.resolveServerEnvironment(directories),
-            // Activates the native Responses loader without reusing the persisted config key.
             XAI_API_KEY: 'opencode-scripted-xai-env-key',
           }),
         },
@@ -233,7 +256,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
     }
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/opencode/src/session/message-v2.ts#L445-L498
   test('replaces the oldest inline images on the model wire without removing them from native history', async () => {
     const testEnvironment = requireEnvironment();
     const images = [0x61, 0x62, 0x63].map((fill, index) => {
@@ -318,7 +340,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
       ...withOpenCodeProvider({ npm: '@ai-sdk/openai-compatible' }),
       resolveServerEnvironment: (directories) => ({
         ...testEnvironment.resolveServerEnvironment(directories),
-        // The individual resize limit is independent of the history budget under test.
         OPENCODE_CONFIG_CONTENT: JSON.stringify({
           attachment: { image: { auto_resize: false, max_base64_bytes: 9 * 1024 * 1024 } },
         }),
@@ -328,8 +349,6 @@ describeOnLinux('scripted OpenCode provider upgrade contracts', () => {
 });
 
 function paddedPng(fill: number): Buffer {
-  // The ancillary chunk makes each PNG about 8.5 MiB encoded: two exceed the
-  // 15 MiB retention target but only three cross the 25 MiB trigger.
   const png = Buffer.from(ONE_PIXEL_PNG, 'base64');
   const paddingBytes = 6.375 * 1024 * 1024;
   const chunk = Buffer.alloc(paddingBytes + 12, fill);
@@ -369,7 +388,7 @@ function withOpenCodeProvider(options: {
 }): IntegrationFixtureOptions {
   const testEnvironment = requireEnvironment();
   return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
+    ...testEnvironment,
     async prepareWorkspace(directories) {
       await testEnvironment.prepareWorkspace(directories);
       const configPath = openCodePaths(directories).config;
@@ -381,7 +400,5 @@ function withOpenCodeProvider(options: {
         provider.models[OPENCODE_TEST_MODEL_ID].options = options.modelOptions;
       await writeFile(configPath, JSON.stringify(config), { mode: 0o600 });
     },
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
   };
 }

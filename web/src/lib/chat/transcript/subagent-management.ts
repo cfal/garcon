@@ -10,7 +10,6 @@ import {
 } from '$shared/chat-types';
 
 export type SubagentManagementStatus =
-	| 'idle'
 	| 'running'
 	| 'waiting'
 	| 'interrupted'
@@ -21,7 +20,6 @@ export type SubagentManagementStatus =
 
 export interface SubagentManagementEntry {
 	id: string;
-	kind: 'root' | 'subagent';
 	name: string;
 	status: SubagentManagementStatus;
 	statusLabel: string;
@@ -32,39 +30,22 @@ export interface SubagentManagementEntry {
 	anchorId?: string;
 }
 
-export interface SubagentManagementModel {
-	entries: SubagentManagementEntry[];
-	subagents: SubagentManagementEntry[];
-}
-
-export interface BuildSubagentManagementOptions {
-	rootTitle?: string;
-	rootModel?: string | null;
-	rootStatus?: 'idle' | 'running';
-}
-
 interface ReducerEntryMetadata {
 	statusOrder: number;
 	messageOrder: number;
 	resetOrder: number;
 }
 
-export function buildSubagentManagementModel(
-	messages: ChatMessage[],
-	options: BuildSubagentManagementOptions = {},
-): SubagentManagementModel {
-	const rootStatus = options.rootStatus ?? 'idle';
-	const rootEntry: SubagentManagementEntry = {
-		id: 'root',
-		kind: 'root',
-		name: options.rootTitle || 'Root',
-		model: options.rootModel ?? undefined,
-		status: rootStatus,
-		statusLabel: statusLabelFor(rootStatus),
-	};
+export function subagentToolAnchorId(toolId: string): string {
+	return `tool-input-${toolId}`;
+}
 
+export function buildSubagentEntries(
+	messages: readonly ChatMessage[],
+	rootStatus: 'idle' | 'running' = 'idle',
+): SubagentManagementEntry[] {
 	if (!messages.some((message) => message instanceof CodexSubagentToolUseMessage)) {
-		return { entries: [rootEntry], subagents: [] };
+		return [];
 	}
 	const resultsByToolId = new Map<string, ToolResultMessage>();
 	for (const message of messages) {
@@ -132,7 +113,6 @@ export function buildSubagentManagementModel(
 	}
 
 	if (rootStatus === 'idle') {
-		// An idle Garcon session has shut down its dedicated Codex client and workers.
 		for (const entry of orderedSubagents) {
 			if (entry.status === 'running' || entry.status === 'waiting' || entry.status === 'observing') {
 				entry.status = 'closed';
@@ -141,14 +121,11 @@ export function buildSubagentManagementModel(
 		}
 	}
 
-	return {
-		entries: [rootEntry, ...orderedSubagents],
-		subagents: orderedSubagents,
-	};
+	return orderedSubagents;
 }
 
 function collectKnownAliases(
-	messages: ChatMessage[],
+	messages: readonly ChatMessage[],
 	resultsByToolId: Map<string, ToolResultMessage>,
 ): Set<string> {
 	const aliases = new Set<string>();
@@ -217,7 +194,6 @@ function createSubagentEntry(
 ): SubagentManagementEntry {
 	return {
 		id: key,
-		kind: 'subagent',
 		name: displayNameFor(details, message.toolId),
 		path: preferredPath(details),
 		model: details.model,
@@ -225,7 +201,7 @@ function createSubagentEntry(
 		status: 'running',
 		statusLabel: statusLabelFor('running'),
 		lastActionLabel: actionLabelFor(message.action),
-		anchorId: `tool-input-${message.toolId}`,
+		anchorId: subagentToolAnchorId(message.toolId),
 	};
 }
 
@@ -546,8 +522,6 @@ function statusLabelForAgentState(agentState: CodexSubagentState): string {
 
 function statusLabelFor(status: SubagentManagementStatus): string {
 	switch (status) {
-		case 'idle':
-			return 'Idle';
 		case 'running':
 			return 'Running';
 		case 'waiting':

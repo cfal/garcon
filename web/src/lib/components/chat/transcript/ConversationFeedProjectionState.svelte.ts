@@ -1,4 +1,4 @@
-import { ThinkingMessage } from '$shared/chat-types';
+import { ThinkingMessage, ToolResultMessage, parseGarconScriptResultContent } from '$shared/chat-types';
 import type { ChatDisplayRow } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import {
 	conversationFeedEndBehavior,
@@ -13,10 +13,12 @@ import {
 import {
 	conversationFeedItemLayout,
 	filterHiddenToolRenderItems,
+	type ConversationFeedBinding,
 	type ConversationFeedRenderItem,
 	type ConversationFeedRenderModel,
 } from '$lib/chat/transcript/conversation-feed-items.js';
 import type { PendingPermissionRequest } from '$lib/types/chat';
+import type { ScriptActivityPhase } from '$shared/script-permissions';
 import type { BashCommandMatcher } from '$lib/chat/transcript/hidden-bash-commands.js';
 import {
 	buildConversationVirtualFeedModel,
@@ -31,6 +33,8 @@ import {
 export interface ConversationFeedProjectionInput {
 	surfaceIdentity: string;
 	rows: ChatDisplayRow[];
+	chatId: string;
+	bindingStartOrdinal?: number;
 	mutationClock: ConversationFeedMutationClock;
 	hiddenToolTypes: readonly string[];
 	hiddenBashCommands: BashCommandMatcher | null;
@@ -39,12 +43,13 @@ export interface ConversationFeedProjectionInput {
 	showRefreshError: boolean;
 	earlierBoundary: ConversationEarlierBoundaryMode;
 	showLaterBoundary: boolean;
-	reserveComposerCapSpace: boolean;
 	transcriptViewId: string;
 	pendingPermissions: PendingPermissionRequest[];
+	scriptApprovalId?: string;
 	combineToolUseMessages: boolean;
 	expandedToolMemberIds: ReadonlySet<string>;
 	protectedVirtualKeys: readonly string[];
+	scriptActivities?: ReadonlyMap<string, ScriptActivityPhase>;
 }
 
 export interface ConversationVirtualGeometrySnapshot {
@@ -66,6 +71,37 @@ export interface ConversationFeedProjection {
 
 function arraysEqual<T>(left: readonly T[], right: readonly T[]): boolean {
 	return left.length === right.length && left.every((value, index) => value === right[index]);
+}
+
+function updatesScriptPair(items: readonly ConversationFeedRenderItem[]): boolean {
+	return items.some((item) =>
+		item.kind === 'message' && (
+			item.message.type === 'garcon-script-update'
+			|| (item.message instanceof ToolResultMessage
+				&& parseGarconScriptResultContent(item.message.content) !== null)
+			|| (item.message instanceof ToolResultMessage
+				&& item.pairedToolUse?.type === 'garcon-script-tool-use')
+		));
+}
+
+function projectionBinding(input: ConversationFeedProjectionInput): ConversationFeedBinding {
+	return input.bindingStartOrdinal === undefined
+		? { chatId: input.chatId, transcriptViewId: input.transcriptViewId }
+		: {
+				chatId: input.chatId,
+				transcriptViewId: input.transcriptViewId,
+				bindingStartOrdinal: input.bindingStartOrdinal,
+			};
+}
+
+function scriptDomAnchorAliases(renderModel: ConversationFeedRenderModel): Map<string, string> {
+	const aliases = new Map<string, string>();
+	for (const [useRowId, result] of renderModel.toolResultByUseRowId) {
+		if (parseGarconScriptResultContent(result.content) === null) continue;
+		const resultRowId = renderModel.toolResultRowIdByUseRowId.get(useRowId);
+		if (resultRowId) aliases.set(`tool-result-${resultRowId}`, useRowId);
+	}
+	return aliases;
 }
 
 function toolGroups(model: ConversationVirtualFeedModel): ToolGroupVirtualFeedItem[] {
@@ -114,6 +150,9 @@ function sameInput(
 		left &&
 		left.surfaceIdentity === right.surfaceIdentity &&
 		left.rows === right.rows &&
+		left.chatId === right.chatId &&
+		left.transcriptViewId === right.transcriptViewId &&
+		left.bindingStartOrdinal === right.bindingStartOrdinal &&
 		left.mutationClock.dataRevision === right.mutationClock.dataRevision &&
 		left.mutationClock.lastRevisionByKind === right.mutationClock.lastRevisionByKind &&
 		left.hiddenToolTypes === right.hiddenToolTypes &&
@@ -127,7 +166,8 @@ function sameInput(
 		left.showRefreshError === right.showRefreshError &&
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
-		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
+		left.scriptApprovalId === right.scriptApprovalId &&
+		left.scriptActivities === right.scriptActivities &&
 		left.pendingPermissions === right.pendingPermissions,
 	);
 }
@@ -139,6 +179,9 @@ function sameProjectionConfiguration(
 	return Boolean(
 		left &&
 		left.surfaceIdentity === right.surfaceIdentity &&
+		left.chatId === right.chatId &&
+		left.transcriptViewId === right.transcriptViewId &&
+		left.bindingStartOrdinal === right.bindingStartOrdinal &&
 		left.hiddenToolTypes === right.hiddenToolTypes &&
 		left.hiddenBashCommands === right.hiddenBashCommands &&
 		left.showThinking === right.showThinking &&
@@ -150,7 +193,8 @@ function sameProjectionConfiguration(
 		left.showRefreshError === right.showRefreshError &&
 		left.earlierBoundary === right.earlierBoundary &&
 		left.showLaterBoundary === right.showLaterBoundary &&
-		left.reserveComposerCapSpace === right.reserveComposerCapSpace &&
+		left.scriptApprovalId === right.scriptApprovalId &&
+		left.scriptActivities === right.scriptActivities &&
 		left.pendingPermissions.length === right.pendingPermissions.length &&
 		left.pendingPermissions.every(
 			(permission, index) => permission === right.pendingPermissions[index],
@@ -168,8 +212,14 @@ export class ConversationFeedProjectionState {
 	reconcile(input: ConversationFeedProjectionInput): ConversationFeedProjection {
 		if (sameInput(this.#lastInput, input) && this.#lastProjection) return this.#lastProjection;
 
-		const reconciliation = this.#renderModel.reconcileDetailed(input.surfaceIdentity, input.rows);
+		const reconciliation = this.#renderModel.reconcileDetailed(
+			input.surfaceIdentity,
+			input.rows,
+			projectionBinding(input),
+		);
 		const renderModel = reconciliation.model;
+		const forceGeometry = reconciliation.change.kind === 'tail-appended'
+			&& updatesScriptPair(reconciliation.change.appendedItems);
 		const mutationKinds = new Set(
 			conversationFeedMutationKindsSince(input.mutationClock, this.#lastProjectedDataRevision),
 		);
@@ -182,10 +232,12 @@ export class ConversationFeedProjectionState {
 			showRefreshError: input.showRefreshError,
 			earlierBoundary: input.earlierBoundary,
 			showLaterBoundary: input.showLaterBoundary,
-			reserveComposerCapSpace: input.reserveComposerCapSpace,
 			transcriptItems: visibleTranscriptItems,
+			rowAliases: renderModel.scriptRowAliasByRowId,
+			domAnchorAliases: scriptDomAnchorAliases(renderModel),
 			transcriptViewId: input.transcriptViewId,
 			pendingPermissions: input.pendingPermissions,
+			scriptApprovalId: input.scriptApprovalId,
 			combineToolUseMessages: input.combineToolUseMessages,
 			expandedToolMemberIds: input.expandedToolMemberIds,
 			protectedVirtualKeys: input.protectedVirtualKeys,
@@ -199,6 +251,7 @@ export class ConversationFeedProjectionState {
 			identityChanged ||
 			!arraysEqual(previousGeometry.keys, keys) ||
 			!arraysEqual(previousGeometry.estimates, estimates) ||
+			forceGeometry ||
 			(input.combineToolUseMessages &&
 				toolGroupPresentationChanged(this.#lastProjection?.model, model));
 
@@ -236,8 +289,10 @@ export class ConversationFeedProjectionState {
 			model = previous.model;
 		} else if (reconciliation.change.kind === 'tail-appended') {
 			if (input.pendingPermissions.length > 0) return null;
+			const appended = reconciliation.change.appendedItems;
+			if (updatesScriptPair(appended)) return null;
 			const visibleAppendedItems = this.#visibleTranscriptItems(
-				reconciliation.change.appendedItems,
+				appended,
 				input,
 			);
 			if (visibleAppendedItems.length === 0) {

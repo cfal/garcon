@@ -1,16 +1,16 @@
 import { SvelteMap } from 'svelte/reactivity';
 import type { ResendCandidate, TranscriptMessage } from '$shared/chat-view';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
-import type { LocalNoticeRow, LocalNoticeType } from './local-notice.js';
+import type { LocalNoticeRow, LocalNoticeSource, LocalNoticeType } from './local-notice.js';
 import type { OptimisticUserInput, QueuedSteerReceipt } from './optimistic-user-input.js';
 import { echoedClientMessageOrdinals } from './transcript-row-projection.js';
 import { createRandomId } from '$lib/utils/random-id';
 
-const SERVER_NOTICE_RETENTION_LIMIT = 8;
+const NOTICE_LIMIT_PER_SOURCE = 8;
 
 type OverlayNotice = LocalNoticeRow & {
 	readonly revision: number;
-	readonly source: 'local' | 'server';
+	readonly source: LocalNoticeSource | 'server';
 };
 
 export interface ConversationTranscriptOverlayMutation {
@@ -42,12 +42,12 @@ function feedMutation(feedStructureChanged: boolean): ConversationTranscriptOver
 
 class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverlayView {
 	#resendFrontier: { transcriptViewId: string; lastOrdinal: number } | null = null;
-	#notices = $state<OverlayNotice[]>([]);
+	#notices = $state.raw<OverlayNotice[]>([]);
 	#noticeRevision = $state(0);
-	#optimisticInputs = $state<OptimisticUserInput[]>([]);
+	#optimisticInputs = $state.raw<OptimisticUserInput[]>([]);
 	#optimisticAfterOrdinals = $state.raw<ReadonlyMap<string, number>>(new Map());
-	#resendCandidates = $state<ResendCandidate[]>([]);
-	#excludedResendOrdinals = $state<number[]>([]);
+	#resendCandidates = $state.raw<ResendCandidate[]>([]);
+	#excludedResendOrdinals = $state.raw<number[]>([]);
 
 	get notices(): readonly (LocalNoticeRow & { readonly revision: number })[] {
 		return this.#notices;
@@ -69,10 +69,11 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		return this.#resendCandidates;
 	}
 
-	get includedResendCandidates(): readonly ResendCandidate[] {
+	readonly includedResendCandidates: readonly ResendCandidate[] = $derived.by(() => {
+		if (this.#excludedResendOrdinals.length === 0) return this.#resendCandidates;
 		const excluded = new Set(this.#excludedResendOrdinals);
 		return this.#resendCandidates.filter((candidate) => !excluded.has(candidate.ordinal));
-	}
+	});
 
 	get excludedResendOrdinals(): readonly number[] {
 		return this.#excludedResendOrdinals;
@@ -101,11 +102,11 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 			source,
 		};
 		let notices = [...this.#notices, notice];
-		if (source === 'server') {
-			const serverNotices = notices.filter((entry) => entry.source === 'server');
-			const excess = serverNotices.length - SERVER_NOTICE_RETENTION_LIMIT;
+		if (source !== 'local') {
+			const sameSource = notices.filter((entry) => entry.source === source);
+			const excess = sameSource.length - NOTICE_LIMIT_PER_SOURCE;
 			if (excess > 0) {
-				const removed = new Set(serverNotices.slice(0, excess).map((entry) => entry.id));
+				const removed = new Set(sameSource.slice(0, excess).map((entry) => entry.id));
 				notices = notices.filter((entry) => !removed.has(entry.id));
 			}
 		}
@@ -113,8 +114,8 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 		return feedMutation(true);
 	}
 
-	clearNoticesThrough(revision = this.#noticeRevision): ConversationTranscriptOverlayMutation {
-		const next = this.#notices.filter((notice) => notice.revision > revision);
+	clearNoticesThrough(revision = this.#noticeRevision, preserve?: 'steer'): ConversationTranscriptOverlayMutation {
+		const next = this.#notices.filter((notice) => notice.revision > revision || notice.source === preserve);
 		if (next.length === this.#notices.length) return feedMutation(false);
 		this.#notices = next;
 		return feedMutation(true);
@@ -250,7 +251,7 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 	}
 
 	applyCommittedBatch(batch: CommittedOverlayBatch): ConversationTranscriptOverlayMutation {
-		const notices = this.clearNoticesThrough(batch.noticeRevision);
+		const notices = this.clearNoticesThrough(batch.noticeRevision, 'steer');
 		const echoes = this.clearEchoedInputs(batch.messages);
 		this.publishSnapshotResendCandidates(batch.resendCandidates, batch);
 		return feedMutation(notices.feedStructureChanged || echoes.feedStructureChanged);
@@ -287,22 +288,22 @@ class ConversationTranscriptOverlayEntry implements ConversationTranscriptOverla
 	}
 
 	#installResendCandidates(candidates: readonly ResendCandidate[]): void {
+		if (candidates.length === 0 && this.#resendCandidates.length === 0) return;
 		this.#resendCandidates = candidates.map((candidate) => ({
 			...candidate,
 			attachmentNames: [...candidate.attachmentNames],
 		}));
 		const available = new Set(candidates.map((candidate) => candidate.ordinal));
-		this.#excludedResendOrdinals = this.#excludedResendOrdinals.filter((ordinal) =>
-			available.has(ordinal),
-		);
+		if (this.#excludedResendOrdinals.length > 0) {
+			const retained = this.#excludedResendOrdinals.filter((ordinal) => available.has(ordinal));
+			if (retained.length !== this.#excludedResendOrdinals.length) this.#excludedResendOrdinals = retained;
+		}
 	}
 
 	resetForTranscriptReplacement(): ConversationTranscriptOverlayMutation {
 		this.#resendFrontier = null;
 		const feedStructureChanged = this.#notices.length > 0 || this.#optimisticInputs.length > 0;
 		this.#notices = [];
-		// The revision counter stays monotonic across replacements so a revision
-		// captured before the reset cannot clear notices appended after it.
 		this.#optimisticInputs = [];
 		this.#optimisticAfterOrdinals = new Map();
 		this.#resendCandidates = [];
@@ -330,8 +331,9 @@ export class ConversationTranscriptOverlayStore {
 		chatId: string,
 		noticeType: LocalNoticeType,
 		content: string,
+		source: LocalNoticeSource = 'local',
 	): ConversationTranscriptOverlayMutation {
-		return this.#entry(chatId).appendNotice('local', noticeType, content);
+		return this.#entry(chatId).appendNotice(source, noticeType, content);
 	}
 
 	appendServerNotice(
@@ -389,6 +391,10 @@ export class ConversationTranscriptOverlayStore {
 
 	clearResendExclusions(chatId: string): ConversationTranscriptOverlayMutation {
 		return this.#entry(chatId).clearResendExclusions();
+	}
+
+	clearResendExclusionsAfterRestart(): void {
+		for (const entry of this.#entries.values()) entry.clearResendExclusions();
 	}
 
 	applyCommittedBatch(batch: CommittedOverlayBatch): ConversationTranscriptOverlayMutation {

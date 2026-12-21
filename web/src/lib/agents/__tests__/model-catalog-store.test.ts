@@ -139,7 +139,7 @@ describe('ModelCatalogStore', () => {
 			{ selectionLabel: undefined }, { selectionLabel: '', inputFormatByModel: {} },
 		])('rejects incomplete HTTP and persisted metadata: %j', async missing => {
 			const entry = agentEntry('sample', missing);
-			const cached = { schemaVersion: 2, owner: 'test-owner', agentMetadata: { sample: entry },
+			const cached = { schemaVersion: 3, owner: 'test-owner', agentMetadata: { sample: entry },
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] }, apiProviderCatalog: [],
 				etag: 'old-etag', lastFetchedAt: Date.now(), lastValidatedAt: Date.now() };
 			localStorage.setItem(executorId === 'local' ? STORAGE_KEY : LOCAL_STORAGE_KEYS.modelCatalogExecutors,
@@ -173,7 +173,20 @@ describe('ModelCatalogStore', () => {
 		expect(remote.isRefreshing).toBe(false);
 		expect(remote.getModels('sample')).toEqual([]);
 		expect(store.forExecutor(remoteExecutor.id)).not.toBe(remote);
-		expect(localStorage.getItem(LOCAL_STORAGE_KEYS.modelCatalogExecutors)).toBe('{}');
+		expect(localStorage.getItem(LOCAL_STORAGE_KEYS.modelCatalogExecutors)).toBeNull();
+	});
+
+	it('does not rewrite persisted snapshots for equivalent executor inventories', async () => {
+		const store = createModelCatalogStore();
+		vi.mocked(clientApi.apiFetch).mockResolvedValue(mockResponse(catalogBody([agentEntry('sample')])));
+		await store.forExecutor(remoteExecutor.id).forceRefresh();
+		const write = vi.spyOn(localStorage, 'setItem');
+		store.reconcileExecutors([localExecutor, remoteExecutor]);
+		store.reconcileExecutors([localExecutor, { ...remoteExecutor }]);
+		expect(write).not.toHaveBeenCalled();
+		store.reconcileExecutors([localExecutor]);
+		expect(write).toHaveBeenCalledOnce();
+		write.mockRestore();
 	});
 
 	it('starts empty instead of embedding integration-specific fallbacks', () => {
@@ -279,16 +292,41 @@ describe('ModelCatalogStore', () => {
 		expect(restored.forExecutor(remoteExecutor.id).isValidated).toBe(true);
 		const replaced = createModelCatalogStore();
 		if (mounted) replaced.forExecutor(remoteExecutor.id);
+		const write = vi.spyOn(localStorage, 'setItem');
 		replaced.reconcileExecutors([{ ...remoteExecutor, instanceId: 'replacement' }]);
+		expect(write).toHaveBeenCalledExactlyOnceWith(LOCAL_STORAGE_KEYS.modelCatalogExecutors, '{}');
+		write.mockRestore();
 		expect(replaced.forExecutor(remoteExecutor.id).isValidated).toBe(false);
 		expect(replaced.forExecutor(remoteExecutor.id).isStale()).toBe(true);
+	});
+
+	it('offers Persistent only for a supported model on a capable executor', async () => {
+		vi.mocked(clientApi.apiFetch).mockResolvedValue(mockResponse(catalogBody([
+			agentEntry('codex', {
+				supportedThinkingModes: ['none', 'high', 'persistent'],
+				models: [{
+					value: 'endpoint:gpt-6.3-astra', label: 'Routed Astra', rawModel: 'gpt-6.3-astra',
+					endpointId: 'endpoint', apiProviderId: 'provider', protocol: 'openai-compatible',
+				}],
+			}),
+			agentEntry('other', { supportedThinkingModes: ['none', 'high'] }),
+		])));
+		const store = createModelCatalogStore();
+		await store.forceRefresh();
+		for (const model of ['gpt-6.3-astra', 'endpoint:gpt-6.3-astra']) {
+			expect(store.getThinkingModes('codex', model)).toEqual(['none', 'high', 'persistent']);
+			expect(store.getThinkingModes('other', model)).toEqual(['none', 'high']);
+		}
+		expect(store.getThinkingModes('codex', 'gpt-6.2-astra')).toEqual(['none', 'high']);
+		expect(store.getThinkingModes('codex', 'other:gpt-6.3-astra')).toEqual(['none', 'high']);
+		expect(store.getThinkingModes('codex')).toEqual(['none', 'high']);
 	});
 
 	it('hydrates models, capabilities, modes, and settings from storage', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'sample-model', label: 'Sample Model' }] },
 				agentMetadata: {
 					sample: agentEntry('sample', {
@@ -396,7 +434,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -462,7 +500,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner', instanceId: localExecutor.instanceId,
+				schemaVersion: 3, owner: 'test-owner', instanceId: localExecutor.instanceId,
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -486,7 +524,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { stale: [{ value: 'stale', label: 'Stale' }] },
 				agentMetadata: { stale: agentEntry('stale', { defaultModel: 'stale' }) },
 				apiProviderCatalog: [],
@@ -499,7 +537,7 @@ describe('ModelCatalogStore', () => {
 						label: 'Sample Agent',
 						supportsFork: true,
 						supportsForkAtMessage: true,
-						supportsSteering: true,
+						supportsSteering: true, supportsSingleQuery: true,
 						supportsUpdateProjectPath: true,
 						supportsImages: true,
 						supportedPermissionModes: ['default', 'plan'],
@@ -531,6 +569,7 @@ describe('ModelCatalogStore', () => {
 		expect(store.supportsFork('sample-agent')).toBe(true);
 		expect(store.supportsForkAtMessage('sample-agent')).toBe(true);
 		expect(store.supportsSteering('sample-agent')).toBe(true);
+		expect(store.getAgent('sample-agent')?.supportsSingleQuery).toBe(true);
 		expect(store.supportsUpdateProjectPath('sample-agent')).toBe(true);
 		expect(store.supportsImages('sample-agent')).toBe(true);
 		expect(store.getPermissionModes('sample-agent')).toEqual(['default', 'plan']);
@@ -559,7 +598,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { sample: [{ value: 'cached', label: 'Cached' }] },
 				agentMetadata: { sample: agentEntry('sample', { defaultModel: 'cached' }) },
 				apiProviderCatalog: [],
@@ -670,7 +709,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: {
 					sample: [
 						{ value: 'sol', label: 'Sol' },
@@ -705,12 +744,8 @@ describe('ModelCatalogStore', () => {
 		expect(store.getModelForSelection('sample', 'sonnet', 'acme-openai')?.value).toBe(
 			'acme-openai:sonnet',
 		);
-		// A model the endpoint no longer exposes stays unresolvable instead of
-		// silently re-targeting the native model sharing its raw name.
 		expect(store.getModelForSelection('sample', 'luna', 'acme-openai')).toBeNull();
 		expect(store.selectionFor('sample', 'luna', 'acme-openai')).toBeNull();
-		// An unscoped persisted name denotes a native model, not an endpoint
-		// that happens to expose the same raw name.
 		expect(store.getModelForSelection('sample', 'retired-native', null)).toBeNull();
 		expect(
 			store.getModelForSelection('sample', 'acme-openai:retired-native', null),
@@ -732,7 +767,7 @@ describe('ModelCatalogStore', () => {
 		localStorage.setItem(
 			STORAGE_KEY,
 			JSON.stringify({
-				schemaVersion: 2, owner: 'test-owner',
+				schemaVersion: 3, owner: 'test-owner',
 				agentModels: { 'Bad Id': [{ value: 'bad', label: 'Bad' }] },
 				agentMetadata: { 'Bad Id': agentEntry('Bad Id', { defaultModel: 'bad' }) },
 				apiProviderCatalog: [],

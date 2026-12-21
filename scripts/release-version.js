@@ -25,6 +25,17 @@ export function validateReleaseVersion(documents, tag) {
   ]) {
     if (actual !== version) throw new Error(`${name} version ${actual} differs from package.json ${version}`);
   }
+  const workspaceVersion = documents.workspaceCargo.workspace?.package?.version;
+  if (workspaceVersion !== version) {
+    throw new Error(`Cargo.toml workspace version ${workspaceVersion} differs from package.json ${version}`);
+  }
+  const members = documents.workspaceCargoLock.package.filter(entry => !Object.hasOwn(entry, 'source'));
+  if (members.length === 0) throw new Error('Cargo.lock must contain the workspace packages');
+  for (const entry of members) {
+    if (entry.version !== version) {
+      throw new Error(`Cargo.lock ${entry.name} version ${entry.version} differs from package.json ${version}`);
+    }
+  }
   if (documents.tauri.version !== '../../package.json') {
     throw new Error('Tauri must read its version from ../../package.json');
   }
@@ -34,13 +45,16 @@ export function validateReleaseVersion(documents, tag) {
 
 export async function readReleaseVersion(directory = root, tag) {
   const read = async path => readFile(resolve(directory, path), 'utf8');
-  const [rootPackage, native, cargo, cargoLock, bunLock, tauri] = await Promise.all([
-    read('package.json'), read('native/package.json'), read('native/src-tauri/Cargo.toml'),
-    read('native/src-tauri/Cargo.lock'), read('bun.lock'), read('native/src-tauri/tauri.conf.json'),
-  ]);
+  const [rootPackage, native, cargo, cargoLock, bunLock, tauri, workspaceCargo, workspaceCargoLock] =
+    await Promise.all([
+      read('package.json'), read('native/package.json'), read('native/src-tauri/Cargo.toml'),
+      read('native/src-tauri/Cargo.lock'), read('bun.lock'), read('native/src-tauri/tauri.conf.json'),
+      read('Cargo.toml'), read('Cargo.lock'),
+    ]);
   return validateReleaseVersion({
     root: JSON.parse(rootPackage), native: JSON.parse(native), cargo: Bun.TOML.parse(cargo),
     cargoLock: Bun.TOML.parse(cargoLock), bunLock: Bun.JSON5.parse(bunLock), tauri: JSON.parse(tauri),
+    workspaceCargo: Bun.TOML.parse(workspaceCargo), workspaceCargoLock: Bun.TOML.parse(workspaceCargoLock),
   }, tag);
 }
 

@@ -5,9 +5,8 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { initializeFixtureRepository, runFixtureGit } from '../../support/git-fixture.js';
-import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`shared New Chat surfaces validate explicit paths once before debounce (${executionBackend})`, async () => {
     await withChromiumFixture(`shared-path-validation-${executionBackend}`, async ({ page, integration, assertNoBrowserErrors }, phase) => {
       const { client, executionDirs } = integration;
@@ -46,8 +45,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
             .getByRole('button', { name: 'Add Prompt', exact: true }).click();
           editor = page.getByRole('dialog', { name: 'Add Scheduled Prompt', exact: true });
         } else {
-          await clickWorkspaceWindowAddAction(page, 'Open Pull Requests');
-          await page.locator('[data-pr-inbox-connect]').click();
+          await page.getByRole('button', { name: 'More actions', exact: true }).click();
+          await page.getByRole('menuitem', { name: 'Settings', exact: true }).click();
+          await page.getByRole('dialog', { name: 'Settings', exact: true }).getByRole('tab', { name: 'GitHub', exact: true }).click();
+          await page.locator('[data-pr-connect-repository]').click();
           editor = page.locator('[data-pr-repository-dialog]');
         }
         if (client.executorId !== 'local') {
@@ -113,7 +114,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect(validations.filter(value => value === typedKey)).toHaveLength(previous + 1);
         await page.clock.resume();
 
-        if (executionBackend === 'in-process') {
+        if (executionBackend === 'local') {
           const artifacts = join(import.meta.dirname, '../../artifacts/chromium');
           await mkdir(artifacts, { recursive: true });
           for (const width of surface === 'schedule' ? [1440, 390] : [1440]) {
@@ -132,10 +133,10 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         if (surface === 'schedule') {
           await page.getByRole('dialog', { name: 'Scheduled Prompts', exact: true })
             .getByRole('button', { name: 'Close', exact: true }).first().click();
-        } else if (executionBackend === 'in-process') {
+        } else if (executionBackend === 'local') {
           phase('capturing the mobile repository configuration');
           await page.setViewportSize({ width: 390, height: 900 });
-          await page.locator('[data-pr-inbox-connect]').click();
+          await page.locator('[data-pr-connect-repository]').click();
           await browserExpect(editor).toBeVisible();
           await browserExpect(success).toBeVisible();
           await page.screenshot({ path: join(import.meta.dirname, '../../artifacts/chromium/shared-path-validation-pull-request-390.png'), animations: 'disabled' });

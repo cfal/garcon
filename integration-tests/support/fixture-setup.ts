@@ -9,7 +9,6 @@ export async function awaitFixtureSetup<T>(
   try {
     return await withTimeout(creation, timeoutMs, describeTimeout);
   } catch (error) {
-    // A deadline does not cancel creation; late resources still need an owner.
     void creation.then(dispose, () => undefined).catch(console.error);
     throw error;
   }

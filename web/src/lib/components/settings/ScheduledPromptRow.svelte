@@ -31,13 +31,16 @@
 	import SquarePen from '@lucide/svelte/icons/square-pen';
 	import ExecutorPill from '$lib/components/shared/ExecutorPill.svelte';
 	import Pause from '@lucide/svelte/icons/pause';
-	import Loader2 from '@lucide/svelte/icons/loader-2';
+	import ScheduledPromptSwitch from './ScheduledPromptSwitch.svelte';
 	import Pencil from '@lucide/svelte/icons/pencil';
 	import Repeat from '@lucide/svelte/icons/repeat';
 	import CalendarClock from '@lucide/svelte/icons/calendar-clock';
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import { cn } from '$lib/utils/cn.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import { appPath } from '$lib/deployment/paths';
+	import { workflowRunHref } from '$lib/workflows/runs/workflow-run-link.js';
+	import WorkflowScheduleReview from '$lib/components/workflows/WorkflowScheduleReview.svelte';
 
 	interface Props {
 		scheduledPrompt: ScheduledPrompt;
@@ -46,11 +49,12 @@
 		existingChat?: Pick<ChatSessionRecord, 'id' | 'title'>;
 		executorLabel?: string;
 		lastRun?: ScheduledPromptRunLogEntry;
-		// Set only when the chat a run created still exists and can be opened.
 		lastRunChatId?: string | null;
 		currentTime: Date;
 		disabled?: boolean;
 		toggling?: boolean;
+		focal?: boolean;
+		workflowPrompt?: boolean;
 		onToggle: () => void;
 		onEdit: () => void;
 		onRemove: () => void;
@@ -70,6 +74,8 @@
 		currentTime,
 		disabled = false,
 		toggling = false,
+		focal = false,
+		workflowPrompt = false,
 		onToggle,
 		onEdit,
 		onRemove,
@@ -103,6 +109,12 @@
 	let newChatTarget = $derived(
 		scheduledPrompt.target.type === 'new-chat' ? scheduledPrompt.target : null,
 	);
+	const workflowTarget = $derived(scheduledPrompt.target.type === 'published-workflow' ? scheduledPrompt.target : null);
+	const exhausted = $derived(workflowTarget?.remainingFirings === 0);
+	let row = $state<HTMLElement | null>(null);
+	$effect(() => {
+		if (focal && row) row.scrollIntoView({ block: 'nearest' });
+	});
 	let projectName = $derived(
 		newChatTarget
 			? newChatTarget.projectPath.split(/[\\/]/).filter(Boolean).at(-1) || newChatTarget.projectPath
@@ -127,6 +139,9 @@
 </script>
 
 <article
+	bind:this={row}
+	class:ring-2={focal}
+	class:ring-ring={focal}
 	class="rounded-lg border border-border bg-card p-3 transition-colors sm:p-4"
 	data-enabled={enabled}
 	aria-labelledby={headingId}
@@ -154,7 +169,9 @@
 				{/if}
 			</span>
 			<span class="text-foreground" data-slot="scheduled-prompt-next-run">
-				{#if enabled}
+				{#if exhausted}
+					<span>{m.workflow_schedule_exhausted()}</span>
+				{:else if enabled}
 					{nextRunLabel}
 					<span class="whitespace-nowrap text-muted-foreground">· {relativeRunLabel}</span>
 				{:else}
@@ -166,50 +183,17 @@
 			</span>
 		</div>
 		<div class="-mr-1 -mt-0.5 flex shrink-0 items-center">
-			<button
-				type="button"
-				role="switch"
-				aria-checked={enabled}
-				aria-label={m.scheduled_prompts_enabled_label({ title })}
-				aria-busy={toggling}
-				title={enabled ? m.scheduled_prompts_pause_hint() : m.scheduled_prompts_resume_hint()}
-				disabled={disabled || toggling}
-				onclick={onToggle}
-				class="group inline-flex min-h-11 min-w-11 items-center justify-center rounded-md focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-wait disabled:opacity-60"
-			>
-				<span
-					class={cn(
-						'relative inline-flex h-5 w-9 items-center rounded-full border transition-colors motion-reduce:transition-none',
-						enabled
-							? 'border-primary bg-primary group-hover:bg-primary/90'
-							: 'border-border bg-input group-hover:bg-muted',
-					)}
-				>
-					<span
-						class={cn(
-							'flex size-4 items-center justify-center rounded-full shadow-sm transition-transform motion-reduce:transition-none',
-							enabled
-								? 'translate-x-4 bg-(color:--switch-thumb-checked)'
-								: 'translate-x-0.5 bg-(color:--switch-thumb-unchecked)',
-						)}
-					>
-						{#if toggling}<Loader2
-								class="size-2.5 animate-spin text-muted-foreground"
-								aria-hidden="true"
-							/>{/if}
-					</span>
-				</span>
-			</button>
-			<Button
+			<ScheduledPromptSwitch {title} {enabled} {toggling} {disabled} {exhausted} {workflowPrompt} {onToggle} />
+			{#if !workflowTarget}<Button
 				variant="ghost"
 				size="icon-sm"
 				onclick={onEdit}
-				{disabled}
+				disabled={disabled || workflowPrompt}
 				title={m.scheduled_prompts_edit()}
 				aria-label={m.scheduled_prompts_edit()}
 			>
 				<Pencil class="h-4 w-4" />
-			</Button>
+			</Button>{/if}
 			<DropdownMenu>
 				<DropdownMenuTrigger
 					class={cn(buttonVariants({ variant: 'ghost', size: 'icon-sm' }))}
@@ -258,6 +242,9 @@
 	>
 		{title}
 	</h3>
+	{#if workflowPrompt}
+		<p class="text-xs text-muted-foreground">{m.scheduled_prompts_workflow_restriction()}</p>
+	{/if}
 	{#if scheduledPrompt.name}
 		<p class="mt-1 line-clamp-2 break-words text-xs text-muted-foreground">{promptPreview}</p>
 	{/if}
@@ -295,8 +282,18 @@
 			<span class="truncate text-destructive" data-slot="scheduled-prompt-target">
 				{m.scheduled_prompts_missing_chat_target({ id: scheduledPrompt.target.chatId })}
 			</span>
+		{:else if workflowTarget}
+			<span class="truncate" data-slot="scheduled-prompt-target">
+				{m.workflow_schedule_target({ count: workflowTarget.remainingFirings })}
+			</span>
 		{/if}
 	</div>
+
+	{#if workflowTarget}
+		<div class="mt-2">
+			<WorkflowScheduleReview scheduleId={scheduledPrompt.id} />
+		</div>
+	{/if}
 
 	{#if newChatTarget}
 		<div class="mt-2 flex flex-wrap items-center gap-1.5">
@@ -331,7 +328,9 @@
 		>
 			<ScheduledRunOutcomeIcon outcome={lastRun.outcome} class="mt-px h-3.5 w-3.5" />
 			<span class="min-w-0 break-words">{lastRunSummary}</span>
-			{#if lastRunChatId && onOpenChat}
+			{#if lastRun.workflowRunId}
+				<a class="ml-auto shrink-0 underline" href={appPath(workflowRunHref(lastRun.workflowRunId))} target="_blank" rel="noopener">{m.workflow_open_run()}</a>
+			{:else if lastRunChatId && onOpenChat}
 				<button
 					type="button"
 					class="ml-auto shrink-0 rounded-sm font-medium text-foreground underline-offset-2 hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"

@@ -2,7 +2,8 @@ import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { readFile, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
-import { shellQuote } from '../../../cli/shell-quote.js';
+import { shellQuote } from '../../support/shell-quote.js';
+import type { ChatProcessingUpdatedMessage, ChatSessionCreatedMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   countUserContent,
@@ -43,25 +44,40 @@ describe('scripted Codex escalation', () => {
     const reply = `SCRIPTED_CODEX_ESCALATE_FIRST_REPLY_${crypto.randomUUID().replaceAll('-', '')}`;
     const outsidePath = join(process.cwd(), `.scripted-codex-${crypto.randomUUID()}`);
     const command = `printf %s ${marker} > ${shellQuote(outsidePath)} && cat ${shellQuote(outsidePath)}`;
-    testEnvironment.model.scriptTurn([
-      codexExecCommandCall('call_escalated', command, {
-        sandbox_permissions: 'require_escalated',
-        justification: 'test requires writing outside the workspace',
-      }),
-    ]);
-    testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
-
     try {
       await withIntegrationFixture('codex-scripted-escalate-first', async (fixture) => {
         const chatId = fixture.newChatId();
         const prompt = `Run the scripted escalate-first command for ${marker}.`;
         const cursor = fixture.client.markEvents();
+        const held = testEnvironment.model.scriptHeldTurn([
+          codexExecCommandCall('call_escalated', command, {
+            sandbox_permissions: 'require_escalated',
+            justification: 'test requires writing outside the workspace',
+          }),
+        ]);
+        testEnvironment.model.scriptTurn([codexAssistantMessage(reply)]);
+
         const turn = await fixture.client.startChat(liveCodexStartRequest({
           chatId,
           projectPath: fixture.dirs.project,
           command: prompt,
           permissionMode: 'manualBypass',
-        }));
+        })).then(async (started) => {
+          const session = await fixture.client.waitForEvent(
+            (event): event is ChatSessionCreatedMessage =>
+              event.type === 'chat-session-created' && event.chatId === chatId,
+            `${chatId} session created`,
+            { afterIndex: cursor },
+          );
+          const afterSession = cursor + fixture.client.eventsSince(cursor).indexOf(session) + 1;
+          await fixture.client.waitForEvent(
+            (event): event is ChatProcessingUpdatedMessage => event.type === 'chat-processing-updated'
+              && event.chatId === chatId && event.phase === 'running',
+            `${chatId} running after launch`,
+            { afterIndex: afterSession },
+          );
+          return started;
+        }).finally(held.release);
         await waitForVisibleResponse({
           fixture,
           chatId,
@@ -156,9 +172,6 @@ describe('scripted Codex escalation', () => {
         ]);
 
         const streamed = await fixture.client.getMessages(chatId);
-        // Codex can stream a denial that misses its early-exit window; only completed live items count.
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core/src/unified_exec/process.rs#L355-L395
-        // https://github.com/openai/codex/blob/83086188ae0614bd882818ff1aa23f3194962012/codex-rs/core/src/unified_exec/process_manager.rs#L785-L835
         const liveCommandIds = await protocolProbe.readCompletedCommandItemIds();
         expect([
           ['call_escalated_retry'],

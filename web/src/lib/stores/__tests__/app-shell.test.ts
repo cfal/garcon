@@ -110,15 +110,14 @@ describe('AppShellStore', () => {
 			expect(cb).toHaveBeenCalledTimes(1);
 		});
 
-		it('requestComposerFocus increments the reactive request counter', () => {
+		it('supersedes the drawer selection when an ordinary composer focus request arrives', () => {
 			const store = new AppShellStore();
-
-			expect(store.composerFocusRequestId).toBe(0);
+			expect(store.composerFocusRequest.id).toBe(0);
+			const drawerSelection = { chatId: 'selected-chat', userInteractionGeneration: 3 };
+			store.requestComposerFocus(drawerSelection);
+			expect(store.composerFocusRequest).toEqual({ id: 1, drawerSelection });
 			store.requestComposerFocus();
-			expect(store.composerFocusRequestId).toBe(1);
-
-			store.requestComposerFocus();
-			expect(store.composerFocusRequestId).toBe(2);
+			expect(store.composerFocusRequest).toEqual({ id: 2, drawerSelection: undefined });
 		});
 
 		it('requestRenameSelectedChat fires callbacks', () => {
@@ -189,6 +188,93 @@ describe('AppShellStore', () => {
 			expect(store.showSettings).toBe(false);
 		});
 
+		it('queues one-shot permission targets scoped to settings', () => {
+			const store = new AppShellStore();
+			expect(store.permissionTarget).toBeNull();
+			store.openSettings('permissions', { section: 'executors', executorId: 'local' });
+			expect(store.showSettings).toBe(true);
+			expect(store.settingsTab).toBe('permissions');
+			const first = store.permissionTarget;
+			expect(first).toMatchObject({ section: 'executors', executorId: 'local' });
+			expect(first?.token).toBeTypeOf('number');
+
+			store.openSettings('permissions', { section: 'scripts', ruleKey: 'list_chats' });
+			const second = store.permissionTarget;
+			expect(second).toMatchObject({ section: 'scripts', ruleKey: 'list_chats' });
+			expect(second?.token).not.toBe(first?.token);
+
+			store.consumePermissionTarget(first!.token);
+			expect(store.permissionTarget).toBe(second);
+
+			store.consumePermissionTarget(second!.token);
+			expect(store.permissionTarget).toBeNull();
+
+			store.openSettings('permissions', { section: 'cli' });
+			expect(store.permissionTarget).not.toBeNull();
+			store.setSettingsTab('permissions');
+			expect(store.permissionTarget).toBeNull();
+
+			store.openSettings('permissions', { section: 'cli' });
+			store.closeSettings();
+			expect(store.showSettings).toBe(false);
+			expect(store.permissionTarget).toBeNull();
+
+			store.openSettings('permissions', { section: 'cli' });
+			store.openSnippets();
+			expect(store.permissionTarget).toBeNull();
+
+			store.openSettings('permissions', { section: 'cli' });
+			store.openSettings('general');
+			expect(store.permissionTarget).toBeNull();
+
+			store.openSettings('permissions');
+			expect(store.settingsTab).toBe('permissions');
+			expect(store.permissionTarget).toBeNull();
+		});
+
+		it('guards dirty permission exits while preserving same-section focus', () => {
+			const store = new AppShellStore();
+			store.openSettings('permissions', { section: 'scripts' });
+			store.setPermissionsDraftDirty(true);
+			store.closeSettings();
+			expect(store.showSettings).toBe(true);
+			expect(store.pendingSettingsDiscard).not.toBeNull();
+			const closeId = store.pendingSettingsDiscard!.id;
+			store.cancelSettingsDiscard(closeId);
+			expect(store.showSettings).toBe(true);
+			expect(store.pendingSettingsDiscard).toBeNull();
+
+			store.openSettings('permissions', { section: 'scripts', ruleKey: 'list_chats' });
+			expect(store.pendingSettingsDiscard).toBeNull();
+			expect(store.permissionTarget).toMatchObject({ section: 'scripts', ruleKey: 'list_chats' });
+
+			store.setSettingsTab('general');
+			expect(store.settingsTab).toBe('permissions');
+			expect(store.pendingSettingsDiscard).not.toBeNull();
+			store.confirmSettingsDiscard(store.pendingSettingsDiscard!.id);
+			expect(store.settingsTab).toBe('general');
+
+			store.openSettings('permissions');
+			store.setPermissionsDraftDirty(true);
+			store.openSnippets();
+			expect(store.showSnippets).toBe(false);
+			expect(store.showSettings).toBe(true);
+			store.confirmSettingsDiscard(store.pendingSettingsDiscard!.id);
+			expect(store.showSnippets).toBe(true);
+			expect(store.showSettings).toBe(false);
+
+			store.openSettings('permissions');
+			store.setPermissionsDraftDirty(true);
+			store.openPreambles();
+			expect(store.pendingSettingsDiscard).not.toBeNull();
+			store.setPermissionsDraftDirty(false);
+			expect(store.pendingSettingsDiscard).toBeNull();
+			expect(store.showPreambles).toBe(false);
+			store.openPreambles();
+			expect(store.showPreambles).toBe(true);
+			expect(store.showSettings).toBe(false);
+		});
+
 		it.each([
 			'openScheduledPrompts',
 			'openOnboardingWizard',
@@ -205,6 +291,27 @@ describe('AppShellStore', () => {
 			expect(store.showPreambles).toBe(false);
 			expect(store.showSnippets).toBe(false);
 		});
+	});
+
+	it('keeps the standalone editor through nested dialogs and dismisses only the current request', async () => {
+		const store = new AppShellStore();
+		const request = { kind: 'create', initialExistingChatId: 'chat-a' } as const;
+		const restore = vi.fn();
+		store.openScheduledPromptEditor(request, restore);
+		expect(store.showScheduledPrompts).toBe(false);
+		store.openSnippetsOverScheduledPrompts();
+		store.closeSnippets();
+		store.openPreamblesOverScheduledPrompts();
+		store.closePreambles();
+		expect(store.scheduledPromptEditor).toBe(request);
+		const next = { ...request };
+		store.openScheduledPromptEditor(next, restore);
+		store.closeScheduledPromptEditor(request);
+		expect(store.scheduledPromptEditor).toBe(next);
+		store.closeScheduledPromptEditor(next);
+		await Promise.resolve();
+		expect(restore).toHaveBeenCalledOnce();
+		expect(store.scheduledPromptEditor).toBeNull();
 	});
 
 	describe('scheduled prompts dialog', () => {

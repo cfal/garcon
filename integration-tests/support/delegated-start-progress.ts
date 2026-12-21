@@ -1,6 +1,6 @@
-import type { ApiProviderCatalogEntry } from '../../common/api-providers.js';
-import type { AgentStartOutcomeNoticeDetail } from '../../common/garcon-agent-result.js';
-import type { ChatMessagesMessage } from '../../common/ws-events.js';
+import type { ApiProviderCatalogEntry } from '../../contract/api-providers.js';
+import type { AgentStartOutcomeNoticeDetail } from '../../contract/garcon-agent-result.js';
+import type { AgentRunFinishedMessage, ChatMessagesMessage } from '../../contract/ws-events.js';
 import { messagesOfType } from './chat-assertions.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
@@ -34,14 +34,24 @@ export async function prepareDelegatedHistory(fixture: IntegrationFixture): Prom
   return chatId;
 }
 
-export async function requestSnapshotChild(fixture: IntegrationFixture, parent: string) {
+export async function requestSnapshotChild(
+  fixture: IntegrationFixture, parent: string, options: { holdAcknowledgment?: true } = {},
+) {
   const prompt = 'Start the synthetic investigation.';
   const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
-  const cursor = fixture.client.markEvents();
-  const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
-  await held.received;
-  held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
-  return { cursor, turnId: accepted.turnId };
+  try {
+    const cursor = fixture.client.markEvents();
+    const accepted = await fixture.client.runDirectChat({ chatId: parent, content: prompt, agent: fixture.directAgents.openAi });
+    if (!accepted.turnId) throw new Error('The snapshot request was accepted without a turn id');
+    const source = await held.received;
+    const acknowledgment = options.holdAcknowledgment
+      ? fixture.fakeProviders.openAi.holdNext({ model: source.body.model })
+      : undefined;
+    held.releaseText(`<garcon-start-agent ref="startup" fork="true" title="Synthetic investigation">${CHILD_TASK}</garcon-start-agent>`);
+    return { cursor, turnId: accepted.turnId, acknowledgment };
+  } finally {
+    held.releaseEcho();
+  }
 }
 
 export async function waitForStartOutcome(
@@ -57,6 +67,16 @@ export async function waitForStartOutcome(
     .find((message) => message.detail?.type === 'agent-start-outcome' && message.detail.status === status)?.detail;
   if (detail?.type !== 'agent-start-outcome') throw new Error('Missing delegated startup outcome');
   return detail;
+}
+
+export async function waitForParentTurnsFinished(
+  fixture: IntegrationFixture, parent: string, requestTurnId: string, cursor: number, count: number,
+): Promise<AgentRunFinishedMessage[]> {
+  return await fixture.client.waitForEventCount(
+    (event): event is AgentRunFinishedMessage => event.type === 'agent-run-finished'
+      && event.chatId === parent && event.turnId !== requestTurnId,
+    count, `parent turns after the request (${count})`, { afterIndex: cursor },
+  );
 }
 
 export async function startupPhases(fixture: IntegrationFixture, chatId: string) {

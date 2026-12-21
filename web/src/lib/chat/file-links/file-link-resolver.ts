@@ -1,4 +1,4 @@
-import { parseFileLink } from '$lib/chat/file-links/file-link-parser.js';
+import { parseFileLink, splitFileHref } from '$lib/chat/file-links/file-link-parser.js';
 import { isImageFilePath } from '$lib/utils/file-kind.js';
 import type { FileImageTarget } from '$lib/files/images/file-image-cache.svelte.js';
 
@@ -25,24 +25,6 @@ export interface ResolvedFileLinkTarget {
 
 const DRIVE_ROOT_RE = /^([A-Za-z]:)(?:\/(.*)|$)/;
 const UNC_ROOT_RE = /^(\/\/[^/]+\/[^/]+)(?:\/(.*)|$)/;
-
-function stripQueryAndHash(href: string): string {
-	const queryIdx = href.indexOf('?');
-	const hashIdx = href.indexOf('#');
-	let end = href.length;
-	if (queryIdx !== -1) end = Math.min(end, queryIdx);
-	if (hashIdx !== -1) end = Math.min(end, hashIdx);
-	return href.slice(0, end);
-}
-
-function decodeHrefPath(rawHref: string | undefined | null): string | null {
-	if (!rawHref) return null;
-	try {
-		return stripQueryAndHash(decodeURIComponent(rawHref.trim()));
-	} catch {
-		return null;
-	}
-}
 
 function normalizeSlashes(path: string): string {
 	return path.replace(/\\/g, '/');
@@ -97,7 +79,7 @@ function isWithinRoot(targetPath: string, rootPath: string): boolean {
 }
 
 function relativeFromRoot(targetPath: string, rootPath: string): string {
-	if (targetPath === rootPath) return '';
+	if (targetPath === rootPath) return '.';
 	const prefix = rootPath.endsWith('/') ? rootPath : `${rootPath}/`;
 	return targetPath.slice(prefix.length);
 }
@@ -114,21 +96,14 @@ export function resolveFileLinkTarget(
 	const parsed = parseFileLink(rawHref, { projectBasePath: fileRootPath });
 	if (parsed.kind !== 'file') return null;
 
-	const decodedPath = decodeHrefPath(rawHref);
-	const startsAbsolute = decodedPath ? isAbsolutePath(decodedPath) : false;
-	const targetPath = normalizeAbsolutePath(
-		startsAbsolute
-			? joinUnderRoot(fileRootPath, parsed.relativePath)
-			: joinUnderRoot(sourceDirectoryPath, parsed.relativePath),
-	);
+	const path = decodeURIComponent(splitFileHref(parsed.rawHref).path);
+	const basePath = isAbsolutePath(path) ? fileRootPath : sourceDirectoryPath;
+	const targetPath = normalizeAbsolutePath(joinUnderRoot(basePath, parsed.relativePath));
 	if (!targetPath || !isWithinRoot(targetPath, fileRootPath)) return null;
-
-	const relativePath = relativeFromRoot(targetPath, fileRootPath);
-	if (!relativePath) return null;
 
 	return {
 		fileRootPath,
-		relativePath,
+		relativePath: relativeFromRoot(targetPath, fileRootPath),
 		line: parsed.line,
 		col: parsed.col,
 	};

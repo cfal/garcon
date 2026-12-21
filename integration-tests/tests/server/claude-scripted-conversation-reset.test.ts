@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import type { AgentRunFailedMessage } from '../../../common/ws-events.js';
+import type { AgentRunFailedMessage } from '../../../contract/ws-events.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -18,10 +18,6 @@ import {
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
 
-// The real CLI executes a forwarded /clear in print/stream-json mode and answers with a
-// conversation_reset frame (CLI >= 2.1.229). The runtime must fail the clearing turn with an
-// actionable message and keep the chat's native binding so the durable transcript keeps naming
-// a session the next turn can resume.
 describe('scripted Claude conversation reset', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
 

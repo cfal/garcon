@@ -1,6 +1,23 @@
 # Integration Tests
 
-Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. Antigravity has a [separately pinned installer](../scripts/install-antigravity-cli.ts).
+Run `bun run setup:integration` from the repository root to install the exact Claude Code, Codex, OpenCode, and Pi versions in [package.json](./package.json). Normal Garcon setup skips these test dependencies. CI runs the real CLIs against scripted models: a PR that updates a pin and [lockfile](./bun.lock) tests the new version, while an upstream release alone does not. [Antigravity](../scripts/install-antigravity-cli.ts) and [Vercel fx](../scripts/install-fx-cli.ts) have separately pinned installers.
+
+Integration fixtures default to Rust and fail if the binaries are missing. Build the controller, executor and CLI before running the suites. The controller and executor each launch their own [evaluator child](../docs/cli.md#python-evaluator).
+
+```sh
+cargo build --locked --release -p garcon-controller -p garcon-executor -p garcon-cli
+cargo build --locked --release -p garcon-cli --example ipc-restart-probe
+export GARCON_TEST_RUST_CLI_PROBE="$PWD/target/release/examples/ipc-restart-probe"
+```
+
+To run only the pinned fx conformance cases on Linux x86_64, use the built binaries above:
+
+```sh
+export FX_BIN="$(bun scripts/install-fx-cli.ts)"
+GARCON_SACS_DRIVERS=fx bun run --cwd integration-tests test:sacs
+```
+
+Set `GARCON_TEST_EXECUTION_BACKEND` to `remote-controller-dials` or `remote-executor-dials` to exercise an executor link instead of managed Local. The fixture supplies its own fx profile and model endpoint; it does not use your login.
 
 This suite validates Garcon across real process and transport boundaries. It starts an isolated Garcon server, drives its HTTP and WebSocket contracts through a typed client, and uses deterministic OpenAI-compatible and Anthropic Messages fake providers. The E2E lane adds the production SPA and Lightpanda; the Chromium lane owns rendered layout and browser geometry.
 
@@ -48,7 +65,7 @@ Use `withIntegrationFixture` so every test receives fresh config, workspace, pro
 
 Controllers bind `0.0.0.0` with authentication enabled. Each fixture seeds random credentials before startup, and its HTTP, WebSocket, and browser clients authenticate automatically. Use `fixture.client.fetch()` for raw controller requests; plain `fetch()` remains unauthenticated for negative tests. Controller restarts preserve the fixture's signing secret so existing browser tokens remain valid.
 
-For additional Chromium contexts, call `authenticateChromiumContext(context, integration)` before navigation. Playwright `page.request` calls do not inherit browser local storage; use the authenticated fixture client or pass `Authorization: Bearer ${integration.garcon.authToken}` explicitly. Raw WebSocket upgrades must pass `webSocketProtocolsForAuth(integration.garcon.authToken)` from `common/ws-auth.ts`.
+For additional Chromium contexts, call `authenticateChromiumContext(context, integration)` before navigation. Playwright `page.request` calls do not inherit browser local storage; use the authenticated fixture client or pass `Authorization: Bearer ${integration.garcon.authToken}` explicitly. Raw WebSocket upgrades must pass `webSocketProtocolsForAuth(integration.garcon.authToken)` from `contract/ws-auth.ts`.
 
 ```ts
 test('preserves the invariant', async () => {
@@ -81,11 +98,11 @@ Await IO before asserting on it. Bun 1.4.2's pending `.resolves`/`.rejects` matc
 
 ## Executor Parity
 
-`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `in-process`, `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI shards each lane four ways; SACS runs separately in all three modes. No live credentials are needed.
+`support/server-suite-inventory.ts` is the shared Local and remote suite inventory. New server suites run in all three lanes by default: `local` (the controller's managed Local worker), `remote-controller-dials`, and `remote-executor-dials`. Explicit, reasoned exceptions run once for controller-only behavior, test infrastructure, or suites that already own their backend matrix. CI runs four shards each for Local and controller-dials and three for executor-dials. SACS runs separately in all three modes. Local shard 1 typechecks the entire integration suite, including browser tests. No live credentials are needed.
 
 ```bash
 GARCON_TEST_EXECUTION_BACKEND=remote-controller-dials bun run --cwd integration-tests test:server:lane
-GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-tests test:server:lane --shard=1/4
+GARCON_TEST_EXECUTION_BACKEND=remote-executor-dials bun run --cwd integration-tests test:server:lane --shard=1/3
 bun run --cwd integration-tests test:server:lane --list
 ```
 
@@ -129,6 +146,7 @@ Lightpanda 0.3.5 logs uncaught timer exceptions without emitting CDP `pageerror`
 - Assert exact chat, turn, request, and queue-entry identities when races are possible. Count duplicate-sensitive transcript rows explicitly.
 - Keep each test focused on one invariant. Split unrelated workflows instead of building a long scenario that obscures the failing boundary.
 - Use the fixture wrappers for teardown. Do not manually kill Garcon or Lightpanda processes.
+- On Linux, fixture teardown reaps and reports processes left behind. Rust-side strays after graceful shutdown fail the test by default; `GARCON_TEST_FAIL_ON_STRAYS=0` disables failure, not reaping or reporting. Original-side strays and strays that may belong to a deliberately crashed process are reported only.
 - Consume every fake-provider response plan and release or explicitly abort every hold. Cleanup intentionally fails on unused plans, protocol violations, leaked holds, or unexpected process exits.
 - Both browser fixture wrappers reject unexpected page exceptions and console errors after successful scenarios. Keep mid-scenario `assertNoBrowserErrors()` checks where useful. For deliberate outages or revocations, wrap only the fault/recovery operation in `withExpectedConsoleErrors(messages, run)`, using exact console messages or full-message regexes. The operation must assert recovery independently; zero or repeated matching diagnostics are allowed, since network failures do not map one-to-one to browser logs. Prior errors, page exceptions, unrelated diagnostics, and later errors remain fatal. When logging itself is the contract, `consumeExpectedBrowserErrors(messages)` validates an exact batch, including duplicates. Chromium also observes sibling pages. Register additional contexts with `fixture.watchBrowserErrors(context)` before creating pages. Do not swallow protocol, cleanup, or shutdown failures.
 - Do not commit generated files under `artifacts/`. Successful runs remove their temporary directories automatically.
@@ -162,7 +180,7 @@ bun run check
 bun run test
 ```
 
-`bun run test:integration` runs the deterministic server integration lane but not the credential-backed live-provider or Lightpanda lanes. The root `bun run test` command runs the server and web unit suites, so run the integration commands explicitly while developing cross-boundary changes. Credential-backed suites use the separate `test:live` and `test:live:<provider>` commands; do not run them locally unless actively changing those tests, and rely on the PR CI live-provider gate otherwise. The live Claude and Codex lanes use agent-specific secrets, low effort, and their pinned test-only CLIs. Claude requires `CLAUDE_TESTING_KEY`, `CLAUDE_TESTING_BASE_URL`, and `CLAUDE_TESTING_MODEL`; Codex requires `CODEX_TESTING_KEY`, `CODEX_TESTING_BASE_URL`, and `CODEX_TESTING_MODEL`. Store these values as repository secrets, not public workflow literals, variables, or documentation. Codex appends `/responses` to its configured API base URL through the pinned CLI's credential proxy, which receives the key only on stdin and keeps it out of Codex's environment and files. CI masks all configuration values and blocks diagnostic uploads that contain them. Scripted-model tests inject synthetic configuration and require no live secrets. The live OpenCode lane requires `DEEPSEEK_TESTING_KEY` and defaults to the pinned test-only OpenCode binary with `deepseek/deepseek-v4-flash`; `OPENCODE_TESTING_PROVIDER=openai` (with `OPENAI_TESTING_KEY`) and `OPENCODE_TESTING_MODEL` select another supported provider or model. All live lanes use a temporary provider home without changing the user's CLI login and redact failure diagnostics that omit provider content and server logs. The E2E fixture requires a current production build at `web/build/index.html` and an executable `LIGHTPANDA_BIN`. CI pins and verifies the Lightpanda binary in `.github/workflows/integration-tests.yml`.
+`bun run test:integration` runs the deterministic server integration lane but not the credential-backed live-provider or Lightpanda lanes. The root `bun run test` command runs the server and web unit suites, so run the integration commands explicitly while developing cross-boundary changes. Credential-backed suites use the separate `test:live` and `test:live:<provider>` commands; do not run them locally unless actively changing those tests, and rely on the PR CI live-provider gate otherwise. The live Claude and Codex lanes use agent-specific secrets, low effort, and their pinned test-only CLIs. Claude requires `CLAUDE_TESTING_KEY`, `CLAUDE_TESTING_BASE_URL`, and `CLAUDE_TESTING_MODEL`; Codex requires `CODEX_TESTING_KEY`, `CODEX_TESTING_BASE_URL`, and `CODEX_TESTING_MODEL`. Store these values as repository secrets, not public workflow literals, variables, or documentation. Codex appends `/responses` to its configured API base URL through the pinned CLI's credential proxy, which receives the key only on stdin and keeps it out of Codex's environment and files. CI masks all configuration values and blocks diagnostic uploads that contain them. Scripted-model tests inject synthetic configuration and require no live secrets. The live OpenCode lane requires `DEEPSEEK_TESTING_KEY` and defaults to the pinned test-only OpenCode binary with `deepseek/deepseek-v4-flash`; `OPENCODE_TESTING_PROVIDER=openai` (with `OPENAI_TESTING_KEY`) and `OPENCODE_TESTING_MODEL` select another supported provider or model. All live lanes use a temporary provider home without changing the user's CLI login and redact failure diagnostics that omit provider content and server logs. The E2E fixture requires a current production build at `web/build/index.html` and an executable `LIGHTPANDA_BIN`. CI pins the Lightpanda binary in `.github/workflows/integration-tests.yml`: it downloads the pinned release asset, falls back to the same binary in the project's `lightpanda/browser` image pinned by digest when that download fails, and verifies the pinned SHA-256 on either path, including a cached copy.
 
 Focused runs are useful while iterating:
 
@@ -175,7 +193,7 @@ bun test --max-concurrency=1 --timeout=120000 tests/chromium/transcript-virtuali
 
 Keep the configured single-test concurrency. The suites exercise process lifecycle and ordered race scenarios deliberately.
 
-CI splits Chromium files across two runners, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/2`; omit `--shard` to run the full suite.
+CI splits Chromium files across three runners, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
 
 The separate WebKit CI lane installs Playwright WebKit with its system dependencies and runs a focused desktop/touch-viewport smoke. Install it locally with `bunx playwright install --with-deps webkit` from `integration-tests/`. This checks another browser engine on Linux, not native Safari, iOS, or macOS. Chromium remains the full rendered-geometry lane.
 

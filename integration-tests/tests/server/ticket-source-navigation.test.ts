@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { parseTicketHistoryPage } from '../../../common/ticket-responses.js';
+import { parseTicketHistoryPage } from '../../../contract/ticket-responses.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { createTicketSource, resolveTicketSource } from '../../support/ticket-source-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';

@@ -1,4 +1,4 @@
-import { access, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { access, copyFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
 import { Database } from 'bun:sqlite';
 import {
@@ -25,10 +25,21 @@ import {
 import { geminiText } from '../../support/fake-gemini-model.js';
 import {
   ANTIGRAVITY_BINARY,
+  antigravityAgentSessionId,
+  antigravityConversationPath,
+  hideAntigravityConversation,
+  moveAntigravityConversation,
   scriptedAntigravityRunRequest,
   scriptedAntigravityStartRequest,
   startScriptedAntigravityTestEnvironment,
 } from '../../support/scripted-antigravity.js';
+import {
+  FX_BINARY,
+  fxNativeSession,
+  scriptedFxRunRequest,
+  scriptedFxStartRequest,
+  startScriptedFxTestEnvironment,
+} from '../../support/scripted-fx.js';
 import {
   waitForPersistedChat,
   waitForPersistedNativeSession,
@@ -40,15 +51,13 @@ import type {
   SacsDriverEnvironment,
   SacsDriverFactory,
   SacsHeldTurn,
-  SacsLegacyHistoryImportFacet,
-  SacsLegacyTranscriptRow,
   SacsModelRequest,
   SacsNativeForkingFacet,
   SacsNativeHistoryImportFacet,
   SacsPreparedHistorySource,
 } from './driver.js';
 
-const STEERING = { kind: 'steering' } as const;
+const STEERING = { kind: 'steering', acknowledgement: 'during-model-hold' } as const;
 const NATIVE_SESSIONS = { kind: 'native-sessions' } as const;
 
 async function fileExists(path: string): Promise<boolean> {
@@ -145,9 +154,6 @@ function filesystemHistorySource(
   };
 }
 
-// Dropping every native line containing the marker removes the identities the
-// integration would resolve a fork boundary from, without disturbing the rest
-// of the session record.
 function pathBackedForkingFacet(agentId: string): SacsNativeForkingFacet {
   return {
     kind: 'native-forking',
@@ -200,16 +206,6 @@ const openCodeForkingFacet: SacsNativeForkingFacet = {
     }
   },
 };
-
-function legacyHistoryImport(
-  prepare: SacsHistorySourcePreparer,
-): SacsLegacyHistoryImportFacet {
-  return {
-    kind: 'legacy-history-import',
-    directoryScoped: null,
-    prepare: (fixture, chatId) => prepare(fixture, chatId),
-  };
-}
 
 function nativeHistoryImport(
   prepare: SacsHistorySourcePreparer,
@@ -346,43 +342,71 @@ async function prepareOpenCodeHistorySource(
 
 type OpenCodeStoredRow = Record<string, string | number | bigint | null | Uint8Array>;
 
-const openCodeLegacyHistoryImport: SacsLegacyHistoryImportFacet = {
-  kind: 'legacy-history-import',
-  directoryScoped: {
-    async moveBindingToDifferentDirectory(fixture, chatId) {
-      const registryPath = join(fixture.dirs.workspace, 'chats.json');
-      const rebindProjectPath = async (
-        update: (chat: Record<string, unknown>) => void,
-      ) => {
-        const registry = JSON.parse(await readFile(registryPath, 'utf8')) as {
-          sessions?: Record<string, Record<string, unknown>>;
-        };
-        const chat = registry.sessions?.[chatId];
-        if (!chat) throw new Error(`SACS chat ${chatId} is missing from the registry.`);
-        update(chat);
-        await writeFile(registryPath, JSON.stringify(registry));
-        return chat;
-      };
-      const projectPath = join(fixture.dirs.root, 'opencode-other-project');
-      await mkdir(projectPath, { recursive: true });
-      let originalProjectPath: unknown;
-      await rebindProjectPath((chat) => {
-        originalProjectPath = chat.projectPath;
-        chat.projectPath = projectPath;
-      });
-      return {
-        async restore() {
-          await rebindProjectPath((chat) => {
-            chat.projectPath = originalProjectPath;
-          });
-        },
-      };
-    },
+const openCodeNativeHistoryImport = nativeHistoryImport(prepareOpenCodeHistorySource);
+
+const antigravityForkingFacet: SacsNativeForkingFacet = {
+  kind: 'native-forking',
+  pointForks: true,
+  async unsettle(fixture, chatId) {
+    const sessionId = await antigravityAgentSessionId(fixture, chatId);
+    await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
   },
-  prepare: prepareOpenCodeHistorySource,
 };
 
-const openCodeNativeHistoryImport = nativeHistoryImport(prepareOpenCodeHistorySource);
+async function prepareAntigravityHistorySource(
+  fixture: IntegrationFixture,
+  chatId: string,
+): Promise<SacsPreparedHistorySource> {
+  const sessionId = await antigravityAgentSessionId(fixture, chatId);
+  const path = antigravityConversationPath(fixture.executionDirs.home, sessionId);
+  const deadline = Date.now() + 5_000;
+  while (!await fileExists(path)) {
+    if (Date.now() >= deadline) {
+      throw new Error(`SACS Antigravity chat ${chatId} did not materialize its native history.`);
+    }
+    await Bun.sleep(20);
+  }
+  let aside: string | null = null;
+  const setAside = async () => {
+    aside ??= await hideAntigravityConversation(fixture.executionDirs.home, sessionId);
+    return aside;
+  };
+  return {
+    async corrupt() {
+      await setAside();
+      await mkdir(dirname(path), { recursive: true });
+      await writeFile(path, 'Synthetic corrupt Antigravity history', 'utf8');
+    },
+    async empty() {
+      const moved = await setAside();
+      await mkdir(dirname(path), { recursive: true });
+      await copyFile(moved, path);
+      await copyFile(`${moved}-wal`, `${path}-wal`).catch(() => undefined);
+      const database = new Database(path, { strict: true });
+      try {
+        database.transaction(() => {
+          for (const table of ['steps', 'gen_metadata', 'executor_metadata']) {
+            database.query(`DELETE FROM ${table}`).run();
+          }
+        })();
+      } finally {
+        database.close();
+      }
+    },
+    async restore() {
+      if (!aside) throw new Error(`SACS Antigravity history ${path} was not set aside before restore.`);
+      for (const suffix of ['', '-wal', '-shm']) {
+        await rm(`${path}${suffix}`, { force: true });
+      }
+      await moveAntigravityConversation(aside, path);
+    },
+    async remove() {
+      await setAside();
+    },
+  };
+}
+
+const antigravityNativeHistoryImport = nativeHistoryImport(prepareAntigravityHistorySource);
 
 function directHistorySource(agentId: string): SacsHistorySourcePreparer {
   return async (fixture, chatId) => {
@@ -418,6 +442,35 @@ function heldTurn(held: { readonly requested: Promise<unknown>; release(): void 
     allowCancellation: () => {},
     release: () => held.release(),
   };
+}
+
+async function prepareFxHistorySource(
+  fixture: IntegrationFixture,
+  chatId: string,
+): Promise<SacsPreparedHistorySource> {
+  const { directory, logPath } = await fxNativeSession(fixture, chatId);
+  const original = await readFile(logPath);
+  const lines = original.toString('utf8').split('\n');
+  const firstTurn = lines.findIndex((line) => recordKind(line) === 'turn_started');
+  if (firstTurn <= 0) throw new Error(`SACS fx source ${logPath} has no turn to clear.`);
+  const writeLog = async (contents: string | Uint8Array) => {
+    await rm(logPath, { force: true });
+    await writeFile(logPath, contents, { mode: 0o600 });
+  };
+  return {
+    corrupt: () => writeLog('{ not a native fx record\n'),
+    empty: () => writeLog(`${lines.slice(0, firstTurn).join('\n')}\n`),
+    restore: () => writeLog(original),
+    remove: () => rm(directory, { recursive: true, force: true }),
+  };
+}
+
+function recordKind(line: string): unknown {
+  try {
+    return (JSON.parse(line) as { kind?: unknown }).kind;
+  } catch {
+    return undefined;
+  }
 }
 
 const claudeHistorySource = filesystemHistorySource('claude');
@@ -461,7 +514,6 @@ const claudeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(claudeHistorySource),
-  legacyHistoryImport: legacyHistoryImport(claudeHistorySource),
   forking: pathBackedForkingFacet('claude'),
   async start() {
     const environment = await startScriptedClaudeTestEnvironment();
@@ -490,7 +542,6 @@ const codexDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(codexHistorySource),
-  legacyHistoryImport: legacyHistoryImport(codexHistorySource),
   forking: { kind: 'native-forking', pointForks: false },
   async start() {
     const environment = await startScriptedCodexTestEnvironment();
@@ -525,7 +576,6 @@ const piDriver: SacsDriverFactory = {
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: nativeHistoryImport(piHistorySource),
   forking: null,
-  legacyHistoryImport: legacyHistoryImport(piHistorySource),
   async start() {
     const environment = startScriptedPiTestEnvironment();
     return {
@@ -557,16 +607,13 @@ const piDriver: SacsDriverFactory = {
   },
 };
 
-// Antigravity has no pre-ledger chats to adopt and no parseable native history,
-// so it registers neither import facet; native forking is unavailable over ACP.
 const antigravityDriver: SacsDriverFactory = {
   id: 'antigravity',
   label: 'Antigravity',
-  steering: null,
+  steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
-  nativeHistoryImport: null,
-  legacyHistoryImport: null,
-  forking: null,
+  nativeHistoryImport: antigravityNativeHistoryImport,
+  forking: antigravityForkingFacet,
   async start() {
     const environment = startScriptedAntigravityTestEnvironment();
     return {
@@ -579,9 +626,36 @@ const antigravityDriver: SacsDriverFactory = {
       startRequest: (_fixture, input) => scriptedAntigravityStartRequest(input),
       runRequest: (_fixture, input) => scriptedAntigravityRunRequest(input),
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
-      // A cooperative cancel abandons the held model request, so no tool step is needed.
       holdInterruptibleAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([geminiText(content)])),
       scriptAssistant: (_fixture, content) => environment.model.scriptTurn([geminiText(content)]),
+      ...scriptedModelControls(environment.model),
+      dispose: () => environment.dispose(),
+    } satisfies SacsDriverEnvironment;
+  },
+};
+
+const fxDriver: SacsDriverFactory = {
+  id: 'fx',
+  label: 'Vercel fx',
+  steering: { kind: 'steering', acknowledgement: 'after-model-release' },
+  nativeSessions: NATIVE_SESSIONS,
+  nativeHistoryImport: nativeHistoryImport(prepareFxHistorySource),
+  forking: null,
+  async start() {
+    const environment = startScriptedFxTestEnvironment();
+    const holdAssistant = (_fixture: IntegrationFixture, content: string) =>
+      heldTurn(environment.model.scriptHeldTurn([chatCompletionsText(content)]));
+    return {
+      id: 'fx',
+      label: 'Vercel fx',
+      fixtureOptions: environment.fixtureOptions,
+      startRequest: (_fixture, input) => scriptedFxStartRequest(input),
+      runRequest: (_fixture, input) => scriptedFxRunRequest(input),
+      holdAssistant,
+      holdInterruptibleAssistant: holdAssistant,
+      scriptAssistant: (_fixture, content) => environment.model.scriptTurn([
+        chatCompletionsText(content),
+      ]),
       ...scriptedModelControls(environment.model),
       dispose: () => environment.dispose(),
     } satisfies SacsDriverEnvironment;
@@ -594,19 +668,13 @@ const openCodeDriver: SacsDriverFactory = {
   steering: STEERING,
   nativeSessions: NATIVE_SESSIONS,
   nativeHistoryImport: openCodeNativeHistoryImport,
-  legacyHistoryImport: openCodeLegacyHistoryImport,
   forking: openCodeForkingFacet,
   async start() {
     const environment = startScriptedOpenCodeTestEnvironment();
     return {
       id: 'opencode',
       label: 'OpenCode',
-      fixtureOptions: {
-        resolveServerEnvironment: environment.resolveServerEnvironment,
-        prepareWorkspace: environment.prepareWorkspace,
-        afterGarconStop: environment.afterGarconStop,
-        extraDiagnostics: environment.extraDiagnostics,
-      },
+      fixtureOptions: environment,
       startRequest: (_fixture, input) => scriptedOpenCodeStartRequest(input),
       runRequest: (_fixture, input) => scriptedOpenCodeRunRequest(input),
       holdAssistant: (_fixture, content) => heldTurn(environment.model.scriptHeldTurn([
@@ -655,7 +723,6 @@ function directDriver(
     nativeSessions: NATIVE_SESSIONS,
     nativeHistoryImport: nativeHistoryImport(directHistorySource(id)),
     forking: null,
-    legacyHistoryImport: null,
     async start() {
       const holdAssistant = (fixture: IntegrationFixture, content: string): SacsHeldTurn => {
         const held = selectProvider(fixture).holdNext({});
@@ -723,7 +790,7 @@ const directAnthropicDriver = directDriver(
   (fixture) => fixture.fakeProviders.anthropic,
 );
 
-export const sacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
+export const allSacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
   claudeDriver,
   codexDriver,
   directOpenAiResponsesDriver,
@@ -731,6 +798,20 @@ export const sacsScriptedDriverFactories: readonly SacsDriverFactory[] = [
   directAnthropicDriver,
   ...(process.platform === 'linux' ? [openCodeDriver] : []),
   piDriver,
-  // Runs wherever the pinned agy binary is installed; CI installs it.
   ...(ANTIGRAVITY_BINARY ? [antigravityDriver] : []),
+  ...(FX_BINARY ? [fxDriver] : []),
 ];
+
+function selectScriptedDrivers(selection: string | undefined): readonly SacsDriverFactory[] {
+  if (selection === undefined) return allSacsScriptedDriverFactories;
+  const requested = new Set(selection.split(',').map((id) => id.trim()));
+  const available = allSacsScriptedDriverFactories.map((driver) => driver.id);
+  for (const id of requested) {
+    if (!available.includes(id)) {
+      throw new Error(`GARCON_SACS_DRIVERS names an unknown or unavailable driver: ${JSON.stringify(id)} (available: ${available.join(', ')})`);
+    }
+  }
+  return allSacsScriptedDriverFactories.filter((driver) => requested.has(driver.id));
+}
+
+export const sacsScriptedDriverFactories = selectScriptedDrivers(process.env.GARCON_SACS_DRIVERS);

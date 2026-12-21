@@ -1,5 +1,13 @@
 <script lang="ts">
 	import { onDestroy, untrack } from 'svelte';
+	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
+	import type { ScriptPolicySession, LiveScriptPolicyTarget } from '$lib/chat/conversation/script-policy-session.svelte.js';
+	import type { ScriptActivityPhase } from '$shared/script-permissions';
+	import {
+		scriptActivityStateFor,
+		scriptPolicyTargetMatchesCurrent,
+	} from './script-command-status.js';
+	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
 	import type { PermissionDecisionPayload } from '$shared/chat-command-contracts';
@@ -14,6 +22,7 @@
 		CHAT_MAX_WIDTH_FEED_CONTENT_CLASS,
 		CHAT_MAX_WIDTH_FEED_VIEWPORT_CLASS,
 	} from '$lib/chat/conversation/chat-max-width.js';
+	import { delayedLoading } from '../delayed-loading.svelte.js';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
@@ -41,15 +50,20 @@
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import { ConversationFeedItemState } from './ConversationFeedItemState.svelte.js';
 	import { ConversationToolGroupState } from './ConversationToolGroupState.svelte.js';
-	import { virtualItems as selectVirtualItems } from '$lib/virt/virtual-list-types.js';
+	import { ConversationRetainedRowLookup } from './conversation-retained-row-lookup.js';
 	import {
 		ConversationFeedAnnouncementBatcher,
 		ConversationFeedAnnouncerState,
 	} from './conversation-feed-announcer.js';
+	import type {
+		ScriptRequestLoadStatus,
+		ScriptRequestTarget,
+	} from '$lib/chat/transcript/transcript-anchor-demand.js';
 
 	const EMPTY_PENDING_PERMISSIONS: PendingPermissionRequest[] = [];
 	const EMPTY_TOOL_MEMBER_IDS: ReadonlySet<string> = new Set();
 	const EMPTY_PROTECTED_KEYS: readonly string[] = [];
+	const EMPTY_SCRIPT_ACTIVITIES: ReadonlyMap<string, ScriptActivityPhase> = new Map();
 
 	interface Props {
 		itemState?: ConversationFeedItemState;
@@ -65,10 +79,10 @@
 		) => void;
 		onExitPlanMode?: (permissionOccurrenceId: string, choice: string, plan: string) => void;
 		pendingPermissionRequests?: readonly PendingPermissionRequest[];
+		scriptPolicyTarget?: LiveScriptPolicyTarget;
 		onRetry?: () => void;
 		onLoadEarlier?: () => void;
 		onLoadLater?: () => void;
-		reserveComposerCapSpace?: boolean;
 		isPreparingInitialScroll?: boolean;
 		isProcessing?: boolean;
 		onForkChat?: (upToSeq?: number) => void;
@@ -80,7 +94,6 @@
 		pinnedToBottom: boolean;
 		surfaceIdentity: string;
 		onViewportPortChange?: (port: ConversationViewportPort | null) => void;
-		onRegisterPrepareHide?: (prepare: (() => void) | null) => void;
 		onPresentationPortChange?: (port: ConversationFeedPresentationPort | null) => void;
 		onInitialEndRestored?: () => void;
 		onCoverageChange?: () => void;
@@ -98,10 +111,10 @@
 		onPermissionDecision,
 		onExitPlanMode,
 		pendingPermissionRequests = [],
+		scriptPolicyTarget,
 		onRetry,
 		onLoadEarlier = () => {},
 		onLoadLater = () => {},
-		reserveComposerCapSpace = false,
 		isPreparingInitialScroll = false,
 		isProcessing = false,
 		onForkChat,
@@ -113,7 +126,6 @@
 		pinnedToBottom,
 		surfaceIdentity,
 		onViewportPortChange,
-		onRegisterPrepareHide,
 		onPresentationPortChange,
 		onInitialEndRestored,
 	}: Props = $props();
@@ -121,6 +133,40 @@
 	const chatState = $derived(transcript);
 	const localSettings = getLocalSettings();
 	const remoteSettings = getRemoteSettings();
+	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
+	const scriptPolicyTargetCurrent = $derived(
+		scriptPolicyTargetMatchesCurrent(
+			scriptPolicy,
+			scriptPolicyTarget,
+			isVisible,
+			chatState.activeChatId,
+			chatState.transcriptViewId,
+		),
+	);
+	const currentScriptApproval = $derived(
+		scriptPolicyTargetCurrent ? scriptPolicy?.snapshot?.approval ?? null : null,
+	);
+	const scriptActivityState = $derived(
+		scriptActivityStateFor(
+			scriptPolicy,
+			scriptPolicyTarget,
+			isVisible,
+			chatState.activeChatId,
+			chatState.transcriptViewId,
+		),
+	);
+	const scriptActivities = $derived(
+		scriptActivityState.status === 'fresh'
+			? new Map(
+					scriptActivityState.activities.map(
+						(activity) => [activity.toolId, activity.phase] as const,
+					),
+				)
+			: EMPTY_SCRIPT_ACTIVITIES,
+	);
+	async function loadScriptRequest(target: ScriptRequestTarget): Promise<ScriptRequestLoadStatus> {
+		return chatState.loadScriptRequestWindow(target);
+	}
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
@@ -189,10 +235,13 @@
 			CHAT_FEED_CONTENT_BASE_CLASS,
 			CHAT_MAX_WIDTH_FEED_CONTENT_CLASS[localSettings.chatMaxWidth],
 			chatState.displayMessageCount > 0 && 'min-h-full justify-end',
-			chatState.displayMessageCount === 0 && 'pt-3 sm:pt-4',
-			chatState.displayMessageCount === 0 && (reserveComposerCapSpace ? 'pb-14' : 'pb-3 sm:pb-4'),
+			chatState.displayMessageCount === 0 && 'py-3 sm:py-4',
 			isPreparingInitialScroll && 'invisible',
 		),
+	);
+	const waitingForMessages = $derived(chatState.isLoadingMessages && chatState.displayMessageCount === 0);
+	const showInitialLoading = delayedLoading(() =>
+		isVisible && (waitingForMessages || isPreparingInitialScroll) ? chatContext.chatId : null,
 	);
 	const showEarlierLoadingStatus = $derived(
 		!isPreparingInitialScroll &&
@@ -211,6 +260,7 @@
 	const projectionState = new ConversationFeedProjectionState();
 	const retention = new ConversationFeedRetentionState();
 	const toolGroups = new ConversationToolGroupState();
+	const retainedRows = new ConversationRetainedRowLookup();
 	const revealWaiters = new Map<
 		symbol,
 		{ rowId: string; surfaceIdentity: string; resolve: (result: 'applied' | 'cancelled') => void }
@@ -270,6 +320,10 @@
 	const projectionInput: ConversationFeedProjectionInput = $derived({
 		surfaceIdentity,
 		rows: chatState.visibleRows,
+		chatId: chatState.activeChatId ?? chatContext.chatId,
+		bindingStartOrdinal: chatState.rowIndex.lastOwnershipBoundary > 0
+			? chatState.rowIndex.lastOwnershipBoundary
+			: undefined,
 		mutationClock: chatState.feedMutationClock,
 		hiddenToolTypes: localSettings.hiddenToolTypes,
 		hiddenBashCommands,
@@ -285,12 +339,13 @@
 		showRefreshError: chatState.loadStatus === 'error' && chatState.displayMessageCount > 0,
 		earlierBoundary: earlierBoundaryMode(),
 		showLaterBoundary: chatState.hasLaterMessages || chatState.pageStates.later.status !== 'idle',
-		reserveComposerCapSpace,
 		transcriptViewId: chatState.getCursor().transcriptViewId,
 		pendingPermissions:
 			projectedPendingPermissionRequests.length > 0 && onPermissionDecision
 				? projectedPendingPermissionRequests
 				: EMPTY_PENDING_PERMISSIONS,
+		scriptApprovalId: currentScriptApproval?.approvalId,
+		scriptActivities,
 	});
 	let projection = $state.raw(projectionState.reconcile(untrack(() => projectionInput)));
 	let virtualRoot: HTMLDivElement | null = $state(null);
@@ -353,7 +408,7 @@
 	});
 	const virtualSnapshot = $derived(virtualController.snapshot);
 	const renderedIndexes = $derived(virtualController.renderedIndexes(virtualSnapshot));
-	const virtualItems = $derived(selectVirtualItems(virtualSnapshot, renderedIndexes));
+	const positions = $derived(virtualSnapshot.positions);
 
 	$effect(() => {
 		if (!isVisible) return;
@@ -364,11 +419,8 @@
 	$effect.pre(() => {
 		if (!isVisible) return;
 		const validRowIds = toolGroups.expandedMemberIds.size > 0 || itemState.hasDisclosureOverrides
-			? new Set(chatState.visibleRows.map((row) => row.id)) : new Set<string>();
-		toolGroups.reconcile(
-			surfaceIdentity,
-			validRowIds,
-		);
+			? retainedRows.forRows(chatState.visibleRows) : retainedRows.clear();
+		toolGroups.reconcile(surfaceIdentity, validRowIds);
 		const input = projectionInput;
 		const pendingPermissionOccurrences = new Set(
 			activePendingPermissionRequests.map((request) => request.permissionOccurrenceId),
@@ -420,11 +472,6 @@
 	});
 
 	$effect(() => {
-		onRegisterPrepareHide?.(prepareForHide);
-		return () => onRegisterPrepareHide?.(null);
-	});
-
-	$effect(() => {
 		if (!isVisible) return;
 		return retention.observeSelection({
 			get root() {
@@ -453,14 +500,7 @@
 </script>
 
 {#snippet feedContent()}
-	{#if chatState.isLoadingMessages && chatState.displayMessageCount === 0}
-		<div class="text-center text-muted-foreground mt-8">
-			<div class="flex items-center justify-center space-x-2">
-				<Loader2 class="h-4 w-4 animate-spin" />
-				<p>{m.chat_chat_loading_chat_messages()}</p>
-			</div>
-		</div>
-	{:else if chatState.loadStatus === 'error' && chatState.displayMessageCount === 0}
+	{#if chatState.loadStatus === 'error' && chatState.displayMessageCount === 0}
 		<div class="text-center text-muted-foreground mt-8">
 			<div class="flex items-center justify-center space-x-2">
 				<TriangleAlert class="h-4 w-4 text-destructive" />
@@ -476,7 +516,7 @@
 				</Button>
 			{/if}
 		</div>
-	{:else if chatState.displayMessageCount === 0}
+	{:else if chatState.displayMessageCount === 0 && !currentScriptApproval}
 		<div class="text-center text-muted-foreground mt-8">
 			<p class="text-sm">{m.chat_messages_no_messages()}</p>
 			<p class="text-xs mt-1">{m.chat_messages_send_first_message()}</p>
@@ -488,15 +528,16 @@
 			style:height={`${virtualSnapshot.sizerSize}px`}
 			style="overflow-anchor: none;"
 			data-chat-virtual-sizer
-			data-chat-virtual-count={virtualItems.length}
+			data-chat-virtual-count={renderedIndexes.length}
 			data-chat-virtual-model-count={projection.model.items.length}
 			data-chat-virtual-data-revision={projection.projectedDataRevision}
 			data-chat-transcript-entry-count={chatState.entries.length}
 			data-chat-transcript-first-ordinal={chatState.entries[0]?.ordinal}
 			{@attach virtualController.sizer}
 		>
-			{#each virtualItems as virtualItem (virtualItem.key)}
-				{@const itemIndex = projection.model.indexByKey.get(String(virtualItem.key))}
+			{#each renderedIndexes as index (positions.itemAt(index)!.key)}
+				{@const virtualItem = positions.itemAt(index)!}
+				{@const itemIndex = projection.model.indexByKey.get(virtualItem.key)}
 				{@const item = itemIndex === undefined ? undefined : projection.model.items[itemIndex]}
 				{#if item}
 					<ConversationFeedVirtualRow
@@ -524,37 +565,49 @@
 						{onGenerateTitleFromMessage}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
-					/>
+						{scriptActivityState}
+						onLoadScriptRequest={loadScriptRequest}
+					>
+						{#snippet scriptApproval(approvalId)}
+							{#if scriptPolicy && currentScriptApproval?.approvalId === approvalId}
+								<ScriptApprovalRequest session={scriptPolicy} approval={currentScriptApproval} />
+							{/if}
+						{/snippet}
+					</ConversationFeedVirtualRow>
 				{/if}
 			{/each}
 		</div>
 	{/if}
 {/snippet}
 
+{#if scriptPolicyTarget}
+	<ScriptPolicyScope
+		target={scriptPolicyTarget}
+		active={isVisible}
+		onSession={(session) => { scriptPolicy = session; }}
+	/>
+{/if}
+
 <ScrollAreaPrimitive.Root
 	type={localSettings.autoHideChatScrollbar ? 'scroll' : 'auto'}
 	class={feedScrollAreaClass}
 	data-chat-scrollbar-auto-hide={localSettings.autoHideChatScrollbar}
 >
-	{#if isPreparingInitialScroll}
+	{#if showInitialLoading() || showEarlierLoadingStatus}
 		<div
-			class="pointer-events-none absolute inset-x-0 top-8 z-10 flex items-center justify-center text-muted-foreground"
-		>
-			<div class="flex items-center gap-2 text-sm">
-				<Loader2 class="h-4 w-4 animate-spin" />
-				<span>{m.chat_chat_loading_chat_messages()}</span>
-			</div>
-		</div>
-	{:else if showEarlierLoadingStatus}
-		<!-- Keeps automatic loading outside virtual geometry so prepends cannot move the reading anchor. -->
-		<div
-			class="pointer-events-none absolute left-1/2 top-2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none"
+			class={cn(
+				'pointer-events-none absolute left-1/2 z-10 flex size-8 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-background text-muted-foreground shadow-none',
+				showEarlierLoadingStatus ? 'top-2' : 'top-1/2 -translate-y-1/2',
+			)}
 			role={announcementsEnabled ? 'status' : undefined}
 			aria-live={announcementsEnabled ? 'polite' : 'off'}
-			data-chat-earlier-loading-indicator
+			data-chat-initial-loading-indicator={showEarlierLoadingStatus ? undefined : ''}
+			data-chat-earlier-loading-indicator={showEarlierLoadingStatus ? '' : undefined}
 		>
-			<Loader2 class="size-3.5 animate-spin" aria-hidden="true" />
-			<span class="sr-only">{m.chat_transcript_loading_earlier()}</span>
+			<Loader2 class={cn('size-3.5', !localSettings.reduceMotion && 'motion-safe:animate-spin')} aria-hidden="true" />
+			<span class="sr-only">
+				{showEarlierLoadingStatus ? m.chat_transcript_loading_earlier() : m.chat_chat_loading_chat_messages()}
+			</span>
 		</div>
 	{/if}
 	<ScrollAreaPrimitive.Viewport
@@ -575,7 +628,9 @@
 		{@attach virtualController.viewport}
 	>
 		<div class={feedContentClass} data-chat-feed-content>
-			{@render feedContent()}
+			{#if !waitingForMessages}
+				{@render feedContent()}
+			{/if}
 		</div>
 	</ScrollAreaPrimitive.Viewport>
 	<Scrollbar
@@ -600,6 +655,13 @@
 	>
 		{#key announcement.sequence}<span>{announcement.text}</span>{/key}
 	</div>
+	{#if scriptPolicyTarget}
+		<div class="sr-only" aria-live={announcementsEnabled ? 'polite' : 'off'} aria-atomic="true">
+			{#if currentScriptApproval}
+				{#key currentScriptApproval.approvalId}<span>{m.script_approval_title()}</span>{/key}
+			{/if}
+		</div>
+	{/if}
 </ScrollAreaPrimitive.Root>
 
 <style>
@@ -624,7 +686,6 @@
 		}
 	}
 
-	/* Forced mounting keeps drag capture intact, but an empty track must not intercept input. */
 	:global(
 		[data-chat-scrollbar-auto-hide='true']
 			[data-chat-feed-scrollbar]:not(:has([data-scroll-area-thumb]))

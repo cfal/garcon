@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import type { ScheduleInPromptResponse, ScheduledPromptsSnapshot } from '../../../common/scheduled-prompts.js';
-import type { ScheduledPromptsInvalidatedMessage } from '../../../common/ws-events.js';
+import type { ScheduleInPromptResponse, ScheduledPromptsSnapshot } from '../../../contract/scheduled-prompts.js';
+import type { ScheduledPromptsInvalidatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`literal schedules preserve selection across edits and restart (${executionBackend})`, async () => {
     await withIntegrationFixture(`shell-schedules-${executionBackend}`, async fixture => {
       const cases = [
@@ -63,7 +63,6 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       let revision = loaded.revision;
       const afterIndex = fixture.client.markEvents();
       for (const { chatId, scenario, scheduled } of targets) {
-        // Settings omits the capture when rebuilding an existing-chat target.
         const edited = await fixture.client.put<{ snapshot: ScheduledPromptsSnapshot }>('/api/v1/scheduled-prompts', {
           expectedRevision: revision, id: scheduled.id,
           scheduledPrompt: { target: { type: 'existing-chat', chatId, busyBehavior: 'skip' },

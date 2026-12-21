@@ -7,11 +7,11 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { setTerminalAppearance } from '../../support/terminal-appearance.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
-import { AmpOracleToolUseMessage, CompactionMessage } from '../../../common/chat-types.js';
-import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../common/chat-row-contracts.js';
-import type { ShareChatResponse } from '../../../common/share-types.js';
-import type { SnippetsSnapshot } from '../../../common/snippets.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import { AmpOracleToolUseMessage, CompactionMessage } from '../../../contract/chat-types.js';
+import type { AddChatRowRequest, ChatRowTargetResponse } from '../../../contract/chat-row-contracts.js';
+import type { ShareChatResponse } from '../../../contract/share-types.js';
+import type { SnippetsSnapshot } from '../../../contract/snippets.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 
 const ARTIFACT_DIRECTORY = join(import.meta.dirname, '../../artifacts/chromium');
 
@@ -148,7 +148,7 @@ test.each(['live', 'shared'] as const)('Terminal UI Style gives %s chat event ca
     await integration.client.waitForProcessing(chatId, false);
     await integration.restartGarcon({
       beforeStart: async () => {
-        const ledger = new TranscriptLedgerStore(join(integration.dirs.workspace, 'transcript-ledgers'));
+        const ledger = new LedgerFixture(join(integration.dirs.workspace, 'transcript-ledgers'));
         try {
           const transcriptView = ledger.currentView(chatId)!;
           const at = '2026-01-01T00:00:00.000Z';

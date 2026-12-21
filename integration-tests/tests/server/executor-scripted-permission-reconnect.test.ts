@@ -1,10 +1,11 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
-import type { ChatProcessingUpdatedMessage } from '../../../common/ws-events.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import type { ChatProcessingUpdatedMessage } from '../../../contract/ws-events.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { messagesOfType } from '../../support/chat-assertions.js';
 import { runCli } from '../../support/cli-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
+import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { waitForBulk } from '../../support/executor-bulk-fixture.js';
 import { claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
@@ -12,7 +13,7 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 
-for (const executionBackend of ['remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of remoteBackendsForTrace()) {
   test(`an answer sent during a link blip waits for the executor and reaches a real Claude permission once (${executionBackend})`, async () => {
     const environment = await startScriptedClaudeTestEnvironment();
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
@@ -28,6 +29,9 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
           chatId, projectPath: fixture.dirs.project, command: 'Synthetic permission prompt',
         }));
         const permission = await fixture.client.waitForTransientPermission(chatId, () => true);
+        const orderAt = async () => (await fixture.client.listChats()).sessions[0].activity.activeOrderAt;
+        const beforeDisconnect = await orderAt();
+        expect(beforeDisconnect).toBeString();
         const snapshot = await fixture.client.getChatSnapshot(chatId, 0);
         const control = {
           serverInstanceId: snapshot.transientFeed.serverInstanceId, chatId, runId: permission.runId,
@@ -49,8 +53,8 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         proxy!.refuseConnections();
         proxy!.disconnect();
         const reconnecting = await processingPhase('reconnecting');
+        expect(await orderAt()).toBe(beforeDisconnect);
 
-        // An answer during the gap waits for the executor instead of failing.
         const answering = fixture.client.sendPermissionDecision(decision);
         await Bun.sleep(300);
         expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows.map(row => row.message.type))
@@ -61,8 +65,8 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
         await waitForExecutorReconnect(fixture, cursor);
         expect(await answering).toMatchObject({ commandType: 'permission-decision', chatId, status: 'accepted' });
         const resumed = await processingPhase('running');
+        expect(await orderAt()).toBe(beforeDisconnect);
 
-        // The turn survives the blip; nothing was denied, and the answer counts once.
         expect(fixture.client.events().indexOf(reconnecting)).toBeLessThan(fixture.client.events().indexOf(resumed));
         expect(fixture.client.eventsSince(cursor).some(event => event.type === 'executors-changed'
           && event.executors.some(executor => executor.availability === 'reconnecting'))).toBe(true);

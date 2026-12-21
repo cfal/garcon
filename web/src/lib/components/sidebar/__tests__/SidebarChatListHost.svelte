@@ -5,6 +5,8 @@
 	import { localExecutor } from '$lib/executors/__tests__/fixtures';
 	import SidebarChatList from '../SidebarChatList.svelte';
 	import { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+	import type { SidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 	import { chatOrderGroupFor } from '$shared/chat-filter-query';
 	import { setAppShell, setModelCatalog } from '$lib/context';
 	import { setWorkspaceWindowDndTestContext } from './workspace-window-dnd-test-context.js';
@@ -17,7 +19,6 @@
 		RelativeChatOrderPlacement,
 	} from '$shared/chat-order-contracts';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 
 	interface SidebarChatListHostProps {
@@ -28,9 +29,12 @@
 		onNewChat?: () => void;
 		selectedChatId?: string | null;
 		isMobile?: boolean;
+		isLoading?: boolean;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		collapsedProjectKeys?: ReadonlySet<string>;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
+		workflowControls?: SidebarWorkflowControls;
+		projection?: SidebarChatListProjection;
 		onQuickMove?: (
 			list: PersistedChatOrderGroup,
 			chatId: string,
@@ -38,7 +42,6 @@
 			onSuccess?: () => void,
 			onFailure?: () => void,
 		) => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 	}
 
 	let {
@@ -49,11 +52,13 @@
 		onNewChat,
 		selectedChatId = null,
 		isMobile = false,
+		isLoading = false,
 		displayOptions: displayOptionsInput = {},
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
+		workflowControls,
+		projection: projectionOverride,
 		onQuickMove = () => {},
-		onSortChatOrder = () => {},
 	}: SidebarChatListHostProps = $props();
 	const executorStore = untrack(() => setExecutorsTestContext(executors ?? [localExecutor]));
 
@@ -62,6 +67,7 @@
 		...DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
 		groupingFields: [],
 		nestDelegatedChats: false,
+		hideIdleDelegatedChats: false,
 		sortMode: 'manual' as const,
 		...displayOptionsInput,
 	});
@@ -104,18 +110,13 @@
 
 	setWorkspaceWindowDndTestContext();
 	const projectionInput = $derived({
+		...displayOptions,
 		allChats: chats,
 		matchingChatIds: searchFilter.trim()
 			? new Set(filteredChats.map((chat) => chat.id))
 			: undefined,
-		groupingFields: displayOptions.groupingFields,
-		nestDelegatedChats: displayOptions.nestDelegatedChats,
-		separateArchivedBranches: displayOptions.separateArchivedBranches,
+		selectedChatId,
 		currentTime: new Date('2025-01-01T03:00:00.000Z'),
-		inactivityDuration: displayOptions.inactivityDuration,
-		sortMode: displayOptions.sortMode,
-		pinnedInsertPosition: displayOptions.pinnedInsertPosition,
-		groupNestedProjectPaths: displayOptions.groupNestedProjectPaths,
 		collapsedProjectKeys: effectiveCollapsedKeys,
 		executorOrder: executorStore.executors.map((executor) => executor.id),
 	});
@@ -131,15 +132,18 @@
 					chatOrderGroupFor(chat),
 					request.chatId,
 					request.placement,
-					() => resolve({ success: true, chatId: request.chatId, orderGroup: chatOrderGroupFor(chat), changed: true }),
+					() =>
+						resolve({
+							success: true,
+							chatId: request.chatId,
+							orderGroup: chatOrderGroupFor(chat),
+							changed: true,
+						}),
 					reject,
 				);
 			}),
 		refresh: async () => true,
-		sort: async (key) => {
-			onSortChatOrder(key);
-			return { changed: false };
-		},
+		sort: async () => ({ changed: false }),
 		onError: () => {},
 	});
 </script>
@@ -151,25 +155,28 @@
 >
 	<SidebarChatList
 		{viewportRef}
-		projection={reorder.projection}
+		viewportHeight={640}
+		projection={projectionOverride ?? reorder.projection}
+		{workflowControls}
 		{selectedChatId}
-		isLoading={false}
+		{isLoading}
 		{isMobile}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{searchFilter}
 		{onNewChat}
 		{displayOptions}
 		onToggleProjectCollapsed={handleProjectCollapseToggle}
-		onChatSelect={() => {}}
-		onDeleteChat={() => {}}
-		onStartRenameChat={() => {}}
-		onShowDetails={() => {}}
-		onForkChat={() => {}}
-		onShareChat={() => {}}
-		onTogglePinned={() => {}}
-		onToggleArchive={() => {}}
+		actions={{
+			onChatSelect: () => {},
+			onDeleteChat: () => {},
+			onStartRenameChat: () => {},
+			onTogglePinned: () => {},
+			onToggleArchive: () => {},
+			onShowDetails: () => {},
+			onForkChat: () => {},
+			onShareChat: () => {},
+		}}
 		{reorder}
-		{onSortChatOrder}
 		newWindowEdges={workspaceSplitAdmissions()}
 	/>
 </div>

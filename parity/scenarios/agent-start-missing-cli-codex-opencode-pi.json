@@ -1,0 +1,19 @@
+{
+  "name": "agent-start-missing-cli-codex-opencode-pi",
+  "description": "Start refusals and durable failure rows for codex, opencode, pi when the CLI is absent from the private PATH.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {"name":"codex-start","http":{"method":"POST","path":"/api/v1/chats/start","json":{"origin":"interactive","executorId":"local","chatId":"1000000000000001","clientRequestId":"codex-start","clientMessageId":"codex-input","projectPath":"{{projectDir}}","agentId":"codex","model":"gpt-5.4","permissionMode":"default","thinkingMode":"none","agentSettings":{"ownerId":"codex","schemaVersion":1,"values":{}},"command":"Synthetic start prompt."}}},
+    {"name":"codex-details","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000001"}},
+    {"name":"opencode-start","http":{"method":"POST","path":"/api/v1/chats/start","json":{"origin":"interactive","executorId":"local","chatId":"1000000000000002","clientRequestId":"opencode-start","clientMessageId":"opencode-input","projectPath":"{{projectDir}}","agentId":"opencode","model":"openai/gpt-5","permissionMode":"default","thinkingMode":"none","agentSettings":{"ownerId":"opencode","schemaVersion":1,"values":{}},"command":"Synthetic start prompt."}}},
+    {"name":"opencode-details","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000002"}},
+    {"name":"pi-start","http":{"method":"POST","path":"/api/v1/chats/start","json":{"origin":"interactive","executorId":"local","chatId":"1000000000000003","clientRequestId":"pi-start","clientMessageId":"pi-input","projectPath":"{{projectDir}}","agentId":"pi","model":"openai/gpt-5.4","permissionMode":"default","thinkingMode":"none","agentSettings":{"ownerId":"pi","schemaVersion":1,"values":{}},"command":"Synthetic start prompt."}}},
+    {"name":"pi-details","http":{"method":"GET","path":"/api/v1/chats/details?chatId=1000000000000003"}}
+  ]
+}

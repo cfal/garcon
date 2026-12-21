@@ -1,0 +1,21 @@
+{
+  "name": "chat-parent",
+  "description": "Delegation-parent changes on seeded chats preserve fork lineage and reject missing parents and cycles.",
+  "server": {
+    "files": {
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"epoch-a\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"tags\":[],\"parentChatId\":null,\"lineage\":{\"sourceChatId\":\"1000000000000003\",\"kind\":\"fork\",\"transcriptViewId\":\"view-source\",\"ordinal\":1}},\"1000000000000002\":{\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"epoch-b\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"tags\":[],\"parentChatId\":null,\"lineage\":null},\"1000000000000003\":{\"agentId\":\"codex\",\"agentOwnershipEpoch\":\"epoch-c\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"tags\":[],\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    {"name":"missing-parent-field","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001"}}},
+    {"name":"unknown-child","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1999999999999999","parentChatId":null}}},
+    {"name":"unknown-parent","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001","parentChatId":"1999999999999999"}}},
+    {"name":"set-parent","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001","parentChatId":"1000000000000002"}}},
+    {"name":"repeat-parent","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001","parentChatId":"1000000000000002"}}},
+    {"name":"reject-cycle","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000002","parentChatId":"1000000000000001"}}},
+    {"name":"clear-parent","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001","parentChatId":null}}},
+    {"name":"repeat-clear","http":{"method":"PUT","path":"/api/v1/chats/parent","json":{"chatId":"1000000000000001","parentChatId":null}}}
+  ]
+}

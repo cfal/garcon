@@ -1,7 +1,6 @@
 import type { Command } from '@tiptap/core';
 import { NodeSelection } from '@tiptap/pm/state';
 
-/** Applies the composer's newline intent without replaying its submission shortcut. */
 export const composerMarkdownNewline: Command = ({ state, commands, chain }) => {
 	const { selection } = state;
 	if (selection instanceof NodeSelection && selection.node.isBlock) {
@@ -22,7 +21,6 @@ export const composerMarkdownNewline: Command = ({ state, commands, chain }) => 
 		}
 		return commands.newlineInCode();
 	}
-	// The nearest container owns the gesture; an outer list must not split a quoted paragraph.
 	const container = $from.depth > 0 ? $from.node(-1).type.name : '';
 	if (container === 'tableCell' || container === 'tableHeader') return commands.setHardBreak();
 	if (container === 'listItem' || container === 'taskItem') {

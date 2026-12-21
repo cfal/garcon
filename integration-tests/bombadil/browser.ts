@@ -1,4 +1,4 @@
-import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../common/chat-command-contracts.js';
+import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../contract/chat-command-contracts.js';
 
 export type Campaign = 'navigation' | 'submission' | 'queue';
 export interface BrowserConfig {
@@ -90,7 +90,6 @@ export function bootstrap(config: BrowserConfig): void {
       super(url, protocols);
       const parsed = new URL(url, location.href);
       if (parsed.host !== location.host) return;
-      // The SPA retires its previous socket before creating a replacement.
       currentSocket = this;
       observation.documentWsOpen = false;
       persist();

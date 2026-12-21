@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
-import type { ChatListEntry } from '../../../common/chat-list.js';
-import type { ChatOrderTimestamps } from '../../../common/chat-order-sort.js';
-import { compareChatOrderNewestFirst } from '../../../common/chat-order-sort.js';
+import type { ChatListEntry } from '../../../contract/chat-list.js';
+import type { ChatOrderTimestamps } from '../../../contract/chat-order-sort.js';
+import { compareChatOrderNewestFirst } from '../../../contract/chat-order-sort.js';
 import {
   createSearchCorpusChats,
   type SearchCorpusTier,
@@ -29,7 +29,7 @@ function timestamps(entry: ChatListEntry): ChatOrderTimestamps {
 
 test('pages and time-sorts transcript matches across HTTP', async () => {
   await withIntegrationFixture('transcript-search-pagination', async (fixture) => {
-    const corpus = await createSearchCorpusChats(fixture, PAGINATION_CORPUS);
+    const corpus = await createSearchCorpusChats(fixture, PAGINATION_CORPUS, { observeStartupPreferences: true });
     await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 60_000 });
 
@@ -78,5 +78,5 @@ test('pages and time-sorts transcript matches across HTTP', async () => {
       expect(response.results.map((result) => result.chatId)).toEqual(expected);
       expect(response.page).toMatchObject({ offset: 0, total: 105, nextOffset: 50 });
     }
-  });
+  }, { executorReadiness: 'primary-and-bulk' });
 }, 180_000);

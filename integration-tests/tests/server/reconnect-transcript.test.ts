@@ -3,8 +3,8 @@ import { join } from 'node:path';
 import {
   applyTranscriptAppend,
   type TranscriptMessage,
-} from '../../../common/chat-view.js';
-import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../common/chat-snapshot.js';
+} from '../../../contract/chat-view.js';
+import { CHAT_SNAPSHOT_MAX_MESSAGE_LIMIT } from '../../../contract/chat-snapshot.js';
 import {
   AssistantMessage,
   BashToolUseMessage,
@@ -12,9 +12,8 @@ import {
   ToolResultMessage,
   UserMessage,
   type ChatMessage,
-} from '../../../common/chat-types.js';
-import type { LedgerRowDraft } from '../../../server/controller/ledger/contracts.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+} from '../../../contract/chat-types.js';
+import { LedgerFixture, type LedgerRowDraft } from '../../support/ledger-fixture.js';
 import {
   assistantContents,
   countUserContent,
@@ -405,7 +404,7 @@ describe('reconnect and transcript stability', () => {
 
       await fixture.restartGarcon({
         beforeStart: async () => {
-          const store = new TranscriptLedgerStore(
+          const store = new LedgerFixture(
             join(fixture.dirs.workspace, 'transcript-ledgers'),
           );
           try {

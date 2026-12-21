@@ -58,14 +58,14 @@ async function pasteAndSettle(editor: HTMLElement, text: string) {
 function expectEquivalentMarkdown(actual: string, expected: string) {
 	const parsed = parseComposerMarkdown({ source: expected });
 	expect(parsed).not.toBeNull();
-	// History preserves the document, not list-marker or heading-delimiter spelling.
 	expect(parseComposerMarkdown({ source: actual })?.document).toEqual(parsed?.document);
 }
 
 async function formatted({
 	selectedStatus = 'running',
 	source = table,
-}: { selectedStatus?: 'running' | 'draft'; source?: string } = {}) {
+	snippetTemplate = ' appended',
+}: { selectedStatus?: 'running' | 'draft'; source?: string; snippetTemplate?: string } = {}) {
 	vi.mocked(parseComposerMarkdownInWorker).mockResolvedValue(
 		parseComposerMarkdown({ source, caret: source.length }),
 	);
@@ -73,7 +73,7 @@ async function formatted({
 	const rendered = render(PromptComposerTestHost, {
 		selectedChatId: 'markdown-test',
 		selectedStatus,
-		snippetTemplate: ' appended',
+		snippetTemplate,
 		onsubmit,
 	});
 	const textarea = screen.getByRole<HTMLTextAreaElement>('textbox');
@@ -84,6 +84,24 @@ async function formatted({
 }
 
 describe('formatted composer integration', () => {
+	it('fits the source textarea when revealed, not on each formatted edit', async () => {
+		const { editor, textarea } = await formatted({ source: 'Draft' });
+		const layoutRead = vi.spyOn(textarea, 'getClientRects');
+		Object.defineProperty(textarea, 'scrollHeight', { get: () => 96 });
+		for (const word of [' one', ' two']) {
+			await act(() => {
+				richEditor(editor).commands.insertContent(word);
+			});
+		}
+		expect(textarea.value).toBe('Draft one two');
+		expect(layoutRead).not.toHaveBeenCalled();
+
+		await selectMode('source');
+		expect(screen.getByRole('textbox')).toBe(textarea);
+		expect(textarea.style.height).toBe('96px');
+		expect(layoutRead).toHaveBeenCalled();
+	});
+
 	it.each([
 		'def f(*args):',
 		'2*3*4',
@@ -227,7 +245,6 @@ describe('formatted composer integration', () => {
 			const pasted = `${source}\n\n* one\n* two`;
 			expect(textarea.value).toBe(pasted);
 			rich.commands.setTextSelection(position);
-			// The typo and correction share a history entry with no net document change.
 			rich.commands.insertContent('x');
 			rich.commands.deleteRange({ from: position, to: position + 1 });
 			await act(() => new Promise((resolve) => setTimeout(resolve, 0)));
@@ -583,7 +600,6 @@ describe('formatted composer integration', () => {
 			await selectMode('formatted');
 			const editor = await screen.findByRole('textbox', { name: 'Formatted message' });
 			expect(editor.querySelector('em')?.textContent).toBe('target');
-			// A mode that takes its input verbatim gets the draft back exactly as typed.
 			await rerender({ ...props, model: 'sh' });
 			await waitFor(() =>
 				expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull(),
@@ -652,17 +668,7 @@ describe('formatted composer integration', () => {
 	});
 	it('opens the snippet palette for a trigger typed after formatted content', async () => {
 		const source = '**context** then';
-		const { editor, textarea } = await formatted({ source });
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValue({
-			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: 'appended',
-		});
+		const { editor, textarea } = await formatted({ source, snippetTemplate: 'appended' });
 		richEditor(editor).chain().focus('end').insertContent(' ;;').run();
 		await waitFor(() =>
 			expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull(),
@@ -671,6 +677,7 @@ describe('formatted composer integration', () => {
 		expect(textarea.selectionStart).toBe(source.length + 3);
 		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
 		await waitFor(() => expect(textarea.value).toBe(source + ' appended'));
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
 	});
 	it('keeps Formatted mode when a draft is emptied', async () => {
 		const { editor, textarea } = await formatted();
@@ -689,7 +696,6 @@ describe('formatted composer integration', () => {
 		expect(textarea.value).toBe('/in');
 		await waitFor(() => expect(document.activeElement).toBe(textarea));
 		expect(textarea.selectionStart).toBe(3);
-		// The slash menu loads its commands once the plain editor reports the trigger.
 		await waitFor(() => expect(commands).toHaveBeenCalled());
 		commands.mockRestore();
 	});
@@ -721,7 +727,6 @@ describe('formatted composer integration', () => {
 	it('never submits a replayed Enter, with or without a preceding Shift key', async () => {
 		const { editor, onsubmit } = await formatted();
 		const rich = richEditor(editor);
-		// iOS delivers the real key event to the DOM and replays it to key handlers without modifiers.
 		editor.dispatchEvent(
 			new KeyboardEvent('keydown', { key: 'Shift', shiftKey: true, bubbles: true }),
 		);
@@ -746,22 +751,13 @@ describe('formatted composer integration', () => {
 		expect(rich.state.selection.$head.parent.textContent).toBe('a  b');
 		expect(rich.state.selection.$head.parentOffset).toBe(4);
 		rich.commands.setTextSelection(2);
-		vi.mocked(snippetsApi.expandSnippet).mockResolvedValue({
-			success: true,
-			source: 'snippet',
-			sourceId: 'snippet-review',
-			sourceUpdatedAt: '2026-01-01T00:00:00.000Z',
-			shortName: 'review',
-			contextExecutorId: 'local',
-			contextProjectPath: '/workspace/project',
-			expandedText: ' appended',
-		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Add to prompt' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: /Snippets/ }));
 		expect(screen.queryByRole('textbox', { name: 'Formatted message' })).toBeNull();
 		expect(textarea.selectionStart).toBe(source.length);
 		await fireEvent.click(await screen.findByRole('option', { name: /^review/ }));
 		await waitFor(() => expect(textarea.value).toBe(source + ' appended'));
+		expect(snippetsApi.expandSnippet).not.toHaveBeenCalled();
 	});
 	it.each(['Ready', 'a  b'])(
 		'escapes oversized text in table cell %s before falling back to source',
@@ -801,7 +797,6 @@ describe('formatted composer integration', () => {
 	it('keeps an oversized paste where secure-context random identifiers are unavailable', async () => {
 		const { editor, textarea } = await formatted();
 		richEditor(editor).commands.setTextSelection(2);
-		// Plain HTTP origins other than loopback expose `crypto` without `randomUUID`.
 		const randomUUID = vi.spyOn(crypto, 'randomUUID').mockImplementation(() => {
 			throw new TypeError('crypto.randomUUID is not a function');
 		});

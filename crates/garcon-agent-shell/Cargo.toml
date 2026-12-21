@@ -1,0 +1,37 @@
+[package]
+name = "garcon-agent-shell"
+version.workspace = true
+description = "The Shell agent integration."
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures.workspace = true
+garcon-agents-common.workspace = true
+garcon-base.workspace = true
+garcon-contract.workspace = true
+garcon-interface.workspace = true
+garcon-js.workspace = true
+indexmap.workspace = true
+rusqlite.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tempfile.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+uuid.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+garcon-interface = { workspace = true, features = ["test-support"] }
+garcon-base = { workspace = true, features = ["test-support"] }
+garcon-cases.workspace = true
+garcon-test-doubles.workspace = true
+tokio = { workspace = true, features = ["test-util"] }

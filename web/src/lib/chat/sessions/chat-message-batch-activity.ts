@@ -12,7 +12,6 @@ export function extractPreviewFirstLine(text: string): string {
 	return text.slice(0, newline).trim();
 }
 
-// Selects the same conversational preview types as durable chat metadata.
 export function selectPreviewFromBatch(
 	messages: readonly ChatMessage[],
 ): { content: string; timestamp: string } | null {

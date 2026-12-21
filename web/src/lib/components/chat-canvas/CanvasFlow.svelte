@@ -4,7 +4,7 @@
 		Background,
 		ConnectionMode,
 		useSvelteFlow,
-		useStore,
+		type useStore,
 		abortInteractions,
 		type Edge,
 		type Connection,
@@ -22,6 +22,7 @@
 	import { flowNodes, flowEdges } from './canvas-flow-model';
 	import CanvasBoxNode from './CanvasBoxNode.svelte';
 	import CanvasChatNode from './CanvasChatNode.svelte';
+	import CanvasFlowStoreBinding from './CanvasFlowStoreBinding.svelte';
 
 	let {
 		session,
@@ -42,9 +43,8 @@
 	} = $props();
 	const nodeTypes = { canvasBox: CanvasBoxNode, canvasChat: CanvasChatNode };
 	const flow = useSvelteFlow<CanvasFlowNode>();
-	const flowStore = $derived(useStore<CanvasFlowNode>());
+	let flowStore = $state.raw<ReturnType<typeof useStore<CanvasFlowNode>>>();
 	const dnd = getWorkspaceWindowDnd();
-	// The engine's initial selection notification must reflect the retained document.
 	let nodes = $state.raw<CanvasFlowNode[]>(untrack(() => flowNodes(session.document.content, selectedIds)));
 	let edges = $state.raw<Edge[]>(untrack(() => flowEdges(session.document.content, selectedIds)));
 	let element: HTMLDivElement;
@@ -58,7 +58,7 @@
 
 	$effect(() => {
 		const liveIds = new Set(session.document.content.nodes.map((node) => node.id));
-		const sources = [flowStore.clickConnectStartHandle, flowStore.connection.fromHandle];
+		const sources = [flowStore?.clickConnectStartHandle, flowStore?.connection.fromHandle];
 		if (
 			sources.some((source) => source && !liveIds.has(source.nodeId)) ||
 			draggedIds.some((id) => !liveIds.has(id))
@@ -67,7 +67,6 @@
 		}
 	});
 
-	// Adapts durable document edits to the graph engine; graph gestures remain transient until release.
 	$effect(() => {
 		const content = session.document.content;
 		untrack(() => {
@@ -138,13 +137,12 @@
 	}
 
 	function beginInteraction() {
-		flowStore.clickConnectStartHandle = null;
+		if (flowStore) flowStore.clickConnectStartHandle = null;
 		interactionCancelled = false;
 		releaseInteraction ??= session.beginInteraction();
 	}
 	function endInteraction() {
-		// Click connections retain a separate source handle after pointer cancellation.
-		flowStore.clickConnectStartHandle = null;
+		if (flowStore) flowStore.clickConnectStartHandle = null;
 		draggedIds = [];
 		releaseInteraction?.();
 		releaseInteraction = null;
@@ -152,7 +150,7 @@
 	function cancelInteraction() {
 		interactionCancelled = true;
 		try {
-			abortInteractions(flowStore.domNode);
+			abortInteractions(flowStore?.domNode);
 		} finally {
 			nodes = flowNodes(session.document.content, selectedIds);
 			endInteraction();
@@ -192,7 +190,6 @@
 		}
 	}
 
-	// Only document-owned connections are projected; Svelte Flow must not insert rejected edges.
 	function connect(connection: Connection) {
 		if (!editing || interactionCancelled || connection.source === connection.target) return;
 		const liveIds = new Set(session.document.content.nodes.map((node) => node.id));
@@ -282,6 +279,7 @@
 		onmovestart={rememberViewport}
 		onmove={rememberViewport}
 	>
+		<CanvasFlowStoreBinding onReady={(store) => { flowStore = store; }} />
 		<Background patternColor="hsl(var(--border))" gap={24} />
 	</SvelteFlow>
 </div>

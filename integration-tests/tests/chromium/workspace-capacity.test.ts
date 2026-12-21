@@ -10,7 +10,7 @@ import {
   portableSingletonDescriptor,
   type WorkspaceWindowId,
 } from '../../../web/src/lib/workspace/surface-types.js';
-import { parseTerminalStreamServerMessage } from '../../../common/terminal.js';
+import { parseTerminalStreamServerMessage } from '../../../contract/terminal.js';
 import { withTimeout } from '../../support/deferred.js';
 
 declare global {
@@ -169,7 +169,6 @@ function capacityLayout(count: number, rows: number, chatIds: string[]) {
       ]);
     }
   }
-  // The final window exercises real split admission rather than restored topology.
   snapshot = reduceWorkspaceLayout(snapshot, [
     { type: 'close-window', windowId: windows.at(-1)!.id },
   ]);

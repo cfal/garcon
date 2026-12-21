@@ -1,0 +1,37 @@
+use std::{rc::Rc, task::Poll};
+
+use futures::future::LocalBoxFuture;
+use garcon_base::{detached_failures::DetachedFailures, errors::ErrorInput};
+use tokio::sync::oneshot;
+use tokio_util::task::TaskTracker;
+
+use crate::sqlite_operations::LedgerResult;
+
+pub type ReleaseTranscriptSnapshot = Box<dyn FnOnce() -> LocalBoxFuture<'static, LedgerResult<()>>>;
+pub(crate) type ReopenProducer = dyn Fn(&str) -> LedgerResult<()>;
+
+pub trait TranscriptMutationExecution {
+    fn reserve_transcript_snapshot(&self, chat_id: &str)
+    -> LedgerResult<ReleaseTranscriptSnapshot>;
+    fn has_pending_turn_input<'a>(
+        &'a self,
+        chat_id: &'a str,
+    ) -> LocalBoxFuture<'a, LedgerResult<bool>>;
+}
+
+pub(crate) async fn settle_owned_mutation<T: 'static>(
+    mut work: LocalBoxFuture<'static, LedgerResult<T>>,
+    errors: Rc<DetachedFailures>,
+    tasks: &TaskTracker,
+) -> LedgerResult<T> {
+    if let Poll::Ready(result) = futures::poll!(&mut work) {
+        return result;
+    }
+    let (done, result) = oneshot::channel();
+    tasks.spawn_local(async move {
+        if let Err(Err(error)) = done.send(work.await) {
+            errors.report(ErrorInput::Error(error.as_ref()));
+        }
+    });
+    result.await?
+}

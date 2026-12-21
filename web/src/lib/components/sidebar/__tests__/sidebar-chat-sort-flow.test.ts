@@ -1,8 +1,12 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import type { ComponentProps } from 'svelte';
 import SidebarHost from './SidebarHost.svelte';
 import { sortChatOrder } from '$lib/api/chats.js';
-import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
+import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
+import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import type { SortChatOrderResponse } from '$shared/chat-order-contracts';
 
 vi.mock('$lib/api/chats.js', async () => {
 	const actual = await vi.importActual<typeof import('$lib/api/chats.js')>('$lib/api/chats.js');
@@ -14,40 +18,19 @@ vi.mock('$lib/api/chats.js', async () => {
 
 const mockSortChatOrder = vi.mocked(sortChatOrder);
 
-function createChat(): ChatSessionRecord {
-	return {
-		id: 'chat-1',
-		projectPath: '/tmp/project',
-		orderGroup: 'normal',
-		title: 'First chat',
-		agentId: 'claude',
-		model: 'sonnet',
-		permissionMode: 'default',
-		thinkingMode: 'low',
-		agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
-		createdAt: '2025-01-01T00:00:00.000Z',
-		lastActivityAt: '2025-01-01T00:00:00.000Z',
-		lastReadAt: '2025-01-01T00:00:00.000Z',
-		isPinned: false,
-		isArchived: false,
-		isProcessing: false,
-		processingPhase: null,
-		isUnread: false,
-		activityStatus: null,
-		canReloadFromNativeHistory: false,
-		status: 'running',
-		lastMessage: 'First chat preview',
-		firstMessage: 'First chat first',
-		tags: [],
-		parentChatId: null,
-		lineage: null,
-		agentOwnershipEpoch: null,
-	};
+function renderSidebar(props: ComponentProps<typeof SidebarHost> = {}): void {
+	render(SidebarHost, { chats: [chat('chat-1')], autoLoadSavedSearches: false, ...props });
 }
 
-async function selectSortPreset(label: 'By creation time' | 'By recent activity'): Promise<void> {
-	await fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
-	const reorderSubmenu = screen.getByRole('menuitem', { name: 'Reorder all chats' });
+async function expectReorderUnavailable(): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+	await screen.findByRole('menuitemcheckbox', { name: 'Sort by activity', checked: false });
+	expect(screen.queryByRole('menuitem', { name: 'Reorder chats' })).toBeNull();
+}
+
+async function selectSortPreset(label: 'By creation time' | 'By activity'): Promise<void> {
+	await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+	const reorderSubmenu = screen.getByRole('menuitem', { name: 'Reorder chats' });
 	reorderSubmenu.focus();
 	await fireEvent.keyDown(reorderSubmenu, { key: 'ArrowRight' });
 	await fireEvent.click(await screen.findByRole('menuitem', { name: label }));
@@ -61,6 +44,72 @@ describe('sidebar chat sort flow', () => {
 	afterEach(() => {
 		cleanup();
 		vi.restoreAllMocks();
+	});
+
+	it('offers one-time reordering only with manual sorting', async () => {
+		renderSidebar({ sidebarSortMode: 'recent' });
+		const more = screen.getByRole('button', { name: 'More actions' });
+		await fireEvent.click(more);
+		const recent = screen.getByRole('menuitemcheckbox', {
+			name: 'Sort by activity',
+			checked: true,
+		});
+		expect(screen.queryByRole('menuitem', { name: 'Reorder chats' })).toBeNull();
+		await fireEvent.click(recent);
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await fireEvent.click(more);
+		expect(
+			screen.getByRole('menuitemcheckbox', { name: 'Sort by activity', checked: false }),
+		).toBeTruthy();
+		expect(screen.getByRole('menuitem', { name: 'Reorder chats' })).toBeTruthy();
+		expect(mockSortChatOrder).not.toHaveBeenCalled();
+	});
+
+	it('hides reordering when there are no chats', async () => {
+		renderSidebar({ chats: [] });
+		await expectReorderUnavailable();
+	});
+
+	it('hides reordering while loading even with chats already listed', async () => {
+		const chatSessions = new ChatSessionsStore();
+		vi.spyOn(chatSessions, 'orderedChats', 'get').mockReturnValue([chat('chat-1')]);
+		renderSidebar({ chatSessions });
+		await expectReorderUnavailable();
+	});
+
+	it('hides reordering during multi-select', async () => {
+		renderSidebar();
+		await fireEvent.click(screen.getByRole('button', { name: 'Chat actions' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Select' }));
+		await screen.findByRole('button', { name: 'Done' });
+		await expectReorderUnavailable();
+	});
+
+	it('hides reordering until the pending preset finishes', async () => {
+		const pending = Promise.withResolvers<SortChatOrderResponse>();
+		mockSortChatOrder.mockReturnValue(pending.promise);
+		renderSidebar();
+		await selectSortPreset('By activity');
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await expectReorderUnavailable();
+		pending.resolve({ success: true, sortKey: 'activity', changed: false });
+		expect(await screen.findByRole('menuitem', { name: 'Reorder chats' })).toBeTruthy();
+	});
+
+	it('keeps global reordering available when a search matches no chats', async () => {
+		const chats = [chat('chat-1')];
+		const sidebarSearch = createSidebarSearchStore({
+			getChats: () => chats,
+			getSelectedChatId: () => null,
+			getTranscriptSearchEnabled: () => false,
+			getSearchResultSort: () => 'activity',
+			notifyError: vi.fn(),
+		});
+		sidebarSearch.applyQuery('missing');
+		renderSidebar({ chats, sidebarSearch });
+		expect(sidebarSearch.filteredChats).toHaveLength(0);
+		await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+		expect(screen.getByRole('menuitem', { name: 'Reorder chats' })).toBeTruthy();
 	});
 
 	it('refreshes, notifies, and recenters after a changed sort', async () => {
@@ -80,10 +129,8 @@ describe('sidebar chat sort flow', () => {
 			return { success: true, sortKey: request.sortKey, changed: true };
 		});
 
-		render(SidebarHost, {
-			chats: [createChat()],
+		renderSidebar({
 			selectedChatId: 'chat-1',
-			autoLoadSavedSearches: false,
 			notifications,
 			onQuietRefresh,
 			onRequestRecenter,
@@ -110,15 +157,9 @@ describe('sidebar chat sort flow', () => {
 			changed: false,
 		});
 
-		render(SidebarHost, {
-			chats: [createChat()],
-			autoLoadSavedSearches: false,
-			notifications,
-			onQuietRefresh,
-			onRequestRecenter,
-		});
+		renderSidebar({ notifications, onQuietRefresh, onRequestRecenter });
 
-		await selectSortPreset('By recent activity');
+		await selectSortPreset('By activity');
 
 		await waitFor(() => expect(onQuietRefresh).toHaveBeenCalledOnce());
 		expect(notifications.info).not.toHaveBeenCalled();
@@ -133,13 +174,7 @@ describe('sidebar chat sort flow', () => {
 		mockSortChatOrder.mockRejectedValue(new Error('sort failed'));
 		vi.spyOn(console, 'error').mockImplementation(() => {});
 
-		render(SidebarHost, {
-			chats: [createChat()],
-			autoLoadSavedSearches: false,
-			notifications,
-			onQuietRefresh,
-			onRequestRecenter,
-		});
+		renderSidebar({ notifications, onQuietRefresh, onRequestRecenter });
 
 		await selectSortPreset('By creation time');
 

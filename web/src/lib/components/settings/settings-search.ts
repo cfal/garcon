@@ -4,18 +4,74 @@ import {
 	fontSizeControlLabel,
 } from '$lib/components/shared/typography-labels.js';
 import { TYPOGRAPHY_SURFACES } from '$lib/theme/typography.js';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import { MOBILE_NAVIGATION_EXTRA_VALUES } from '$lib/layout/mobile-navigation.js';
+import { MOBILE_NAVIGATION_EXTRA_LABELS } from '$lib/components/workspace/mobile-workspace-tabs.js';
 import { CONFIGURABLE_SHORTCUTS, SLASH_COMMANDS } from './keyboard-shortcut-entries';
-import type { SettingsTab } from '$lib/stores/app-shell.svelte';
+import { hideableToolGroupLabel } from './hidden-tool-group-labels';
+import type { SidebarDisplaySection } from '$lib/sidebar/display/sidebar-display-options';
+import type { PermissionSettingsTarget, SettingsTab } from '$lib/stores/app-shell.svelte';
+import type { ExecutorSnapshot } from '$shared/executors';
 
 export interface SettingsSearchEntry {
 	readonly tab: SettingsTab;
 	readonly label: string;
 	readonly section: string;
+	readonly sidebar?: SidebarDisplaySection;
+	readonly permissionTarget?: PermissionSettingsTarget;
 }
 
-// Uses the same translated copy as the settings controls, without indexing user values.
-export function settingsSearchEntries(): SettingsSearchEntry[] {
+export interface SettingsSearchOptions {
+	readonly isMobile?: boolean;
+	readonly executors?: readonly Pick<ExecutorSnapshot, 'id' | 'label'>[];
+}
+
+export function settingsSearchEntries({
+	isMobile = false,
+	executors = [],
+}: SettingsSearchOptions = {}): SettingsSearchEntry[] {
+	const sidebar = (
+		label: string,
+		section: SidebarDisplaySection = 'overview',
+		...path: string[]
+	): SettingsSearchEntry => ({
+		tab: 'appearance',
+		label,
+		section: [m.sidebar_display_configure(), ...path].join(' › '),
+		sidebar: section,
+	});
+	const permissionsSection = m.settings_permissions_nav_tab();
+	const permissionsEntry = (
+		label: string,
+		permissionTarget: PermissionSettingsTarget,
+	): SettingsSearchEntry => ({
+		tab: 'permissions',
+		label,
+		section: permissionsSection,
+		permissionTarget,
+	});
 	return [
+		sidebar(m.settings_sidebar_chat_item_layout_heading()),
+		sidebar(m.settings_sidebar_show_project_path()),
+		sidebar(m.sidebar_group_heading(), 'grouping'),
+		sidebar(m.settings_sidebar_inactivity_duration(), 'grouping', m.sidebar_group_activity()),
+		sidebar(m.settings_sidebar_group_nested_project_paths(), 'grouping', m.sidebar_group_project()),
+		sidebar(m.sidebar_nest_delegated_chats(), 'delegation'),
+		sidebar(m.sidebar_idle_delegate_visibility(), 'delegation'),
+		sidebar(m.sidebar_separate_archived_branches(), 'delegation'),
+		sidebar(
+			m.settings_collapse_delegated_chats_by_default(),
+			'delegation',
+			m.sidebar_idle_delegate_visibility(),
+			m.sidebar_idle_delegate_all(),
+		),
+		...(isMobile
+			? []
+			: [
+					sidebar(m.settings_autohide_sidebar()),
+					sidebar(m.settings_dock_sidebar_right()),
+					sidebar(m.settings_fullscreen_covers_sidebar()),
+				]),
 		...[
 			m.settings_tab_authentication(),
 			m.auth_logout(),
@@ -31,9 +87,8 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_theme_title(),
 			m.settings_ui_style(),
 			m.settings_typography(),
+			m.settings_model_controls_left(),
 			m.settings_highlight_active_window(),
-			m.settings_collapse_delegated_chats_by_default(),
-			m.settings_fullscreen_covers_sidebar(),
 			m.settings_workspace_titlebar_size(),
 			m.settings_chat_max_width(),
 			m.settings_user_message_alignment(),
@@ -43,11 +98,12 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_overlay_backdrop_effects(),
 			m.settings_chat_reduce_motion(),
 			m.settings_composer_status_bar(),
-			m.settings_composer_status_bar_git_projects(),
-			m.settings_composer_status_bar_non_git_projects(),
 			m.settings_composer_status_bar_project_path(),
 			m.settings_composer_status_bar_git_branch(),
 			m.settings_composer_status_bar_commit(),
+			m.settings_always_show_scheduled_tasks(),
+			m.settings_mobile_navigation(),
+			...MOBILE_NAVIGATION_EXTRA_VALUES.map((extra) => MOBILE_NAVIGATION_EXTRA_LABELS[extra]()),
 			...TYPOGRAPHY_SURFACES.flatMap(({ id }) => [fontControlLabel(id), fontSizeControlLabel(id)]),
 		].map((label) => ({ tab: 'appearance' as const, label, section: m.settings_tab_appearance() })),
 		...[
@@ -59,6 +115,9 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			m.settings_chat_show_thinking(),
 			m.settings_chat_allow_direct_chats(),
 			m.settings_chat_hidden_tools(),
+			...HIDEABLE_TOOL_GROUPS.map(({ id }) =>
+				m.settings_chat_hidden_tool_search_entry({ type: hideableToolGroupLabel(id) }),
+			),
 			m.settings_chat_auto_scroll_to_bottom(),
 			m.chat_composer_input_mode(),
 			m.settings_snippet_trigger_label(),
@@ -147,6 +206,44 @@ export function settingsSearchEntries(): SettingsSearchEntry[] {
 			label,
 			section: m.settings_tab_executors(),
 		})),
+		...[
+			permissionsEntry(m.script_permissions_title(), { section: 'scripts' }),
+			permissionsEntry(m.script_permissions_rule_list_chats(), {
+				section: 'scripts',
+				ruleKey: 'list_chats',
+			}),
+			permissionsEntry(m.script_permissions_rule_read_chat(), {
+				section: 'scripts',
+				ruleKey: 'read_chat',
+			}),
+			permissionsEntry(m.settings_permissions_nav_workspace_reads(), { section: 'executors' }),
+			permissionsEntry(m.permission_profile_name_read_only(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_user(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_delegator(), { section: 'scripts' }),
+			permissionsEntry(m.permission_profile_name_admin(), { section: 'scripts' }),
+			permissionsEntry(m.settings_permissions_nav_executors(), { section: 'executors' }),
+			permissionsEntry(m.settings_permissions_nav_management(), { section: 'executors' }),
+			permissionsEntry(m.settings_permissions_nav_cli(), { section: 'cli' }),
+			...executors.map((executor) =>
+				permissionsEntry(executor.label, {
+					section: 'executors',
+					executorId: executor.id,
+				}),
+			),
+		],
+		...[
+			m.settings_tab_browser(),
+			m.settings_browser_policy_title(),
+			m.settings_browser_defaults(),
+			m.settings_browser_access(),
+			m.settings_browser_downloads(),
+			m.settings_browser_uploads(),
+			m.settings_browser_sites(),
+		].map((label) => ({
+			tab: 'browser' as const,
+			label,
+			section: m.settings_tab_browser(),
+		})),
 	];
 }
 
@@ -157,7 +254,8 @@ export function searchSettings(
 	const terms = query.trim().toLocaleLowerCase().split(/\s+/).filter(Boolean);
 	if (!terms.length) return [];
 	return entries.filter((entry) => {
-		const text = `${entry.label} ${entry.section}`.toLocaleLowerCase();
+		const text =
+			`${entry.label} ${entry.section} ${entry.permissionTarget?.ruleKey ?? ''}`.toLocaleLowerCase();
 		return terms.every((term) => text.includes(term));
 	});
 }

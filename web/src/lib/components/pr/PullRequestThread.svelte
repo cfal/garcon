@@ -12,8 +12,6 @@
 
 	let { thread }: PullRequestThreadProps = $props();
 
-	// Outdated threads (no longer on the current diff) start collapsed to reduce
-	// noise; a user toggle overrides that default.
 	let userCollapsed = $state<boolean | null>(null);
 	const collapsed = $derived(userCollapsed ?? thread.isOutdated);
 

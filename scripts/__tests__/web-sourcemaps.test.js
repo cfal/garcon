@@ -32,7 +32,6 @@ test.each(['ssr', 'client', 'serviceWorker'])('%s CSS URLs preserve the sourcema
           consumer: name === 'ssr' ? 'server' : 'client',
           build: {
             emitAssets: true,
-            // Mirrors Kit's server default; browser environments inherit the app policy.
             ...(name === 'ssr' ? { sourcemap: webConfig.build.sourcemap ?? true } : {}),
             ...webConfig.environments?.[name]?.build,
           },

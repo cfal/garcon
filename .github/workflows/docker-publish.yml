@@ -5,16 +5,21 @@ on:
     paths:
       - Dockerfile
       - .dockerignore
-      - docker/**
       - docker-compose*.yml
-      - cli/**
-      - common/**
-      - server/**
-      - server-agents/**
-      - package.json
+      - contract/**
+      - web/**
+      - '**/package.json'
       - bun.lock
       - bunfig.toml
       - patches/**
+      - Cargo.toml
+      - Cargo.lock
+      - rust-toolchain.toml
+      - clippy.toml
+      - crates/**
+      - scripts/build-web.js
+      - scripts/runtime-shell.ts
+      - scripts/web-build-cache.js
       - scripts/smoke-docker.js
       - scripts/*release*.js
       - scripts/__tests__/*release*.test.js
@@ -35,8 +40,9 @@ env:
 jobs:
   source:
     name: Resolve Publication Source
-    if: github.event_name == 'push' || github.event_name == 'release'
+    if: github.event_name == 'push' || (github.event_name == 'release' && startsWith(github.event.release.tag_name, 'v'))
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       image: ${{ steps.source.outputs.image }}
@@ -74,7 +80,7 @@ jobs:
     name: Docker Controller And Executor Smoke
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
-    timeout-minutes: 25
+    timeout-minutes: 60
     permissions:
       contents: read
     concurrency:
@@ -109,6 +115,8 @@ jobs:
     name: Publish Commit Image
     needs: source
     runs-on: ubuntu-24.04
+    # The slowest of the last 100 successful builds took 41 minutes; stalled builds have held a runner for over two hours.
+    timeout-minutes: 90
     permissions:
       contents: read
       packages: write
@@ -168,6 +176,7 @@ jobs:
           context: .
           file: ./Dockerfile
           platforms: linux/amd64,linux/arm64
+          build-args: CARGO_BUILD_JOBS=2
           push: true
           tags: ${{ steps.metadata.outputs.tags }}
           labels: ${{ steps.metadata.outputs.labels }}
@@ -234,6 +243,7 @@ jobs:
     if: github.event_name == 'push'
     needs: [source, publish_sha, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       packages: write
       contents: read
@@ -279,6 +289,7 @@ jobs:
     if: github.event_name == 'release'
     needs: [source, publish_sha, smoke]
     runs-on: ubuntu-24.04
+    timeout-minutes: 10
     permissions:
       contents: read
       packages: write

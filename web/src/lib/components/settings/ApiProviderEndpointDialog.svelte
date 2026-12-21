@@ -1,4 +1,5 @@
 <script lang="ts">
+	import ProviderProxyDialog from './ProviderProxyDialog.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -311,6 +312,15 @@
 						{dialog.testMessage}
 					</div>
 				{/if}
+
+				<div>
+					<ProviderProxyDialog target={{
+						label: [dialog.label, ...dialog.executorIds.map(id => executors.label(id))].join(' · '),
+						policy: dialog.proxy,
+						kind: 'draft',
+						save: policy => dialog.applyProxy(policy),
+					}} />
+				</div>
 
 				<Dialog.Footer>
 					<Button type="button" variant="outline" onclick={requestClose}

@@ -1,0 +1,38 @@
+{
+  "workspace/workspace-version.json": {
+    "version": 10
+  },
+  "workspace/api-provider-assignments.json": {
+    "version": 1,
+    "revision": 0,
+    "assignments": {}
+  },
+  "workspace/project-settings.json": {
+    "features": {
+      "transcriptSearch": {
+        "enabled": false
+      }
+    },
+    "pinnedChatIds": [
+      "1000000000000001"
+    ],
+    "normalChatIds": [],
+    "archivedChatIds": []
+  },
+  "workspace/chats.json": {
+    "version": 6,
+    "sessions": {
+      "1000000000000001": {
+        "agentId": "direct-openai-compatible",
+        "agentOwnershipEpoch": "archive-fixture",
+        "agentSettingsById": {},
+        "projectPath": "/srv/seeded-project",
+        "carryOverSegments": [],
+        "nativeSeedReceipt": null,
+        "carryOverMigrationQuarantine": null,
+        "parentChatId": null,
+        "lineage": null
+      }
+    }
+  }
+}

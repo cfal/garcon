@@ -2,10 +2,10 @@ import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import { chmod, copyFile, mkdir, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { DEFAULT_PULL_REQUEST_REVIEW_SETTINGS, type PullRequestReviewsSnapshot } from '../../../common/pull-request-reviews.js';
+import type { PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
-import { initializeFixtureRepository } from '../../support/git-fixture.js';
+import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 
 const lineCount = 2_500;
 const threadLine = 1_000;
@@ -30,16 +30,9 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     const { client, executionDirs } = integration;
     const settleRender = () => page.evaluate(() => new Promise<void>(resolve => requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
     await initializeFixtureRepository(executionDirs.project);
-    await client.post('/api/v1/pull-request-reviews/repositories', {
-      target: {
-        type: 'new-chat', executorId: client.executorId, agentId: 'shell', model: 'sh', projectPath: executionDirs.project,
-        apiProviderId: null, modelEndpointId: null, modelProtocol: null, permissionMode: 'default', thinkingMode: 'none',
-        agentSettingsById: { shell: { ownerId: 'shell', schemaVersion: 1, values: {} } }, tags: [], preambleChoice: { mode: 'defaults' },
-      },
-      settings: DEFAULT_PULL_REQUEST_REVIEW_SETTINGS,
+    const { connection } = await client.post<PullRequestConnectionResponse>('/api/v1/pull-requests/connections', {
+      executorId: client.executorId, projectPath: executionDirs.project,
     });
-    const snapshot = await client.get<PullRequestReviewsSnapshot>('/api/v1/pull-request-reviews');
-    const repositoryId = snapshot.repositories[0].id;
     const workerUrls: string[] = [];
     page.on('worker', worker => workerUrls.push(worker.url()));
     await page.goto(integration.garcon.baseUrl);
@@ -66,7 +59,6 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     await thread.click();
     await browserExpect(thread).toHaveAttribute('aria-expanded', 'false');
     await settleRender();
-    // Holds real DOM nodes and a native selection, not just matching replacement text.
     const row = await panel.locator('[data-git-diff-review-row]').first().elementHandle();
     if (!row) throw new Error('Missing deep review row');
     const selected = await row.evaluate(element => {
@@ -100,7 +92,7 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     const release = Promise.withResolvers<void>();
     let failing = false;
     let requests = 0;
-    await page.route('**/api/v1/gh/pull-request?**', async route => {
+    await page.route('**/api/v1/pull-requests/detail?**', async route => {
       requests++;
       requested.resolve();
       await release.promise;
@@ -112,11 +104,11 @@ test('retains a large highlighted threaded review through inbox refresh, failure
       await writeFile(join(executionDirs.project, 'gh-fixture.json'), JSON.stringify({
         ...githubFixture, pulls: [{ ...githubFixture.pulls[0], updatedAt: '2026-01-02T00:00:00Z' }],
       }));
-      await client.post('/api/v1/pull-request-reviews/scan', { repositoryId });
+      await client.post('/api/v1/pull-requests/scan', { connectionId: connection.id });
       await requested.promise;
       await settleRender();
       await assertRetained();
-      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
+      const refreshed = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
       release.resolve();
       const response = await refreshed;
       expect(response.status()).toBe(200);
@@ -127,14 +119,13 @@ test('retains a large highlighted threaded review through inbox refresh, failure
 
       phase('failed refresh and explicit retry');
       failing = true;
-      // DOM clicks avoid replacing the native selection through pointer focus.
       await refresh.evaluate(element => (element as HTMLButtonElement).click());
       await browserExpect(panel.locator('[data-pr-detail]').getByText('Synthetic refresh failure', { exact: true })).toBeVisible();
       await assertRetained();
       expect(requests).toBe(2);
       failing = false;
       const retry = panel.locator('[data-pr-detail]').getByRole('button', { name: 'Retry', exact: true });
-      const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/gh/pull-request');
+      const retried = page.waitForResponse(response => new URL(response.url()).pathname === '/api/v1/pull-requests/detail');
       await retry.evaluate(element => (element as HTMLButtonElement).click());
       const retryResponse = await retried;
       expect(retryResponse.status()).toBe(200);
@@ -154,7 +145,7 @@ test('retains a large highlighted threaded review through inbox refresh, failure
     prepareWorkspace: async dirs => {
       const bin = join(dirs.root, 'gh-bin');
       await mkdir(bin);
-      await copyFile(new URL('../../../server/remote/__tests__/fixtures/fake-gh.js', import.meta.url), join(bin, 'gh'));
+      await copyFile(FAKE_GH_CLI, join(bin, 'gh'));
       await chmod(join(bin, 'gh'), 0o755);
       await symlink(process.execPath, join(bin, 'bun'));
       await symlink(Bun.which('git')!, join(bin, 'git'));

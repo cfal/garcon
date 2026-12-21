@@ -37,7 +37,6 @@ describe('content-sized textarea', () => {
 		});
 		await rerender({ value: 'Synthetic draft', rows: 3 });
 		expect(textarea.getAttribute('rows')).toBe('3');
-		// An automatic height lets the browser apply the rows; a collapsed one would ignore them.
 		expect([...heightsWhileMeasuring]).toEqual(['auto']);
 		expect(textarea.style.height).toBe('76px');
 	});
@@ -62,7 +61,6 @@ describe('content-sized textarea', () => {
 		await rerender({ value: 'Synthetic multiline draft' });
 		expect(whileMeasuring.overflowY).toBe('hidden');
 		expect(whileMeasuring.width).toBe('320px');
-		// The previous height stays reserved so nothing around the field moves up meanwhile.
 		expect(whileMeasuring.marginBottom).toContain('120px');
 		expect(textarea.style.overflowY).toBe('');
 		expect(textarea.style.marginBottom).toBe('4px');

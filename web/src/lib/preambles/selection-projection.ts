@@ -1,13 +1,11 @@
-// Client-side draft projection. Mirrors the server's ordered selection
-// resolution closely enough to label unsaved rows: missing and out-of-scope
-// states keep their ID and position. The server projection stays
-// authoritative for saved selections; this derives status for added rows.
-import type {
-	Preamble,
-	PreambleId,
-	PreambleSelectionProjection,
-	PreambleSelectionUnavailableReason,
-	PreamblesSnapshot,
+import { effectiveExecutorId } from '$shared/executors';
+import {
+	preambleCatalogId,
+	type Preamble,
+	type PreambleId,
+	type PreambleSelectionProjection,
+	type PreambleSelectionUnavailableReason,
+	type PreamblesSnapshot,
 } from '$shared/preambles';
 import { isWithinExecutorPath } from '$shared/executor-path.js';
 
@@ -22,45 +20,30 @@ export interface ProjectedDraftSelection {
 	readonly eligibleCount: number;
 }
 
-function ruleMatches(rule: { projectPath: string; includeNested: boolean }, projectPath: string) {
-	return rule.projectPath === projectPath
-		|| (rule.includeNested && isWithinExecutorPath(rule.projectPath, projectPath));
-}
-
-function scopeMatches(preamble: Preamble, projectPath: string): boolean {
-	return preamble.scope.type === 'global'
-		|| preamble.scope.rules.some((rule) => ruleMatches(rule, projectPath));
-}
-
 export function projectDraftSelection(input: {
 	readonly draftIds: readonly PreambleId[];
 	readonly savedProjection: PreambleSelectionProjection | null;
-	readonly catalog: Pick<PreamblesSnapshot, 'preambles'>;
+	readonly catalog: Pick<PreamblesSnapshot, 'preambles'> & { readonly revision?: number };
 	readonly canonicalProjectPath: string;
+	readonly executorId?: string | null;
 }): ProjectedDraftSelection {
 	const byId = new Map(input.catalog.preambles.map((preamble) => [preamble.id, preamble]));
 	const savedEligible = new Map(
 		(input.savedProjection?.eligiblePreambles ?? []).map((entry) => [entry.id, entry.title]),
 	);
+	const currentProjection = input.savedProjection &&
+		input.savedProjection.catalogRevision >= (input.catalog.revision ?? 0)
+		? input.savedProjection : null;
 	const savedUnavailable = new Map(
-		(input.savedProjection?.unavailable ?? []).map((entry) => [entry.id, entry.reason]),
+		(currentProjection?.unavailable ?? []).map((entry) => [entry.id, entry.reason]),
 	);
 	const rows: DraftSelectionRow[] = [];
 	for (const id of input.draftIds) {
-		const preamble = byId.get(id);
-		if (!preamble) {
-			rows.push({
-				id,
-				title: savedEligible.get(id) ?? null,
-				reason: savedUnavailable.get(id) ?? 'missing',
-			});
-			continue;
-		}
-		if (!scopeMatches(preamble, input.canonicalProjectPath)) {
-			rows.push({ id, title: preamble.title, reason: 'out-of-scope' });
-			continue;
-		}
-		rows.push({ id, title: preamble.title, reason: null });
+		const preamble = byId.get(preambleCatalogId(id));
+		const reason = savedUnavailable.get(id) ?? (preamble
+			? candidateUnavailableReason(preamble, input.canonicalProjectPath, input.executorId)
+			: 'missing');
+		rows.push({ id, title: preamble?.title ?? savedEligible.get(id) ?? null, reason });
 	}
 	return {
 		rows,
@@ -71,6 +54,21 @@ export function projectDraftSelection(input: {
 export function candidateUnavailableReason(
 	preamble: Preamble,
 	canonicalProjectPath: string,
+	executorId?: string | null,
 ): 'out-of-scope' | null {
-	return scopeMatches(preamble, canonicalProjectPath) ? null : 'out-of-scope';
+	if (preamble.scope.type === 'global') return null;
+	const target = effectiveExecutorId(executorId);
+	const matches = preamble.scope.rules.some((rule) =>
+		effectiveExecutorId(rule.executorId) === target &&
+		(rule.includeNested
+			? isWithinExecutorPath(rule.projectPath, canonicalProjectPath)
+			: rule.projectPath === canonicalProjectPath),
+	);
+	return matches ? null : 'out-of-scope';
+}
+
+export function selectPreambleGroup(ids: readonly PreambleId[], selection: PreambleId): PreambleId[] {
+	const index = ids.findIndex((id) => preambleCatalogId(id) === preambleCatalogId(selection));
+	if (index < 0) return [...ids, selection];
+	return ids.map((id, position) => position === index ? selection : id);
 }

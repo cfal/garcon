@@ -15,10 +15,6 @@ describe('parseFileLink', () => {
 			kind: 'ignored',
 			blockedReason: 'invalid-path',
 		});
-		expect(parseFileLink('/', { projectBasePath: '/' })).toMatchObject({
-			kind: 'ignored',
-			blockedReason: 'invalid-path',
-		});
 		for (const href of [
 			'//example.com/docs',
 			'https://example.com/docs',
@@ -140,6 +136,22 @@ describe('parseFileLink', () => {
 			expect(result.relativePath).toBe('src/utils.ts');
 		});
 
+		it.each([
+			['C:/workspace', 'docs/guide.md'],
+			['C:\\workspace', 'docs/guide.md'],
+			['C:/', 'workspace/docs/guide.md'],
+			['/', 'C:/workspace/docs/guide.md'],
+		])('resolves a slash-prefixed drive path under %s', (projectBasePath, relativePath) => {
+			expect(parseFileLink('/C:/workspace/docs/guide.md', { projectBasePath })).toMatchObject({
+				kind: 'file',
+				relativePath,
+			});
+		});
+
+		it.each(['/C:/workspace2/file', '/D:/workspace/file'])('blocks %s outside the drive root', (href) => {
+			expect(parseFileLink(href, { projectBasePath: 'C:/workspace' }).blockedReason).toBe('outside-root');
+		});
+
 		it('relativizes Windows paths under a Windows base path', () => {
 			const result = parseFileLink('C:\\workspace\\docs\\guide.md', {
 				projectBasePath: 'C:/workspace',
@@ -236,6 +248,11 @@ describe('parseFileLink', () => {
 	});
 
 	describe('handles query and hash stripping', () => {
+		it('distinguishes encoded filename delimiters from a literal line reference', () => {
+			expect(parseFileLink('/workspace/report%23draft%3F.md#L7', { projectBasePath: '/workspace' }))
+				.toMatchObject({ relativePath: 'report#draft?.md', line: 7 });
+		});
+
 		it('strips query string', () => {
 			const result = parseFileLink('file.ts?v=123');
 			expect(result.kind).toBe('file');
@@ -256,6 +273,22 @@ describe('parseFileLink', () => {
 	});
 
 	describe('extracts line and column info', () => {
+		it.each([
+			['/workspace/report.md#L%37', 'report.md', 7],
+			['/workspace/log:12/report.md:12', 'log:12/report.md', 12],
+		] as const)('extracts only the terminal line reference in %s', (href, relativePath, line) => {
+			const result = parseFileLink(href, { projectBasePath: '/workspace' });
+			expect(result).toMatchObject({ kind: 'file', relativePath, line });
+		});
+
+		it.each([
+			['main.ts%3A42', undefined],
+			['main.ts:42?view=1', undefined],
+			['main.ts:42#L7', 7],
+		] as const)('keeps the colon in the filename for %s', (href, line) => {
+			expect(parseFileLink(href)).toMatchObject({ relativePath: 'main.ts:42', line });
+		});
+
 		it(':line suffix', () => {
 			const result = parseFileLink('file.ts:42');
 			expect(result.kind).toBe('file');
@@ -288,8 +321,17 @@ describe('parseFileLink', () => {
 	});
 
 	describe('edge cases', () => {
-		it('dot-only path collapses to ignored', () => {
-			expect(parseFileLink('.').kind).toBe('ignored');
+		it.each(['.', './', '././', '/workspace', '/workspace/', '/workspace/.'])(
+			'preserves a directory reference for %s',
+			(href) => {
+				expect(parseFileLink(href, { projectBasePath: '/workspace' })).toMatchObject({
+					kind: 'file', relativePath: '.',
+				});
+			},
+		);
+
+		it.each(['#section', '?query', ':42'])('ignores a suffix without a path: %s', (href) => {
+			expect(parseFileLink(href).kind).toBe('ignored');
 		});
 
 		it('multiple dots collapse correctly', () => {

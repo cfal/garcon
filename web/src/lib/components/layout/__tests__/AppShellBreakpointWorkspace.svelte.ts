@@ -1,5 +1,9 @@
 import { type SidebarGroupingSelection } from '$lib/sidebar/display/sidebar-preferences';
 import {
+	DEFAULT_IDLE_DELEGATE_VISIBILITY,
+	type IdleDelegateVisibility,
+} from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+import {
 	WorkspaceLayoutStore,
 	reduceWorkspaceLayout,
 } from '$lib/workspace/workspace-layout.svelte';
@@ -8,11 +12,16 @@ import {
 	CANONICAL_WINDOW_ID,
 	canonicalWorkspaceSnapshot,
 } from '$lib/workspace/canonical-layout';
-import type { PortableSingletonKind, WorkspaceWindowId } from '$lib/workspace/surface-types';
+import type {
+	PortableSingletonKind,
+	WorkflowSurfaceDescriptor,
+	WorkspaceWindowId,
+} from '$lib/workspace/surface-types';
 import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy';
 import { workspaceSplitAdmissions } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures';
 import { collectWindowNodes, windowNodeById } from '$lib/workspace/window-tree';
 import type { ChatListDock } from '$lib/layout/desktop-layout.js';
+import type { MobileNavigationExtra } from '$lib/layout/mobile-navigation.js';
 import type {
 	LocalSettingsStore,
 	SidebarInactivityDuration,
@@ -27,11 +36,14 @@ export class AppShellLocalSettingsState implements Pick<
 	| 'chatListDock'
 	| 'sidebarWidth'
 	| 'reduceMotion'
+	| 'mobileNavigationExtras'
 	| 'sidebarGroupingFields'
 	| 'sidebarInactivityDuration'
 	| 'sidebarGroupNestedProjectPaths'
 	| 'sidebarNestDelegatedChats'
 	| 'sidebarSeparateArchivedBranches'
+	| 'sidebarHideIdleDelegatedChats'
+	| 'sidebarIdleDelegateVisibility'
 	| 'sidebarSortMode'
 	| 'set'
 > {
@@ -40,14 +52,21 @@ export class AppShellLocalSettingsState implements Pick<
 	chatListDock = $state<ChatListDock>('left');
 	sidebarWidth = $state(320);
 	reduceMotion = $state(false);
+	mobileNavigationExtras = $state.raw<MobileNavigationExtra[]>([]);
 	sidebarGroupingFields = $state<SidebarGroupingSelection[]>([]);
 	sidebarInactivityDuration = $state<SidebarInactivityDuration>('3-days');
 	sidebarGroupNestedProjectPaths = $state(false);
 	sidebarNestDelegatedChats = $state(false);
 	sidebarSeparateArchivedBranches = $state(false);
+	sidebarHideIdleDelegatedChats = $state(false);
+	sidebarIdleDelegateVisibility = $state<IdleDelegateVisibility>(DEFAULT_IDLE_DELEGATE_VISIBILITY);
 	sidebarSortMode = $state<SidebarSortMode>('manual');
 
 	set(): void {}
+}
+
+export class AppShellSelectionState {
+	selectedChatId = $state<string | null>(null);
 }
 
 export class AppShellBreakpointWorkspace implements Pick<
@@ -56,13 +75,16 @@ export class AppShellBreakpointWorkspace implements Pick<
 > {
 	readonly layout = new WorkspaceLayoutStore(canonicalWorkspaceSnapshot());
 	isMobile = $state(false);
-	// Mirrors the app-shell drawer state reactively so tests can flip it.
 	sidebarOpen = $state(false);
 	enterCalls = 0;
 	exitCalls = 0;
 	showChatCalls = 0;
 	readonly focusedMobileSingletons: PortableSingletonKind[] = [];
 	readonly openedSingletons: PortableSingletonKind[] = [];
+	readonly openedWorkflowSurfaces: {
+		surface: WorkflowSurfaceDescriptor;
+		windowId?: WorkspaceWindowId;
+	}[] = [];
 
 	get currentWindowId(): WorkspaceWindowId {
 		return CANONICAL_WINDOW_ID;
@@ -146,5 +168,11 @@ export class AppShellBreakpointWorkspace implements Pick<
 	}
 	focusMostRecentTerminalOrCreate(): Promise<void> {
 		return Promise.resolve();
+	}
+	async openWorkflowSurface(
+		surface: WorkflowSurfaceDescriptor,
+		windowId?: WorkspaceWindowId,
+	): Promise<void> {
+		this.openedWorkflowSurfaces.push({ surface, windowId });
 	}
 }

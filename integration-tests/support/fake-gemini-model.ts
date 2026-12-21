@@ -1,11 +1,3 @@
-// Scripted stand-in for the Gemini Developer API behind the real Antigravity CLI.
-// agy sends its agent turns to `GOOGLE_GEMINI_BASE_URL` as
-// `POST /v1beta/models/<model>:streamGenerateContent?alt=sse` when it authenticates
-// with `gemini-api-key`, so CLI behavior stays real while every model choice is
-// deterministic. Requests without tool declarations are the CLI's auxiliary
-// traffic (conversation titles, web-search grounding); they receive a canned
-// reply and stay outside the script.
-
 export type GeminiPart =
   | { readonly kind: 'text'; readonly text: string }
   | { readonly kind: 'thought'; readonly text: string }
@@ -32,15 +24,24 @@ export interface RecordedGeminiRequest {
   }>;
 }
 
-export type GeminiTurn =
-  | GeminiPart[]
-  | ((request: RecordedGeminiRequest) => GeminiPart[] | Promise<GeminiPart[]>);
-
 export interface GeminiFault {
   readonly kind: 'http-error';
   readonly status: number;
   readonly message: string;
   readonly reason: string;
+}
+
+type GeminiReply = GeminiPart[] | GeminiFault;
+export type GeminiTurn = GeminiReply | ((request: RecordedGeminiRequest) => GeminiReply | Promise<GeminiReply>);
+
+export interface GeminiStreamOptions {
+  readonly frameIntervalMs?: number;
+  readonly omitUsage?: boolean;
+}
+
+interface ScriptedGeminiTurn {
+  readonly turn: GeminiTurn;
+  readonly options: GeminiStreamOptions;
 }
 
 export interface HeldGeminiTurn {
@@ -97,31 +98,40 @@ function wirePart(part: GeminiPart): Record<string, unknown> {
   return { functionCall: { id: part.id, name: part.name, args: part.args } };
 }
 
-function sseResponse(parts: readonly GeminiPart[]): Response {
+function sseResponse(parts: readonly GeminiPart[], { frameIntervalMs = 0, omitUsage }: GeminiStreamOptions = {}): Response {
   const usageMetadata = { promptTokenCount: 42, candidatesTokenCount: 7, totalTokenCount: 49 };
   const frames = parts.map((part, index) => ({
     candidates: [{
       content: { role: 'model', parts: [wirePart(part)] },
       ...(index === parts.length - 1 ? { finishReason: 'STOP' } : {}),
     }],
-    ...(index === parts.length - 1 ? { usageMetadata } : {}),
+    ...(index === parts.length - 1 && !omitUsage ? { usageMetadata } : {}),
   }));
   const encoder = new TextEncoder();
+  let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
-      for (const frame of frames) controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\r\n\r\n`));
+    async start(controller) {
+      for (const [index, frame] of frames.entries()) {
+        if (index > 0 && frameIntervalMs > 0) await Bun.sleep(frameIntervalMs);
+        if (cancelled) return;
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(frame)}\r\n\r\n`));
+      }
       controller.close();
+    },
+    cancel() {
+      cancelled = true;
     },
   }), { headers: { 'content-type': 'text/event-stream' } });
 }
 
 export class FakeGeminiModel {
   readonly #server: Bun.Server<undefined>;
-  readonly #turns: Array<GeminiTurn | GeminiFault> = [];
+  readonly #turns: ScriptedGeminiTurn[] = [];
   readonly #requests: RecordedGeminiRequest[] = [];
   readonly #violations: string[] = [];
   readonly #auxiliaryRequests: string[] = [];
   readonly #pendingReleases = new Set<() => void>();
+  readonly #requestWaiters: Array<{ readonly index: number; resolve(request: RecordedGeminiRequest): void }> = [];
   #requestId = 0;
   #stopped = false;
 
@@ -142,12 +152,11 @@ export class FakeGeminiModel {
     return `http://${this.#server.hostname}:${this.#server.port}`;
   }
 
-  scriptTurn(turn: GeminiTurn): void {
-    this.#turns.push(turn);
+  scriptTurn(turn: GeminiTurn, options: GeminiStreamOptions = {}): void {
+    this.#turns.push({ turn, options });
   }
 
-  // Holds the response before its first frame until the test releases it.
-  scriptHeldTurn(turn: GeminiTurn): HeldGeminiTurn {
+  scriptHeldTurn(turn: GeminiTurn, options: GeminiStreamOptions = {}): HeldGeminiTurn {
     const requested = Promise.withResolvers<RecordedGeminiRequest>();
     const gate = Promise.withResolvers<void>();
     const release = () => {
@@ -155,16 +164,16 @@ export class FakeGeminiModel {
       gate.resolve();
     };
     this.#pendingReleases.add(release);
-    this.#turns.push(async (request) => {
+    this.scriptTurn(async (request) => {
       requested.resolve(request);
       await gate.promise;
       return typeof turn === 'function' ? turn(request) : turn;
-    });
+    }, options);
     return { requested: requested.promise, release };
   }
 
   scriptFault(fault: GeminiFault): void {
-    this.#turns.push(fault);
+    this.scriptTurn(fault);
   }
 
   requests(): readonly RecordedGeminiRequest[] {
@@ -179,7 +188,20 @@ export class FakeGeminiModel {
     return this.#requests.slice(index);
   }
 
-  // Drops unrequested turns and releases held ones, for drivers shared across fixtures.
+  requestAt(index: number): Promise<RecordedGeminiRequest> {
+    const recorded = this.#requests[index];
+    if (recorded) return Promise.resolve(recorded);
+    const { promise, resolve } = Promise.withResolvers<RecordedGeminiRequest>();
+    this.#requestWaiters.push({ index, resolve });
+    return promise;
+  }
+
+  async releaseAfterNextRequest(held: Pick<HeldGeminiTurn, 'release'>): Promise<RecordedGeminiRequest> {
+    const request = await this.requestAt(this.#requests.length);
+    held.release();
+    return request;
+  }
+
   reset(): void {
     this.#turns.length = 0;
     for (const release of [...this.#pendingReleases]) release();
@@ -230,6 +252,10 @@ export class FakeGeminiModel {
     }
     const recorded = recordRequest(++this.#requestId, path[1]!, body, request.signal);
     this.#requests.push(recorded);
+    for (const waiter of this.#requestWaiters.splice(0)) {
+      if (waiter.index < this.#requests.length) waiter.resolve(this.#requests[waiter.index]!);
+      else this.#requestWaiters.push(waiter);
+    }
     const turn = this.#turns.shift();
     if (!turn) {
       this.#violations.push(
@@ -237,15 +263,14 @@ export class FakeGeminiModel {
       );
       return Response.json({ error: { code: 500, message: 'no scripted turn', status: 'INTERNAL' } }, { status: 500 });
     }
-    if (!Array.isArray(turn) && typeof turn !== 'function') {
-      return Response.json({
-        error: {
-          code: turn.status,
-          message: turn.message,
-          status: turn.reason,
-        },
-      }, { status: turn.status });
-    }
-    return sseResponse(await (typeof turn === 'function' ? turn(recorded) : turn));
+    const reply = typeof turn.turn === 'function' ? await turn.turn(recorded) : turn.turn;
+    if (Array.isArray(reply)) return sseResponse(reply, turn.options);
+    return Response.json({
+      error: {
+        code: reply.status,
+        message: reply.message,
+        status: reply.reason,
+      },
+    }, { status: reply.status });
   }
 }

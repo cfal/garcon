@@ -1,0 +1,245 @@
+{
+  "name": "git-checkout-discard",
+  "description": "Checkout of local and detached refs and discarding changes on an isolated deterministic repository, with every validation branch.",
+  "server": {
+    "projectFixture": "git",
+    "files": {
+      "project/untracked.txt": "untracked\n"
+    }
+  },
+  "steps": [
+    {
+      "name": "checkout-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {}
+      }
+    },
+    {
+      "name": "checkout-missing-ref",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "checkout-blank-ref",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": " "
+        }
+      }
+    },
+    {
+      "name": "checkout-unknown-ref",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "no-such-branch"
+        }
+      }
+    },
+    {
+      "name": "checkout-unknown-kind",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "fixture-base",
+          "refKind": "unknown"
+        }
+      }
+    },
+    {
+      "name": "checkout-local-kind-of-detached-name",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "HEAD",
+          "refKind": "local-branch"
+        }
+      }
+    },
+    {
+      "name": "checkout-detached-at-head",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "HEAD",
+          "refKind": "other"
+        }
+      }
+    },
+    {
+      "name": "status-detached",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "checkout-remote-kind",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "fixture-base",
+          "refKind": "remote-branch"
+        }
+      }
+    },
+    {
+      "name": "branches-detached",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/branches?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "checkout-main",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "main"
+        }
+      }
+    },
+    {
+      "name": "status-main",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "checkout-branch-alias",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "branch": "main"
+        }
+      }
+    },
+    {
+      "name": "checkout-other-branch",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "fixture-base"
+        }
+      }
+    },
+    {
+      "name": "checkout-back",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/checkout",
+        "json": {
+          "project": "{{projectDir}}",
+          "ref": "main"
+        }
+      }
+    },
+    {
+      "name": "discard-missing-project",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {}
+      }
+    },
+    {
+      "name": "discard-no-file-parameter",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}"
+        }
+      }
+    },
+    {
+      "name": "discard-tracked",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt"
+        }
+      }
+    },
+    {
+      "name": "status-after-discard",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/git/status?project={{projectDir}}"
+      }
+    },
+    {
+      "name": "discard-unchanged",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "example.txt"
+        }
+      }
+    },
+    {
+      "name": "discard-untracked",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "untracked.txt"
+        }
+      }
+    },
+    {
+      "name": "discard-outside",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "../outside.txt"
+        }
+      }
+    },
+    {
+      "name": "discard-missing-file",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/git/discard",
+        "json": {
+          "project": "{{projectDir}}",
+          "file": "absent.txt"
+        }
+      }
+    }
+  ]
+}

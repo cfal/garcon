@@ -1,0 +1,320 @@
+use std::{error::Error, rc::Rc};
+
+use garcon_base::errors::{
+    DiagnosticError, ErrorInput, ErrorMetadata, SharedDiagnosticError, TIMEOUT_ERROR_NAME,
+};
+use garcon_contract::{
+    chat_id::InvalidChatIdError, git_error::GitServiceError,
+    server_runtime::ServerRuntimeContractError, terminal_error::TerminalError,
+    ticket_validation::TicketValidationError,
+};
+use serde_json::Value;
+
+use crate::{
+    domain_error::{DomainError, TranscriptHistoryUnavailableError},
+    errors::{
+        AgentCallError, AgentIntegrationError, executor_disconnect::ExecutorSessionLostError,
+    },
+    model_discovery_error::ModelDiscoveryUnavailableError,
+    ticket_error::TicketDomainError,
+};
+
+pub fn share_error(error: Box<dyn Error>) -> SharedDiagnosticError {
+    match error.downcast::<SharedDiagnosticError>() {
+        Ok(shared) => *shared,
+        Err(error) => {
+            let error: Rc<dyn Error> = Rc::from(error);
+            let metadata = error_metadata(error.as_ref());
+            SharedDiagnosticError::new(Rc::clone(&error), metadata)
+        }
+    }
+}
+
+pub fn has_node_error_code(error: ErrorInput<'_>, code: &str) -> bool {
+    structured_error_code(error) == Some(code)
+}
+
+pub fn is_abort_error(error: &(dyn Error + 'static)) -> bool {
+    error_metadata(error).name == "AbortError"
+}
+
+pub fn is_timeout_error(error: &(dyn Error + 'static)) -> bool {
+    error_metadata(error).name == TIMEOUT_ERROR_NAME
+}
+
+pub fn diagnostic_error_code(error: ErrorInput<'_>) -> &str {
+    match error {
+        ErrorInput::Error(error) => diagnostic_name(error_metadata(error)),
+        ErrorInput::Diagnostic(error) => diagnostic_name(error.diagnostic_metadata()),
+        _ => structured_error_code(error).unwrap_or("UNKNOWN"),
+    }
+}
+
+fn diagnostic_name(metadata: ErrorMetadata<'_>) -> &str {
+    metadata.code.unwrap_or(metadata.name)
+}
+
+fn structured_error_code(error: ErrorInput<'_>) -> Option<&str> {
+    match error {
+        ErrorInput::Json(value) => value.get("code").and_then(Value::as_str),
+        ErrorInput::Error(error) => error_metadata(error).code,
+        ErrorInput::Diagnostic(error) => error.diagnostic_metadata().code,
+        ErrorInput::Undefined => None,
+    }
+}
+
+pub fn error_metadata<'a>(error: &'a (dyn Error + 'static)) -> ErrorMetadata<'a> {
+    interface_error_metadata(error)
+        .unwrap_or_else(|| garcon_base::errors::base_error_metadata(error))
+}
+
+fn interface_error_metadata<'a>(error: &'a (dyn Error + 'static)) -> Option<ErrorMetadata<'a>> {
+    macro_rules! diagnostic {
+        ($($ty:ty),* $(,)?) => {
+            $(if let Some(error) = error.downcast_ref::<$ty>() {
+                return Some(error.diagnostic_metadata());
+            })*
+        };
+    }
+    diagnostic!(
+        DomainError,
+        TicketDomainError,
+        TranscriptHistoryUnavailableError,
+        ExecutorSessionLostError,
+    );
+    if let Some(error) = error.downcast_ref::<AgentCallError>() {
+        return Some(ErrorMetadata::coded("AgentCallError", error.code.as_str()));
+    }
+    if let Some(error) = error.downcast_ref::<AgentIntegrationError>() {
+        return Some(ErrorMetadata::coded(
+            "AgentIntegrationError",
+            error.code.as_str(),
+        ));
+    }
+    if let Some(error) = error.downcast_ref::<ModelDiscoveryUnavailableError>() {
+        return Some(ErrorMetadata {
+            name: error
+                .diagnostic_name
+                .unwrap_or("ModelDiscoveryUnavailableError"),
+            code: error.diagnostic_code,
+        });
+    }
+    if let Some(error) = error.downcast_ref::<GitServiceError>() {
+        return Some(ErrorMetadata::coded("GitServiceError", error.code.as_str()));
+    }
+    if let Some(error) = error.downcast_ref::<TerminalError>() {
+        return Some(ErrorMetadata::coded("TerminalError", error.code.as_str()));
+    }
+    macro_rules! named {
+        ($($ty:ty => $name:expr),* $(,)?) => {
+            $(if error.is::<$ty>() { return Some(ErrorMetadata::named($name)); })*
+        };
+    }
+    named!(
+        ServerRuntimeContractError => "ServerRuntimeContractError",
+        InvalidChatIdError => "InvalidChatIdError",
+        TicketValidationError => "TicketValidationError",
+    );
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io;
+
+    use garcon_base::{
+        errors::{NamedError, abort_error, abort_error_with_message, error_message, timeout_error},
+        keyed_lock::LockAborted,
+    };
+    use serde_json::json;
+
+    use super::*;
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("diagnostic fixture")]
+    struct ExplicitDiagnostic(&'static str);
+
+    impl DiagnosticError for ExplicitDiagnostic {
+        fn diagnostic_metadata(&self) -> ErrorMetadata<'_> {
+            ErrorMetadata::named(self.0)
+        }
+    }
+
+    #[derive(Debug, thiserror::Error)]
+    #[error("outer failure")]
+    struct SourceOnly(#[source] Box<dyn Error>);
+
+    #[test]
+    fn classifies_cancellation_names_without_unwrapping_sources() {
+        const ABORT: [bool; 2] = [true, false];
+        const TIMEOUT: [bool; 2] = [false, true];
+        const NEITHER: [bool; 2] = [false; 2];
+
+        let named = |name: &str| NamedError {
+            name: name.into(),
+            message: String::new(),
+            code: None,
+        };
+        let boxed = abort_error();
+        let rc: Rc<dyn Error> = Rc::new(named("TimeoutError"));
+        let boxed_wrapper = Box::new(named("AbortError"));
+        let diagnostic = ExplicitDiagnostic("AbortError");
+        let shared_abort = SharedDiagnosticError::from_diagnostic(ExplicitDiagnostic("AbortError"));
+        let shared_timeout = share_error(timeout_error());
+        let shadowed =
+            SharedDiagnosticError::new(Rc::new(named("AbortError")), ErrorMetadata::named("Error"));
+        let shared_name_only = SharedDiagnosticError::new(
+            Rc::new(named("Error")),
+            ErrorMetadata::named("TimeoutError"),
+        );
+        let discovery = ModelDiscoveryUnavailableError::new("", Vec::new());
+        let discovery_abort = discovery.clone().with_diagnostic("AbortError", "OTHER");
+        let discovery_timeout = discovery.clone().with_diagnostic("TimeoutError", "OTHER");
+        let code_and_message_only = NamedError {
+            name: "Error".into(),
+            message: "The operation was aborted.".into(),
+            code: Some("AbortError".into()),
+        };
+        let provider_failure = AgentIntegrationError::new(
+            crate::errors::AgentIntegrationErrorCode::PROVIDER_FAILURE,
+            "AbortError",
+            false,
+            None,
+        );
+        let cases: &[(&str, &(dyn Error + 'static), [bool; 2])] = &[
+            ("boxed referent", boxed.as_ref(), ABORT),
+            ("Rc referent", rc.as_ref(), TIMEOUT),
+            ("Box as the error", &boxed_wrapper, NEITHER),
+            ("name-only abort", &named("AbortError"), ABORT),
+            ("name-only timeout", &named("TimeoutError"), TIMEOUT),
+            (
+                "custom abort message",
+                &abort_error_with_message("Stopped"),
+                ABORT,
+            ),
+            ("keyed lock", &LockAborted, ABORT),
+            ("shared diagnostic abort", &shared_abort, ABORT),
+            ("shared diagnostic timeout", &shared_timeout, TIMEOUT),
+            ("shared metadata masks its source", &shadowed, NEITHER),
+            (
+                "shared metadata alone is sufficient",
+                &shared_name_only,
+                TIMEOUT,
+            ),
+            ("discovery diagnostic abort", &discovery_abort, ABORT),
+            ("discovery diagnostic timeout", &discovery_timeout, TIMEOUT),
+            ("plain discovery failure", &discovery, NEITHER),
+            ("erased diagnostic", &diagnostic, NEITHER),
+            ("abort in source only", &SourceOnly(abort_error()), NEITHER),
+            (
+                "timeout in source only",
+                &SourceOnly(timeout_error()),
+                NEITHER,
+            ),
+            ("case-folded abort", &named("abortERROR"), NEITHER),
+            ("case-folded timeout", &named("TIMEOUTerror"), NEITHER),
+            ("similar name", &named("OpenCodeTimeoutError"), NEITHER),
+            ("trailing space", &named("AbortError "), NEITHER),
+            (
+                "code and message without the name",
+                &code_and_message_only,
+                NEITHER,
+            ),
+            (
+                "generic decoded provider failure",
+                &provider_failure,
+                NEITHER,
+            ),
+            (
+                "native I/O timeout",
+                &io::Error::from(io::ErrorKind::TimedOut),
+                NEITHER,
+            ),
+        ];
+        for &(label, error, expected) in cases {
+            let actual = [is_abort_error(error), is_timeout_error(error)];
+            assert_eq!(actual, expected, "{label}");
+        }
+    }
+
+    #[test]
+    fn standard_cancellation_errors_keep_their_javascript_names_and_messages() {
+        for (error, name, message) in [
+            (abort_error(), "AbortError", "The operation was aborted."),
+            (
+                Box::new(abort_error_with_message("Aborted")),
+                "AbortError",
+                "Aborted",
+            ),
+            (timeout_error(), "TimeoutError", "The operation timed out."),
+        ] {
+            let input = ErrorInput::Error(error.as_ref());
+            assert_eq!(diagnostic_error_code(input), name);
+            assert_eq!(error_message(input, None), message);
+            assert_eq!(error_metadata(error.as_ref()).code, None);
+        }
+    }
+
+    #[test]
+    fn shares_a_boxed_error_without_losing_its_diagnostics_or_source() {
+        let error: Box<dyn Error> = NamedError {
+            name: "FixtureError".into(),
+            message: "fixture failure".into(),
+            code: Some("FIXTURE_CODE".into()),
+        }
+        .into();
+        let shared = share_error(error);
+        let forwarded = share_error(Box::new(shared.clone()));
+        assert_eq!(error_metadata(&forwarded).name, "FixtureError");
+        assert_eq!(error_metadata(&forwarded).code, Some("FIXTURE_CODE"));
+        assert_eq!(forwarded.to_string(), "fixture failure");
+        assert!(forwarded.source().unwrap().is::<NamedError>());
+    }
+
+    #[test]
+    fn sharing_and_re_sharing_keep_typed_call_and_discovery_diagnostics() {
+        use crate::errors::AgentDeliveryOutcome;
+
+        let call = AgentCallError::new(AgentDeliveryOutcome::Unknown, "Synthetic call failure");
+        let discovery = ModelDiscoveryUnavailableError::new("Synthetic discovery timeout", vec![])
+            .with_diagnostic("TimeoutError", "DISCOVERY_TIMEOUT");
+        let cases: [(Box<dyn Error>, &str, &str, bool); 2] = [
+            (Box::new(call), "AgentCallError", "OUTCOME_UNKNOWN", false),
+            (
+                Box::new(discovery),
+                "TimeoutError",
+                "DISCOVERY_TIMEOUT",
+                true,
+            ),
+        ];
+        for (error, name, code, timed_out) in cases {
+            let message = error.to_string();
+            let is_call = error.as_ref().is::<AgentCallError>();
+            let shared = share_error(error);
+            let forwarded = share_error(Box::new(shared.clone()));
+            for wrapped in [&shared, &forwarded] {
+                let metadata = error_metadata(wrapped);
+                assert_eq!((metadata.name, metadata.code), (name, Some(code)));
+                assert_eq!(wrapped.to_string(), message);
+                assert_eq!(is_timeout_error(wrapped), timed_out);
+                let source = wrapped.source().unwrap();
+                assert_eq!(source.is::<AgentCallError>(), is_call);
+                assert_eq!(source.is::<ModelDiscoveryUnavailableError>(), !is_call);
+            }
+        }
+    }
+
+    #[test]
+    fn uses_string_codes_and_falls_back_to_the_error_kind() {
+        let value = json!({"code":"FAILED"});
+        assert!(has_node_error_code(ErrorInput::Json(&value), "FAILED"));
+        assert_eq!(diagnostic_error_code(ErrorInput::Json(&value)), "FAILED");
+        let value = json!({"code":35});
+        assert!(!has_node_error_code(ErrorInput::Json(&value), "35"));
+        assert_eq!(diagnostic_error_code(ErrorInput::Json(&value)), "UNKNOWN");
+        assert_eq!(
+            diagnostic_error_code(ErrorInput::Error(&std::io::Error::other("failed"))),
+            "Error"
+        );
+    }
+}

@@ -27,7 +27,6 @@
 	let { report, metric, dimmed }: Props = $props();
 
 	const format = $derived(metric === 'cost' ? formatUsd : formatTokens);
-	// An agent with no priced usage has an unknown cost, so it has no cost series.
 	const series = $derived(
 		report.agents
 			.filter((agent) => metric === 'tokens' || !isCostUnknown(agent))

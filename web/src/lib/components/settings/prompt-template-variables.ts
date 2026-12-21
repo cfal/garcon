@@ -1,5 +1,3 @@
-// Template tokens a prompt editor offers to insert, and the help that explains them.
-
 import { RUNTIME_TEMPLATE_VARIABLES } from '$shared/template-tokens';
 import { SCHEDULED_PROMPT_CHAT_ID_TOKEN } from '$shared/scheduled-prompts';
 import * as m from '$lib/paraglide/messages.js';

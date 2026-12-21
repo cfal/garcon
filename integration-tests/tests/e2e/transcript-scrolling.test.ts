@@ -47,9 +47,6 @@ async function seedDirectChat(
       ).type,
     ).toBe("agent-run-finished");
   }
-  // Every turn above proved itself with a terminal, so this is only a cheap guard that the
-  // seed reached the ledger. Ordinals also cover session and run-ended rows, so the
-  // watermark runs ahead of the conversation rather than matching it.
   const seededTranscript = await fixture.integration.client.getMessages(chatId, {
     limit: 1,
   });
@@ -123,8 +120,6 @@ async function requestEarlierPageByScroll(
   const requestCountBeforeScroll = await pageRequestCount(page);
   await page.$eval(FEED_SELECTOR, (feedElement) => {
     const feed = feedElement as HTMLElement;
-    // Reports keyboard intent before applying its scroll; Lightpanda clamps the
-    // desired offset to its reported top edge instead of exposing native extent.
     const target = feed.clientHeight * 1.5;
     feed.dispatchEvent(new KeyboardEvent("keydown", { bubbles: true, key: "PageUp" }));
     feed.scrollTop = target;
@@ -219,8 +214,6 @@ describe("Lightpanda transcript scrolling", () => {
       await app.openChat(chatId);
       await fixture.waitForSpaWebSocket();
       await waitForModelCount(fixture.page, 50);
-      // The initial paint gate now holds aria-busy through the staged reveal and end
-      // restoration, so readiness is awaited instead of asserted immediately.
       await waitForTranscriptIdle(fixture.page);
       await installPageRequestGate(fixture.page);
 
@@ -286,7 +279,6 @@ describe("Lightpanda transcript scrolling", () => {
       const thirdEra = eraMarkers("a-return");
       const expectedUsers = [...firstEra, ...secondEra, ...thirdEra];
       const handoffCount = 2;
-      // Each handoff contributes an agent-switch row and a carryover notice.
       const handoffRows = handoffCount * 2;
 
       const started = await fixture.integration.client.startDirectChat({

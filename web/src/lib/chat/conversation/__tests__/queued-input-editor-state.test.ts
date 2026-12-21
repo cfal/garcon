@@ -26,6 +26,30 @@ function queue(entries: QueueEntry[], overrides: Partial<ChatQueueState> = {}): 
 }
 
 describe('QueuedInputEditorState', () => {
+	it('keeps the edited owner after dispatch or removal and drops it on close', () => {
+		const original = entry();
+		const host = new QueuedInputEditorTestHost(queue([original]));
+		const { editor } = host;
+		const chat = {
+			agentId: 'claude', projectPath: '/source', model: 'sonnet', permissionMode: 'default' as const,
+			thinkingMode: 'none' as const, agentSettings: { ownerId: 'claude', schemaVersion: 1, values: {} },
+		};
+		editor.begin(original, chat);
+		chat.projectPath = '/moved';
+		host.queue = queue([], {
+			recentlyDispatched: [{ entryId: original.id, revision: 1, dispatchedAt: original.updatedAt }],
+		});
+		expect(editor.phase).toBe('sent');
+		expect(editor.owner).toMatchObject({ agentId: 'claude', executorId: 'local', projectPath: '/source' });
+		editor.close();
+		expect(editor.owner).toBeNull();
+		const owner = { agentId: 'codex', executorId: 'local', model: 'other', projectPath: '/target' };
+		editor.begin({ ...original, owner }, chat);
+		host.queue = queue([]);
+		expect(editor.phase).toBe('removed');
+		expect(editor.owner).toEqual(owner);
+	});
+
 	it('preserves the local draft while live snapshots change', () => {
 		const host = new QueuedInputEditorTestHost(queue([entry()]));
 		const editor = host.editor;

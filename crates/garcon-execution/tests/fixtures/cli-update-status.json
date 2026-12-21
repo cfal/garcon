@@ -1,0 +1,13 @@
+{
+  "cliLabel":"Synthetic CLI",
+  "installMethod":"npm",
+  "installPath":null,
+  "currentVersion":"1.0.0",
+  "latestVersion":"1.0.0",
+  "advisory":"current",
+  "updateCommand":null,
+  "canUpdate":false,
+  "message":null,
+  "checkedAt":"2026-11-01T00:00:00.000Z",
+  "run":{"state":"idle","startedAt":null,"finishedAt":null,"message":null,"output":null}
+}

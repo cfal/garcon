@@ -38,6 +38,6 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       await f.restartGarcon();
       const tickets = await f.client.get<{ items: { project: string }[] }>('/api/v1/tickets');
       expect(tickets.items[0]?.project).toBe('/old/explicit-label');
-    }, { executionBackend, projectRoots: 'separate' });
+    }, { executionBackend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
   }, 40_000);
 }

@@ -1,23 +1,25 @@
-// Groups and filters the cross-repository pull request inbox.
-
-import type { PullRequestReviewInboxEntry } from '$shared/pull-request-reviews';
+import type { PullRequestSummary } from '$shared/gh';
 
 export type PullRequestInboxGroupId =
 	'needs-my-review' | 'authored-by-me' | 'needs-team-review' | 'other-open';
 
-export interface PullRequestInboxGroup {
-	id: PullRequestInboxGroupId;
-	entries: PullRequestReviewInboxEntry[];
+export interface PullRequestInboxEntry {
+	repositoryId: string;
+	pull: PullRequestSummary;
 }
 
-export function inboxEntryKey(
-	entry: Pick<PullRequestReviewInboxEntry, 'repositoryId'> & { pull: { number: number } },
-): string {
+export interface PullRequestInboxGroup<
+	Entry extends PullRequestInboxEntry = PullRequestInboxEntry,
+> {
+	id: PullRequestInboxGroupId;
+	entries: Entry[];
+}
+
+export function inboxEntryKey(entry: PullRequestInboxEntry): string {
 	return `${entry.repositoryId}#${entry.pull.number}`;
 }
 
-// Matches the title, number, author, or branch, and a pasted pull request link by its URL.
-export function matchesInboxSearch(entry: PullRequestReviewInboxEntry, query: string): boolean {
+export function matchesInboxSearch(entry: PullRequestInboxEntry, query: string): boolean {
 	const text = query.trim().toLowerCase();
 	if (!text) return true;
 	const { pull } = entry;
@@ -28,19 +30,18 @@ export function matchesInboxSearch(entry: PullRequestReviewInboxEntry, query: st
 	);
 }
 
-function groupOf(entry: PullRequestReviewInboxEntry): PullRequestInboxGroupId {
+function groupOf(entry: PullRequestInboxEntry): PullRequestInboxGroupId {
 	if (entry.pull.reviewRequest === 'me') return 'needs-my-review';
 	if (entry.pull.authoredByViewer) return 'authored-by-me';
 	if (entry.pull.reviewRequest === 'team') return 'needs-team-review';
 	return 'other-open';
 }
 
-// Places each matching pull request in the first group it belongs to, newest first.
-export function groupInbox(
-	entries: readonly PullRequestReviewInboxEntry[],
+export function groupInbox<Entry extends PullRequestInboxEntry>(
+	entries: readonly Entry[],
 	options: { query: string; repositoryId: string | null },
-): PullRequestInboxGroup[] {
-	const groups: PullRequestInboxGroup[] = [
+): PullRequestInboxGroup<Entry>[] {
+	const groups: PullRequestInboxGroup<Entry>[] = [
 		{ id: 'needs-my-review', entries: [] },
 		{ id: 'authored-by-me', entries: [] },
 		{ id: 'needs-team-review', entries: [] },

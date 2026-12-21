@@ -9,12 +9,10 @@ export interface ShareSegment {
 	readonly color: string;
 }
 
-// Series reuse each provider's theme accent so a chart matches the agent pills elsewhere.
 export function usageAgentColor(agentId: string): string {
 	return agentProviderStyle(agentId)?.accentColor ?? 'var(--color-muted-foreground)';
 }
 
-// Cost and tokens share one type breakdown, so both bars use the same order and colors.
 const USAGE_TYPES = [
 	{
 		id: 'input',

@@ -1,0 +1,59 @@
+{
+  "name": "chat-start-seeded",
+  "description": "Fresh direct chat admission, relationships, and its committed turn receipt.",
+  "server": {
+    "basePath": "/tools/garcon",
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    { "name": "reject-invalid-start", "http": { "method": "POST", "path": "/api/v1/chats/start", "json": {} } },
+    {
+      "name": "reject-stale-handoff-run",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/run",
+        "json": {
+          "clientRequestId": "stale-handoff-run",
+          "clientMessageId": "stale-handoff-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "foreign-view",
+          "command": "Not sent",
+          "handoff": {
+            "expectedAgentOwnershipEpoch": "fixture-epoch",
+            "target": { "agentId": "codex", "model": "synthetic" }
+          }
+        }
+      }
+    },
+    {
+      "name": "start",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/start",
+        "json": {
+          "origin": "interactive",
+          "clientRequestId": "fixture-start",
+          "clientMessageId": "fixture-start-input",
+          "chatId": "1000000000000002",
+          "parentChatId": "1000000000000001",
+          "executorId": "local",
+          "agentId": "direct-openai-compatible",
+          "projectPath": "{{projectDir}}",
+          "model": "synthetic",
+          "apiProviderId": "parity_openai",
+          "modelEndpointId": "parity_openai_endpoint",
+          "modelProtocol": "openai-compatible",
+          "permissionMode": "default",
+          "thinkingMode": "none",
+          "agentSettings": { "ownerId": "direct-openai-compatible", "schemaVersion": 1, "values": {} },
+          "command": "Synthetic start prompt"
+        }
+      }
+    },
+    { "name": "completed-receipt", "http": { "method": "GET", "path": "/api/v1/chats/turn-receipt?chatId=1000000000000002&turnId={{start.body.turnId}}", "waitForTurnReceipt": true } }
+  ]
+}

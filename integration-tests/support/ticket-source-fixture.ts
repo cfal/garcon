@@ -1,9 +1,9 @@
 import { expect } from 'bun:test';
-import { parseGarconTicketResult } from '../../common/garcon-ticket-result.js';
-import { parseTicketHistoryPage } from '../../common/ticket-responses.js';
-import { parseTicketSourceResolution } from '../../common/ticket-source-navigation.js';
-import type { TicketSource } from '../../common/tickets.js';
-import type { AddChatRowRequest } from '../../common/chat-row-contracts.js';
+import { parseGarconTicketResult } from '../../contract/garcon-ticket-result.js';
+import { parseTicketHistoryPage } from '../../contract/ticket-responses.js';
+import { parseTicketSourceResolution } from '../../contract/ticket-source-navigation.js';
+import type { TicketSource } from '../../contract/tickets.js';
+import type { AddChatRowRequest } from '../../contract/chat-row-contracts.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export function resolveTicketSource(fixture: IntegrationFixture, source: TicketSource) {

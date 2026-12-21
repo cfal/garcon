@@ -1,4 +1,10 @@
-import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
+import {
+	defaultSidebarGroupingFields,
+	normalizeSidebarGroupingFields,
+	type SidebarGroupingField,
+} from '$lib/sidebar/display/sidebar-preferences';
+import { flushSync } from 'svelte';
+import { observeSetting } from './observe-setting.svelte.js';
 import { beforeEach, describe, expect, it } from 'vitest';
 import {
 	createLocalSettingsStore,
@@ -15,30 +21,67 @@ import { CHAT_BOARD_MAX_COUNT, type ChatBoard } from '$shared/chat-boards';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 import { DEFAULT_SIDEBAR_DISPLAY_OPTIONS } from '../../sidebar/display/sidebar-display-options';
 
+function grouping(...fields: SidebarGroupingField[]) {
+	return normalizeSidebarGroupingFields(fields.map((field) => ({ field, enabled: true })));
+}
+
 describe('LocalSettingsStore', () => {
 	beforeEach(() => {
 		localStorage.clear();
 	});
 
-	it.each([undefined, null, 'false', 0])(
-		'defaults delegated trees to collapsed for %j',
-		(value) => {
+	it('does not invalidate compound settings or persist an unchanged primitive', () => {
+		const store = createLocalSettingsStore();
+		let runs = 0;
+		const readCompoundSettings = () => [
+			store.sidebarGroupingFields,
+			store.chatBoardActiveColumnByBoardId,
+			store.globalShortcuts,
+			store.hiddenToolTypes,
+			store.themePreference,
+		];
+		const original = readCompoundSettings();
+		const stop = observeSetting(readCompoundSettings, () => runs++);
+		try {
+			flushSync();
+			flushSync(() => store.set('sidebarWidth', 320));
+			expect(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)).toBeNull();
+			flushSync(() => store.set('sidebarWidth', 360));
+			expect(store.sidebarWidth).toBe(360);
+
 			localStorage.setItem(
 				LOCAL_STORAGE_KEYS.localSettings,
-				JSON.stringify({ collapseDelegatedChatsByDefault: value }),
+				JSON.stringify({ ...store.snapshot(), sidebarWidth: 400 }),
 			);
-			const store = createLocalSettingsStore();
-			expect(store.collapseDelegatedChatsByDefault).toBe(true);
+			flushSync(() => window.dispatchEvent(new StorageEvent('storage', {
+				key: LOCAL_STORAGE_KEYS.localSettings,
+				storageArea: localStorage,
+			})));
+			expect(store.sidebarWidth).toBe(400);
+			expect(runs).toBe(1);
+			readCompoundSettings().forEach((value, index) => expect(value).toBe(original[index]));
+		} finally {
+			stop();
 			store.destroy();
-		},
-	);
+		}
+	});
 
-	it('remembers opting out of collapsed delegated trees', () => {
+	it.each([undefined, null, 'true', 1])('defaults delegated trees to expanded for %j', (value) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ collapseDelegatedChatsByDefault: value }),
+		);
 		const store = createLocalSettingsStore();
-		expect(store.collapseDelegatedChatsByDefault).toBe(true);
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
+		store.destroy();
+	});
+
+	it('remembers opting into collapsed delegated trees', () => {
+		const store = createLocalSettingsStore();
+		expect(store.collapseDelegatedChatsByDefault).toBe(false);
 		store.toggle('collapseDelegatedChatsByDefault');
 		const restored = createLocalSettingsStore();
-		expect(restored.collapseDelegatedChatsByDefault).toBe(false);
+		expect(restored.collapseDelegatedChatsByDefault).toBe(true);
 		store.destroy();
 		restored.destroy();
 	});
@@ -49,10 +92,16 @@ describe('LocalSettingsStore', () => {
 		const draft = store.snapshot();
 		store.set('sidebarSortMode', 'manual');
 		store.toggle('sidebarNestDelegatedChats');
-		store.set('chatListDock', 'right');
+		store.set('chatListFontSize', '16');
 		store.setSidebarDisplay({
 			...draft,
-			sidebarSeparateArchivedBranches: true,
+			chatListDock: 'right',
+			chatListAutohide: true,
+			fullscreenCoversSidebar: false,
+			collapseDelegatedChatsByDefault: true,
+			sidebarSeparateArchivedBranches: false,
+			sidebarHideIdleDelegatedChats: false,
+			sidebarIdleDelegateVisibility: 'never',
 			sidebarGroupingFields: [
 				{ field: 'status', enabled: false },
 				{ field: 'project', enabled: true },
@@ -66,8 +115,14 @@ describe('LocalSettingsStore', () => {
 		expect(restored.snapshot()).toMatchObject({
 			sidebarSortMode: 'manual',
 			sidebarNestDelegatedChats: false,
-			sidebarSeparateArchivedBranches: true,
+			sidebarSeparateArchivedBranches: false,
+			sidebarHideIdleDelegatedChats: false,
+			sidebarIdleDelegateVisibility: 'never',
 			chatListDock: 'right',
+			chatListAutohide: true,
+			fullscreenCoversSidebar: false,
+			collapseDelegatedChatsByDefault: true,
+			chatListFontSize: '16',
 			sidebarInactivityDuration: '1-week',
 			sidebarGroupNestedProjectPaths: true,
 			sidebarChatItemLayout: 'compact',
@@ -83,19 +138,57 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
-	it.each([undefined, null, 'true', 1, {}, false])(
-		'defaults archive separation off for %j',
-		(value) => {
-			localStorage.setItem(
-				LOCAL_STORAGE_KEYS.localSettings,
-				JSON.stringify({ sidebarSeparateArchivedBranches: value }),
-			);
-			const store = createLocalSettingsStore();
-			expect(store.sidebarSeparateArchivedBranches).toBe(false);
-			expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.separateArchivedBranches).toBe(false);
-			store.destroy();
-		},
-	);
+	it.each([
+		[undefined, true],
+		[null, true],
+		['false', true],
+		[0, true],
+		[{}, true],
+		[false, false],
+	])('restores archive separation from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarSeparateArchivedBranches: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarSeparateArchivedBranches).toBe(expected);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.separateArchivedBranches).toBe(true);
+		store.destroy();
+	});
+
+	it.each([
+		[undefined, true],
+		[null, true],
+		['false', true],
+		[0, true],
+		[{}, true],
+		[false, false],
+	])('restores idle delegate hiding from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarHideIdleDelegatedChats: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarHideIdleDelegatedChats).toBe(expected);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.hideIdleDelegatedChats).toBe(true);
+		store.destroy();
+	});
+
+	it.each([
+		[undefined, 'unread-errors'],
+		[false, 'unread-errors'],
+		['invalid', 'unread-errors'],
+		['never', 'never'],
+		['unread', 'unread'],
+	])('restores idle delegate visibility from %j as %s', (value, expected) => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({ sidebarIdleDelegateVisibility: value }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.sidebarIdleDelegateVisibility).toBe(expected);
+		store.destroy();
+	});
 
 	it.each([false, true])('persists archive separation independently of nesting (%s)', (enabled) => {
 		const store = createLocalSettingsStore();
@@ -211,38 +304,60 @@ describe('LocalSettingsStore', () => {
 
 	it('recognizes existing preferences and captures freshness before early setting writes', () => {
 		const store = createLocalSettingsStore();
-		store.set('sidebarGroupingFields', migrateSidebarGrouping('project'));
+		store.set('sidebarGroupingFields', grouping('executor', 'project'));
 		expect(store.hadSavedSettingsOnLoad).toBe(false);
 		const restored = createLocalSettingsStore();
 		expect(restored.hadSavedSettingsOnLoad).toBe(true);
-		expect(restored.sidebarGroupingFields).toEqual(migrateSidebarGrouping('project'));
+		expect(restored.sidebarGroupingFields).toEqual(grouping('executor', 'project'));
 		store.destroy();
 		restored.destroy();
 	});
 
-	it('defaults the new category preferences independently of obsolete settings', () => {
+	it('normalizes and toggles mobile navigation extras', () => {
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
-			JSON.stringify({ showQuickCommitTray: false }),
+			JSON.stringify({ mobileNavigationExtras: ['browser', 'chat', 'terminal'] }),
+		);
+		const store = createLocalSettingsStore();
+		expect(store.mobileNavigationExtras).toEqual(['terminal', 'browser']);
+		store.setMobileNavigationExtraShown('workflows', true);
+		store.setMobileNavigationExtraShown('terminal', false);
+		expect(store.mobileNavigationExtras).toEqual(['workflows', 'browser']);
+		expect(
+			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!).mobileNavigationExtras,
+		).toEqual(['workflows', 'browser']);
+		store.destroy();
+	});
+
+	it('defaults the item preferences independently of obsolete settings', () => {
+		localStorage.setItem(
+			LOCAL_STORAGE_KEYS.localSettings,
+			JSON.stringify({
+				composerStatusBarGitProjects: false,
+				composerStatusBarNonGitProjects: true,
+			}),
 		);
 		const store = createLocalSettingsStore();
 		expect(store.hadSavedSettingsOnLoad).toBe(true);
-		expect(store.composerStatusBarGitProjects).toBe(true);
-		expect(store.composerStatusBarNonGitProjects).toBe(false);
-		store.set('composerStatusBarGitProjects', true);
+		expect(store.composerStatusBarGitBranch).toBe(true);
+		expect(store.composerStatusBarCommit).toBe(true);
+		expect(store.composerStatusBarAlwaysShowScheduledTasks).toBe(false);
+		store.save();
 		const saved = JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!);
-		expect(saved.showQuickCommitTray).toBeUndefined();
+		expect(saved.composerStatusBarGitProjects).toBeUndefined();
+		expect(saved.composerStatusBarNonGitProjects).toBeUndefined();
 		store.destroy();
 		const restored = createLocalSettingsStore();
-		expect(restored.composerStatusBarGitProjects).toBe(true);
+		expect(restored.composerStatusBarGitBranch).toBe(true);
 		restored.destroy();
 	});
 
+	const composerDefaults = { ...COMPOSER_STATUS_BAR_DEFAULTS, modelControlsLeft: true };
 	it.each(
-		Object.keys(COMPOSER_STATUS_BAR_DEFAULTS) as (keyof typeof COMPOSER_STATUS_BAR_DEFAULTS)[],
+		Object.keys(composerDefaults) as (keyof typeof composerDefaults)[],
 	)('persists, synchronizes, validates and resets %s independently', (key) => {
 		const store = createLocalSettingsStore();
-		const initial = COMPOSER_STATUS_BAR_DEFAULTS[key];
+		const initial = composerDefaults[key];
 		expect(store[key]).toBe(initial);
 		store.toggle(key);
 		const restored = createLocalSettingsStore();
@@ -264,7 +379,7 @@ describe('LocalSettingsStore', () => {
 		window.dispatchEvent(
 			new StorageEvent('storage', { key: null, newValue: null, storageArea: localStorage }),
 		);
-		expect(restored.snapshot()).toMatchObject(COMPOSER_STATUS_BAR_DEFAULTS);
+		expect(restored.snapshot()).toMatchObject(composerDefaults);
 		store.destroy();
 		restored.destroy();
 		invalid.destroy();
@@ -366,7 +481,7 @@ describe('LocalSettingsStore', () => {
 		expect(store.alwaysExpandCliMessages).toBe(false);
 		expect(store.combineToolUseMessages).toBe(true);
 		expect(store.allowDirectChats).toBe(false);
-		expect(store.sidebarGroupingFields).toEqual(migrateSidebarGrouping('none'));
+		expect(store.sidebarGroupingFields).toEqual(defaultSidebarGroupingFields());
 		expect(store.sidebarNestDelegatedChats).toBe(true);
 		expect(store.sidebarInactivityDuration).toBe('3-days');
 		expect(store.sidebarGroupNestedProjectPaths).toBe(false);
@@ -380,16 +495,18 @@ describe('LocalSettingsStore', () => {
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.nestDelegatedChats).toBe(
 			store.sidebarNestDelegatedChats,
 		);
+		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.idleDelegateVisibility).toBe('unread-errors');
 		expect(DEFAULT_SIDEBAR_DISPLAY_OPTIONS.sortMode).toBe(store.sidebarSortMode);
 		expect(store.sidebarSearchResultSort).toBe('relevance');
 		expect(store.reduceMotion).toBe(false);
-		expect(store.composerStatusBarGitProjects).toBe(true);
+		expect(store.composerStatusBarGitBranch).toBe(true);
 		expect(store.textEditorOpenPlacement).toBe('same-window');
 		expect(store.imageViewerOpenPlacement).toBe('same-window');
 		expect(store.markdownViewerOpenPlacement).toBe('same-window');
 		expect(store.forkOpenPlacement).toBe('split-auto');
 		expect(store.terminalFontSize).toBe('default');
 		expect(store.hiddenToolTypes).toEqual([]);
+		expect(store.mobileNavigationExtras).toEqual([]);
 		expect(store.steerWithCtrlEnter).toBe(true);
 		expect(store.codeEditorVimMode).toBe(false);
 
@@ -398,6 +515,7 @@ describe('LocalSettingsStore', () => {
 
 	it.each(USER_MESSAGE_ALIGNMENT_VALUES)('persists and restores %s user messages', (alignment) => {
 		const store = createLocalSettingsStore();
+		store.set('userMessageAlignment', alignment === 'left' ? 'right' : 'left');
 		store.set('userMessageAlignment', alignment);
 		expect(JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings)!)).toMatchObject({
 			userMessageAlignment: alignment,
@@ -424,6 +542,7 @@ describe('LocalSettingsStore', () => {
 
 	it.each(IMAGE_CACHE_SIZE_MIB_VALUES)('persists the %i MiB image cache budget', (size) => {
 		const store = createLocalSettingsStore();
+		if (size === store.imageCacheSizeMiB) store.set('imageCacheSizeMiB', 32);
 		store.set('imageCacheSizeMiB', size);
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
@@ -448,6 +567,7 @@ describe('LocalSettingsStore', () => {
 		'persists the %s inline image thumbnail limit',
 		(size) => {
 			const store = createLocalSettingsStore();
+			if (size === store.inlineImageThumbnailSize) store.set('inlineImageThumbnailSize', 'small');
 			store.set('inlineImageThumbnailSize', size);
 			expect(
 				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
@@ -476,6 +596,7 @@ describe('LocalSettingsStore', () => {
 		'persists the %s inline Mermaid thumbnail limit independently of image sizing',
 		(size) => {
 			const store = createLocalSettingsStore();
+			if (size === store.inlineMermaidThumbnailSize) store.set('inlineMermaidThumbnailSize', 'small');
 			store.set('inlineMermaidThumbnailSize', size);
 			expect(
 				JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
@@ -527,10 +648,13 @@ describe('LocalSettingsStore', () => {
 	it('preserves explicitly saved sidebar grouping and manual order', () => {
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
-			JSON.stringify({ sidebarGrouping: 'project-and-activity', sidebarSortMode: 'manual' }),
+			JSON.stringify({
+				sidebarGroupingFields: grouping('executor', 'activity', 'project'),
+				sidebarSortMode: 'manual',
+			}),
 		);
 		const store = createLocalSettingsStore();
-		expect(store.sidebarGroupingFields).toEqual(migrateSidebarGrouping('project-and-activity'));
+		expect(store.sidebarGroupingFields).toEqual(grouping('executor', 'activity', 'project'));
 		expect(store.sidebarSortMode).toBe('manual');
 		store.destroy();
 	});
@@ -819,6 +943,7 @@ describe('LocalSettingsStore', () => {
 	it('persists every chat item layout and defaults malformed values to single-line', () => {
 		const store = createLocalSettingsStore();
 
+		store.set('sidebarChatItemLayout', 'compact');
 		store.set('sidebarChatItemLayout', 'single-line');
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
@@ -841,12 +966,12 @@ describe('LocalSettingsStore', () => {
 	it('persists the project path toggle independently of grouping and layout', () => {
 		const store = createLocalSettingsStore();
 		store.toggle('sidebarShowProjectPath');
-		store.set('sidebarGroupingFields', migrateSidebarGrouping('project'));
+		store.set('sidebarGroupingFields', grouping('executor', 'project'));
 		store.set('sidebarChatItemLayout', 'compact');
 		const restored = createLocalSettingsStore();
 		expect(restored.sidebarShowProjectPath).toBe(true);
 		expect(restored.sidebarChatItemLayout).toBe('compact');
-		restored.set('sidebarGroupingFields', migrateSidebarGrouping('none'));
+		restored.set('sidebarGroupingFields', defaultSidebarGroupingFields());
 		restored.set('sidebarChatItemLayout', 'detailed');
 		expect(restored.sidebarShowProjectPath).toBe(true);
 		store.destroy();
@@ -868,7 +993,7 @@ describe('LocalSettingsStore', () => {
 
 		const store = createLocalSettingsStore();
 		expect(store.sidebarChatItemLayout).toBe('detailed');
-		store.set('sidebarChatItemLayout', store.sidebarChatItemLayout);
+		store.save();
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
 		).toMatchObject({ sidebarChatItemLayout: 'detailed' });
@@ -1250,6 +1375,20 @@ describe('LocalSettingsStore', () => {
 		restored.destroy();
 	});
 
+	it.each([
+		['bash', ['fx-shell-tool-use', 'fx-monitor-tool-use']],
+		['tasks', ['fx-subagent-tool-use']],
+		['provider', ['fx-vision-tool-use', 'fx-install-skill-tool-use']],
+	] as const)('toggles fx tools with the %s group', (id, types) => {
+		const store = createLocalSettingsStore();
+		const group = HIDEABLE_TOOL_GROUPS.find(group => group.id === id)!;
+		store.setToolTypesHidden(group.toolTypes, true);
+		for (const type of types) expect(store.hiddenToolTypes).toContain(type);
+		store.setToolTypesHidden(group.toolTypes, false);
+		for (const type of types) expect(store.hiddenToolTypes).not.toContain(type);
+		store.destroy();
+	});
+
 	it('groups Claude Monitor with shell tools', () => {
 		expect(HIDEABLE_TOOL_GROUPS.find((group) => group.id === 'bash')?.toolTypes).toContain(
 			'claude-monitor-tool-use',
@@ -1355,6 +1494,7 @@ describe('LocalSettingsStore', () => {
 
 	it('persists and restores the sidebar sort mode', () => {
 		const store = createLocalSettingsStore();
+		store.set('sidebarSortMode', 'manual');
 		store.set('sidebarSortMode', 'recent');
 
 		expect(
@@ -1403,6 +1543,7 @@ describe('LocalSettingsStore', () => {
 	it('persists every sidebar inactivity duration and rejects malformed values', () => {
 		for (const duration of SIDEBAR_INACTIVITY_DURATION_VALUES) {
 			const store = createLocalSettingsStore();
+			store.set('sidebarInactivityDuration', duration === '1-week' ? '3-days' : '1-week');
 			store.set('sidebarInactivityDuration', duration);
 
 			expect(
@@ -1424,30 +1565,30 @@ describe('LocalSettingsStore', () => {
 		malformed.destroy();
 	});
 
-	it('persists activity grouping and rejects the unused project-and-time token', () => {
+	it('persists activity grouping and ignores the old preset key', () => {
 		const store = createLocalSettingsStore();
-		store.set('sidebarGroupingFields', migrateSidebarGrouping('activity'));
+		store.set('sidebarGroupingFields', grouping('executor', 'activity'));
 
 		const restored = createLocalSettingsStore();
-		expect(restored.sidebarGroupingFields).toEqual(migrateSidebarGrouping('activity'));
+		expect(restored.sidebarGroupingFields).toEqual(grouping('executor', 'activity'));
 		store.destroy();
 		restored.destroy();
 
 		localStorage.setItem(
 			LOCAL_STORAGE_KEYS.localSettings,
-			JSON.stringify({ sidebarGrouping: 'project-and-time' }),
+			JSON.stringify({ sidebarGrouping: 'project' }),
 		);
 		const oldToken = createLocalSettingsStore();
-		expect(oldToken.sidebarGroupingFields).toEqual(migrateSidebarGrouping('none'));
+		expect(oldToken.sidebarGroupingFields).toEqual(defaultSidebarGroupingFields());
 		oldToken.destroy();
 	});
 
 	it('persists status grouping', () => {
 		const store = createLocalSettingsStore();
-		store.set('sidebarGroupingFields', migrateSidebarGrouping('status'));
+		store.set('sidebarGroupingFields', grouping('executor', 'status'));
 
 		const restored = createLocalSettingsStore();
-		expect(restored.sidebarGroupingFields).toEqual(migrateSidebarGrouping('status'));
+		expect(restored.sidebarGroupingFields).toEqual(grouping('executor', 'status'));
 		store.destroy();
 		restored.destroy();
 	});
@@ -1509,22 +1650,22 @@ describe('LocalSettingsStore', () => {
 		const store = createLocalSettingsStore();
 
 		store.set('chatMaxWidth', 'medium');
-		store.set('sidebarGroupingFields', migrateSidebarGrouping('project-and-activity'));
+		store.set('sidebarGroupingFields', grouping('executor', 'activity', 'project'));
 		store.set('sidebarInactivityDuration', '2-weeks');
 		store.set('sidebarGroupNestedProjectPaths', true);
 		store.set('sidebarChatItemLayout', 'compact');
-		store.set('composerStatusBarGitProjects', false);
+		store.set('composerStatusBarGitBranch', false);
 		store.toggle('reduceMotion');
 
 		expect(
 			JSON.parse(localStorage.getItem(LOCAL_STORAGE_KEYS.localSettings) ?? '{}'),
 		).toMatchObject({
 			chatMaxWidth: 'medium',
-			sidebarGroupingFields: migrateSidebarGrouping('project-and-activity'),
+			sidebarGroupingFields: grouping('executor', 'activity', 'project'),
 			sidebarInactivityDuration: '2-weeks',
 			sidebarGroupNestedProjectPaths: true,
 			sidebarChatItemLayout: 'compact',
-			composerStatusBarGitProjects: false,
+			composerStatusBarGitBranch: false,
 			reduceMotion: true,
 		});
 
@@ -1549,12 +1690,12 @@ describe('LocalSettingsStore', () => {
 				overlayBackdropEffects: false,
 				highlightActiveWindow: false,
 				fullscreenCoversSidebar: false,
-				sidebarGroupingFields: migrateSidebarGrouping('project'),
+				sidebarGroupingFields: grouping('executor', 'project'),
 				sidebarInactivityDuration: '1-month',
 				sidebarGroupNestedProjectPaths: true,
 				sidebarChatItemLayout: 'compact',
 				sidebarShowProjectPath: true,
-				composerStatusBarGitProjects: false,
+				composerStatusBarGitBranch: false,
 				allowDirectChats: true,
 				steerWithCtrlEnter: false,
 				chatListAutohide: true,
@@ -1579,12 +1720,12 @@ describe('LocalSettingsStore', () => {
 		expect(secondStore.overlayBackdropEffects).toBe(false);
 		expect(secondStore.highlightActiveWindow).toBe(false);
 		expect(secondStore.fullscreenCoversSidebar).toBe(false);
-		expect(secondStore.sidebarGroupingFields).toEqual(migrateSidebarGrouping('project'));
+		expect(secondStore.sidebarGroupingFields).toEqual(grouping('executor', 'project'));
 		expect(secondStore.sidebarInactivityDuration).toBe('1-month');
 		expect(secondStore.sidebarGroupNestedProjectPaths).toBe(true);
 		expect(secondStore.sidebarChatItemLayout).toBe('compact');
 		expect(secondStore.sidebarShowProjectPath).toBe(true);
-		expect(secondStore.composerStatusBarGitProjects).toBe(false);
+		expect(secondStore.composerStatusBarGitBranch).toBe(false);
 		expect(secondStore.allowDirectChats).toBe(true);
 		expect(secondStore.steerWithCtrlEnter).toBe(false);
 		expect(secondStore.chatListAutohide).toBe(true);

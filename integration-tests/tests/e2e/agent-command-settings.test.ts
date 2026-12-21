@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import type { Page } from 'puppeteer-core';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -8,8 +8,8 @@ async function openRemoteSettings(app: SpaDriver): Promise<void> {
   await app.clickButton('More actions');
   await app.waitForMenuItemEnabled('Settings');
   await app.clickMenuItem('Settings');
-  await app.waitForButton('General');
-  await app.clickButton('General');
+  await app.waitForButton('Permissions');
+  await app.clickButton('Permissions');
 }
 
 async function setSwitch(
@@ -46,11 +46,11 @@ describe('Lightpanda agent command settings', () => {
 
       await fixture.page.waitForFunction(
         () => {
-          const parent = document.querySelector<HTMLButtonElement>('#agent-commands-enabled');
+          const parent = document.querySelector<HTMLButtonElement>('[data-permission-master]');
           const discovery = document.querySelector<HTMLButtonElement>(
-            '#chat-id-discovery-enabled',
+            'button[id$="-chatIdDiscovery"]',
           );
-          const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
+          const send = document.querySelector<HTMLButtonElement>('button[id$="-sendMessage"]');
           return parent?.getAttribute('aria-checked') === 'true'
             && discovery?.getAttribute('aria-checked') === 'true'
             && send?.getAttribute('aria-checked') === 'true';
@@ -58,13 +58,13 @@ describe('Lightpanda agent command settings', () => {
         { timeout: 20_000 },
       );
 
-      await setSwitch(fixture.page, '#send-message-enabled', false);
-      await setSwitch(fixture.page, '#start-agent-enabled', false);
-      await setSwitch(fixture.page, '#resume-agent-enabled', false);
-      await setSwitch(fixture.page, '#schedule-enabled', false);
-      await setSwitch(fixture.page, '#agent-commands-enabled', false);
+      await setSwitch(fixture.page, 'button[id$="-sendMessage"]', false);
+      await setSwitch(fixture.page, 'button[id$="-startAgent"]', false);
+      await setSwitch(fixture.page, 'button[id$="-resumeAgent"]', false);
+      await setSwitch(fixture.page, 'button[id$="-schedule"]', false);
+      await setSwitch(fixture.page, '[data-permission-master]', false);
       await fixture.page.waitForFunction(
-        () => document.querySelector('#send-message-enabled') === null,
+        () => document.querySelector('button[id$="-sendMessage"]') === null,
         { timeout: 20_000 },
       );
 
@@ -74,20 +74,20 @@ describe('Lightpanda agent command settings', () => {
       await openRemoteSettings(app);
       await fixture.page.waitForFunction(
         () => {
-          const parent = document.querySelector<HTMLButtonElement>('#agent-commands-enabled');
+          const parent = document.querySelector<HTMLButtonElement>('[data-permission-master]');
           return parent?.getAttribute('aria-checked') === 'false'
-            && document.querySelector('#send-message-enabled') === null;
+            && document.querySelector('button[id$="-sendMessage"]') === null;
         },
         { timeout: 20_000 },
       );
 
-      await setSwitch(fixture.page, '#agent-commands-enabled', true);
+      await setSwitch(fixture.page, '[data-permission-master]', true);
       await fixture.page.waitForFunction(
         () => {
           const discovery = document.querySelector<HTMLButtonElement>(
-            '#chat-id-discovery-enabled',
+            'button[id$="-chatIdDiscovery"]',
           );
-          const send = document.querySelector<HTMLButtonElement>('#send-message-enabled');
+          const send = document.querySelector<HTMLButtonElement>('button[id$="-sendMessage"]');
           return discovery?.getAttribute('aria-checked') === 'true'
             && send?.getAttribute('aria-checked') === 'false';
         },

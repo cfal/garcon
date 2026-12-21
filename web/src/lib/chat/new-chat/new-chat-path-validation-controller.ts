@@ -40,7 +40,6 @@ export class NewChatPathValidationController {
 		return `${this.#form.pathContextKey}\u0000${this.#form.nonblankPath}`;
 	}
 
-	/** Debounced validation of the project path against the server. */
 	validatePath(): void {
 		const validate = this.#preparePathValidation();
 		if (validate) this.#validationTimer = setTimeout(() => void validate(), 300);

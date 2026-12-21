@@ -37,7 +37,6 @@ test('a different verified owner at the same origin starts with a fresh model ca
 test('unrelated cross-tab writes skip auth probes while storage-only peer logout still propagates', async () => {
   await withChromiumFixture('auth-storage-events', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     const peer = await context.newPage();
-    // Exercises the storage fallback rather than letting BroadcastChannel mask a broken listener.
     await peer.addInitScript(() => Object.defineProperty(globalThis, 'BroadcastChannel', { value: undefined }));
     try {
       for (const tab of [page, peer]) {
@@ -77,7 +76,6 @@ test('unrelated cross-tab writes skip auth probes while storage-only peer logout
           expectedStorageEvents++;
           await browserExpect(peer.locator('html')).toHaveAttribute(
             'data-auth-storage-events', String(expectedStorageEvents));
-          // Separates writes so request coalescing cannot hide an unfiltered listener.
           await peer.waitForTimeout(100);
         }
       }

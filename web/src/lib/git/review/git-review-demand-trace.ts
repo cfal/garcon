@@ -56,7 +56,6 @@ export function traceGitReviewDemand(event: GitReviewDemandTraceEvent): void {
 		if (!isGitReviewDemandTraceEnabled()) return;
 		console.debug('git review demand', event);
 	} catch {
-		// Local diagnostics must not affect review loading.
 	}
 }
 

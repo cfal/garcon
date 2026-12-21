@@ -3,7 +3,6 @@ import type { ExecutorSnapshot } from '$shared/executors';
 import { ExecutorsStore } from '../executors-store.svelte.js';
 import { localExecutor } from './fixtures';
 
-// Null leaves the store without a snapshot, as before the first executor list loads.
 export function setExecutorsTestContext(
 	executors: readonly ExecutorSnapshot[] | null = [localExecutor],
 ): ExecutorsStore {

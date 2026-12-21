@@ -1,8 +1,8 @@
 import { expect, test } from 'bun:test';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { join } from 'node:path';
-import { ThinkingMessage } from '../../../common/chat-types.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import { ThinkingMessage } from '../../../contract/chat-types.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import type { Page, Route } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import {
@@ -11,7 +11,7 @@ import {
 } from '../../support/chromium-workspace.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { createSearchNavigationTarget } from '../../support/search-navigation-fixture.js';
-import type { ChatSearchNavigateRequest } from '../../../common/chat-search.js';
+import type { ChatSearchNavigateRequest } from '../../../contract/chat-search.js';
 
 async function openSearch(page: Page, marker: string, mobile = false) {
   if (mobile) await page.getByRole('button', { name: 'Menu', exact: true }).click();
@@ -281,7 +281,7 @@ test('search reports a hidden thinking row rather than claiming a visible jump',
       const marker = 'synthetichiddenthinking';
       await integration.restartGarcon({
         beforeStart: async () => {
-          const ledger = new TranscriptLedgerStore(
+          const ledger = new LedgerFixture(
             join(integration.dirs.workspace, 'transcript-ledgers'),
           );
           try {

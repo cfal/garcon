@@ -9,7 +9,7 @@ import { withTimeout } from "../../support/deferred.js";
 const COMPOSER_SURFACE = "[data-composer]";
 const COMPOSER_SHELL = "[data-composer-shell]";
 const CONVERSATION_PANEL = "[data-conversation-panel]";
-const PROCESSING_STATUS = '[data-slot="chat-processing-status"]';
+const PROCESSING_STATUS = '[data-composer-status-bar="processing"]';
 
 type Rgba = [number, number, number, number];
 
@@ -125,8 +125,7 @@ describe("Chromium composer status bar layering", () => {
             "checking the shared underlap geometry and paint ownership",
           );
           const overlap = statusBox.y + statusBox.height - composerBox.y;
-          expect(overlap).toBeGreaterThan(10);
-          expect(overlap).toBeLessThan(14);
+          expect(overlap).toBeCloseTo(12, 0);
           expect(Math.abs(statusBox.x - composerBox.x)).toBeLessThan(1);
           expect(
             Math.abs(

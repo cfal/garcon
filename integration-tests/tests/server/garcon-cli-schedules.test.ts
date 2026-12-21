@@ -1,16 +1,14 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../common/scheduled-prompts.js';
-import { discoverRuntime } from '../../../cli/discovery.js';
-import { GarconClient } from '../../../cli/garcon-client.js';
-import { withCliFixture, runCli, cliRuntime } from '../../support/cli-fixture.js';
-import { rejectionOf } from '../../support/promise-assertions.js';
+import type { ScheduledPrompt, ScheduledPromptDefinitionInput, ScheduledPromptRunLogEntry } from '../../../contract/scheduled-prompts.js';
+import { cliConfigDir, withCliFixture, runCli, cliRuntime, setExecutorCliPolicy } from '../../support/cli-fixture.js';
+import { inspectCliContext, invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 const future = '2099-01-01T09:00:00.000Z';
 interface ScheduleResult { revision: number; scheduledPrompt: ScheduledPrompt }
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`schedule management through the real CLI (${executionBackend})`, async () => {
     await withCliFixture(`cli-schedules-${executionBackend}`, async fixture => {
       const origin = fixture.client.executorId;
@@ -32,6 +30,14 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         },
         prompt: 'Synthetic scheduled input',
       };
+      expect(await invoke(['list'])).toEqual({ revision: 0, prompts: [] });
+      const refused = await runCli(fixture, ['schedule', 'create', '--definition', JSON.stringify({ ...definition, target: {
+        ...definition.target, agentId: 'codex', model: 'model-not-exposed-by-endpoint', thinkingMode: 'persistent', agentSettingsById: {},
+      } }), '--json']);
+      expect(refused).toMatchObject({ exitCode: 3, stdout: '' });
+      expect(refused.stderr).toContain(
+        `Model is not exposed by endpoint ${agent.provider.endpointId}: model-not-exposed-by-endpoint (HTTP 422, MODEL_SELECTION_ERROR)`);
+      expect(refused.stderr).not.toContain('outcome is unknown');
       expect(await invoke(['list'])).toEqual({ revision: 0, prompts: [] });
       const created = await invoke<ScheduleResult>(['create', '--definition', JSON.stringify(definition)]);
       const id = created.scheduledPrompt.id;
@@ -82,15 +88,17 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect(local.scheduledPrompt.target).toMatchObject({ type: 'new-chat', projectPath: fixture.dirs.project });
         expect(local.scheduledPrompt.target.type === 'new-chat' && (local.scheduledPrompt.target.executorId ?? 'local')).toBe('local');
         revision = (await invoke<{ revision: number }>(['delete', local.scheduledPrompt.id, '--expected-revision', String(local.revision)])).revision;
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowControllerCli: false });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'off' });
         const denied = await runCli(fixture, ['schedule', 'list', '--json']);
         expect(denied).toMatchObject({ exitCode: 3, stdout: '' });
         expect(denied.stderr).toContain('HTTP 403');
         expect(denied.stderr).toContain('No fallback was attempted');
-        await fixture.client.patch(`/api/v1/executors/${origin}`, { allowControllerCli: true });
+        await setExecutorCliPolicy(fixture.client, origin, { mode: 'full' });
       }
 
-      const previousConnection = await discoverRuntime({ configDir: fixture.executionDirs.config, runtime: cliRuntime(fixture) });
+      const runtime = cliRuntime(fixture);
+      const configDir = cliConfigDir(fixture, runtime);
+      const previousInstance = (await inspectCliContext(fixture, runtime)).controllerInstance;
       const filePath = join(fixture.dirs.workspace, 'scheduled-prompts.json');
       await fixture.restartGarcon({ beforeStart: async () => {
         const file = JSON.parse(await readFile(filePath, 'utf8')) as { prompts: ScheduledPrompt[] };
@@ -99,11 +107,11 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       } });
       const persisted = await invoke<ScheduleResult>(['show', id]);
       expect(persisted.scheduledPrompt).toEqual(edited.scheduledPrompt);
-      // Fresh endpoint credentials isolate the controller-generation fence from transport and authentication failures.
-      const currentConnection = await discoverRuntime({ configDir: fixture.executionDirs.config, runtime: cliRuntime(fixture) });
-      const staleClient = new GarconClient({ ...currentConnection, instanceId: previousConnection.instanceId });
-      expect(await rejectionOf(staleClient.deleteScheduledPrompt({ id, expectedRevision: persisted.revision })))
-        .toMatchObject({ errorCode: 'CLI_CONTROLLER_CHANGED' });
+      const deletion = { id, expectedRevision: persisted.revision };
+      const stale = await invokeCliProbe<{ status: number; body: unknown }>(configDir, runtime, 'stale-schedule-delete', {
+        instance: previousInstance, body: JSON.stringify(deletion),
+      });
+      expect(stale).toMatchObject({ status: 409, body: { errorCode: 'CLI_CONTROLLER_CHANGED' } });
       expect(await invoke(['show', id])).toEqual(persisted);
       const history = await invoke<{ retention: string; capacity: number; runLog: ScheduledPromptRunLogEntry[] }>(['history', literal.scheduledPrompt.id, '--limit', '1']);
       expect(history).toMatchObject({ retention: 'controller-process', capacity: 200 });

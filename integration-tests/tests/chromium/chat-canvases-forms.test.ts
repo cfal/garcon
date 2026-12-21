@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { ChatCanvas, CanvasContent } from '../../../common/chat-canvas.js';
+import type { ChatCanvas, CanvasContent } from '../../../contract/chat-canvas.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 

@@ -1,0 +1,170 @@
+[workspace]
+exclude = ["native/src-tauri"]
+resolver = "3"
+members = [
+  "crates/garcon-agent-amp",
+  "crates/garcon-agent-antigravity",
+  "crates/garcon-agent-claude",
+  "crates/garcon-agent-codex",
+  "crates/garcon-agent-cursor",
+  "crates/garcon-agent-direct",
+  "crates/garcon-agent-factory",
+  "crates/garcon-agent-fx",
+  "crates/garcon-agent-opencode",
+  "crates/garcon-agent-pi",
+  "crates/garcon-agent-shell",
+  "crates/garcon-agents-acp",
+  "crates/garcon-agents-common",
+  "crates/garcon-base",
+  "crates/garcon-bench",
+  "crates/garcon-cases",
+  "crates/garcon-chats",
+  "crates/garcon-cli",
+  "crates/garcon-composition-tests",
+  "crates/garcon-contract",
+  "crates/garcon-controller",
+  "crates/garcon-eval-client",
+  "crates/garcon-eval-protocol",
+  "crates/garcon-execution",
+  "crates/garcon-executor",
+  "crates/garcon-http",
+  "crates/garcon-interface",
+  "crates/garcon-ipc",
+  "crates/garcon-js",
+  "crates/garcon-ledger",
+  "crates/garcon-link",
+  "crates/garcon-monty-worker",
+  "crates/garcon-outbound",
+  "crates/garcon-pull-request-reviews",
+  "crates/garcon-remote-client",
+  "crates/garcon-runtime",
+  "crates/garcon-script",
+  "crates/garcon-search",
+  "crates/garcon-stores",
+  "crates/garcon-test-doubles",
+  "crates/garcon-tls",
+  "crates/garcon-workflows",
+  "crates/garcon-xtask",
+]
+
+[workspace.package]
+# The release version, kept equal to package.json; scripts/release-version.js
+# checks the two before a release.
+version = "0.5.1"
+edition = "2024"
+license = "GPL-3.0"
+publish = false
+
+[workspace.dependencies]
+garcon-agent-amp = { path = "crates/garcon-agent-amp" }
+garcon-agent-antigravity = { path = "crates/garcon-agent-antigravity" }
+garcon-agent-claude = { path = "crates/garcon-agent-claude" }
+garcon-agent-codex = { path = "crates/garcon-agent-codex" }
+garcon-agent-cursor = { path = "crates/garcon-agent-cursor" }
+garcon-agent-direct = { path = "crates/garcon-agent-direct" }
+garcon-agent-factory = { path = "crates/garcon-agent-factory" }
+garcon-agent-fx = { path = "crates/garcon-agent-fx" }
+garcon-agent-opencode = { path = "crates/garcon-agent-opencode" }
+garcon-agent-pi = { path = "crates/garcon-agent-pi" }
+garcon-agent-shell = { path = "crates/garcon-agent-shell" }
+garcon-agents-acp = { path = "crates/garcon-agents-acp" }
+garcon-agents-common = { path = "crates/garcon-agents-common" }
+garcon-base = { path = "crates/garcon-base" }
+garcon-cases = { path = "crates/garcon-cases" }
+garcon-chats = { path = "crates/garcon-chats" }
+garcon-cli = { path = "crates/garcon-cli" }
+garcon-contract = { path = "crates/garcon-contract" }
+garcon-controller = { path = "crates/garcon-controller" }
+garcon-eval-client = { path = "crates/garcon-eval-client" }
+garcon-eval-protocol = { path = "crates/garcon-eval-protocol" }
+garcon-execution = { path = "crates/garcon-execution" }
+garcon-executor = { path = "crates/garcon-executor" }
+garcon-http = { path = "crates/garcon-http" }
+garcon-interface = { path = "crates/garcon-interface" }
+garcon-ipc = { path = "crates/garcon-ipc" }
+garcon-js = { path = "crates/garcon-js" }
+garcon-ledger = { path = "crates/garcon-ledger" }
+garcon-link = { path = "crates/garcon-link" }
+garcon-monty-worker = { path = "crates/garcon-monty-worker" }
+garcon-outbound = { path = "crates/garcon-outbound" }
+garcon-pull-request-reviews = { path = "crates/garcon-pull-request-reviews" }
+garcon-remote-client = { path = "crates/garcon-remote-client" }
+garcon-runtime = { path = "crates/garcon-runtime" }
+garcon-script = { path = "crates/garcon-script" }
+garcon-search = { path = "crates/garcon-search" }
+garcon-stores = { path = "crates/garcon-stores" }
+garcon-test-doubles = { path = "crates/garcon-test-doubles" }
+garcon-tls = { path = "crates/garcon-tls" }
+garcon-workflows = { path = "crates/garcon-workflows" }
+async-trait = "0.1"
+base64 = "0.23"
+bytes = "1"
+encoding_rs = "0.8"
+futures = "0.3"
+getrandom = "0.4"
+http = "1"
+http-body-util = "0.1"
+hyper = "1"
+hyper-util = { version = "0.1", features = ["tokio"] }
+icu_normalizer = { version = "=2.3.0", default-features = false, features = ["compiled_data"] }
+indexmap = { version = "2", features = ["serde"] }
+libc = "0.2"
+memchr = "2"
+monty = "=1.7.0"
+monty-types = "=1.7.0"
+portable-pty = "0.9"
+proptest = { version = "1", default-features = false, features = ["std"] }
+rcgen = { version = "0.14", default-features = false, features = ["pem", "ring"] }
+regex = "1"
+regress = "0.12"
+ruff_python_ast = "=0.0.21"
+ruff_python_parser = "=0.0.21"
+rusqlite = { version = "=0.43.0", features = ["bundled"] }
+rustix = "1"
+rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
+rustls-pki-types = "1"
+ryu-js = "1"
+serde = { version = "1", features = ["derive"] }
+serde_ignored = "0.1.14"
+serde_json = { version = "1", features = ["float_roundtrip", "preserve_order", "raw_value", "unbounded_depth"] }
+sha1 = "0.10"
+sha2 = "0.10"
+stacker = "0.1"
+tempfile = "3"
+thiserror = "2"
+tikv-jemallocator = "=0.8.0"
+tokio = { version = "1", features = ["fs", "io-std", "io-util", "macros", "net", "process", "rt", "signal", "sync", "time"] }
+tokio-tungstenite = { version = "0.27", default-features = false }
+tokio-util = "0.7"
+url = "2"
+uuid = { version = "1", features = ["v4"] }
+windows-sys = "0.61"
+
+[workspace.lints.rust]
+unreachable_pub = "deny"
+
+[workspace.lints.clippy]
+allow_attributes = "deny"
+allow_attributes_without_reason = "deny"
+await_holding_refcell_ref = "deny"
+dbg_macro = "deny"
+todo = "deny"
+undocumented_unsafe_blocks = "deny"
+unimplemented = "deny"
+
+# Builds the shipped artifacts. Tests and the parity gate stay off this
+# profile, since LTO-linking every test binary would multiply their build time.
+[profile.dist]
+inherits = "release"
+lto = "thin"
+codegen-units = 1
+# Task-level panic containment depends on unwinding; abort would end the process.
+panic = "unwind"
+# debug and strip stay at the release defaults: no debug info, but the symbol
+# table is kept, so contained-panic backtraces still name their functions.
+
+[profile.ci-test]
+inherits = "release"
+opt-level = 1
+debug-assertions = true
+overflow-checks = true

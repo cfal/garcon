@@ -1,0 +1,21 @@
+{
+  "version": 1,
+  "id": "fixture",
+  "revision": 1,
+  "updatedAt": "2026-01-01T00:00:00.000Z",
+  "content": {
+    "title": "Original canvas",
+    "nodes": [
+      {
+        "id": "box",
+        "position": {
+          "x": -1.5,
+          "y": 2
+        },
+        "type": "box",
+        "title": "Synthetic box"
+      }
+    ],
+    "connections": []
+  }
+}

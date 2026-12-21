@@ -1,12 +1,12 @@
-import { cliConnectionArguments } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import { parseAgentTurnReceipt } from '../../../common/agent-turn-receipt.js';
-import { parseGarconCommandResult } from '../../../common/garcon-command-results.js';
-import { escapeGarconXmlText } from '../../../common/garcon-command-envelope.js';
-import { CODEX_MODELS } from '../../../common/models.js';
-import type { StartChatCommandRequest } from '../../../common/chat-command-contracts.js';
-import type { AgentRunFinishedMessage } from '../../../common/ws-events.js';
+import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
+import { parseGarconCommandResult } from '../../../contract/garcon-command-results.js';
+import { escapeGarconXmlText } from '../../../contract/garcon-command-envelope.js';
+import { CODEX_MODELS } from '../../../contract/models.js';
+import type { StartChatCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { AgentRunFinishedMessage } from '../../../contract/ws-events.js';
 import { startupPhases } from '../../support/delegated-start-progress.js';
 import { assistantContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
@@ -82,7 +82,7 @@ for (const agent of ['claude', 'codex', 'pi', 'opencode']) {
           expect(transcript).toContain(commentary);
           expect(transcript).toContain(final);
           for (const json of [false, true]) {
-            const child = Bun.spawn(['bun', 'cli/main.ts', ...cliConnectionArguments(fixture),
+            const child = spawnCli([...cliConnectionArguments(fixture),
               'wait', chatId, '--turn', accepted.turnId, ...(json ? ['--json'] : [])], {
               cwd: fileURLToPath(new URL('../../..', import.meta.url)), stdout: 'pipe', stderr: 'pipe',
               env: cliEnvironment(),

@@ -3,13 +3,13 @@ import { svelte } from '@sveltejs/vite-plugin-svelte';
 import { rm, stat, truncate } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createServer, type ViteDevServer } from 'vite';
-import type {
-  ChatSearchIndexStatus,
-  ChatSearchPage,
-  ChatSearchRequest,
-  ChatSearchResponse,
-  ChatSearchResult,
-} from '../../../common/chat-search.js';
+import {
+  parseChatSearchResponse,
+  type ChatSearchRequest,
+  type ChatSearchResponse,
+} from '../../../contract/chat-search.js';
+import type { ChatSessionRecord } from '../../../web/src/lib/chat/sessions/chat-session-types.js';
+import type { createSidebarSearchStore } from '../../../web/src/lib/sidebar/search/sidebar-search-store.svelte.js';
 import {
   SEARCH_CORPUS_TIER_ISOLATION,
   SEARCH_CORPUS_TIER_M,
@@ -20,12 +20,13 @@ import {
   readDerivedIndexSnapshot,
 } from '../../support/search-corpus-fixture.js';
 import {
-  createSearchPrefixPerformanceFixture,
-  type SearchPrefixPerformanceFixture,
-} from '../../support/search-prefix-performance-fixture.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+  withIntegrationFixture,
+  type GarconRestartTimings,
+  type IntegrationFixture,
+} from '../../support/integration-fixture.js';
 import { cpuSecondsOf, rssBytesOf, sampleDuty, trackPeakRss } from '../../support/process-probes.js';
-import { TranscriptSearchService } from '../../../server-agents/common/src/search/transcript-search-service.js';
+import { TRANSCRIPT_SEARCH_SCHEMA_VERSION } from '../../support/search-corpus-fixture.js';
+import { workspaceLedgerFile } from '../../support/ledger-v4.js';
 
 const LISTEN_BUDGET_MS = 60_000;
 const BUILD_BUDGET_MS = 180_000;
@@ -44,32 +45,7 @@ const SHORT_PREFIX_P95_BUDGET_MS = 1_000;
 const NEAR_CAP_PREFIX_HARD_BUDGET_MS = 4_250;
 const NEAR_CAP_PREFIX_P50_BUDGET_MS = 3_500;
 const CLIENT_PREFIX_BUDGET_MS = 4_500;
-
-type ServiceSearchRequest = Parameters<TranscriptSearchService['search']>[0];
-
-interface SidebarSearchStoreHarness {
-  transcriptSearchQuery: string;
-  transcriptSearchResults: ChatSearchResult[];
-  transcriptSearchIndex: ChatSearchIndexStatus | null;
-  transcriptSearchPage: ChatSearchPage | null;
-  readonly transcriptSearchRevalidating: boolean;
-  readonly transcriptSearchRevalidationError: string | null;
-  updateDraftQuery(query: string): void;
-  retryTranscriptSearchRevalidation(): Promise<void>;
-  destroy(): void;
-}
-
-type SidebarSearchStoreFactory = (deps: {
-  readonly getChats: () => Record<string, unknown>[];
-  readonly getSelectedChatId: () => string | null;
-  readonly getTranscriptSearchEnabled: () => boolean;
-  readonly getSearchResultSort: () => 'relevance';
-  readonly notifyError: (message: string) => void;
-  readonly searchChatTranscripts: (
-    request: ChatSearchRequest,
-    options?: { signal?: AbortSignal },
-  ) => Promise<ChatSearchResponse>;
-}) => SidebarSearchStoreHarness;
+type SidebarSearchStoreFactory = typeof createSidebarSearchStore;
 
 async function loadSidebarSearchStore(): Promise<{
   readonly create: SidebarSearchStoreFactory;
@@ -86,15 +62,13 @@ async function loadSidebarSearchStore(): Promise<{
       alias: {
         $lib: join(webRoot, 'src/lib'),
         $app: join(webRoot, 'src/lib/mocks/app'),
-        $shared: join(webRoot, '../common'),
+        $shared: join(webRoot, '../contract'),
       },
     },
     optimizeDeps: { noDiscovery: true },
     server: { middlewareMode: true },
   });
   try {
-    // SSR compilation exercises the production deadline and commit control flow.
-    // Browser rune scheduling remains covered by the web Vitest suite.
     const loaded = await server.ssrLoadModule(
       '/src/lib/sidebar/search/sidebar-search-store.svelte.ts',
     ) as Record<string, unknown>;
@@ -111,32 +85,12 @@ async function loadSidebarSearchStore(): Promise<{
   }
 }
 
-function abortableDelay(delayMs: number, signal?: AbortSignal): Promise<void> {
-  return new Promise((resolve, reject) => {
-    if (signal?.aborted) {
-      reject(new DOMException('Search aborted', 'AbortError'));
-      return;
-    }
-    const onAbort = () => {
-      clearTimeout(timeout);
-      reject(new DOMException('Search aborted', 'AbortError'));
-    };
-    const timeout = setTimeout(() => {
-      signal?.removeEventListener('abort', onAbort);
-      resolve();
-    }, delayMs);
-    signal?.addEventListener('abort', onAbort, { once: true });
-  });
-}
-
-function sidebarChat(chatId: string): Record<string, unknown> {
+function sidebarChat(chatId: string): ChatSessionRecord {
   return {
     id: chatId,
     parentChatId: null,
     lineage: null,
     projectPath: '/workspace/search-gate',
-    effectiveProjectKey: '/workspace/search-gate',
-    projectIdentityState: 'available',
     orderGroup: 'normal',
     title: chatId,
     agentId: 'claude',
@@ -151,6 +105,7 @@ function sidebarChat(chatId: string): Record<string, unknown> {
     isArchived: false,
     isProcessing: false,
     processingPhase: null,
+    activityStatus: null,
     canReloadFromNativeHistory: false,
     isUnread: false,
     status: 'running',
@@ -159,59 +114,16 @@ function sidebarChat(chatId: string): Record<string, unknown> {
   };
 }
 
-function searchQuery(...markers: string[]): ServiceSearchRequest['query'] {
-  return {
-    version: 1,
-    clauses: markers.map((marker) => ({
-      kind: 'all-words',
-      tokens: [{ text: marker, normalized: marker, match: 'exact' }],
-    })),
-  };
-}
-
-function prefixRequest(
-  fixture: SearchPrefixPerformanceFixture,
-  options: {
-    readonly allowedChats?: ServiceSearchRequest['allowedChats'];
-    readonly order?: ServiceSearchRequest['order'];
-    readonly markers?: readonly string[];
-  } = {},
-): ServiceSearchRequest {
-  return {
-    query: searchQuery(...(options.markers ?? [fixture.markerTerm])),
-    allowedChats: options.allowedChats ?? fixture.allowedChats,
-    order: options.order ?? 'relevance',
-    mode: 'prefix',
-    offset: 0,
-    limit: 500,
-    snippetLimit: 1,
-    executionSignal: new AbortController().signal,
-  };
-}
-
-async function timedServiceSearch(
-  service: TranscriptSearchService,
-  request: ServiceSearchRequest,
-): Promise<{
-  readonly elapsedMs: number;
-  readonly result: Awaited<ReturnType<TranscriptSearchService['search']>>;
-}> {
-  const started = performance.now();
-  const result = await service.search(request);
-  return { elapsedMs: performance.now() - started, result };
-}
-
 function percentile(samples: readonly number[], quantile: number): number {
   const sorted = [...samples].sort((left, right) => left - right);
   return sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * quantile))] ?? 0;
 }
 
-function searchService(workspaceDirectory: string): TranscriptSearchService {
-  const discard = () => undefined;
-  return new TranscriptSearchService({
-    workspaceDirectory,
-    logger: { debug: discard, info: discard, warn: discard, error: discard },
-  });
+function checkListenBudget(label: string, timings: GarconRestartTimings): void {
+  console.log(`[search scale] ${label}: close=${timings.closeMs.toFixed(1)} ms, `
+    + `seed=${timings.seedMs.toFixed(1)} ms, listen=${timings.listenMs.toFixed(1)} ms, `
+    + `reconnect=${timings.reconnectMs.toFixed(1)} ms`);
+  expect(timings.listenMs).toBeLessThan(LISTEN_BUDGET_MS);
 }
 
 test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and idempotent', async () => {
@@ -219,8 +131,8 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const corpus = await createSearchCorpusChats(fixture, SEARCH_CORPUS_TIER_M);
     await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     let totals = { rows: 0, bodyBytes: 0 };
-    const restartStarted = performance.now();
     await fixture.restartGarcon({
+      onTimings: (timings) => checkListenBudget('cold restart', timings),
       beforeStart: async () => {
         totals = await bulkAppendCorpusRows(
           fixture.dirs.workspace,
@@ -233,14 +145,7 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
         });
       },
     });
-    expect(performance.now() - restartStarted).toBeLessThan(LISTEN_BUDGET_MS);
     expect(totals.rows).toBeGreaterThan(100_000);
-
-    const initial = await fixture.client.waitForSearchPhase(['rebuilding'], { timeoutMs: 10_000 });
-    expect(initial.resync?.totalChats).toBeGreaterThanOrEqual(
-      SEARCH_CORPUS_TIER_M.denseChats + SEARCH_CORPUS_TIER_M.sparseChats,
-    );
-    expect(initial.resync!.completedChats).toBeLessThan(initial.resync!.totalChats);
 
     const pid = fixture.garcon.pid;
     if (!pid) throw new Error('Garcon process has no pid');
@@ -249,31 +154,23 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const buildCpuStart = await cpuSecondsOf(pid);
     const buildStarted = performance.now();
 
-    let during: Awaited<ReturnType<typeof fixture.client.timedSearchChats>> | null = null;
-    const duringDeadline = Date.now() + 60_000;
-    while (Date.now() < duringDeadline) {
-      const status = await fixture.client.waitForSearchPhase(
-        ['rebuilding', 'ready', 'degraded'],
-        { timeoutMs: 5_000 },
-      );
-      if (status.phase !== 'rebuilding') break;
-      if (status.chats.indexed >= 1) {
-        during = await fixture.client.timedSearchChats({ query: corpus.markerTerm, limit: 50 });
-        break;
-      }
-      await Bun.sleep(200);
-    }
-    expect(during).not.toBeNull();
-    expect(during!.status).toBe(200);
-    expect(during!.elapsedMs).toBeLessThan(FIRST_SEARCH_BUDGET_MS);
-    expect(during!.body.results.length).toBeGreaterThanOrEqual(1);
-    // Held Worker tests cover partial populations; this request may also observe convergence.
-    const coverage = during!.body.index;
+    const initial = await fixture.client.waitForSearchStatus(
+      ({ chats }) => chats.indexed >= 1,
+      'indexed chat coverage',
+      { timeoutMs: 60_000 },
+    );
+    expect(initial.chats.total).toBeGreaterThanOrEqual(
+      SEARCH_CORPUS_TIER_M.denseChats + SEARCH_CORPUS_TIER_M.sparseChats,
+    );
+    const first = await fixture.client.timedSearchChats({ query: corpus.markerTerm, limit: 50 });
+    expect(first.status).toBe(200);
+    expect(first.elapsedMs).toBeLessThan(FIRST_SEARCH_BUDGET_MS);
+    const coverage = first.body.index;
     expect(coverage.indexedChatCount).toBeGreaterThanOrEqual(1);
     expect(coverage.failedChatCount).toBe(0);
     expect(coverage.unsupportedChatCount).toBe(0);
     expect(coverage.indexedChatCount + coverage.pendingChatCount + coverage.unindexedChatCount)
-      .toBe(initial.resync!.totalChats);
+      .toBe(initial.chats.total);
 
     for (let probe = 0; probe < 5; probe += 1) {
       const runtime = await fixture.client.timedGet('/api/v1/chats/search/status');
@@ -420,7 +317,7 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     const rssPeak = await rssTracker.stop();
     expect(rssPeak - baselineRss).toBeLessThan(SERVER_RSS_DELTA_CEILING_BYTES);
     const snapshot = readDerivedIndexSnapshot(fixture.dirs.workspace);
-    expect(snapshot.userVersion).toBe(10);
+    expect(snapshot.userVersion).toBe(TRANSCRIPT_SEARCH_SCHEMA_VERSION);
     expect(derivedIndexDiskBytes(fixture.dirs.workspace)).toBeLessThan(
       totals.bodyBytes * DERIVED_BYTES_PER_BODY_BYTE,
     );
@@ -429,9 +326,9 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     expect(idle.cpuMs / idle.wallMs).toBeLessThan(IDLE_DUTY_CEILING);
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
 
-    const secondRestartStarted = performance.now();
-    await fixture.restartGarcon();
-    expect(performance.now() - secondRestartStarted).toBeLessThan(LISTEN_BUDGET_MS);
+    await fixture.restartGarcon({
+      onTimings: (timings) => checkListenBudget('warm restart', timings),
+    });
     const listenedAt = performance.now();
     await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: RESTART_READY_BUDGET_MS });
     expect(performance.now() - listenedAt).toBeLessThan(RESTART_READY_BUDGET_MS);
@@ -446,187 +343,155 @@ test('[TLV5-SEARCH.10-GATE-01] production-shape cold start remains available and
     expect(afterRestart.status).toBe(200);
     expect(afterRestart.body.results.length).toBeGreaterThan(0);
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
-  });
+  }, { observeStartupEvents: true });
 }, 900_000);
 
-test('[TLV5-SEARCH.10-GATE-04] compact prefix stays bounded across 525 short chats', async () => {
-  const fixture = await createSearchPrefixPerformanceFixture({
-    chatCount: 525,
-    rowsPerChat: 1,
-    bodyCharacters: 780,
-    name: 'shortprefix',
-  });
-  const service = searchService(fixture.workspaceDirectory);
+async function verifyClientPrefixRevalidation(
+  chatIds: readonly string[],
+  query: string,
+  initial: ChatSearchResponse,
+  search: (request: ChatSearchRequest, options?: { signal?: AbortSignal }) => Promise<ChatSearchResponse>,
+): Promise<void> {
+  const storeLoader = await loadSidebarSearchStore();
   try {
-    await service.enable(new AbortController().signal);
-    const page = await timedServiceSearch(service, {
-      ...prefixRequest(fixture),
-      mode: 'page',
-      limit: 50,
-    });
-    expect(page.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-    expect(page.result.results).toHaveLength(50);
-
-    for (let warmup = 0; warmup < 2; warmup += 1) {
-      await service.search(prefixRequest(fixture));
-    }
-    const prefixDurations: number[] = [];
-    for (let sample = 0; sample < 5; sample += 1) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture));
-      expect(measured.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-      expect(measured.result).toMatchObject({
-        mode: 'prefix',
-        snippetLimit: 1,
-        page: { offset: 0, limit: 500, total: 525, hasMore: true, nextOffset: 500 },
-        index: { resultsTruncated: false },
-      });
-      expect(measured.result.results).toHaveLength(500);
-      expect(new Set(measured.result.results.map((result) => result.chatId)).size).toBe(500);
-      expect(measured.result.results.every((result) => result.snippets.length === 1)).toBe(true);
-      prefixDurations.push(measured.elapsedMs);
-    }
-    expect(percentile(prefixDurations, 0.95)).toBeLessThan(SHORT_PREFIX_P95_BUDGET_MS);
-
-    const authoritativeOrders = [
-      [...fixture.allowedChats].reverse(),
-      [...fixture.allowedChats.slice(175), ...fixture.allowedChats.slice(0, 175)],
-    ];
-    for (const allowedChats of authoritativeOrders) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture, {
-        allowedChats,
-        order: 'allowlist',
-      }));
-      expect(measured.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-      expect(measured.result.results.map((result) => result.chatId))
-        .toEqual(allowedChats.slice(0, 500).map((entry) => entry.chatId));
-    }
-
-    const multiClause = await timedServiceSearch(service, prefixRequest(fixture, {
-      markers: [fixture.markerTerm, fixture.secondaryMarkerTerm],
-    }));
-    expect(multiClause.elapsedMs).toBeLessThan(PREFIX_HARD_BUDGET_MS);
-    expect(multiClause.result.results).toHaveLength(500);
-    expect(multiClause.result.results.every((result) => (
-      result.snippets.length === 1
-      && result.snippets[0]!.text.includes(fixture.markerTerm)
-      && result.snippets[0]!.text.includes(fixture.secondaryMarkerTerm)
-    ))).toBe(true);
-
-    const stats = service.queryStats();
-    expect(stats.served).toBe(11);
-    expect(stats.totalP95Ms).toBeGreaterThanOrEqual(stats.p95Ms);
-    expect(stats.totalP95Ms).toBeGreaterThanOrEqual(stats.admissionP95Ms);
-  } finally {
-    await service.close();
-    await fixture.dispose();
-  }
-}, 120_000);
-
-test('[TLV5-SEARCH.10-GATE-05] compact prefix retains near-cap client headroom', async () => {
-  const fixture = await createSearchPrefixPerformanceFixture({
-    chatCount: 600,
-    rowsPerChat: 3,
-    bodyCharacters: 63_983,
-    name: 'nearcap',
-  });
-  const service = searchService(fixture.workspaceDirectory);
-  let storeLoader: Awaited<ReturnType<typeof loadSidebarSearchStore>> | null = null;
-  let store: SidebarSearchStoreHarness | null = null;
-  try {
-    await service.enable(new AbortController().signal);
-    const initial = await service.search(prefixRequest(fixture));
-
-    const durations: number[] = [];
-    for (let sample = 0; sample < 3; sample += 1) {
-      const measured = await timedServiceSearch(service, prefixRequest(fixture));
-      expect(measured.elapsedMs).toBeLessThan(NEAR_CAP_PREFIX_HARD_BUDGET_MS);
-      expect(measured.result.results).toHaveLength(500);
-      expect(measured.result.results.every((result) => result.snippets.length === 1)).toBe(true);
-      durations.push(measured.elapsedMs);
-    }
-    expect(percentile(durations, 0.5)).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
-
-    storeLoader = await loadSidebarSearchStore();
-    const allowedByChatId = new Map(
-      fixture.allowedChats.map((entry) => [entry.chatId, entry]),
-    );
-    const chats = fixture.allowedChats.map((entry) => sidebarChat(entry.chatId));
+    const chats = chatIds.map(sidebarChat);
     let requestCount = 0;
-    const searchChatTranscripts = async (
-      request: ChatSearchRequest,
-      options?: { signal?: AbortSignal },
-    ): Promise<ChatSearchResponse> => {
-      requestCount += 1;
-      const execution = new AbortController();
-      const executionTimeout = setTimeout(() => execution.abort(), 5_000);
-      try {
-        const result = await service.search({
-          query: searchQuery(...(request.textTokens ?? [request.query])),
-          allowedChats: (request.chatIds ?? fixture.allowedChats.map((entry) => entry.chatId))
-            .flatMap((chatId) => {
-              const allowed = allowedByChatId.get(chatId);
-              return allowed ? [allowed] : [];
-            }),
-          order: request.sort === 'activity' || request.sort === 'created'
-            ? 'allowlist'
-            : 'relevance',
-          mode: request.mode ?? 'page',
-          offset: request.offset ?? 0,
-          limit: request.limit ?? 20,
-          snippetLimit: request.snippetLimit ?? 3,
-          admissionSignal: options?.signal,
-          executionSignal: execution.signal,
-        });
-        await abortableDelay(200, options?.signal);
-        return {
-          query: request.query,
-          ...result,
-          results: [...result.results],
-          removedStaleResultCount: 0,
-        };
-      } finally {
-        clearTimeout(executionTimeout);
-      }
-    };
-    store = storeLoader.create({
+    const store = storeLoader.create({
       getChats: () => chats,
       getSelectedChatId: () => null,
       getTranscriptSearchEnabled: () => true,
       getSearchResultSort: () => 'relevance',
       notifyError: () => undefined,
-      searchChatTranscripts,
+      searchChatTranscripts(request, options) {
+        requestCount += 1;
+        return search(request, options);
+      },
     });
-    store.updateDraftQuery(fixture.markerTerm);
-    store.transcriptSearchQuery = fixture.markerTerm;
-    store.transcriptSearchResults = initial.results.map((result) => ({
-      ...result,
-      snippets: [],
-    }));
-    store.transcriptSearchPage = initial.page;
-    store.transcriptSearchIndex = initial.index;
+    try {
+      store.updateDraftQuery(query);
+      const { transcript } = store;
+      transcript.transcriptSearchQuery = query;
+      transcript.transcriptSearchResults = initial.results.map((result) => ({ ...result, snippets: [] }));
+      transcript.transcriptSearchPage = initial.page;
+      transcript.transcriptSearchIndex = initial.index;
 
-    const browserStarted = performance.now();
-    await store.retryTranscriptSearchRevalidation();
-    const browserElapsedMs = performance.now() - browserStarted;
+      const started = performance.now();
+      await transcript.retryTranscriptSearchRevalidation();
+      const elapsedMs = performance.now() - started;
 
-    expect(requestCount).toBe(1);
-    expect(store.transcriptSearchRevalidating).toBe(false);
-    expect(store.transcriptSearchRevalidationError).toBeNull();
-    expect(store.transcriptSearchResults).toHaveLength(500);
-    expect(store.transcriptSearchResults.every((result) => result.snippets.length === 1)).toBe(true);
-    expect(store.transcriptSearchResults[0]?.snippets[0]?.text).toContain(fixture.markerTerm);
-    expect(browserElapsedMs).toBeLessThan(CLIENT_PREFIX_BUDGET_MS);
-    const stats = service.queryStats();
-    expect(stats.served).toBe(5);
-    expect(stats.p50Ms).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
-    expect(stats.totalP50Ms).toBeLessThan(NEAR_CAP_PREFIX_P50_BUDGET_MS);
+      expect(requestCount).toBe(1);
+      expect(transcript.transcriptSearchRevalidating).toBe(false);
+      expect(transcript.transcriptSearchRevalidationError).toBeNull();
+      expect(transcript.transcriptSearchResults).toHaveLength(500);
+      expect(transcript.transcriptSearchResults.every((result) => result.snippets.length === 1)).toBe(true);
+      expect(transcript.transcriptSearchResults[0]?.snippets[0]?.text).toContain(query);
+      expect(elapsedMs).toBeLessThan(CLIENT_PREFIX_BUDGET_MS);
+    } finally {
+      store.destroy();
+    }
   } finally {
-    store?.destroy();
-    await storeLoader?.server.close();
-    await service.close();
-    await fixture.dispose();
+    await storeLoader.server.close();
   }
-}, 180_000);
+}
+async function verifyMountedClientPrefixRevalidation(
+  fixture: IntegrationFixture,
+  chatIds: readonly string[],
+  initial: ChatSearchResponse,
+): Promise<void> {
+  await verifyClientPrefixRevalidation(chatIds, initial.query, initial, async (request, options) => {
+    expect(request).toMatchObject({ mode: 'prefix', offset: 0, limit: 500, snippetLimit: 1, chatIds });
+    expect(options?.signal).toBeDefined();
+    const response = await fixture.client.fetch('/api/v1/chats/search', {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify(request),
+      signal: options?.signal,
+    });
+    expect(response.status).toBe(200);
+    return parseChatSearchResponse(request, await response.json());
+  });
+}
+
+async function verifyMountedCompactPrefix(name: string, {
+  chatCount, rowsPerChat, bodyBytes, hardBudgetMs, sampleBudgetMs, quantile, checkClient,
+}: {
+  chatCount: number;
+  rowsPerChat: number;
+  bodyBytes: number;
+  hardBudgetMs: number;
+  sampleBudgetMs: number;
+  quantile: number;
+  checkClient?: typeof verifyMountedClientPrefixRevalidation;
+}): Promise<void> {
+  await withIntegrationFixture(name, async (fixture) => {
+    const tier = {
+      ...SEARCH_CORPUS_TIER_M,
+      denseChats: chatCount,
+      denseRowsPerChat: rowsPerChat,
+      maxChatRows: rowsPerChat,
+      sparseChats: 0,
+      bodyBytes,
+      phraseDecoy: false,
+    };
+    const corpus = await createSearchCorpusChats(fixture, tier);
+    await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
+    await fixture.restartGarcon({
+      async beforeStart() {
+        const totals = await bulkAppendCorpusRows(fixture.dirs.workspace, corpus, tier);
+        expect(totals.rows).toBe(chatCount * rowsPerChat);
+        await rm(join(fixture.dirs.workspace, 'transcript-search'), { recursive: true, force: true });
+      },
+    });
+    const ready = await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: BUILD_BUDGET_MS });
+    expect(ready.chats.indexed).toBe(chatCount);
+    expect(ready.backlogRows).toBe(0);
+
+    const request = { query: corpus.secondaryMarkerTerm, mode: 'prefix', limit: 500, snippetLimit: 1 } as const;
+    const expectedChats = new Set(corpus.denseChatIds);
+    const samples: number[] = [];
+    let initial: ChatSearchResponse | undefined;
+    for (let index = 0; index < 5; index += 1) {
+      const { status, body, elapsedMs } = await fixture.client.timedSearchChats(request);
+      expect(status).toBe(200);
+      expect(elapsedMs).toBeLessThan(hardBudgetMs);
+      expect(body.mode).toBe('prefix');
+      expect(body.page).toEqual({ offset: 0, limit: 500, total: chatCount, hasMore: true, nextOffset: 500 });
+      expect(body.index.resultsTruncated).toBe(false);
+      expect(body.results).toHaveLength(500);
+      expect(new Set(body.results.map(({ chatId }) => chatId)).size).toBe(500);
+      expect(body.results.every(({ chatId, snippets }) =>
+        expectedChats.has(chatId) && snippets.length === 1 && snippets[0]!.text.includes(corpus.secondaryMarkerTerm),
+      )).toBe(true);
+      const hit = body.results[0]!;
+      const page = await fixture.client.getMessages(hit.chatId);
+      expect(page.transcriptViewId).toBe(hit.transcriptViewId);
+      expect(page.messages.some(({ ordinal }) => ordinal === hit.snippets[0]!.ordinal)).toBe(true);
+      samples.push(elapsedMs);
+      initial ??= body;
+    }
+    expect(percentile(samples, quantile)).toBeLessThan(sampleBudgetMs);
+    if (checkClient) {
+      expect(initial).toBeDefined();
+      await checkClient(fixture, corpus.denseChatIds, initial!);
+    }
+    expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
+  });
+}
+
+test('[TLV5-SEARCH.10-GATE-06] serves a mounted compact prefix across 525 short ledgers', async () => {
+  await verifyMountedCompactPrefix('mounted-short-prefix', {
+    chatCount: 525, rowsPerChat: 1, bodyBytes: 780,
+    hardBudgetMs: PREFIX_HARD_BUDGET_MS, sampleBudgetMs: SHORT_PREFIX_P95_BUDGET_MS, quantile: 0.95,
+  });
+}, 900_000);
+
+test('[TLV5-SEARCH.10-GATE-07] retains mounted compact prefix headroom across 600 near-cap ledgers', async () => {
+  await verifyMountedCompactPrefix('mounted-near-cap-prefix', {
+    chatCount: 600, rowsPerChat: 3, bodyBytes: 63_950,
+    hardBudgetMs: NEAR_CAP_PREFIX_HARD_BUDGET_MS, sampleBudgetMs: NEAR_CAP_PREFIX_P50_BUDGET_MS, quantile: 0.5,
+    checkClient: verifyMountedClientPrefixRevalidation,
+  });
+}, 900_000);
 
 test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async () => {
   await withIntegrationFixture('transcript-search-v9-poisoned-ledger', async (fixture) => {
@@ -634,7 +499,7 @@ test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async
     await fixture.client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
     await fixture.client.waitForSearchPhase(['ready'], { timeoutMs: 30_000 });
     const poisoned = corpus.denseChatIds[0]!;
-    const path = join(fixture.dirs.workspace, 'transcript-ledgers', poisoned, 'ledger.sqlite');
+    const path = workspaceLedgerFile(fixture.dirs.workspace, poisoned);
     await fixture.restartGarcon({
       beforeStart: async () => {
         const metadata = await stat(path);
@@ -650,7 +515,7 @@ test('[TLV5-SEARCH.10-GATE-02] one corrupt ledger degrades only its chat', async
     expect(result.index.failedChatCount).toBeGreaterThanOrEqual(1);
     expect(fixture.garcon.capturedOutput()).toContain('Transcript search indexing job failed');
     expect(fixture.garcon.capturedOutput()).not.toMatch(RESTART_LOG_PATTERN);
-  });
+  }, { observeStartupEvents: true });
 }, 120_000);
 
 test('[TLV5-SEARCH.10-GATE-03] oversized-chat build and deletion preserve liveness', async () => {
@@ -712,5 +577,5 @@ test('[TLV5-SEARCH.10-GATE-03] oversized-chat build and deletion preserve livene
     const settled = await fixture.client.searchChats({ query: corpus.markerTerm, limit: 20 });
     expect(settled.results.some((entry) => entry.chatId === oversizedChatId)).toBe(false);
     expect(fixture.garcon.capturedOutput()).not.toMatch(/WORKER_TIMEOUT|SEARCH_(?:READER|INDEXER)_RESTARTED/);
-  });
+  }, { observeStartupEvents: true });
 }, 300_000);

@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { AskUserQuestionAnswerPayload } from '../../../common/ask-user-question-response.js';
+import type { AskUserQuestionAnswerPayload } from '../../../contract/ask-user-question-response.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { runCli, withCliFixture } from '../../support/cli-fixture.js';
 import { codexFinalAnswerMessage, type CodexScriptedItem } from '../../support/fake-codex-model.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
@@ -163,7 +164,6 @@ describe('scripted Codex synchronous questions', () => {
             await reloadUntilNativeContains(fixture, chatId, reply);
             const reloaded = await fixture.client.getMessages(chatId);
             expect(reloaded.transcriptViewId).not.toBe(transcript.transcriptViewId);
-            // Paginated Codex history omits question calls; legacy JSONL import has separate coverage.
             expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
           }
           environment.model.assertSettled();
@@ -257,6 +257,23 @@ describe('scripted Codex synchronous questions', () => {
             const stopCursor = fixture.client.markEvents();
             await fixture.client.stopChat({ chatId, clientRequestId: crypto.randomUUID() });
             await fixture.client.waitForProcessing(chatId, false, { afterIndex: stopCursor });
+            if (process.env.GARCON_TEST_TRACE_DIR) {
+              await fixture.client.waitForEvent(
+                (event): event is ChatMessagesMessage =>
+                  event.type === 'chat-messages' && event.chatId === chatId
+                  && event.messages.some((entry) => entry.message.type === 'permission-cancelled'),
+                `cancelled permission row for ${chatId}`,
+                { afterIndex: stopCursor, timeoutMs: 10_000 },
+              ).catch(async (error: unknown) => {
+                const stored = await fixture.client.getMessages(chatId);
+                const cancelled = stored.messages.find((entry) => entry.message.type === 'permission-cancelled');
+                const last = stored.messages.at(-1)?.ordinal;
+                throw new Error(`Cancelled permission row was not broadcast within 10 s; stored rows end at ordinal ${last}, `
+                  + `permission-cancelled row ${cancelled ? `at ordinal ${cancelled.ordinal}` : 'absent'} `
+                  + `(${error instanceof Error ? error.message : String(error)})`);
+              });
+              await fixture.client.ping();
+            }
           }
           expect((await fixture.client.getChatSnapshot(chatId, 0)).transientFeed.rows).toEqual([]);
           expect(

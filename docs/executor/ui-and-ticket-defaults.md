@@ -9,7 +9,7 @@ Reuse the [executor selector](../../web/src/lib/components/shared/ExecutorSelect
 - Keep the existing Network icon and semantic theme color.
 - For the chat composer, match the model selector's height, spacing, rounding, and hover treatment.
 - Use available container width for responsive behavior, including narrow desktop panels.
-- Hide executor selectors whenever Local is the only configured executor, including retained unavailable selections. Configured offline or disabled remote executors still count. Hiding a selector must not change the selected executor or fall back to Local.
+- Hide executor selectors when Local is the only configured executor. The existing-chat composer is the exception: it keeps a non-local selection accessible after that executor is removed, so the user can explicitly move the chat to Local. Configured offline or disabled remotes still count. Hiding a selector never changes its selection.
 - Keep availability specific to the operation. Selecting an execution target must not require Files or Git support. Offline or unsupported targets must never silently fall back to Local.
 
 ## New Chat And Scheduled New Chat
@@ -25,13 +25,19 @@ Executor selection sits beside the project directory rather than in the model pi
 
 Changing the executor chooses the destination's saved default or most recent directory, falling back to its advertised project base. Prompt text and attachments are preserved. An agent/model selection is kept only when valid on the destination, and submission requires a validated destination catalog.
 
+In New Chat, typing a path, executor discovery, and path validation never move focus. Committing a pin, worktree, or directory returns focus to the prompt as soon as the picker closes. Escape or Cancel returns to the opener. Drafting does not require a valid path; sending still does.
+
+On phones, tapping Project Path opens the directory browser when the selected executor offers Files. Without Files, the field accepts a typed path instead.
+
 The scheduled prompts list shows each prompt's executor as a pill: the executor a new chat will start on, or the current executor of an existing chat. The Local pill remains visible when it is the only executor. A prompt whose chat no longer exists shows no pill.
 
 ## Chat Composer
 
+Model controls appear on the left by default. Turning off **Model controls on the left** in Appearance swaps them with the prompt actions; Send stays on the right.
+
 A separate executor selector sits immediately to the left of the model selector. The composer's model picker does not select executors, and its trigger carries no executor prefix.
 
-In narrow composers the executor trigger collapses to its icon. Pressing it opens a menu containing full executor names, availability, and the selected item. The trigger keeps an accessible selected-executor label and a desktop tooltip.
+The composer fits the full executor name, then its icon, then an Executor row in the settings overflow. All three open the same choices, with the current host checked and unavailable hosts disabled. The name expands only after fitting the other buttons and the optional agent prefix on the model trigger.
 
 Handoff behavior:
 
@@ -43,6 +49,22 @@ Handoff behavior:
 - Do not implicitly stop a turn, discard queued input, or migrate project files.
 
 Executor, directory, agent, and model must not be published as a partially valid destination configuration.
+
+Agent or executor selections made while the chat is busy wait for the next
+message to carry them. The composer shows the pending destination and can
+cancel it. Earlier queued turns keep their owners. After submission the
+composer follows the last pinned selection. A pending pick clears when its
+submission is accepted or both the chat and the queue tail match its
+destination. An unrelated queue update cannot confirm a submission.
+If an entry disappears during editing, "Queue as new" checks that the
+destination and settings still match the edited entry. A mismatch keeps
+the draft open.
+
+If the first queued turn fails because its pinned settings differ from the
+current settings at the same destination, the composer displays the current
+settings for repair. While repairing them, the user can restore the settings
+or remove the blocked entry. The composer holds new messages in the draft
+until it can display their destination again.
 
 ## One-Shot Model Preferences
 
@@ -78,7 +100,7 @@ Ticket projects remain global, editable labels, not executor-owned filesystem id
 - Defaults carry no executor prefix, identity is not inferred from Git remote URLs, and there is no project-mapping system.
 - Explicit project labels bypass automatic inference. The rule does not rewrite existing ticket labels; it applies only to automatic defaults for new tickets.
 
-The [controller resolver](../../server/controller/tickets/project-default.ts) asks the owning executor through the typed `ticketProjectDefault` project-service query, which [resolves the name on that executor](../../server/runtime/projects/ticket-project-default.ts). It preserves primary-checkout grouping, executor-local filesystem boundaries, bounded probing, cancellation, and directory fallback. The Git `getRepoInfo` result alone is insufficient because it describes the current worktree rather than necessarily identifying the shared primary checkout.
+The [controller resolver](../../crates/garcon-execution/src/ticket_project.rs) asks the owning executor through the typed `ticketProjectDefault` project-service query, which [resolves the name on that executor](../../crates/garcon-runtime/src/projects/ticket_project_default.rs). It preserves primary-checkout grouping, executor-local filesystem boundaries, bounded probing, cancellation, and directory fallback. The Git `getRepoInfo` result alone is insufficient because it describes the current worktree rather than necessarily identifying the shared primary checkout.
 
 The browser and controller-handled agent commands use the same resolver. Executor unavailability never triggers controller-local inspection. If no usable default can be produced, explicit project entry remains. Ticket storage and CRUD remain controller-owned and do not depend on executor availability.
 

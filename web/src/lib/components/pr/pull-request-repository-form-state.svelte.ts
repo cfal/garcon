@@ -21,7 +21,6 @@ export interface PullRequestRepositoryFormOptions {
 	get selectableAgentIds(): readonly SessionAgentId[];
 }
 
-// Edits one connected repository: where and how its review chats start, and its review settings.
 export class PullRequestRepositoryFormState {
 	readonly startup: NewChatFormState;
 	repositoryId = $state<string | null>(null);
@@ -107,7 +106,6 @@ export class PullRequestRepositoryFormState {
 			maxAttemptsPerCommit: this.maxAttemptsPerCommit,
 			dailyReviewLimit: this.dailyReviewLimit,
 			autoPost: this.autoPost,
-			// The built-in prompt is stored as empty so it follows later improvements.
 			prompt: this.prompt.trim() === DEFAULT_PULL_REQUEST_REVIEW_PROMPT ? '' : this.prompt,
 		});
 	}
@@ -137,7 +135,6 @@ export class PullRequestRepositoryFormState {
 
 	async initialize(repository: PullRequestReviewRepository | null): Promise<void> {
 		if (!repository) {
-			// A new repository starts from the new-chat defaults, permission mode included.
 			await this.#loadStartup();
 			return;
 		}

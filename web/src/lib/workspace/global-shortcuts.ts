@@ -46,7 +46,7 @@ export type GlobalShortcutOverrides = Partial<
 	Record<GlobalShortcutId, GlobalShortcutBinding | null>
 >;
 
-export interface GlobalShortcutDefinition {
+interface GlobalShortcutDefinition {
 	id: GlobalShortcutId;
 	context: 'workspace' | 'chat' | 'file';
 	defaultBinding: GlobalShortcutBinding;
@@ -243,7 +243,6 @@ export function sanitizeGlobalShortcutOverrides(
 		if (binding && isSafeGlobalShortcutBinding(binding)) overrides[id] = binding;
 	}
 
-	// Preserves persisted custom bindings when a later release adds or moves a default.
 	for (const definition of GLOBAL_SHORTCUT_DEFINITIONS) {
 		if (Object.hasOwn(overrides, definition.id)) continue;
 		const defaultBinding = getDefaultGlobalShortcut(definition.id, isMac);
@@ -356,7 +355,7 @@ function bindingsEqual(first: GlobalShortcutBinding, second: GlobalShortcutBindi
 	);
 }
 
-export interface AssignGlobalShortcutResult {
+interface AssignGlobalShortcutResult {
 	overrides: GlobalShortcutOverrides;
 	unassignedIds: GlobalShortcutId[];
 }

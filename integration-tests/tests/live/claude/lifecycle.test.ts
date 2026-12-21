@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'bun:test';
 import { stat } from 'node:fs/promises';
-import type { TranscriptMessage } from '../../../../common/chat-view.js';
+import type { TranscriptMessage } from '../../../../contract/chat-view.js';
 import {
   assistantContents,
   countUserContent,
@@ -14,7 +14,6 @@ import {
   waitForVisibleResponse,
 } from '../../../support/live-agent.js';
 import {
-  liveClaudeForkRunRequest,
   liveClaudeRunRequest,
   liveClaudeServerEnvironment,
   liveClaudeStartRequest,
@@ -122,12 +121,13 @@ describe('live Claude lifecycle', () => {
       const childChatId = fixture.newChatId();
       const childPrompt = 'Add one concise caveat about relying on external services.';
       const childCursor = fixture.client.markEvents();
-      const child = await fixture.client.forkRunChat(liveClaudeForkRunRequest({
+      const child = await fixture.client.forkRunChat({
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
         sourceChatId,
         chatId: childChatId,
         command: childPrompt,
-        permissionMode: 'bypassPermissions',
-      }));
+      });
       await waitForVisibleResponse({
         fixture,
         chatId: childChatId,
@@ -211,8 +211,6 @@ describe('live Claude lifecycle', () => {
         && event.outcome === 'interrupt-requested'
         && event.intent === 'stop');
       expect(outcomeIndex).toBeGreaterThanOrEqual(0);
-      // Stopping is sampled from stop-in-flight state, so a fast settlement can skip it.
-      // Its ordering only binds when the phase was observed.
       if (stoppingIndex >= 0) expect(outcomeIndex).toBeGreaterThan(stoppingIndex);
       expect(stopEvents).not.toContainEqual(expect.objectContaining({
         type: 'agent-run-failed',

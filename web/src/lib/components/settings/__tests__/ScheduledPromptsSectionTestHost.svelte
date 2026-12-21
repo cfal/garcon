@@ -1,4 +1,7 @@
 <script lang="ts">
+	import { onDestroy } from 'svelte';
+	import { setMinuteClock } from '$lib/context';
+	import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 	import { untrack } from 'svelte';
 	import ScheduledPromptsSection from '../ScheduledPromptsSection.svelte';
 	import { setChatSessions, setModelCatalog, setScheduledPrompts } from '$lib/context';
@@ -12,11 +15,16 @@
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import type { ScheduledPrompt, ScheduledPromptRunLogEntry } from '$shared/scheduled-prompts';
 
+	const minuteClock = new MinuteClockStore();
+	setMinuteClock(minuteClock);
+	onDestroy(() => minuteClock.destroy());
+
 	let {
 		executors,
 		prompts,
 		chats,
 		runLog = [],
+		workflowPromptIds = [],
 		onOpenChat = () => {},
 		onOpenInNewChat = () => {},
 		modelCatalog,
@@ -27,6 +35,7 @@
 		prompts: ScheduledPrompt[];
 		chats: ChatListEntry[];
 		runLog?: ScheduledPromptRunLogEntry[];
+		workflowPromptIds?: string[];
 		onOpenChat?: (chatId: string) => void;
 		onOpenInNewChat?: (seed: NewChatDialogSeed) => void;
 		modelCatalog?: ModelCatalogStore;
@@ -41,7 +50,7 @@
 		revision: 1,
 		prompts: untrack(() => prompts),
 		runLog: untrack(() => runLog),
-	});
+	}, untrack(() => workflowPromptIds));
 	setScheduledPrompts(scheduledPrompts);
 	const sessions = new ChatSessionsStore();
 	for (const chat of untrack(() => chats)) sessions.upsertServerChat(chat);

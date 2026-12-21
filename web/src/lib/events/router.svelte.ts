@@ -1,7 +1,3 @@
-// Svelte 5 rune-based event router. Drains the WsConnection message log
-// on each messageVersion tick, normalizes events, filters by active chat,
-// and dispatches to handler functions.
-
 import type { WsConnection } from '$lib/ws/connection.svelte';
 import type { DrainHandle } from '$lib/ws/drain';
 import type { ServerWsMessage, EventKey } from '$shared/ws-events';
@@ -116,14 +112,6 @@ export interface EventRouterLifecycleStore {
 	setCurrentChatId: (id: string | null) => void;
 	markTurnRunning: (chatId?: string | null) => void;
 	clearTurnStatus: (chatId: string) => void;
-	setLoadingStatus: (
-		status: { text: string; tokens: number; can_interrupt: boolean } | null,
-	) => void;
-	pushLoadingStatus: (
-		chatId: string,
-		entry: import('$lib/chat/conversation/conversation-lifecycle-state.svelte.js').LoadingStatusEntry,
-	) => void;
-	popLoadingStatus: (chatId: string, id: string) => void;
 	setIsSystemChatChange: (v: boolean) => void;
 }
 
@@ -139,7 +127,6 @@ export interface EventRouterChatPresentations {
 	clearDeletedChat: (chatId: string) => void;
 }
 
-// Store references required by the router to build handler contexts.
 export interface EventRouterStores {
 	agentSettings: EventRouterAgentSettings;
 	sessions: EventRouterSessionsStore;
@@ -212,27 +199,21 @@ export function createChatMessagesAccumulator(
 	};
 }
 
-// Creates helper functions used by multiple handler contexts.
 function createHelpers(stores: EventRouterStores) {
-	const markTurnRunning = (chatId?: string | null) => {
-		stores.lifecycle.markTurnRunning(chatId);
-	};
-
 	const clearTurnStatus = (chatId?: string | null) => {
 		if (chatId) stores.lifecycle.clearTurnStatus(chatId);
 	};
 	const isChatProcessing = (chatId?: string | null) =>
 		Boolean(chatId && stores.sessions.isChatProcessing(chatId));
 
-	return { markTurnRunning, clearTurnStatus, isChatProcessing };
+	return { clearTurnStatus, isChatProcessing };
 }
 
-// Builds the dispatch table mapping EventKey to handler functions.
 function buildDispatch(
 	stores: EventRouterStores,
 	messagesAccumulator: ReturnType<typeof createChatMessagesAccumulator>,
 ): Partial<Record<EventKey, (msg: ServerWsMessage) => void>> {
-	const { markTurnRunning, clearTurnStatus, isChatProcessing } = createHelpers(stores);
+	const { clearTurnStatus, isChatProcessing } = createHelpers(stores);
 
 	const onNavigateToChat = (chatId: string) => stores.navigation.navigateToChat(chatId);
 	const lifecycleCtx: LifecycleContext = {
@@ -264,9 +245,7 @@ function buildDispatch(
 
 	const permLifecycleCtx: PermissionLifecycleContext = {
 		conversationUi: stores.conversationUi,
-		markTurnRunning,
-		pushLoadingStatus: stores.lifecycle.pushLoadingStatus,
-		popLoadingStatus: stores.lifecycle.popLoadingStatus,
+		markTurnRunning: stores.lifecycle.markTurnRunning,
 	};
 
 	const queueCtx: QueueContext = {
@@ -404,7 +383,10 @@ function buildDispatch(
 		},
 		'chat-activity-updated': (msg) => {
 			if (msg instanceof ChatActivityUpdatedMessage) {
-				stores.sessions.patchChat(msg.chatId, { activityStatus: msg.activityStatus });
+				stores.sessions.patchChat(msg.chatId, {
+					activityStatus: msg.activityStatus,
+					activeOrderAt: msg.activeOrderAt,
+				});
 			}
 		},
 		'chat-project-path-updated': (msg) => {
@@ -428,9 +410,6 @@ function buildDispatch(
 	};
 }
 
-// Creates a Svelte 5 $effect that drains the WsConnection on each
-// messageVersion tick and dispatches normalized events to handlers.
-// Returns a cleanup function to unregister the drain cursor.
 export function createEventRouter(
 	connection: WsConnection,
 	drainHandle: DrainHandle,
@@ -440,10 +419,6 @@ export function createEventRouter(
 	const dispatch = buildDispatch(stores, messagesAccumulator);
 
 	$effect(() => {
-		// Sole tracked dependency: re-run whenever a new WS message arrives.
-		// All store reads and handler dispatches are untracked so that
-		// writes from handlers (setChatProcessing, patchPreview, etc.)
-		// don't re-trigger this effect through shared byId dependencies.
 		const _version = connection.messageVersion;
 
 		untrack(() => {
@@ -457,7 +432,6 @@ export function createEventRouter(
 				const selectedChat = stores.sessions.selectedChat;
 				const currentChatId = stores.lifecycle.currentChatId();
 				const pendingViewChatId = stores.conversationUi.pendingViewChat?.chatId || null;
-				// Patch the sidebar and selected-chat read state before keyed reducers run.
 				if (event.message instanceof ChatMessagesMessage) {
 					const agentMsg = event.message;
 					if (agentMsg.chatId) {
@@ -468,7 +442,6 @@ export function createEventRouter(
 							messages,
 						);
 
-						// Enqueue read receipts for all active-chat transcript activity when visible.
 						const isActiveChat = agentMsg.chatId === (selectedChat?.id || null);
 						if (isActiveChat && activityTimestamp && document.visibilityState === 'visible') {
 							stores.readState.enqueueReadReceipt(agentMsg.chatId, activityTimestamp);

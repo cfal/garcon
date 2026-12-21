@@ -34,7 +34,6 @@ try {
     const launched = await simctl('launch', device, identifier);
     const pid = launched.match(/: (\d+)$/)?.[1];
     assert.ok(pid, `Missing process id: ${launched}`);
-    // Checks for early exits without treating a successful launch command as a runtime pass.
     for (let tick = 0; tick < 5; tick++) {
       await Bun.sleep(1000);
       const processes = await simctl('spawn', device, 'launchctl', 'list');

@@ -2,7 +2,7 @@ import { createInterface } from 'node:readline/promises';
 import { homedir } from 'node:os';
 import path from 'node:path';
 import { parseArgs } from 'node:util';
-import { resolveConfigDirectory } from '../common/config-dir.ts';
+import { resolveConfigDirectory } from '../contract/config-dir.ts';
 import { checkAuthentication, connectTunnel, parseHostname, parseOrigin, runCommand } from './cloudflare-tunnel.js';
 import { installTunnelService } from './tunnel-service.js';
 

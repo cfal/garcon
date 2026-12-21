@@ -11,8 +11,6 @@ import {
 	chatDockFrameClass,
 } from '$lib/chat/conversation/chat-max-width.js';
 
-// Maps Tailwind px utilities to pixel values so the feed-vs-composer inset
-// invariant can be compared numerically across layouts.
 const NAMED_PX: Record<string, number> = {
 	'1': 4,
 	'2': 8,
@@ -29,15 +27,10 @@ function parsePxValue(raw: string): number | null {
 	return NAMED_PX[raw] ?? null;
 }
 
-// Extracts the horizontal padding (px) for a given breakpoint prefix.
-// prefix '' matches an unprefixed mobile token (e.g. `px-4`); 'lg:' matches
-// the desktop token (e.g. `lg:px-5`). Variant-prefixed tokens are skipped
-// when extracting the mobile value.
 function extractPx(classString: string, prefix: '' | 'lg:' = ''): number | null {
 	const lead = prefix === 'lg:' ? 'lg:px-' : 'px-';
 	for (const token of classString.split(/\s+/)) {
 		if (!token.startsWith(lead)) continue;
-		// Avoid matching `lg:px-...` when extracting the unprefixed mobile value.
 		if (prefix === '' && token.startsWith('lg:')) continue;
 		return parsePxValue(token.slice(lead.length));
 	}
@@ -55,21 +48,17 @@ describe('chat max width classes', () => {
 	});
 
 	it('reduces the none transcript inset below the previous values', () => {
-		// Mobile reduced from 29px (px-[29px]) to 16px (px-4).
 		expect(extractPx(CHAT_MAX_WIDTH_FEED_CONTENT_CLASS.none, '')).toBe(16);
-		// Desktop reduced from 32px (lg:px-8) to 20px (lg:px-5).
 		expect(extractPx(CHAT_MAX_WIDTH_FEED_CONTENT_CLASS.none, 'lg:')).toBe(20);
 	});
 
 	it('keeps the none transcript width inside the composer in both layouts', () => {
-		// Mobile (small layout): feed px-4 (16px) must exceed composer px-2 (8px).
 		const feedMobile = extractPx(CHAT_MAX_WIDTH_FEED_CONTENT_CLASS.none, '');
 		const composerMobile = extractPx(CHAT_MAX_WIDTH_DOCK_SHELL_CLASS.none, '');
 		expect(feedMobile).toBe(16);
 		expect(composerMobile).toBe(8);
 		expect(feedMobile!).toBeGreaterThan(composerMobile!);
 
-		// Desktop (large layout): feed lg:px-5 (20px) must exceed composer lg:px-3 (12px).
 		const feedDesktop = extractPx(CHAT_MAX_WIDTH_FEED_CONTENT_CLASS.none, 'lg:');
 		const composerDesktop = extractPx(CHAT_MAX_WIDTH_DOCK_SHELL_CLASS.none, 'lg:');
 		expect(feedDesktop).toBe(20);

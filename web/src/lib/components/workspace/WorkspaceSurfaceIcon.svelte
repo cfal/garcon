@@ -1,5 +1,6 @@
 <script lang="ts">
 	import FileCode from '@lucide/svelte/icons/file-code';
+	import Globe from '@lucide/svelte/icons/globe';
 	import Files from '@lucide/svelte/icons/files';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
@@ -13,6 +14,8 @@
 	import Columns3 from '@lucide/svelte/icons/columns-3';
 	import Tickets from '@lucide/svelte/icons/tickets';
 	import ChartSpline from '@lucide/svelte/icons/chart-spline';
+	import Workflow from '@lucide/svelte/icons/workflow';
+	import Activity from '@lucide/svelte/icons/activity';
 	import type { ActiveSurfaceKind } from '$lib/workspace/surface-types.js';
 
 	let {
@@ -34,6 +37,10 @@
 {:else if kind === 'chat-board'}<Columns3 class={className} {size} />
 {:else if kind === 'tickets'}<Tickets class={className} {size} />
 {:else if kind === 'usage'}<ChartSpline class={className} {size} />
+{:else if kind === 'workflows'}<Workflow class={className} {size} />
+{:else if kind === 'workflow-editor'}<Workflow class={className} {size} />
+{:else if kind === 'workflow-run'}<Activity class={className} {size} />
+{:else if kind === 'browser'}<Globe class={className} {size} />
 {:else if kind === 'terminal' || kind === 'terminal-launcher'}<SquareTerminal
 		class={className}
 		{size}

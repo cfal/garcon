@@ -5,7 +5,6 @@ import { rejectionOf, throwingRejectionOf } from '../../support/promise-assertio
 
 test('successful Lightpanda scenarios reject reported page errors', async () => {
   expect(await throwingRejectionOf(withE2eFixture('browser-policy-pageerror', async fixture => {
-    // Lightpanda 0.3.5 does not forward uncaught timer exceptions over CDP; Chromium covers that boundary.
     fixture.page.emit('pageerror', new Error('Synthetic uncaught browser error'));
   }))).toThrow('pageerror: Synthetic uncaught browser error');
 });

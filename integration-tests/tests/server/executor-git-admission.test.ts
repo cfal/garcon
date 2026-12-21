@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { mkdir, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { GIT_MAX_CONCURRENT_QUERIES, type ExecutionGitResults } from '../../../common/git-execution.js';
+import { GIT_MAX_CONCURRENT_QUERIES, type ExecutionGitResults } from '../../../contract/git-execution.js';
 import { withTimeout } from '../../support/deferred.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Git admits a bounded burst of concurrent metadata reads (${executionBackend})`, async () => {
     const entered = Promise.withResolvers<void>();
     const gate = Promise.withResolvers<void>();

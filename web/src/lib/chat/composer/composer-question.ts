@@ -44,7 +44,6 @@ export function composerQuestion(
 	const plainSources: { ordinal: number; contentWithoutOptions: string }[] = [];
 	let reminderAllowsMultiple = false;
 	let scannedContentLength = 0;
-	// Only the loaded tail can offer a reply; older turns never become fresh questions.
 	for (let index = entries.length - 1; index >= Math.max(0, entries.length - 100); index--) {
 		const { ordinal, message } = entries[index];
 		if (message.type === 'agent-switch') break;
@@ -73,7 +72,6 @@ export function composerQuestion(
 			latestAssistant = false;
 			continue;
 		}
-		// An answer to one prompt keeps its sibling prompts available in the same source set.
 		if (
 			replySourceOrdinal !== null &&
 			(ordinal !== replySourceOrdinal ||

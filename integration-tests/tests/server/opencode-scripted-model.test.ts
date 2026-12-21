@@ -1,7 +1,7 @@
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { ChatSessionCreatedMessage } from '../../../common/ws-events.js';
+import type { ChatSessionCreatedMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   messagesOfType,
@@ -36,11 +36,8 @@ import {
   startScriptedOpenCodeTestEnvironment,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { matchesStartupSelection, startupSelection } from '../../support/startup-preferences-observer.js';
 
-// The real pinned OpenCode binary runs the whole turn -- server, global SSE stream, prompt
-// loop, local tool execution, SQLite persistence -- while the model behind it is a
-// deterministic script. This suite locks the catalog, isolation, identity, tool, title, and
-// multi-directory contracts at Garcon's public server boundary.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model', () => {
@@ -204,8 +201,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
     testEnvironment.model.scriptTurn([chatCompletionsText(marker('ISOLATION_REPLY'))]);
 
     await withIntegrationFixture('opencode-scripted-catalog', async (fixture) => {
-      // A poison project config must never influence the fake-only catalog: project config
-      // discovery is disabled for the provider child.
       await writeFile(join(fixture.dirs.project, 'opencode.json'), JSON.stringify({
         enabled_providers: ['sentinel'],
         provider: { sentinel: { id: 'sentinel', name: 'Sentinel', models: {} } },
@@ -222,8 +217,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       if (!opencode) throw new Error('OpenCode agent was not listed in the catalog.');
       expect(opencode.models.map((model) => model.value)).toEqual([OPENCODE_TEST_MODEL]);
 
-      // A model outside the fake-only catalog can never reach a real provider: OpenCode
-      // rejects the unknown provider and the turn fails without any model request.
       const rejectedChatId = fixture.newChatId();
       const rejectedCursor = fixture.client.markEvents();
       const rejected = await fixture.client.startChat({
@@ -242,7 +235,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       expect(rejectedTerminal.type).toBe('agent-run-failed');
       expect(testEnvironment.model.requests()).toHaveLength(0);
 
-      // One real turn through the pinned binary, then the isolation audit.
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
       const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
@@ -257,13 +249,11 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
         afterIndex: cursor,
       });
 
-      // The seeded plugin bootstrap stayed byte-identical and the npm trap stayed silent.
       for (const [name, contents] of Object.entries(OPENCODE_PLUGIN_SEED_FILES)) {
         expect(await readFile(join(paths.globalConfig, name), 'utf8')).toBe(contents);
       }
       expect(testEnvironment.model.otherRequests()).toEqual([]);
 
-      // The managed-config redirect is empty and fixture-owned, and the explicit DB exists.
       expect(await readFile(join(paths.config), 'utf8')).toContain('garcon-fake');
       expect(readOpenCodeSessionCount(paths.database)).toBeGreaterThan(0);
       const supervisors = await readExecutionSupervisorStates(fixture);
@@ -345,7 +335,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       const assistant = rows.messages.find((row) => row.data.role === 'assistant');
       const promptPart = rows.parts.find((row) => row.data.text === prompt);
 
-      // OpenCode owns ordered message IDs; Garcon owns only the exact prompt part ID.
       expect(user?.id).toMatch(/^msg_[0-9a-f]{12}[0-9A-Za-z]{14}$/);
       expect(promptPart?.id).toMatch(/^prt_[0-9a-f]{32}$/);
       expect(promptPart?.message_id).toBe(user?.id);
@@ -792,7 +781,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
         (session) => session.id === chatId,
       );
       expect(entry?.title).toContain(title);
-      // The temporary native session used by singleQuery was deleted.
       expect(readOpenCodeSessionCount(openCodePaths(fixture.dirs).database))
         .toBe(sessionsBeforeTitle);
       testEnvironment.model.assertSettled();
@@ -819,18 +807,28 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
       const chatA = fixture.newChatId();
       const chatB = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const [turnA, turnB] = await Promise.all([
-        fixture.client.startChat(scriptedOpenCodeStartRequest({
-          chatId: chatA,
-          projectPath: projectA,
-          command: promptA,
-        })),
-        fixture.client.startChat(scriptedOpenCodeStartRequest({
-          chatId: chatB,
-          projectPath: projectB,
-          command: promptB,
-        })),
-      ]);
+      const requestA = scriptedOpenCodeStartRequest({ chatId: chatA, projectPath: projectA, command: promptA });
+      const requestB = scriptedOpenCodeStartRequest({ chatId: chatB, projectPath: projectB, command: promptB });
+      const selection = startupSelection(requestA, fixture.client.executorId);
+      const [turnA, turnB] = await fixture.client.observeStartupPreferencesBatch('concurrentOpenCodeStarts', start => Promise.all([
+        start(requestA),
+        start(requestB),
+      ]), {
+        count: 2,
+        detail: 'two OpenCode starts in distinct project directories',
+        matches: ([first, second]) => {
+          const recent = (snapshot: typeof first) => snapshot?.paths.byExecutor?.[fixture.client.executorId]?.recentPaths
+            ?? snapshot?.paths.recentProjectPaths ?? [];
+          const firstProject = recent(first)[0];
+          const secondPaths = recent(second);
+          return first !== undefined && second !== undefined
+            && matchesStartupSelection(first, selection) && matchesStartupSelection(second, selection)
+            && (firstProject === projectA || firstProject === projectB)
+            && secondPaths[0] === (firstProject === projectA ? projectB : projectA)
+            && secondPaths[1] === firstProject;
+        },
+      });
+      expect([turnA.status, turnB.status]).toEqual(['accepted', 'accepted']);
       await Promise.all([
         waitForVisibleResponse({
           fixture,
@@ -919,9 +917,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode against a scripted model
         afterIndex: eventCursor,
       });
 
-      // The fake model declares only text and image input, so OpenCode's own
-      // modality gate replaces the file part with an honest error text instead
-      // of dropping the attachment silently.
       const requests = testEnvironment.model.requestsSince(requestCursor);
       expect(requests).toHaveLength(1);
       expect(requests[0].userTexts.join('\n')).toContain(prompt);
@@ -939,13 +934,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function modelToolNames(body: Record<string, unknown>): string[] {

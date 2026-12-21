@@ -1,6 +1,6 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
-import type { CanvasContent } from '../../../common/chat-canvas.js';
+import type { CanvasContent } from '../../../contract/chat-canvas.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 

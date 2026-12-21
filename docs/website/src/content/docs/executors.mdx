@@ -1,0 +1,51 @@
+---
+title: "Machines and executors"
+description: "Use one Garcon controller with Local and remote executors. Understand placement, machine-owned state and disconnected behavior."
+---
+
+import ExecutionDiagram from '../../components/ExecutionDiagram.astro';
+
+Use executors to work across a laptop, development server, build machine or GPU host from one Garcon interface. The controller remains your coordination point; each executor runs work against its own filesystem and account.
+
+## Choose the right boundary
+
+<ExecutionDiagram />
+
+Use Local when the controller already has the checkout and tools you need. Add a remote executor when work belongs elsewhere. Executors run agents, file access, Git, GitHub commands and terminals; they are not just remote model endpoints.
+
+For a controller that only coordinates remote work, start `garcon-controller --without-local-executor`. Local stays visible as unavailable. Choose a ready remote executor for chats and any automatic generation that would otherwise use Local.
+
+A provider endpoint chooses where a model request goes. An executor chooses where the agent and its tools run. A remote executor may use a cloud provider, and Local may use a model server on another host.
+
+## Add a machine
+
+Open **Settings > Server > Executors**. Give the machine a unique label and choose a connection direction:
+
+| Direction | Use when | Network requirement |
+| --- | --- | --- |
+| Executor connects to controller | The worker can make outbound connections, including behind NAT | Reachable controller WebSocket endpoint |
+| Controller connects to executor | The controller can reach a stable worker listener | Reachable worker TLS listener or protected TLS proxy |
+
+Follow [connection setup](/executors/connect/). Registering configuration does not establish readiness. Wait for the executor to become ready before starting work, then confirm its agent catalog and project directories.
+
+## Select a target
+
+In New Chat, choose the executor beside the directory field. Browsing, completion, recent directories, worktrees and models are scoped to that machine. Switching machines preserves your prompt and attachments, but may require a different model selection.
+
+Pinned paths normally show the selected executor's folders. **Other executors…** shows pins grouped by owner; selecting a ready machine's pin changes the executor and directory together. Unavailable pins remain visible but cannot start work.
+
+Files, Git and terminal views also identify their target. Identical path strings on different machines are not the same checkout. One-shot generation preferences have their own executor selection; generating a commit message elsewhere does not move the repository's Git operations.
+
+## Offline and disconnected machines
+
+Remote work never falls back to Local. Saved chats and selections remain visible when a worker is unavailable. The primary connection carries control traffic; a separate bulk connection carries file contents, most Git operations and larger transfers. A healthy primary with disconnected bulk can still have running turns while file or Git reads wait and fail.
+
+While a worker shows **Reconnecting**, native turns can continue for up to three hours of connection loss before Garcon expires their bindings. Pending approvals remain open, queued turns wait for readiness and Stop takes effect after reconnection. If the worker restarts or the grace period expires, check native history and the checkout before resuming. A gap notice means some buffered output was lost.
+
+In a started chat, `/rename`, `/move`, `/tag` and `/in` still work through the controller while the executor is offline.
+
+After an uncertain operation, inspect the transcript and actual files before retrying. Reconnection is not proof that a command failed to run. Do not automatically repeat mutations.
+
+## Remove or change a target
+
+Stop relevant work before changing an active connection or deleting an executor. In-use guards may refuse the change. Deletion preserves saved references as unavailable and does not erase the worker's data. To continue a chat on another machine, use an explicit [handoff](/executors/handoffs/), not a label change.

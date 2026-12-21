@@ -1,6 +1,11 @@
 import type { AppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { tick } from 'svelte';
-import type { WorkspaceFiles, WorkspaceSingletons, WorkspaceTerminals } from './workspace-resource-ports.js';
+import type {
+	WorkspaceFiles,
+	WorkspaceSingletons,
+	WorkspaceTerminals,
+	WorkspaceWorkflows,
+} from './workspace-resource-ports.js';
 import type { SurfaceFrameRegistry } from './surface-frame-registry.js';
 import type { WorkspaceInteractionGate } from './workspace-interaction-gate.svelte.js';
 import type { TransientLayerRegistry } from './transient-layers.svelte.js';
@@ -38,6 +43,7 @@ interface WorkspacePresentationControllerDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: Pick<WorkspaceFiles, 'get'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft' | 'run'>;
 	singletons: Pick<WorkspaceSingletons, 'disposeSurface' | 'setPresentationVisible'>;
 	surfaceFrames?: SurfaceFrameRegistry;
 	onLayoutChanged?(snapshot: WorkspaceLayoutSnapshot): void;
@@ -116,6 +122,7 @@ export class WorkspacePresentationController {
 			frames: deps.surfaceFrames,
 			terminals: deps.terminals,
 			files: deps.files,
+			workflows: deps.workflows,
 		});
 		this.#presentationMode = deps.appShell.isMobile ? 'mobile' : 'desktop';
 		this.#requestedPresentationMode = this.#presentationMode;
@@ -582,11 +589,6 @@ export class WorkspacePresentationController {
 		});
 	}
 
-	/**
-	 * Responsive handoffs are viewport-driven rather than user-driven and settle asynchronously, so
-	 * they must leave focus alone while a menu, popover, or dialog is on screen. Pulling focus into
-	 * the presented surface closes whichever layer the user is working in.
-	 */
 	#focusPresentedSurfaceUnlessLayered(surfaceId: string): void {
 		if (this.deps.transientLayers.hasVisibleLayer) return;
 		this.focusPresentedSurface(surfaceId);
@@ -784,7 +786,6 @@ export class WorkspacePresentationController {
 					for (const surfaceId of removedSurfaceIds) this.#frames.release(surfaceId);
 					const presentationTarget = resolveTarget?.() ?? null;
 					if (presentationTarget && presentationTo) {
-						// Focus must follow the new bindings before reactive selection observes them.
 						presentationGeneration = this.#frames.supersedePendingTransition();
 						this.#adoptPublishedPresentationTarget(next, presentationTarget, presentationTo);
 					}

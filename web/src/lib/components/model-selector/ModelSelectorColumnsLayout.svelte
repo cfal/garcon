@@ -25,7 +25,8 @@
 	$effect(() => {
 		if (!selector.open) return;
 		if (selector.isRecentsPaneActive) return;
-		requestAnimationFrame(() => inputRef?.focus());
+		const frame = requestAnimationFrame(() => inputRef?.focus());
+		return () => cancelAnimationFrame(frame);
 	});
 
 	$effect(() => {
@@ -116,18 +117,19 @@
 			</div>
 			<div class="space-y-1">
 				{#each selector.recentOptions as recent (recent.id)}
+					{@const recentSelected = selector.isRecentSelected(recent)}
 					<button
 						type="button"
 						title={recent.displayLabel}
 						class={cn(
 							'flex min-h-9 w-full items-center gap-2 rounded-sm px-2 text-left text-sm outline-none transition-colors hover:bg-accent hover:text-accent-foreground focus-visible:ring-2 focus-visible:ring-ring',
-							selector.isRecentSelected(recent) && 'bg-accent text-accent-foreground',
+							recentSelected && 'bg-accent text-accent-foreground',
 						)}
-						aria-pressed={selector.isRecentSelected(recent)}
+						aria-pressed={recentSelected}
 						onclick={() => selector.selectRecent(recent)}
 					>
 						<span class="min-w-0 flex-1 truncate">{recent.displayLabel}</span>
-						{#if selector.isRecentSelected(recent)}
+						{#if recentSelected}
 							<Check class="size-4 shrink-0" />
 						{/if}
 					</button>

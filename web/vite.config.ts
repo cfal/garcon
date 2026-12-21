@@ -20,16 +20,14 @@ export default defineConfig({
 		paraglideVitePlugin({
 			project: './project.inlang',
 			outdir: './src/lib/paraglide',
-			// A single locale keeps production output compact while avoiding one module per message in dev.
 			outputStructure: 'locale-modules',
 		}),
 	],
 	resolve: {
 		alias: {
 			$lib: path.resolve(import.meta.dirname, 'src/lib'),
-			$shared: path.resolve(import.meta.dirname, '../common'),
+			$shared: path.resolve(import.meta.dirname, '../contract'),
 		},
-		// CodeMirror extensions rely on instanceof checks from @codemirror/state.
 		dedupe: [...CODEMIRROR_PACKAGES],
 	},
 	optimizeDeps: {
@@ -40,7 +38,6 @@ export default defineConfig({
 		serviceWorker: { build: { sourcemap: false } },
 	},
 	build: {
-		// Vite's CSS URL transform reads the global flag even when Kit enables maps only for SSR.
 		sourcemap: true,
 		rollupOptions: {
 			output: {
@@ -49,14 +46,22 @@ export default defineConfig({
 						{
 							name: 'vite-runtime',
 							test: (id) => id.includes('vite/preload-helper') || id.includes('vite/modulepreload-polyfill'),
-							// Shared import helpers must not pull optional vendor runtimes into bootstrap.
 							priority: 30,
 						},
 						{
 							name: 'vendor-svelte',
 							test: (id) => id.includes('/node_modules/svelte/'),
-							// Reserves the shared runtime before lazy vendors collect their dependencies.
 							priority: 20,
+						},
+						{
+							name: 'shared-icons',
+							test: /\/node_modules\/@lucide\/svelte\/.*\/icons\//,
+							minShareCount: 2,
+						},
+						{
+							name: 'shared-utilities',
+							test: /\/src\/lib\/utils\//,
+							minShareCount: 2,
 						},
 						{
 							name: 'vendor-canvas',
@@ -71,13 +76,13 @@ export default defineConfig({
 								id.includes('@lezer/highlight/') ||
 								id.includes('@lezer/common/') ||
 								id.includes('@lezer/lr/'),
-							// Metadata needs the shared runtime, not the language packs that import it.
 							priority: 15,
 						},
 						{
 							debugName: 'vendor-by-package',
 							name(id) {
 								if (!id.includes('/node_modules/')) return;
+								if (id.includes('/node_modules/fuse.js/')) return 'vendor-fuse';
 								if (id.includes('@xterm/')) return 'vendor-xterm';
 								if (id.includes('@tiptap/') || id.includes('prosemirror-'))
 									return 'vendor-markdown-editor';

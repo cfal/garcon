@@ -30,7 +30,6 @@ pub fn run() {
             chrome::setup()?;
             let mode = platform::connection_mode(std::env::consts::OS);
             let selection = if mode == platform::ConnectionMode::Disabled {
-                // Android's navigation callback excludes POST, including method-preserving redirects.
                 Err(
                     "Server connections are unavailable in the Android build-only preview."
                         .to_string(),

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import CircleAlert from '@lucide/svelte/icons/circle-alert';
 	import FileText from '@lucide/svelte/icons/file-text';
 	import Loader2 from '@lucide/svelte/icons/loader-2';
@@ -8,8 +9,14 @@
 	import { ApiError } from '$lib/api/client.js';
 	import { getSnippets } from '$lib/context';
 	import { searchSnippets } from '$lib/snippets/search-snippets.js';
+	import { snippetErrorDetail } from '$lib/snippets/snippet-expansion-controller.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
-	import { SNIPPET_MAX_COUNT, type Snippet, type SnippetDefinitionInput } from '$shared/snippets';
+	import {
+		SNIPPET_ERROR_CODES,
+		SNIPPET_MAX_COUNT,
+		type Snippet,
+		type SnippetDefinitionInput,
+	} from '$shared/snippets';
 	import SnippetFormDialog from './SnippetFormDialog.svelte';
 	import SnippetRemoveDialog from './SnippetRemoveDialog.svelte';
 	import SnippetRow from './SnippetRow.svelte';
@@ -19,54 +26,135 @@
 		active: boolean;
 	}
 
+	type SnippetFormTarget =
+		| { kind: 'closed' }
+		| { kind: 'create' }
+		| { kind: 'edit'; snippet: Snippet; revision: number };
+
 	let { active }: Props = $props();
 	const snippets = getSnippets();
 	let query = $state('');
 	const filteredSnippets = $derived(
 		searchSnippets(snippets.snippets, query, (snippet) => snippet.template),
 	);
-	let formOpen = $state(false);
-	let editingSnippet = $state<Snippet | null>(null);
-	let removeSnippet = $state<Snippet | null>(null);
+	let form = $state<SnippetFormTarget>({ kind: 'closed' });
+	let editRemoved = $state(false);
+	let removeTarget = $state<{ snippet: Snippet; revision: number } | null>(null);
 	let removing = $state(false);
 	let removeError = $state<string | null>(null);
+	let operationError = $state<string | null>(null);
 	const operationLocked = $derived(removing || snippets.isRefreshing);
 
 	$effect(() => {
-		if (active) void snippets.ensureLoaded().catch(() => undefined);
+		if (active) untrack(() => void snippets.loadInBackground());
 	});
-
-	function errorDetail(error: unknown): string {
-		if (error instanceof ApiError) return error.details || error.message;
-		return error instanceof Error ? error.message : String(error);
-	}
 
 	function openCreate(): void {
 		if (operationLocked) return;
-		editingSnippet = null;
-		formOpen = true;
+		editRemoved = false;
+		operationError = null;
+		form = { kind: 'create' };
 	}
 
 	function openEdit(snippet: Snippet): void {
-		if (operationLocked) return;
-		editingSnippet = snippet;
-		formOpen = true;
+		const revision = snippets.snapshot?.revision;
+		if (operationLocked || revision === undefined) return;
+		editRemoved = false;
+		operationError = null;
+		form = { kind: 'edit', snippet, revision };
+	}
+
+	function closeForm(): void {
+		editRemoved = false;
+		form = { kind: 'closed' };
+	}
+
+	function openRemove(snippet: Snippet): void {
+		const revision = snippets.snapshot?.revision;
+		if (operationLocked || revision === undefined) return;
+		operationError = null;
+		removeError = null;
+		removeTarget = { snippet, revision };
+	}
+
+	function closeRemove(): void {
+		removeTarget = null;
+		removeError = null;
+	}
+
+	function rejectRemovedEdit(targetId: string, name: string, cause: ApiError): never {
+		if (form.kind === 'edit' && form.snippet.id === targetId) editRemoved = true;
+		throw new Error(m.snippets_already_removed({ name }), { cause });
+	}
+
+	function reportAlreadyRemoved(name: string): void {
+		closeRemove();
+		operationError = m.snippets_already_removed({ name });
 	}
 
 	async function save(definition: SnippetDefinitionInput): Promise<void> {
-		if (editingSnippet) await snippets.update(editingSnippet.id, definition);
-		else await snippets.create(definition);
+		if (form.kind === 'edit' && editRemoved) {
+			throw new Error(m.snippets_already_removed({ name: form.snippet.shortName }));
+		}
+		if (operationLocked) {
+			throw new Error(m.snippets_changed_before_write());
+		}
+		if (form.kind === 'edit') {
+			const targetId = form.snippet.id;
+			const targetShortName = form.snippet.shortName;
+			try {
+				await snippets.update(targetId, definition, form.revision);
+			} catch (error) {
+				if (error instanceof ApiError && error.errorCode === SNIPPET_ERROR_CODES.notFound) {
+					rejectRemovedEdit(targetId, targetShortName, error);
+				}
+				if (
+					form.kind === 'edit' &&
+					form.snippet.id === targetId &&
+					error instanceof ApiError &&
+					error.errorCode === SNIPPET_ERROR_CODES.revisionConflict &&
+					snippets.snapshot !== null
+				) {
+					const refreshed = snippets.snapshot.snippets.find((entry) => entry.id === targetId);
+					if (!refreshed) rejectRemovedEdit(targetId, targetShortName, error);
+					form.revision = snippets.snapshot.revision;
+				}
+				throw error;
+			}
+		} else if (form.kind === 'create') {
+			await snippets.create(definition);
+		}
 	}
 
 	async function confirmRemove(): Promise<void> {
-		if (!removeSnippet || operationLocked) return;
+		if (!removeTarget || operationLocked) return;
+		const target = removeTarget;
 		removing = true;
 		removeError = null;
 		try {
-			await snippets.remove(removeSnippet.id);
-			removeSnippet = null;
+			await snippets.remove(target.snippet.id, target.revision);
+			closeRemove();
 		} catch (error) {
-			removeError = m.snippets_remove_error({ detail: errorDetail(error) });
+			if (error instanceof ApiError && error.errorCode === SNIPPET_ERROR_CODES.notFound) {
+				reportAlreadyRemoved(target.snippet.shortName);
+				return;
+			}
+			if (
+				removeTarget &&
+				error instanceof ApiError &&
+				error.errorCode === SNIPPET_ERROR_CODES.revisionConflict &&
+				snippets.snapshot !== null
+			) {
+				const refreshed = snippets.snapshot.snippets.find(
+					(entry) => entry.id === target.snippet.id,
+				);
+				if (!refreshed) {
+					reportAlreadyRemoved(target.snippet.shortName);
+					return;
+				}
+				removeTarget = { snippet: refreshed, revision: snippets.snapshot.revision };
+			}
+			removeError = m.snippets_remove_error({ detail: snippetErrorDetail(error) });
 		} finally {
 			removing = false;
 		}
@@ -88,7 +176,10 @@
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				onclick={() => void snippets.refresh().catch(() => undefined)}
+				onclick={() => {
+					operationError = null;
+					void snippets.refreshInBackground();
+				}}
 				disabled={operationLocked}
 				title={m.snippets_refresh()}
 				aria-label={m.snippets_refresh()}
@@ -100,6 +191,11 @@
 
 	<SnippetSearchField bind:value={query} />
 
+	{#if operationError}
+		<p role="alert" class="rounded-md bg-destructive/10 px-3 py-2 text-sm text-destructive">
+			{operationError}
+		</p>
+	{/if}
 	{#if snippets.hasLoaded && snippets.snippets.length >= SNIPPET_MAX_COUNT}
 		<p class="text-xs text-muted-foreground">{m.snippets_limit_reached()}</p>
 	{/if}
@@ -122,7 +218,7 @@
 			</p>
 			<Button
 				variant="secondary"
-				onclick={() => void snippets.ensureLoaded().catch(() => undefined)}
+				onclick={() => void snippets.loadInBackground()}
 			>
 				{m.snippets_retry()}
 			</Button>
@@ -143,10 +239,7 @@
 						{snippet}
 						disabled={operationLocked}
 						onEdit={() => openEdit(snippet)}
-						onRemove={() => {
-							removeError = null;
-							removeSnippet = snippet;
-						}}
+						onRemove={() => openRemove(snippet)}
 					/>
 					{#snippet failed()}
 						<div class="rounded-md border border-destructive/50 p-3 text-sm text-destructive">
@@ -159,18 +252,23 @@
 	{/if}
 </div>
 
-<SnippetFormDialog
-	open={formOpen}
-	snippet={editingSnippet}
-	onSave={save}
-	onClose={() => (formOpen = false)}
-/>
-<SnippetRemoveDialog
-	open={removeSnippet !== null}
-	snippet={removeSnippet}
-	{removing}
-	disabled={operationLocked}
-	error={removeError}
-	onConfirm={() => void confirmRemove()}
-	onClose={() => (removeSnippet = null)}
-/>
+{#if form.kind !== 'closed'}
+	<SnippetFormDialog
+		open
+		snippet={form.kind === 'edit' ? form.snippet : null}
+		disabled={operationLocked || editRemoved}
+		onSave={save}
+		onClose={closeForm}
+	/>
+{/if}
+{#if removeTarget}
+	<SnippetRemoveDialog
+		open
+		snippet={removeTarget.snippet}
+		{removing}
+		disabled={operationLocked}
+		error={removeError}
+		onConfirm={() => void confirmRemove()}
+		onClose={closeRemove}
+	/>
+{/if}

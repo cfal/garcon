@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
-import type { ChatListResponse } from '../../../common/chat-list.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
+import type { ChatListResponse } from '../../../contract/chat-list.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -30,7 +30,6 @@ test('a delayed pre-native chat list cannot leave Reload hidden after startup', 
           return response;
         }
         held = true;
-        // Models the chat-added snapshot captured before the native session exists.
         for (const chat of snapshot.sessions) chat.canReloadFromNativeHistory = false;
         document.documentElement.dataset.preNativeListHeld = 'true';
         await released;
@@ -54,5 +53,5 @@ test('a delayed pre-native chat list cannot leave Reload hidden after startup', 
     await fixture.page.waitForFunction(() => document.querySelector('[role="dialog"]') === null);
     await app.waitForAssistantMessageContaining('echo:Synthetic startup projection regression');
     fixture.assertNoBrowserErrors();
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

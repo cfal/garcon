@@ -32,8 +32,6 @@
 	let feedback = $state<string | null>(null);
 	let sectionElement = $state<HTMLElement | null>(null);
 
-	// Recording claims a transient layer so Escape cancels the capture. Without it
-	// the workspace dispatcher sees Escape first and closes the settings dialog.
 	$effect(() => {
 		if (!transientLayers || !recordingId || !sectionElement) return;
 		return transientLayers.register({
@@ -59,7 +57,6 @@
 		feedback = null;
 	}
 
-	// Losing focus abandons the capture so the control cannot stay armed while unfocused.
 	function stopRecording(id: GlobalShortcutId): void {
 		if (recordingId === id) recordingId = null;
 	}

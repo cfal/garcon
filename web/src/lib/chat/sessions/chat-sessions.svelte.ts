@@ -1,20 +1,12 @@
 import { RecentChatHistoryState } from './recent-chat-history.svelte.js';
-// Canonical chat session store. Single source of truth for chat entities,
-// selection state, and draft lifecycle. Replaces split ownership between
-// AppShell's local chats array and NavigationStore's selectedChat snapshot.
+import { SvelteMap } from 'svelte/reactivity';
 
 import {
 	deleteChat as deleteChatApi,
-	applyChatTagDelta as applyChatTagDeltaApi,
 	generateChatTitle,
-	getChatTagConflictResponse,
 	listChats,
-	recoverChatTags as recoverChatTagsApi,
-	replaceChatTags as replaceChatTagsApi,
-	transitionChatTags as transitionChatTagsApi,
 	setChatArchived as setChatArchivedApi,
 } from '$lib/api/chats.js';
-import { ApiError } from '$lib/api/client.js';
 import { ChatTitleController } from './chat-title-controller.js';
 import { ChatSettingsMutations } from './chat-settings-mutations.js';
 import { ChatSelectionWriter } from './chat-selection-writer.js';
@@ -22,7 +14,6 @@ import type { ChatSessionRecord, ChatStartupConfig } from '$lib/chat/sessions/ch
 import * as m from '$lib/paraglide/messages.js';
 import type { ChatListEntry } from '$shared/chat-list';
 import type { ChatProcessingEntry, ChatProcessingPhase } from '$shared/chat-types';
-import { normalizeTags } from '$shared/tags';
 import type {
 	ApplyChatTagDeltaRequest,
 	ChatTagsMutationResponse,
@@ -40,16 +31,7 @@ import {
 	ChatProjectBindingState,
 	type ProjectPathChangedListener,
 } from './chat-project-binding-state.js';
-import {
-	ChatTagMutationBlockedError,
-	createChatTagMutationResult,
-	isUnknownChatTagOutcome,
-	sameChatTags,
-} from './chat-tag-mutation-result.js';
-import {
-	ChatTagReconciliationState,
-	type ChatTagSnapshotVersion,
-} from './chat-tag-reconciliation-state.svelte.js';
+import { ChatTagMutationController } from './chat-tag-mutation-controller.js';
 import type {
 	ChatArchiveMutation,
 	ChatListLoadStatus,
@@ -67,6 +49,8 @@ import {
 	toRecord,
 } from './chat-session-records.js';
 
+type ActivityUpdate = Pick<ChatSessionRecord, 'activityStatus' | 'activeOrderAt'>;
+
 export class ChatSessionsStore implements ChatSessionsPort {
 	readonly settingsMutations = new ChatSettingsMutations();
 	#baseById = $state.raw<Record<string, ChatSessionRecord>>({});
@@ -74,26 +58,26 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	selectedChatId = $state<string | null>(null);
 	lastSelectedChatId = $state<string | null>(null);
 	readonly #recentHistory = new RecentChatHistoryState();
-	startupByChatId = $state<Record<string, ChatStartupConfig>>({});
+	startupByChatId = $state.raw<Record<string, ChatStartupConfig>>({});
 	isLoadingChats = $state(true);
 	chatListStatus = $state<ChatListLoadStatus>('loading');
 	chatListError = $state<string | null>(null);
 	#deps: ChatSessionsStoreDeps;
 	#inFlightFetch: Promise<void> | null = null;
-	#fetchActivityUpdates: Map<string, ChatSessionRecord['activityStatus']> | null = null;
+	#fetchActivityUpdates: Map<string, ActivityUpdate> | null = null;
 	#fetchRemovedChatIds: Set<string> | null = null;
 	#needsFollowUpFetch = false;
 	#nextFetchGeneration = 0;
 	#latestSuccessfulFetchGeneration = 0;
+	readonly #refreshListeners = new Set<(generation: number) => void>();
 	#nextServerEntryGeneration = 0;
 	readonly #titles: ChatTitleController;
 	readonly #serverEntryGenerationByChatId = new Map<string, number>();
 	readonly #serverEntryFetchGenerationByChatId = new Map<string, number>();
-	readonly #tagRecoveryByChatId = new Map<string, Promise<RecoverChatTagsResponse>>();
-	readonly #tagReconciliation = new ChatTagReconciliationState();
+	readonly #tags: ChatTagMutationController;
 	readonly #selectionWriter: ChatSelectionWriter;
-	#processingSnapshot: Map<string, ChatProcessingPhase> | null = null;
-	readonly #processingOverrides = new Map<string, ChatProcessingPhase | null>();
+	#processingSnapshot = $state.raw<Map<string, ChatProcessingPhase> | null>(null);
+	readonly #processingOverrides = new SvelteMap<string, ChatProcessingPhase | null>();
 	readonly #archiveProjection = new ChatArchiveProjectionState();
 	readonly #projectBindings = new ChatProjectBindingState();
 
@@ -111,8 +95,32 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			.filter((chat): chat is ChatSessionRecord => Boolean(chat)),
 	);
 
+	#childrenByParent = $derived.by(() => {
+		const groups = new Map<string, ChatSessionRecord[]>();
+		for (const chat of this.#orderedChats) {
+			if (!chat.parentChatId) continue;
+			const siblings = groups.get(chat.parentChatId);
+			if (siblings) siblings.push(chat);
+			else groups.set(chat.parentChatId, [chat]);
+		}
+		return groups;
+	});
+
+	get childrenByParent(): ReadonlyMap<string, readonly ChatSessionRecord[]> {
+		return this.#childrenByParent;
+	}
+
 	constructor(deps: ChatSessionsStoreDeps = {}) {
 		this.#deps = deps;
+		this.#tags = new ChatTagMutationController({
+			api: deps,
+			getChat: chatId => this.#baseById[chatId],
+			patchDraftTags: (chatId, tags) => this.patchDraftStartup(chatId, { tags }),
+			patchTags: (chatId, tags) => this.patchChat(chatId, { tags }),
+			refreshChats: () => this.quietRefreshChats(),
+			entryGeneration: chatId => this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
+			fetchGeneration: () => this.#nextFetchGeneration,
+		});
 		this.#selectionWriter = new ChatSelectionWriter({
 			deps,
 			onConfirmed: (chatId) => { this.lastSelectedChatId = chatId; },
@@ -150,15 +158,15 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	get pendingTagMutationChatIds(): ReadonlySet<string> {
-		return this.#tagReconciliation.pendingChatIds;
+		return this.#tags.pendingTagMutationChatIds;
 	}
 
 	get tagRecoveryRequiredChatIds(): ReadonlySet<string> {
-		return this.#tagReconciliation.recoveryRequiredChatIds;
+		return this.#tags.tagRecoveryRequiredChatIds;
 	}
 
 	tagReconciliationKind(chatId: string): ChatTagReconciliationKind {
-		return this.#tagReconciliation.kind(chatId);
+		return this.#tags.tagReconciliationKind(chatId);
 	}
 
 	setSelectedChatId(chatId: string | null): void {
@@ -171,7 +179,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 	async #runFetch(showLoading: boolean): Promise<void> {
 		const fetchGeneration = ++this.#nextFetchGeneration;
-		const activityUpdates = new Map<string, ChatSessionRecord['activityStatus']>();
+		const activityUpdates = new Map<string, ActivityUpdate>();
 		this.#fetchActivityUpdates = activityUpdates;
 		const removedChatIds = new Set<string>();
 		this.#fetchRemovedChatIds = removedChatIds;
@@ -184,7 +192,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			const serverEntryGeneration = this.#nextServerEntryGeneration;
 			const titleRevision = this.#titles.revision;
 			const res = await fetchChats();
-			// Command responses and title events can supersede an in-flight list snapshot.
 			if (
 				serverEntryGeneration !== this.#nextServerEntryGeneration ||
 				titleRevision !== this.#titles.revision
@@ -195,10 +202,11 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			this.lastSelectedChatId =
 				typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
 			this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
-			this.#tagReconciliation.settleFetch(fetchGeneration);
+			this.#tags.reconciliation.settleFetch(fetchGeneration);
 			this.#latestSuccessfulFetchGeneration = fetchGeneration;
 			this.chatListStatus = 'ready';
 			this.chatListError = null;
+			for (const listener of this.#refreshListeners) listener(fetchGeneration);
 		} catch (err) {
 			const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
 			console.error(`[ChatSessionsStore] ${prefix}:`, err);
@@ -233,14 +241,23 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#inFlightFetch;
 	}
 
-	/** Fetches the chat list with sidebar loading feedback. */
 	async refreshChats(): Promise<void> {
 		return this.#refresh(true);
 	}
 
-	/** Refreshes the chat list without changing sidebar loading state. */
 	async quietRefreshChats(): Promise<void> {
 		return this.#refresh(false);
+	}
+
+	onNextChatListRefresh(callback: () => void): () => void {
+		const startedBefore = this.#nextFetchGeneration;
+		const listener = (generation: number) => {
+			if (generation <= startedBefore) return;
+			this.#refreshListeners.delete(listener);
+			callback();
+		};
+		this.#refreshListeners.add(listener);
+		return () => this.#refreshListeners.delete(listener);
 	}
 
 	async refreshOrderSnapshot(): Promise<boolean> {
@@ -301,7 +318,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		isArchived: boolean,
 		setRemoteArchived: typeof setChatArchivedApi,
 	): Promise<ArchiveMutationSettlement> {
-		// Lets the initiating handler navigate before archive I/O begins.
 		await Promise.resolve();
 		let result: ArchiveMutationSettlement['result'];
 		try {
@@ -314,7 +330,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return {
 			chatId,
 			result,
-			// Only a fetch started after this mutation settles can reconcile it.
 			requiredRefreshGeneration: this.#nextFetchGeneration + 1,
 			serverEntryGenerationAtSettlement: this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
 		};
@@ -366,7 +381,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return result.status === 'fulfilled' && result.value.success && result.value.isArchived;
 	}
 
-	/** Deletes a chat server-side after callers apply any optimistic local removal. */
 	async deleteRemoteChat(chatId: string): Promise<void> {
 		try {
 			const removeRemoteChat = this.#deps.deleteChat ?? deleteChatApi;
@@ -382,107 +396,28 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#titles.renameChat(chatId, newTitle);
 	}
 
-	async replaceChatTags(request: ReplaceChatTagsRequest): Promise<ChatTagsMutationResponse> {
-		const chat = this.#baseById[request.chatId];
-		if (!chat) throw new Error('Chat not found');
-		if (chat.status === 'draft') {
-			if (!sameChatTags(chat.tags, request.expectedTags)) throw new Error('Chat tags changed');
-			const tags = normalizeTags(request.tags);
-			const result = createChatTagMutationResult(request.chatId, chat.tags, tags);
-			this.patchDraftStartup(request.chatId, { tags });
-			this.patchChat(request.chatId, { tags });
-			return result;
-		}
-		return this.#runTagMutation(
-			request.chatId,
-			() => (this.#deps.replaceChatTags ?? replaceChatTagsApi)(request),
-		);
+	replaceChatTags(request: ReplaceChatTagsRequest): Promise<ChatTagsMutationResponse> {
+		return this.#tags.replaceChatTags(request);
 	}
 
-	async applyChatTagDelta(request: ApplyChatTagDeltaRequest): Promise<ChatTagsMutationResponse> {
-		const chat = this.#baseById[request.chatId];
-		if (!chat) throw new Error('Chat not found');
-		if (chat.status === 'draft') {
-			const remove = new Set(normalizeTags(request.removeTags ?? []));
-			const tags = normalizeTags([
-				...chat.tags.filter((tag) => !remove.has(tag)),
-				...normalizeTags(request.addTags ?? []),
-			]);
-			const result = createChatTagMutationResult(request.chatId, chat.tags, tags);
-			this.patchDraftStartup(request.chatId, { tags });
-			this.patchChat(request.chatId, { tags });
-			return result;
-		}
-		return this.#runTagMutation(
-			request.chatId,
-			() => (this.#deps.applyChatTagDelta ?? applyChatTagDeltaApi)(request),
-		);
+	applyChatTagDelta(request: ApplyChatTagDeltaRequest): Promise<ChatTagsMutationResponse> {
+		return this.#tags.applyChatTagDelta(request);
 	}
 
 	transitionChatTags(request: TransitionChatTagsRequest): Promise<ChatTagsMutationResponse> {
-		if (this.#baseById[request.chatId]?.status === 'draft') {
-			return Promise.reject(new Error('Draft chats cannot be transitioned'));
-		}
-		return this.#runTagMutation(
-			request.chatId,
-			() => (this.#deps.transitionChatTags ?? transitionChatTagsApi)(request),
-		);
+		return this.#tags.transitionChatTags(request);
 	}
 
-	async recoverChatTags(chatId: string): Promise<RecoverChatTagsResponse> {
-		const existing = this.#tagRecoveryByChatId.get(chatId);
-		if (existing) return existing;
-		const chat = this.#baseById[chatId];
-		if (chat?.status === 'draft') return { success: true, chatId, tags: chat.tags };
-		const recovery = this.#recoverLatestChatTags(chatId);
-		this.#tagRecoveryByChatId.set(chatId, recovery);
-		return recovery;
+	recoverChatTags(chatId: string): Promise<RecoverChatTagsResponse> {
+		return this.#tags.recoverChatTags(chatId);
 	}
 
-	async retryTagReconciliation(chatId: string): Promise<void> {
-		if (this.#tagReconciliation.recoveryRequiredChatIds.has(chatId)) {
-			await this.recoverChatTags(chatId);
-		}
-		if (this.#tagReconciliation.hasRefreshRequirement(chatId)) {
-			await this.quietRefreshChats();
-		}
-		if (this.tagReconciliationKind(chatId) !== null) {
-			throw new Error('Saved tags could not be refreshed');
-		}
+	retryTagReconciliation(chatId: string): Promise<void> {
+		return this.#tags.retryTagReconciliation(chatId);
 	}
 
-	async #recoverLatestChatTags(chatId: string): Promise<RecoverChatTagsResponse> {
-		try {
-			while (true) {
-				const recoveryGeneration = this.#tagReconciliation.recoveryGeneration(chatId);
-				const snapshotVersion = this.#captureTagSnapshotVersion(chatId);
-				const result = await (this.#deps.recoverChatTags ?? recoverChatTagsApi)(chatId);
-				if (this.#tagReconciliation.recoveryGeneration(chatId) !== recoveryGeneration) {
-					continue;
-				}
-				this.#tagReconciliation.clearRecovery(chatId);
-				this.#reconcileTagResponse(chatId, result.tags, snapshotVersion, 'committed');
-				return result;
-			}
-		} finally {
-			this.#tagRecoveryByChatId.delete(chatId);
-		}
-	}
-
-	async observeCommandTagMutation(
-		chatId: string,
-		outcome: CommandTagMutationOutcome,
-	): Promise<void> {
-		if (outcome.status === 'applied') {
-			await this.quietRefreshChats();
-			return;
-		}
-		if (outcome.status === 'unknown') {
-			this.#tagReconciliation.requireRecovery(chatId);
-			void this.recoverChatTags(chatId).catch(() => {});
-			return;
-		}
-		this.#deps.notifyError?.(m.notifications_update_chat_tags_failed());
+	observeCommandTagMutation(chatId: string, outcome: CommandTagMutationOutcome): Promise<void> {
+		return this.#tags.observeCommandTagMutation(chatId, outcome);
 	}
 
 	reconcileAcceptedHandoffProjection(entry: ChatListEntry): void {
@@ -509,74 +444,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		void this.quietRefreshChats();
 	}
 
-	async #runTagMutation(
-		chatId: string,
-		request: () => Promise<ChatTagsMutationResponse>,
-	): Promise<ChatTagsMutationResponse> {
-		const reconciliationKind = this.#tagReconciliation.kind(chatId);
-		if (reconciliationKind) throw new ChatTagMutationBlockedError(reconciliationKind);
-		const snapshotVersion = this.#captureTagSnapshotVersion(chatId);
-		this.#tagReconciliation.beginMutation(chatId);
-		try {
-			const result = await request();
-			this.#reconcileTagResponse(chatId, result.tags, snapshotVersion, 'committed');
-			return result;
-		} catch (error) {
-			const conflict = getChatTagConflictResponse(error);
-			if (conflict) {
-				this.#reconcileTagResponse(chatId, conflict.currentTags, snapshotVersion, 'conflict');
-			} else if (
-				error instanceof ApiError &&
-				error.errorCode === 'CHAT_TAG_REVISION_CONFLICT'
-			) {
-				this.#tagReconciliation.requireRefresh(
-					chatId,
-					'conflict-refresh',
-					this.#nextFetchGeneration,
-				);
-				void this.quietRefreshChats();
-			}
-			if (isUnknownChatTagOutcome(error)) {
-				this.#tagReconciliation.requireRecovery(chatId);
-				void this.recoverChatTags(chatId).catch(() => {});
-			}
-			throw error;
-		} finally {
-			this.#tagReconciliation.endMutation(chatId);
-		}
-	}
-
-	#reconcileTagResponse(
-		chatId: string,
-		tags: readonly string[],
-		snapshotVersion: ChatTagSnapshotVersion,
-		settlement: 'committed' | 'conflict',
-	): void {
-		if (this.#tagReconciliation.hasNewerSnapshot(
-			chatId,
-			this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
-			snapshotVersion,
-		)) {
-			this.#tagReconciliation.requireRefresh(
-				chatId,
-				settlement === 'committed' ? 'committed-refresh' : 'conflict-refresh',
-				this.#nextFetchGeneration,
-			);
-			void this.quietRefreshChats();
-			return;
-		}
-		this.patchChat(chatId, { tags: [...tags] });
-		this.#tagReconciliation.recordSettlement(chatId, this.#nextFetchGeneration);
-		void this.quietRefreshChats();
-	}
-
-	#captureTagSnapshotVersion(chatId: string): ChatTagSnapshotVersion {
-		return this.#tagReconciliation.captureSnapshot(
-			chatId,
-			this.#serverEntryGenerationByChatId.get(chatId) ?? 0,
-		);
-	}
-
 	async generateChatTitleFromMessage(
 		chatId: string,
 		message: string,
@@ -600,19 +467,14 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#selectionWriter.remember(chatId);
 	}
 
-	/** Returns true if the store contains a record for the given chat ID. */
 	hasChat(chatId: string): boolean {
 		return chatId in this.#baseById;
 	}
 
-	/** Returns true if the chat exists and is in draft status. */
 	isDraft(chatId: string): boolean {
 		return this.#baseById[chatId]?.status === 'draft';
 	}
 
-	/** Merges server-fetched sessions into the store. Preserves object identity
-	 *  for unchanged records to avoid unnecessary re-renders. Drafts that the
-	 *  server now owns get their startup config cleaned up. */
 	upsertFromServer(sessions: ChatListEntry[]): void {
 		this.#upsertFromServer(sessions);
 	}
@@ -621,7 +483,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		sessions: ChatListEntry[],
 		requestProjectPathRevisions?: ReadonlyMap<string, number>,
 		fetchGeneration?: number,
-		activityUpdates?: ReadonlyMap<string, ChatSessionRecord['activityStatus']>,
+		activityUpdates?: ReadonlyMap<string, ActivityUpdate>,
 	): void {
 		const nextById: Record<string, ChatSessionRecord> = {};
 		const nextOrder: string[] = [];
@@ -631,7 +493,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 				.map((record) => record.id),
 		);
 
-		// Preserve drafts that the server doesn't know about yet.
 		for (const [id, record] of Object.entries(this.#baseById)) {
 			if (record.status === 'draft') {
 				nextById[id] = record;
@@ -642,14 +503,14 @@ export class ChatSessionsStore implements ChatSessionsPort {
 
 		for (const session of sessions) {
 			let next = toRecord(session);
-			if (activityUpdates?.has(next.id)) {
-				next.activityStatus = activityUpdates.get(next.id) ?? null;
-			}
+			const activity = activityUpdates?.get(next.id);
+			if (activity) Object.assign(next, activity);
 			next.processingPhase = this.#resolveProcessing(next.id, next.processingPhase);
 			next.isProcessing = next.processingPhase !== null;
+			if (!next.isProcessing) next.activeOrderAt = undefined;
 			const prev = this.#baseById[next.id];
 			next = this.#projectBindings.reconcileFetchedRecord(next, prev, requestProjectPathRevisions);
-			next = this.#tagReconciliation.preserveSettledTags(next, prev, fetchGeneration);
+			next = this.#tags.reconciliation.preserveSettledTags(next, prev, fetchGeneration);
 			reconcileActivityProjection(prev, next);
 			if (prev && sameRecord(prev, next)) {
 				nextById[next.id] = prev;
@@ -664,7 +525,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 				this.#serverEntryFetchGenerationByChatId.set(next.id, fetchGeneration);
 			}
 
-			// Cleanup stale startup state once server has authoritative chat.
 			if (this.startupByChatId[next.id]) {
 				startupIdsToRemove.push(next.id);
 			}
@@ -678,7 +538,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			this.startupByChatId = startup;
 		}
 
-		// Prepend draft IDs that aren't in the server order.
 		const serverIdSet = new Set(nextOrder);
 		for (const chatId of previousServerChatIds) {
 			if (serverIdSet.has(chatId)) continue;
@@ -716,7 +575,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.selectedChatId = id;
 	}
 
-	/** Updates startup configuration for an existing draft chat. */
 	patchDraftStartup(chatId: string, patch: Partial<ChatStartupConfig>): void {
 		const chat = this.#baseById[chatId];
 		if (!chat || chat.status !== 'draft') return;
@@ -746,7 +604,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	#mergeServerEntry(entry: ChatListEntry, clearStartup: boolean): void {
 		const next = toRecord(entry);
 		const previous = this.#baseById[entry.id];
-		// Existing activity belongs to live events and list refreshes; command replies can lag both.
 		if (previous?.status === 'running') next.activityStatus = previous.activityStatus;
 		this.#projectBindings.publishIfChanged(
 			entry.id,
@@ -758,6 +615,11 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		reconcileActivityProjection(previous, next);
 		next.processingPhase = this.#resolveProcessing(entry.id, next.processingPhase);
 		next.isProcessing = next.processingPhase !== null;
+		if (!next.isProcessing) {
+			next.activeOrderAt = undefined;
+		} else if (previous?.activeOrderAt && previous.activeOrderAt > (next.activeOrderAt ?? '')) {
+			next.activeOrderAt = previous.activeOrderAt;
+		}
 		const nextById = { ...this.#baseById, [entry.id]: next };
 		const nextOrder = insertServerEntry(
 			this.#baseOrder,
@@ -789,7 +651,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#processingOverrides.delete(chatId);
 		this.#processingSnapshot?.delete(chatId);
 		this.#serverEntryFetchGenerationByChatId.delete(chatId);
-		this.#tagReconciliation.remove(chatId);
+		this.#tags.reconciliation.remove(chatId);
 		if (!this.#baseById[chatId]) return;
 		this.#projectBindings.publish(chatId, null);
 
@@ -819,10 +681,9 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		for (const chatId of this.#fetchActivityUpdates?.keys() ?? []) {
 			if (!records[chatId]) this.#fetchActivityUpdates?.delete(chatId);
 		}
-		this.#tagReconciliation.pruneSettlements(records);
+		this.#tags.reconciliation.pruneSettlements(records);
 	}
 
-	/** Patches preview text for a chat in the sidebar. */
 	patchPreview(chatId: string, content: string, timestamp?: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat) return;
@@ -843,7 +704,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Advances live activity without changing the user/assistant preview text. */
 	patchActivity(chatId: string, timestamp: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat || (chat.lastActivityAt && timestamp < chat.lastActivityAt)) return;
@@ -855,13 +715,22 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Updates a chat record field, such as title after rename. */
 	patchChat(chatId: string, patch: Partial<ChatSessionRecord>): void {
-		// Only the activity field supersedes a list requested before the event, including initial hydration.
-		if ('activityStatus' in patch) {
-			this.#fetchActivityUpdates?.set(chatId, patch.activityStatus ?? null);
-		}
 		const chat = this.#baseById[chatId];
+		if ('activityStatus' in patch) {
+			if (chat && !chat.isProcessing && patch.activeOrderAt) {
+				patch = { ...patch, activeOrderAt: undefined };
+			}
+			this.#fetchActivityUpdates?.set(chatId, {
+				activityStatus: patch.activityStatus ?? null,
+				activeOrderAt: patch.activeOrderAt,
+			});
+			if (
+				chat?.activityStatus === patch.activityStatus &&
+				chat?.activeOrderAt === patch.activeOrderAt &&
+				Object.keys(patch).every((key) => key === 'activityStatus' || key === 'activeOrderAt')
+			) return;
+		}
 		if (!chat) return;
 		this.#projectBindings.publishIfChanged(
 			chatId,
@@ -870,11 +739,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			chat.executorId,
 			'executorId' in patch ? patch.executorId : chat.executorId,
 		);
-		const nextChat = {
-			...chat,
-			...patch,
-			...normalizeExecutionFields({ ...chat, ...patch }),
-		};
+		const nextChat = { ...chat, ...patch };
+		if ('agentId' in patch || 'permissionMode' in patch || 'thinkingMode' in patch || 'agentSettings' in patch) {
+			Object.assign(nextChat, normalizeExecutionFields(nextChat));
+		}
 		if (patch.title !== undefined) this.#titles.noteConfirmation();
 		this.#baseById = {
 			...this.#baseById,
@@ -890,9 +758,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#projectBindings.subscribe(listener);
 	}
 
-	/** Applies a server-confirmed lastReadAt and recomputes isUnread locally.
-	 *  Avoids the race where the server computes isUnread from a lastActivity
-	 *  that advances during streaming, overwriting the client's optimistic false. */
 	patchLastReadAt(chatId: string, lastReadAt: string): void {
 		const chat = this.#baseById[chatId];
 		if (!chat) return;
@@ -906,7 +771,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		};
 	}
 
-	/** Returns WebSocket-authoritative processing state before or after list hydration. */
 	isChatProcessing(chatId: string): boolean {
 		return this.processingPhase(chatId) !== null;
 	}
@@ -915,7 +779,6 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		return this.#resolveProcessing(chatId, this.#baseById[chatId]?.processingPhase ?? null);
 	}
 
-	/** Applies a WebSocket-authoritative processing event for one chat. */
 	applyProcessingEvent(
 		chatId: string,
 		phase: ChatProcessingPhase | null,
@@ -928,14 +791,12 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		if (chat.processingPhase !== phase || chat.isProcessing !== (phase !== null)) {
 			this.#baseById = {
 				...this.#baseById,
-				[chatId]: { ...chat, isProcessing: phase !== null, processingPhase: phase },
+				[chatId]: withProcessingPhase(chat, phase),
 			};
 		}
 		return { chatId, previousPhase, phase };
 	}
 
-	/** Replaces processing state from a correlated snapshot. Later WebSocket
-	 *  events override this baseline; REST list responses never do. */
 	reconcileProcessing(entries: readonly ChatProcessingEntry[]): ChatProcessingTransition[] {
 		const snapshot = new Map(entries.map((entry) => [entry.chatId, entry.phase]));
 		const chatIds = new Set([
@@ -958,7 +819,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			const phase = snapshot.get(id) ?? null;
 			if (record.processingPhase !== phase || record.isProcessing !== (phase !== null)) {
 				if (nextById === this.#baseById) nextById = { ...this.#baseById };
-				nextById[id] = { ...record, isProcessing: phase !== null, processingPhase: phase };
+				nextById[id] = withProcessingPhase(record, phase);
 			}
 		}
 
@@ -973,10 +834,19 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		restValue: ChatProcessingPhase | null,
 	): ChatProcessingPhase | null {
 		const override = this.#processingOverrides.get(chatId);
-		if (override !== undefined || this.#processingOverrides.has(chatId)) return override ?? null;
+		if (override !== undefined) return override;
 		if (this.#processingSnapshot) return this.#processingSnapshot.get(chatId) ?? null;
 		return restValue;
 	}
+}
+
+function withProcessingPhase(chat: ChatSessionRecord, phase: ChatProcessingPhase | null): ChatSessionRecord {
+	return {
+		...chat,
+		isProcessing: phase !== null,
+		processingPhase: phase,
+		activeOrderAt: phase !== null && chat.isProcessing ? chat.activeOrderAt : undefined,
+	};
 }
 
 export function createChatSessionsStore(deps: ChatSessionsStoreDeps = {}): ChatSessionsStore {

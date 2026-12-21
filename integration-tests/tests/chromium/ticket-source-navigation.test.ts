@@ -5,7 +5,7 @@ import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { clickWorkspaceWindowAddAction, collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
 import { createTicketSource } from '../../support/ticket-source-fixture.js';
-import type { TicketSource } from '../../../common/tickets.js';
+import type { TicketSource } from '../../../contract/tickets.js';
 
 async function openActivity(page: Page, ticketId: string) {
   await clickWorkspaceWindowAddAction(page, 'Open Tickets');
@@ -204,7 +204,6 @@ test('a held target page reports its deadline once without installing the late r
     });
     try {
       await page.getByRole('button', { name: 'Open source', exact: true }).click();
-      // Let the newly published chat surface register while the browser clock is frozen.
       await page.clock.fastForward(100);
       await requestStarted;
       const composer = page.locator('textarea:visible');

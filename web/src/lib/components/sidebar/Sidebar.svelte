@@ -1,7 +1,8 @@
 <script lang="ts">
+	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import { typographyScale } from '$lib/theme/typography.js';
-	import { untrack } from 'svelte';
+	import { tick, untrack } from 'svelte';
 	import SidebarContent from './SidebarContent.svelte';
 	import SidebarSearchDock from './search/SidebarSearchDock.svelte';
 	import SidebarSelectionBar from './SidebarSelectionBar.svelte';
@@ -19,25 +20,29 @@
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
-	import { SidebarController, type SidebarBulkAction } from './sidebar-controller.svelte';
+	import { SidebarController, type SidebarBulkAction } from './sidebar-controller';
 	import { SidebarBulkDeleteState } from './sidebar-bulk-delete-state.svelte';
 	import { SidebarChatSelectionState } from '$lib/components/sidebar/sidebar-chat-selection-state.svelte.js';
 	import { addTagToQuery } from '$shared/chat-filter-query';
 	import type { SidebarChatListProjection } from '../../sidebar/display/sidebar-row-model';
 	import { sidebarDisplayOptions } from '$lib/sidebar/display/sidebar-display-options';
+	import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
 	import type { SidebarSortMode } from '$lib/stores/local-settings.svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
+	import { workingChatIdsForTiling } from '$lib/workspace/workspace-chat-tiling.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import type { SavedChatSearch } from '$lib/api/settings';
+	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
 
 	interface SidebarProps {
 		reorder: SidebarOrderController;
 		onShowDisplay: (returnFocus: () => void) => void;
 		chats: ChatSessionRecord[];
 		projection: SidebarChatListProjection;
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
@@ -45,9 +50,6 @@
 		onChatSelect: (chatId: string) => void;
 		onNewChat: () => void;
 		onNewProjectChat: (project: NewChatProjectTarget) => void;
-		/** Applies the optimistic local removal (store + navigation) a
-		 *  ChatSessionDeletedWsMessage would trigger, without waiting for
-		 *  the server. Used by bulk delete so the list updates instantly. */
 		onLocallyDeleteChat?: (chatId: string) => void;
 		onQuietRefresh: () => Promise<void> | void;
 		onRequestDeleteChat: (chat: ChatSessionRecord) => void;
@@ -62,11 +64,12 @@
 		onShareChat: (chat: ChatSessionRecord) => void;
 		onManageTags: (chat: ChatSessionRecord) => void;
 		onOpenChatInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
-		chatListAutohideAvailable?: boolean;
-		onChatListAutohideChange?: (enabled: boolean) => void;
+		onTileWorkingChats?: (chatIds: readonly string[]) => Promise<number>;
+		actionsHidden?: boolean;
 		onShowScheduledPrompts: () => void;
 		onShowPreambles: () => void;
 		onShowSnippets: () => void;
+		onShowWorkflows: () => void;
 		onShowUsage: () => void;
 		onShowSettings: () => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
@@ -77,6 +80,7 @@
 		onShowDisplay,
 		chats,
 		projection,
+		workflowControls,
 		selectedChatId,
 		isLoading,
 		rosterReady,
@@ -98,11 +102,12 @@
 		onShareChat,
 		onManageTags,
 		onOpenChatInNewWindow,
-		chatListAutohideAvailable = false,
-		onChatListAutohideChange,
+		onTileWorkingChats,
+		actionsHidden = false,
 		onShowScheduledPrompts,
 		onShowPreambles,
 		onShowSnippets,
+		onShowWorkflows,
 		onShowUsage,
 		onShowSettings,
 		newWindowEdges,
@@ -129,11 +134,34 @@
 		},
 	});
 
+	const rowActions: SidebarRowActions = {
+		onEnterMultiSelect: enterMultiSelect,
+		onMultiSelectToggle: handleMultiSelectToggle,
+		onChatSelect: handleChatClick,
+		onDeleteChat: (chat) => onRequestDeleteChat(chat),
+		onStartRenameChat: (chat) => onRequestRenameChat(chat),
+		onTogglePinned: (id) => {
+			void onTogglePinned(id);
+		},
+		onToggleArchive: (id) => {
+			void onToggleArchive(id);
+		},
+		isArchiveMutationPending: (id) => isArchiveMutationPending(id),
+		onShowDetails: (chat) => onShowDetails(chat),
+		onForkChat: (id) => {
+			void onForkChat(id);
+		},
+		onShareChat: (chat) => onShareChat(chat),
+		onTagClick: handleTagClick,
+		onManageTags: (chat) => onManageTags(chat),
+		get onOpenInNewWindow() {
+			return onOpenChatInNewWindow;
+		},
+	};
 	const selection = new SidebarChatSelectionState();
 	const bulkDelete = new SidebarBulkDeleteState();
 	const minuteClock = getMinuteClock();
 
-	// Sidebar UI state.
 	let isBulkOperating = $state(false);
 	let currentTime = $derived(minuteClock.currentTime);
 	let isMarkingAllRead = $state(false);
@@ -144,13 +172,32 @@
 			pinnedInsertPosition: remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
 		}),
 	);
-	let visibleUnreadChatIds = $derived.by(() =>
-		sidebarSearch.filteredChats
-			.filter((chat) => chat.isUnread && Boolean(chat.lastActivityAt))
-			.map((chat) => chat.id),
+	const canApplySortPreset = $derived(
+		displayOptions.sortMode === 'manual' &&
+			workflowControls?.filter !== 'workflows' &&
+			!reorder.busy &&
+			!isLoading &&
+			!selection.isActive &&
+			chats.length > 0,
+	);
+	let collapseDelegatedChatsByDefault = $derived(
+		sidebarCollapsesDelegatedChatsByDefault(displayOptions),
 	);
 	let actionableChatIds = $derived(projection.rowModel.actionableChatIds);
 	let actionableChatIdSet = $derived(new Set(actionableChatIds));
+	let chatOnlyView = $derived(workflowControls === undefined || workflowControls.filter === 'chats');
+	let visibleUnreadChatIds = $derived.by(() =>
+		sidebarSearch.filteredChats
+			.filter(
+				(chat) =>
+					chat.isUnread &&
+					Boolean(chat.lastActivityAt) &&
+					(chatOnlyView || actionableChatIdSet.has(chat.id)),
+			)
+			.map((chat) => chat.id),
+	);
+	const workingChatIds = $derived(workingChatIdsForTiling(chats));
+	const canTileWorkingChats = $derived(rosterReady && !isLoading && workingChatIds.length > 0);
 
 	function handleChatClick(chatId: string) {
 		onChatSelect(chatId);
@@ -175,14 +222,13 @@
 		onNewProjectChat(project);
 	}
 
-	async function handleSortChatOrder(sortKey: ChatOrderSortKey): Promise<void> {
+	async function handleApplySortPreset(sortKey: ChatOrderSortKey): Promise<void> {
+		if (workflowControls?.filter === 'workflows') return;
 		if (await reorder.sort(sortKey)) {
 			notifications.info(m.notifications_reorder_chats_applied());
 			appShell.requestSidebarRecenterToSelected();
 		}
 	}
-
-	// Multi-select mode handlers.
 
 	function enterMultiSelect(chatId: string) {
 		if (!actionableChatIdSet.has(chatId)) return;
@@ -210,15 +256,11 @@
 		selection.exit();
 	}
 
-	// Prunes stale selections when the chat list changes (server refresh,
-	// external delete, filter change).
 	$effect(() => {
 		if (!selection.isActive) return;
 		selection.pruneToVisible(actionableChatIdSet);
 	});
 
-	// Authoritative list of selected chats that still exist in the current
-	// chat list. All display counts and actions derive from this.
 	let selectedChats = $derived.by(() => {
 		if (!selection.isActive) return [];
 		return chats.filter((c) => actionableChatIdSet.has(c.id) && selection.isSelected(c.id));
@@ -271,14 +313,11 @@
 		const ids = bulkDelete.confirmation.chatIds;
 		bulkDelete.clear();
 		const isSelectedChatInBulk = selectedChatId && ids.includes(selectedChatId);
-		// Resolve the surviving neighbor before the optimistic removal runs.
 		const remainingSelection = isSelectedChatInBulk
 			? (chats.find((c) => !ids.includes(c.id))?.id ?? null)
 			: null;
 		isBulkOperating = true;
 		try {
-			// Drop from the store immediately so the list updates without
-			// waiting for every DELETE response to come back.
 			if (onLocallyDeleteChat) {
 				for (const id of ids) onLocallyDeleteChat(id);
 			}
@@ -295,12 +334,33 @@
 		}
 	}
 
-	// Exits multi-select on Escape key.
 	function handleSidebarKeydown(e: KeyboardEvent) {
 		if (e.key === 'Escape' && selection.isActive) {
 			e.preventDefault();
 			e.stopPropagation();
 			selection.exit();
+		}
+	}
+
+	async function handleTileWorkingChats(): Promise<void> {
+		if (!canTileWorkingChats || !onTileWorkingChats) return;
+		const chatIds = workingChatIds;
+		if (isMobile) appShell.setSidebarOpen(false);
+		await tick();
+		try {
+			const tiled = await onTileWorkingChats(chatIds);
+			if (tiled < chatIds.length) {
+				notifications.info(
+					m.notifications_chats_partially_tiled({ tiled, total: chatIds.length }),
+					{
+						key: 'tile-working-chats',
+					},
+				);
+			} else {
+				notifications.dismissKey('tile-working-chats');
+			}
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
 		}
 	}
 
@@ -322,17 +382,6 @@
 
 	function handleSetSortMode(sortMode: SidebarSortMode): void {
 		localSettings.set('sidebarSortMode', sortMode);
-	}
-
-	function handleToggleChatListAutohide(): void {
-		if (!chatListAutohideAvailable) return;
-		const enabled = !localSettings.chatListAutohide;
-		localSettings.set('chatListAutohide', enabled);
-		onChatListAutohideChange?.(enabled);
-	}
-
-	function handleSetDockOnRight(enabled: boolean): void {
-		localSettings.set('chatListDock', enabled ? 'right' : 'left');
 	}
 
 	function handleApplySidebarMenuSearch(query: string) {
@@ -360,30 +409,31 @@
 >
 	<div class="order-1 flex-shrink-0">
 		<SidebarSearchDock
+			{actionsHidden}
 			{isLoading}
 			visibleUnreadCount={visibleUnreadChatIds.length}
 			{onShowDisplay}
 			sortMode={displayOptions.sortMode}
-			chatListAutohide={localSettings.chatListAutohide}
-			{chatListAutohideAvailable}
-			dockOnRight={localSettings.chatListDock === 'right'}
 			sidebarMenuSearches={sidebarSearch.sidebarMenuSearches}
 			sidebarPillSearches={sidebarSearch.sidebarPillSearches}
 			activeQuery={sidebarSearch.activeQuery}
 			onOpenSearchDialog={() => sidebarSearch.openSearchDialog()}
 			onCreateChat={handlePrimaryAction}
+			onTileWorkingChats={canTileWorkingChats && onTileWorkingChats
+				? handleTileWorkingChats
+				: undefined}
 			onMarkAllRead={() => {
 				void handleMarkAllRead();
 			}}
 			onSetSortMode={handleSetSortMode}
-			onToggleChatListAutohide={handleToggleChatListAutohide}
-			onSetDockOnRight={handleSetDockOnRight}
+			onApplySortPreset={canApplySortPreset ? handleApplySortPreset : undefined}
 			onApplySidebarMenuSearch={handleApplySidebarMenuSearch}
 			onApplyPillSearch={handleApplySidebarPillSearch}
 			onClearActiveQuery={handleClearActiveQuery}
 			{onShowScheduledPrompts}
 			{onShowPreambles}
 			{onShowSnippets}
+			{onShowWorkflows}
 			{onShowUsage}
 			{onShowSettings}
 		/>
@@ -394,15 +444,19 @@
 			role="status"
 		>
 			<span>{m.sidebar_order_refresh_pending()}</span>
-			<Button variant="ghost" size="sm" disabled={reorder.recovering} onclick={() => void reorder.recover()}
-				>{m.sidebar_order_refresh_retry()}</Button
+			<Button
+				variant="ghost"
+				size="sm"
+				disabled={reorder.recovering}
+				onclick={() => void reorder.recover()}>{m.sidebar_order_refresh_retry()}</Button
 			>
 		</div>
 	{/if}
 
-	<div class="order-2 flex min-h-0 flex-1">
+	<div class="order-2 flex min-h-0 flex-1 flex-col">
 		<SidebarContent
 			{projection}
+			{workflowControls}
 			{reorder}
 			{selectedChatId}
 			{isLoading}
@@ -414,30 +468,10 @@
 			isMultiSelected={(id) => selection.isSelected(id)}
 			{displayOptions}
 			onToggleProjectCollapsed={(key) =>
-				projectCollapse.toggle(key, localSettings.collapseDelegatedChatsByDefault)}
+				projectCollapse.toggle(key, collapseDelegatedChatsByDefault)}
 			onNewProjectChat={handleNewProjectChat}
-			onEnterMultiSelect={enterMultiSelect}
-			onMultiSelectToggle={handleMultiSelectToggle}
-			onChatSelect={handleChatClick}
-			onDeleteChat={onRequestDeleteChat}
-			onStartRenameChat={onRequestRenameChat}
-			onTogglePinned={(id) => {
-				void onTogglePinned(id);
-			}}
-			onToggleArchive={(id) => {
-				void onToggleArchive(id);
-			}}
-			{isArchiveMutationPending}
-			{onShowDetails}
-			onForkChat={(id) => {
-				void onForkChat(id);
-			}}
-			{onShareChat}
-			onTagClick={handleTagClick}
-			{onManageTags}
-			onOpenInNewWindow={onOpenChatInNewWindow}
+			actions={rowActions}
 			{newWindowEdges}
-			onSortChatOrder={handleSortChatOrder}
 		/>
 	</div>
 
@@ -482,7 +516,6 @@
 	{/if}
 </div>
 
-<!-- Bulk delete confirmation dialog -->
 <Dialog.Root
 	open={bulkDelete.confirmation !== null}
 	onOpenChange={(open) => {

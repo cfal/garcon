@@ -1,0 +1,80 @@
+{
+  "features": {
+    "transcriptSearch": {
+      "enabled": false
+    },
+    "agentCommands": {
+      "enabled": true,
+      "chatIdDiscovery": true,
+      "sendMessage": true,
+      "startAgent": true,
+      "resumeAgent": true,
+      "schedule": true,
+      "tickets": true
+    }
+  },
+  "ui": {
+    "appIdentity": {
+      "title": "Bun Title"
+    },
+    "arbitraryUiPreference": {
+      "keep": true
+    }
+  },
+  "paths": {
+    "recentProjectPaths": [
+      "/fixture/project"
+    ]
+  },
+  "chatNames": {
+    "1000000000000001": "Original chat"
+  },
+  "remoteSettingsVersion": 1,
+  "pinnedChatIds": [],
+  "normalChatIds": [],
+  "archivedChatIds": [],
+  "recentAgentSettings": [
+    {
+      "agentId": "claude",
+      "model": "fixture-model",
+      "apiProviderId": null,
+      "modelEndpointId": null,
+      "modelProtocol": null
+    }
+  ],
+  "executionDefaults": {
+    "global": {
+      "permissionMode": "default",
+      "thinkingMode": "none",
+      "agentSettingsById": {}
+    },
+    "byAgent": {}
+  },
+  "chatFolders": [
+    {
+      "id": "folder",
+      "name": "Fixture",
+      "filter": {
+        "textTokens": [],
+        "tags": [
+          "fixture-tag"
+        ],
+        "agents": [],
+        "models": []
+      },
+      "createdAt": "2020-01-02T03:04:05.000Z"
+    }
+  ],
+  "savedChatSearches": [
+    {
+      "id": "search",
+      "title": null,
+      "query": "fixture search",
+      "showAsSidebarPill": true,
+      "showInSidebarMenu": false,
+      "showInSearchDialog": false,
+      "createdAt": "2020-01-02T03:04:05.000Z",
+      "updatedAt": "2020-01-02T03:04:05.000Z"
+    }
+  ]
+}

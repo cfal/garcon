@@ -1,17 +1,18 @@
 import { mkdir, rm } from 'node:fs/promises';
 import { join } from 'node:path';
 import { describe, expect, test } from 'bun:test';
-import type { TranscriptExportResponse } from '../../../common/chat-export-contracts.js';
-import type { ProjectResolutionResponse } from '../../../common/project-resolution.js';
+import type { TranscriptExportResponse } from '../../../contract/chat-export-contracts.js';
+import type { ProjectResolutionResponse } from '../../../contract/project-resolution.js';
 import type {
   AgentRunFinishedMessage,
   ChatExecutionControlUpdatedMessage,
   ChatOperationalNoticeMessage,
-} from '../../../common/ws-events.js';
+} from '../../../contract/ws-events.js';
 import { userContents } from '../../support/chat-assertions.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
+import { waitForIndexedAppend } from '../../support/search-settlement-barrier.js';
 
 describe('on-demand project resolution', () => {
   test('keeps unavailable chats readable and rejects new work until the folder returns', async () => {
@@ -31,8 +32,13 @@ describe('on-demand project resolution', () => {
       const before = await fixture.client.getMessages(chatId);
       await fixture.client.waitForChatSearch(
         { query: 'synthetic unavailable', chatIds: [chatId] },
-        (response) => response.results.some((result) => result.chatId === chatId),
+        ({ index, results }) => index.indexedChatCount === 1
+          && results.some((result) => result.chatId === chatId),
       );
+      await fixture.client.waitForSearchPhase(['ready'], {
+        timeoutMs: 10_000,
+        matches: ({ chats }) => chats.indexed === 1,
+      });
       await fixture.client.put('/api/v1/chats/last-selected', { chatId });
       const requestCount = fixture.fakeProviders.openAi.requests().length;
 
@@ -59,9 +65,10 @@ describe('on-demand project resolution', () => {
         resolution: { kind: 'unavailable', reason: 'not-found' },
       });
 
+      const restoredContent = 'run after project restore';
       const retryRequest = fixture.client.directRunRequest({
         chatId,
-        content: 'run after project restore',
+        content: restoredContent,
         agent: fixture.directAgents.openAi,
         clientRequestId: 'request-project-restore',
         clientMessageId: 'message-project-restore',
@@ -92,15 +99,27 @@ describe('on-demand project resolution', () => {
       expect(await resolveChatProject(fixture.client, chatId, projectPath)).toMatchObject({
         resolution: { kind: 'available', effectiveProjectKey: projectPath },
       });
-      const resumed = await fixture.client.runChat({
-        ...retryRequest,
-        transcriptViewId: before.transcriptViewId,
-      });
+      const reply = fixture.fakeProviders.openAi.holdNext({ lastUserText: restoredContent });
+      const inputCursor = fixture.client.markEvents();
+      let resumed: Awaited<ReturnType<GarconTestClient['runChat']>>;
+      let replyCursor: number;
+      try {
+        resumed = await fixture.client.runChat({
+          ...retryRequest,
+          transcriptViewId: before.transcriptViewId,
+        });
+        await reply.received;
+        await waitForIndexedAppend(fixture.client, inputCursor, 'restored project input');
+        replyCursor = fixture.client.markEvents();
+      } finally {
+        reply.releaseEcho();
+      }
       await fixture.client.waitForTurnTerminal(chatId, resumed.turnId);
       expect((await fixture.client.getMessages(chatId)).transcriptViewId).toBe(
         before.transcriptViewId,
       );
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(requestCount + 1);
+      await waitForIndexedAppend(fixture.client, replyCursor, 'restored project reply');
     });
   }, 30_000);
 

@@ -3,10 +3,9 @@ import { randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { restartWithSeededChat } from '../../support/persisted-chat.js';
-import { CodexAppServerClient } from '../../../server-agents/codex/src/agents/codex/app-server/client.js';
-import { buildThreadResumeParams } from '../../../server-agents/codex/src/agents/codex/app-server/request-builders.js';
-import { projectCodexCodeModeCommands } from '../../../server-agents/codex/src/agents/codex/code-mode-command-projection.js';
+import { restartWithImportedChat } from '../../support/persisted-chat.js';
+import { CodexAppServerProbe, buildThreadResumeParams } from '../../support/codex-app-server-probe.js';
+import { isolatedEnvironment } from '../../support/garcon-process.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 describe('Codex fork at message', () => {
@@ -26,7 +25,7 @@ describe('Codex fork at message', () => {
     };
 
     await withIntegrationFixture('codex-fork-at-message', async (fixture) => {
-      await restartWithSeededChat(fixture, sourceChatId, {
+      await restartWithImportedChat(fixture, sourceChatId, {
         agentId: 'codex', model: 'gpt-5.6-sol', agentSessionId: sourceAgentSessionId,
         nativeSession: { ownerId: 'codex', schemaVersion: 1, value: { path: sourceNativePath, agentSessionId: sourceAgentSessionId } },
       });
@@ -98,11 +97,11 @@ describe('Codex fork at message', () => {
         /^rollout-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-[0-9a-f-]{36}\.jsonl$/,
       );
 
-      const codex = new CodexAppServerClient({
-        env: {
-          HOME: fixture.executionDirs.home,
+      const codex = new CodexAppServerProbe({
+        env: isolatedEnvironment(fixture.executionDirs.home, {
           CODEX_HOME: join(fixture.executionDirs.home, '.codex'),
-        },
+          PATH: process.env.PATH ?? '/usr/bin:/bin',
+        }),
       });
       try {
         const resumed = await codex.resumeThread(buildThreadResumeParams({
@@ -110,14 +109,13 @@ describe('Codex fork at message', () => {
           nativePath: targetNativePath,
           model: 'gpt-5.6-sol',
           projectPath: fixture.dirs.project,
-          permissionMode: 'default',
         }));
         expect(resumed.thread).toMatchObject({
           id: targetNative.agentSessionId,
           path: targetNativePath,
         });
       } finally {
-        codex.shutdown();
+        await codex.shutdown();
       }
 
       await fixture.restartGarcon();
@@ -156,9 +154,13 @@ describe('Codex fork at message', () => {
           && (entry.payload as Record<string, unknown>).call_id === 'projected-exec'
         ));
       const projectedPayload = projectedEntry?.payload as Record<string, unknown> | undefined;
-      expect(projectCodexCodeModeCommands(String(projectedPayload?.input))).toEqual({
-        commands: ['printf "first;command\\n"'],
-      });
+      const command = 'printf "first;command\\n"';
+      expect(projectedPayload?.input).toBe([
+        'const results = await Promise.all([',
+        `  tools.exec_command({ cmd: ${JSON.stringify(command)} })`,
+        ']);',
+        'for (const result of results) text(result.output);',
+      ].join('\n'));
 
       const reforkChatId = fixture.newChatId();
       await fixture.client.forkChat({

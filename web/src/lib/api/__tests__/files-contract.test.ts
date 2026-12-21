@@ -245,6 +245,7 @@ describe('files API contract', () => {
 					executorId: 'local',
 					canonicalFileRootPath: '/workspace/project',
 					normalizedRelativePath: 'src/file.ts',
+					type: 'file',
 				},
 			}),
 		);
@@ -261,6 +262,7 @@ describe('files API contract', () => {
 				executorId: 'local',
 				canonicalFileRootPath: '/workspace/project',
 				normalizedRelativePath: 'src/file.ts',
+				type: 'file',
 			},
 		});
 		const [url] = fetchMock.mock.calls[0];
@@ -287,7 +289,7 @@ describe('files API contract', () => {
 		fetchMock.mockResolvedValueOnce(
 			jsonResponse({
 				success: true,
-				identity: { executorId, canonicalFileRootPath: '/worker', normalizedRelativePath: 'a.ts' },
+				identity: { executorId, canonicalFileRootPath: '/worker', normalizedRelativePath: 'a.ts', type: 'file' },
 			}),
 		);
 		expect((await resolveFileIdentity({ ...target, relativePath: 'a.ts' })).identity.executorId).toBe(
@@ -308,6 +310,18 @@ describe('files API contract', () => {
 		expect(new URL(getContentUrl(target), 'http://controller').searchParams.get('executorId')).toBe(
 			executorId,
 		);
+	});
+
+	it('accepts an empty canonical relative path only for a directory', async () => {
+		const identity = { executorId: 'local', canonicalFileRootPath: '/workspace', normalizedRelativePath: '' };
+		const request = { projectPath: '/workspace', relativePath: '.' };
+		for (const type of ['file', 'other', undefined]) {
+			fetchMock.mockResolvedValueOnce(jsonResponse({ success: true, identity: { ...identity, type } }));
+			await expect(resolveFileIdentity(request)).rejects.toThrow('Invalid file identity response');
+		}
+		const root = { success: true, identity: { ...identity, type: 'directory' } };
+		fetchMock.mockResolvedValueOnce(jsonResponse(root));
+		await expect(resolveFileIdentity(request)).resolves.toEqual(root);
 	});
 
 	it('rejects an invalid canonical file identity payload', async () => {
@@ -385,17 +399,22 @@ describe('files API contract', () => {
 		});
 	});
 
-	it('browseDirectory calls GET /api/v1/files/browse and returns raw array', async () => {
+	it('browseDirectory preserves the executor, timeout and caller cancellation', async () => {
 		const payload = [{ name: 'src', path: '/p/src', type: 'directory' }];
+		const timeout = vi.spyOn(AbortSignal, 'timeout');
+		const caller = new AbortController();
+		const executorId = '22222222-2222-4222-8222-222222222222';
 		fetchMock.mockResolvedValue(jsonResponse(payload));
 
-		const result = await browseDirectory('/p');
+		const result = await browseDirectory('/p', { signal: caller.signal, timeoutMs: 1_234 }, executorId);
 
-		expect(result).toHaveLength(1);
-		expect(result[0]).toEqual({ name: 'src', path: '/p/src', type: 'directory' });
-		const [url] = fetchMock.mock.calls[0];
-		expect(url).toContain('/api/v1/files/browse');
-		expect(url).toContain('path=%2Fp');
+		expect(result).toEqual(payload);
+		const [url, options] = fetchMock.mock.calls[0];
+		expect(url).toBe(`/api/v1/files/browse?path=%2Fp&executorId=${executorId}`);
+		expect(timeout).toHaveBeenCalledWith(1_234);
+		expect(options.signal.aborted).toBe(false);
+		caller.abort();
+		expect(options.signal.aborted).toBe(true);
 	});
 
 	it('browseDirectory rejects non-array payloads and malformed entries', async () => {

@@ -7,12 +7,13 @@
 	import Trash2 from '@lucide/svelte/icons/trash-2';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 	import { Button } from '$lib/components/ui/button';
-	import { getExecutors } from '$lib/context';
+	import { getAppShell, getExecutors } from '$lib/context';
 	import { executorStatus } from '$lib/executors/executors-store.svelte.js';
 	import { copyToClipboard } from '$lib/utils/clipboard';
 	import type { ExecutorSnapshot } from '$shared/executors';
 	import { ExecutorEditor } from './executor-editor.svelte.js';
 
+	const appShell = getAppShell();
 	const executors = getExecutors();
 	const editor = new ExecutorEditor(executors);
 	let editorOpen = $state(false);
@@ -38,6 +39,10 @@
 	function beginEdit(executor: ExecutorSnapshot): void {
 		editorOpen = true;
 		void editor.edit(executor);
+	}
+
+	function openPermissions(executor: ExecutorSnapshot): void {
+		appShell.openSettings('permissions', { section: 'executors', executorId: executor.id });
 	}
 
 	function closeEditor(): void {
@@ -99,6 +104,17 @@
 									{executor.lastError.message}
 								</p>{/if}
 						</div>
+						<Button
+							variant="link"
+							size="sm"
+							href="#permissions"
+							aria-label={m.settings_permissions_entry_named({ executor: executor.label })}
+							title={m.settings_permissions_entry_named({ executor: executor.label })}
+							onclick={(event) => {
+								event.preventDefault();
+								openPermissions(executor);
+							}}>{m.settings_permissions_entry_link()}</Button
+						>
 						{#if executor.kind === 'remote'}
 							<Button
 								variant="ghost"
@@ -222,20 +238,6 @@
 						disabled={editor.busy}
 					/>{m.executors_enabled()}</label
 				>{/if}
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={editor.allowControllerCli} disabled={editor.busy} aria-describedby="executor-cli-warning" />
-				{m.executors_allow_cli()}
-			</label>
-			<p id="executor-cli-warning" class="text-xs text-muted-foreground">
-				{m.executors_cli_warning()}
-			</p>
-			<label class="flex items-center gap-2 text-sm">
-				<input type="checkbox" bind:checked={editor.allowExecutorManagement} disabled={editor.busy} aria-describedby="executor-management-warning" />
-				{m.executors_allow_management()}
-			</label>
-			<p id="executor-management-warning" class="text-xs text-muted-foreground">
-				{m.executors_management_warning()}
-			</p>
 			{#if editor.error}<p role="alert" class="break-words text-sm text-destructive">
 					{editor.error}
 				</p>{/if}

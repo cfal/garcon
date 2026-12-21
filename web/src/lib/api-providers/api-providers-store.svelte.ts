@@ -2,14 +2,14 @@ import {
 	deleteApiProvider,
 	getApiProviderManagement,
 } from '$lib/api/api-providers.js';
-import type { ApiProviderManagement } from '$shared/api-providers';
+import type { ProviderEditorSnapshot } from '$shared/api-providers';
 
 export class ApiProvidersStore {
-	snapshot = $state.raw<ApiProviderManagement | null>(null);
+	snapshot = $state.raw<ProviderEditorSnapshot | null>(null);
 	error = $state<string | null>(null);
 	loading = $state(false);
 	mutating = $state(false);
-	#version = 0;
+	invalidation = $state(0);
 	#consumers = 0;
 	#request: Promise<void> | null = null;
 
@@ -52,7 +52,7 @@ export class ApiProvidersStore {
 	}
 
 	invalidate(): void {
-		this.#version++;
+		this.invalidation++;
 		this.#request = null;
 		this.invalidateCatalogs();
 		if (this.#consumers) void this.refresh();
@@ -60,21 +60,21 @@ export class ApiProvidersStore {
 
 	refresh(): Promise<void> {
 		if (this.#request) return this.#request;
-		const version = this.#version;
+		const version = this.invalidation;
 		this.loading = true;
 		this.#request = this.api
 			.read()
 			.then((snapshot) => {
-				if (version !== this.#version) return;
+				if (version !== this.invalidation) return;
 				this.snapshot = snapshot;
 				this.error = null;
 			})
 			.catch((error: unknown) => {
-				if (version === this.#version)
+				if (version === this.invalidation)
 					this.error = error instanceof Error ? error.message : String(error);
 			})
 			.finally(() => {
-				if (version === this.#version) {
+				if (version === this.invalidation) {
 					this.loading = false;
 					this.#request = null;
 				}
@@ -95,7 +95,6 @@ export class ApiProvidersStore {
 		} catch (error) {
 			this.error = error instanceof Error ? error.message : String(error);
 		} finally {
-			// Even a failed response may follow a durable mutation.
 			const error = this.error;
 			this.invalidate();
 			await this.refresh();

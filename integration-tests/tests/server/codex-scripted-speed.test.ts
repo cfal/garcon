@@ -3,9 +3,9 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   AgentTurnCommandResponse, CommandAcceptedResponse, CompactCommandRequest, ExecutionSettingsPatchRequest,
-} from '../../../common/chat-command-contracts.js';
-import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../common/generation-test-contracts.js';
-import { codexUsageFormat } from '../../../server-agents/codex/src/agents/codex/usage-format.js';
+} from '../../../contract/chat-command-contracts.js';
+import { generationModelTestConfigurationKey, type GenerationModelTestResponse } from '../../../contract/generation-test-contracts.js';
+import { rolloutSpeeds } from '../../support/codex-app-server-probe.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -14,6 +14,7 @@ import { waitForPersistedNativeSession } from '../../support/persisted-chat.js';
 import { codexRequestModel, LIVE_CODEX_THINKING_MODE, liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import { startScriptedCodexTestEnvironment, type ScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 import { prepareScriptedCodexSpeed, STANDARD_ONLY_MODEL } from '../../support/scripted-codex-speed.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 type Speed = 'standard' | 'fast' | 'ultrafast';
 type InferenceTier = 'priority' | 'ultrafast' | undefined;
@@ -34,7 +35,7 @@ describe('Codex scripted per-chat speed', () => {
         const before = environment.model.requests().length;
         environment.model.scriptTurn([codexAssistantMessage(marker)]);
         const afterIndex = fixture.client.markEvents();
-        const turn = await fixture.client.startChat({
+        const turn = await startAndObserveStartupPreferences(fixture.client, {
           ...liveCodexStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: marker }),
           agentSettings: { ownerId: 'codex', schemaVersion: 1, values: speed === 'standard' ? {} : { speed } },
         });
@@ -78,12 +79,7 @@ describe('Codex scripted per-chat speed', () => {
         const native = await waitForPersistedNativeSession({ directories: fixture.dirs, chatId, agentId: 'codex' });
         const path = native.nativeSession?.value.path;
         if (typeof path !== 'string') throw new Error('Missing synthetic rollout path');
-        const usageState = codexUsageFormat.createState();
-        return (await readFile(path, 'utf8')).split('\n').flatMap((line) => {
-          if (!codexUsageFormat.lineMarkers.some((marker) => line.includes(marker))) return [];
-          const record = codexUsageFormat.parseLine(line, usageState);
-          return record && 'speed' in record ? [record.speed] : [];
-        });
+        return rolloutSpeeds(await readFile(path, 'utf8'));
       };
       const expectTurnTier = async (
         submit: (id: string) => Promise<AgentTurnCommandResponse>, chatId: string, expectedTier: InferenceTier,
@@ -94,8 +90,6 @@ describe('Codex scripted per-chat speed', () => {
         const afterIndex = fixture.client.markEvents();
         const turn = await submit(chatId);
         await waitForVisibleResponse({ fixture, chatId, turnId: turn.turnId, marker, afterIndex });
-        // Codex sends explicit Standard to its thread API, then omits the tier on inference.
-        // https://github.com/openai/codex/blob/d32063f96c2dff1dc96af839b3952abb6acfeda4/codex-rs/protocol/src/openai_models.rs#L1144-L1149
         const body = environment.model.requests()[index]!.body;
         expect(body).toMatchObject({ model: codexRequestModel(), reasoning: { effort: LIVE_CODEX_THINKING_MODE } });
         expect(body.service_tier).toBe(expectedTier);
@@ -137,7 +131,6 @@ describe('Codex scripted per-chat speed', () => {
       try {
         expect((await held.requested).body.service_tier).toBe('priority');
         await fixture.client.enqueueNew(fastChat, queuedPrompt);
-        // The next operation reloads config; the active turn keeps its admitted tier.
         expect(await readFile(config, 'utf8')).toBe(restrictedConfig);
         await writeFile(config, originalConfig);
         await changeSpeed(fastChat, 'ultrafast');
@@ -202,10 +195,10 @@ describe('Codex scripted per-chat speed', () => {
           .toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('Ultrafast speed is unavailable') });
       }
       expect(environment.model.requests()).toHaveLength(beforeRejection);
-      // Fork-run creates the native child from source settings before applying run overrides.
       expect(await rejectionOf(fixture.client.forkRunChat({
-        sourceChatId: fastChat, chatId: fixture.newChatId(), model: codexRequestModel(),
-        command: 'An override must not bypass source fork validation.', thinkingMode: LIVE_CODEX_THINKING_MODE,
+        sourceChatId: fastChat, chatId: fixture.newChatId(),
+        expectedSource: await fixture.client.captureForkSource(fastChat),
+        command: 'Fork must validate the saved speed.',
         clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
       }))).toMatchObject({ status: 422, body: { errorCode: 'INVALID_SETTINGS',
         error: expect.stringContaining('Ultrafast speed is unavailable') } });
@@ -276,7 +269,6 @@ describe('Codex scripted per-chat speed', () => {
       prepareWorkspace: async (directories) => {
         await prepareScriptedCodexSpeed(environment, directories);
         const config = join(directories.home, '.codex', 'config.toml');
-        // Isolates Garcon's retry policy from the native transport's own retry budget.
         await writeFile(config, `${await readFile(config, 'utf8')}stream_max_retries = 0\n`);
       },
     });
@@ -285,7 +277,8 @@ describe('Codex scripted per-chat speed', () => {
   test('runs background generation at Standard despite an Ultrafast executor default', async () => {
     await withIntegrationFixture('codex-speed-generation', async ({ client }) => {
       const selection = { executorId: client.executorId, agentId: 'codex', model: codexRequestModel(), thinkingMode: LIVE_CODEX_THINKING_MODE } as const;
-      await client.updateSettings({ ui: { commitMessage: selection } });
+      const settingsCursor = client.markEvents();
+      const { settings } = await client.updateSettings({ ui: { commitMessage: selection } });
       const index = environment.model.requests().length;
       environment.model.scriptTurn([codexAssistantMessage('OK')]);
       const result = await client.post<GenerationModelTestResponse>('/api/v1/app/generation/test', {
@@ -296,6 +289,15 @@ describe('Codex scripted per-chat speed', () => {
       const { body } = environment.model.requests()[index]!;
       expect(body.model).toBe(selection.model);
       expect(body.service_tier).toBeUndefined();
+      if (process.env.GARCON_TEST_TRACE_DIR) {
+        await client.waitForEvent(
+          (event): event is Extract<typeof event, { type: 'settings-changed' }> =>
+            event.type === 'settings-changed' && event.settings.version === settings.version,
+          'generation settings publication',
+          { afterIndex: settingsCursor },
+        );
+        await client.ping();
+      }
       environment.model.assertSettled();
     }, {
       serverEnvironment: environment.serverEnvironment,

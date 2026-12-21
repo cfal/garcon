@@ -7,7 +7,13 @@ import { effectiveExecutorId } from '$shared/executors';
 import { normalizeProjectPath } from '$lib/utils/project-path';
 import { splitProjectPath } from '$lib/project-paths/compact-project-path';
 import { isSidebarChatInactive } from './chat-inactivity';
-import { buildSidebarDelegationForest } from './sidebar-delegation';
+import { buildSidebarDelegationForest, type SidebarDelegationForest } from './sidebar-delegation';
+import {
+	hidesIdleDelegatedChats,
+	type IdleDelegateVisibility,
+	sidebarChatIdsWithoutIdleDelegates,
+	sidebarCollapsesDelegatedChatsByDefault,
+} from './sidebar-idle-delegated-chats';
 import {
 	DELEGATION_KEY_PREFIX,
 	isSidebarKeyCollapsed,
@@ -22,8 +28,9 @@ import type {
 	SidebarChatOrderMap,
 	SidebarChatSection,
 	SidebarRowModel,
-	SidebarVirtualRow,
 	SidebarVirtualChatRow,
+	SidebarVirtualHeaderRow,
+	SidebarVirtualProjectHeaderRow,
 	SidebarTreeGuide,
 	SidebarTreeScope,
 } from './sidebar-virtual-chat-list';
@@ -44,6 +51,9 @@ export interface SidebarRowModelInput extends SidebarCollapseChoices {
 	groupingFields: readonly SidebarGroupingSelection[];
 	nestDelegatedChats: boolean;
 	separateArchivedBranches?: boolean;
+	hideIdleDelegatedChats?: boolean;
+	idleDelegateVisibility?: IdleDelegateVisibility;
+	selectedChatId?: string | null;
 	currentTime: Date;
 	inactivityDuration: SidebarInactivityDuration;
 	sortMode: SidebarSortMode;
@@ -82,32 +92,66 @@ export function sidebarStatusSection(
 	return 'caught-up';
 }
 
-export function sidebarProjectKey(path: string, executorId?: string | null): string {
-	return JSON.stringify([effectiveExecutorId(executorId), normalizeProjectPath(path)]);
+function projectKey(executorId: string, normalizedPath: string): string {
+	return JSON.stringify([executorId, normalizedPath]);
 }
 
-function projectGroups(chats: readonly ChatSessionRecord[], combine: boolean): Map<string, string> {
-	const known = new Map<string, string>();
+export function sidebarProjectKey(path: string, executorId?: string | null): string {
+	return projectKey(effectiveExecutorId(executorId), normalizeProjectPath(path));
+}
+
+function groupLookupKey(executorId: string, normalizedPath: string): string {
+	return normalizedPath.trimEnd() === normalizedPath
+		? projectKey(executorId, normalizedPath)
+		: sidebarProjectKey(normalizedPath, executorId);
+}
+
+interface SidebarProject {
+	key: string;
+	executorId: string;
+	normalizedPath: string;
+	displayPath: string;
+}
+
+function projectGroups(chats: readonly ChatSessionRecord[], combine: boolean) {
+	const byKey = new Map<string, SidebarProject>();
+	const byExecutor = new Map<string, Map<string, SidebarProject>>();
 	for (const chat of chats) {
-		const key = sidebarProjectKey(chat.projectPath, chat.executorId);
-		const previous = known.get(key);
-		if (previous === undefined || chat.projectPath < previous) known.set(key, chat.projectPath);
+		const executorId = effectiveExecutorId(chat.executorId);
+		let paths = byExecutor.get(executorId);
+		if (!paths) byExecutor.set(executorId, (paths = new Map()));
+		if (paths.has(chat.projectPath)) continue;
+		const normalizedPath = normalizeProjectPath(chat.projectPath);
+		const key = projectKey(executorId, normalizedPath);
+		const project = { key, executorId, normalizedPath, displayPath: chat.projectPath };
+		paths.set(chat.projectPath, project);
+		const known = byKey.get(key);
+		if (!known || project.displayPath < known.displayPath) byKey.set(key, project);
 	}
-	const groups = new Map<string, string>();
-	for (const chat of chats) {
-		const key = sidebarProjectKey(normalizeProjectPath(chat.projectPath), chat.executorId);
-		if (groups.has(key)) continue;
-		let path = normalizeProjectPath(chat.projectPath);
-		let group = known.get(key)!;
-		while (combine && path) {
-			group = known.get(sidebarProjectKey(path, chat.executorId)) ?? group;
-			const separator = path.lastIndexOf('/');
-			if (separator < 0 || path === '/') break;
-			path = separator === 0 ? '/' : path.slice(0, separator);
+	for (const [executorId, paths] of byExecutor) {
+		const groups = new Map<string, SidebarProject | undefined>();
+		for (const [rawPath, project] of paths) {
+			const key = groupLookupKey(executorId, project.normalizedPath);
+			if (!groups.has(key)) {
+				let group = byKey.get(key);
+				let path = project.normalizedPath;
+				while (combine && path && path !== '/') {
+					const separator = path.lastIndexOf('/');
+					if (separator < 0) break;
+					path = separator === 0 ? '/' : path.slice(0, separator);
+					group = byKey.get(groupLookupKey(executorId, path)) ?? group;
+				}
+				groups.set(key, group);
+			}
+			paths.set(rawPath, groups.get(key) ?? project);
 		}
-		groups.set(key, group);
 	}
-	return groups;
+	return {
+		byKey,
+		forChat(chat: ChatSessionRecord) {
+			return byExecutor.get(effectiveExecutorId(chat.executorId))!.get(chat.projectPath)!;
+		},
+	};
 }
 
 export type SidebarGroupPath = readonly (readonly [SidebarGroupingField, string])[];
@@ -129,7 +173,7 @@ interface ScopeTask {
 
 type ProjectionTask =
 	| ScopeTask
-	| { kind: 'header'; row: Exclude<SidebarVirtualRow, SidebarVirtualChatRow> }
+	| { kind: 'header'; row: SidebarVirtualHeaderRow }
 	| { kind: 'chat'; row: SidebarVirtualChatRow };
 
 function childTreeScope(
@@ -138,32 +182,51 @@ function childTreeScope(
 	parent?: SidebarTreeGuide,
 ): SidebarTreeScope {
 	let continuations = parent?.continuations ?? null;
-	// Shared tails keep deep projections linear; terminal ancestors need no rail.
 	if (parent && !parent.isLastChild) {
 		continuations = { depth: parent.parentDepth, outer: continuations };
 	}
 	return { parentDepth, delegationDepth, continuations };
 }
 
+function filteredChatIds(
+	input: SidebarRowModelInput,
+	forest: SidebarDelegationForest,
+): ReadonlySet<string> | undefined {
+	if (input.matchingChatIds) return input.matchingChatIds;
+	if (!hidesIdleDelegatedChats(input)) return undefined;
+	return sidebarChatIdsWithoutIdleDelegates(
+		input.allChats,
+		(id) => forest.branches.get(id)!.parentId === null,
+		input.selectedChatId,
+		input.idleDelegateVisibility,
+	);
+}
+
 export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowModel {
 	const byId = new Map(input.allChats.map((chat) => [chat.id, chat]));
 	const forest = buildSidebarDelegationForest(input.allChats, input);
-	const matches = input.matchingChatIds ?? new Set(byId.keys());
-	const filtered = input.matchingChatIds !== undefined;
+	const searching = input.matchingChatIds !== undefined;
+	const matches = filteredChatIds(input, forest);
+	const filtered = matches !== undefined;
+	const collapseDelegatedChatsByDefault = sidebarCollapsesDelegatedChatsByDefault(input);
 	const matchCounts = new Map<string, number>();
-	for (let index = forest.preorder.length - 1; index >= 0; index--) {
-		const id = forest.preorder[index];
-		const count = (matchCounts.get(id) ?? 0) + Number(matches.has(id));
-		matchCounts.set(id, count);
-		const parent = forest.branches.get(id)!.parentId;
-		if (parent !== null) matchCounts.set(parent, (matchCounts.get(parent) ?? 0) + count);
+	if (matches) {
+		for (let index = forest.preorder.length - 1; index >= 0; index--) {
+			const id = forest.preorder[index];
+			const count = (matchCounts.get(id) ?? 0) + Number(matches.has(id));
+			matchCounts.set(id, count);
+			const parent = forest.branches.get(id)!.parentId;
+			if (parent !== null) matchCounts.set(parent, (matchCounts.get(parent) ?? 0) + count);
+		}
 	}
-	const hasMatches = (id: string) => (matchCounts.get(id) ?? 0) > 0;
+	const matchingBranches = (ids: string[]) =>
+		filtered ? ids.filter((id) => (matchCounts.get(id) ?? 0) > 0) : ids;
+	const branchCount = (id: string) =>
+		filtered ? (matchCounts.get(id) ?? 0) : forest.branches.get(id)!.descendants + 1;
 	const fields = enabledSidebarGroupingFields(input.groupingFields);
-	const projects = projectGroups(input.allChats, Boolean(input.groupNestedProjectPaths));
-	const projectFor = (chat: ChatSessionRecord) =>
-		projects.get(sidebarProjectKey(normalizeProjectPath(chat.projectPath), chat.executorId)) ??
-		chat.projectPath;
+	const projects = fields.includes('project')
+		? projectGroups(input.allChats, Boolean(input.groupNestedProjectPaths))
+		: undefined;
 	const rank = new Map(
 		PERSISTED_CHAT_ORDER_GROUPS.flatMap((band) =>
 			input.orders[band].map((id, index) => [id, index] as const),
@@ -173,7 +236,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 	const model: SidebarRowModel = {
 		rows: [],
 		visibleChatIds: [],
-		matchingChatIds: [...matches].filter((id) => byId.has(id)),
+		matchingChatIds: matches ? [...matches].filter((id) => byId.has(id)) : [...byId.keys()],
 		actionableChatIds: [],
 	};
 	const valueFor = (field: SidebarGroupingField, chat: ChatSessionRecord): string => {
@@ -181,7 +244,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			case 'executor':
 				return effectiveExecutorId(chat.executorId);
 			case 'project':
-				return sidebarProjectKey(projectFor(chat), chat.executorId);
+				return projects!.forChat(chat).key;
 			case 'activity':
 				return sidebarActivitySection(chat, input.currentTime, input.inactivityDuration);
 			case 'status':
@@ -199,11 +262,12 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		}
 		if (field === 'activity' || field === 'status')
 			return sections.indexOf(a as SidebarChatSection) - sections.indexOf(b as SidebarChatSection);
-		const [executorA, pathA] = JSON.parse(a) as [string, string];
-		const [executorB, pathB] = JSON.parse(b) as [string, string];
+		const left = projects!.byKey.get(a)!;
+		const right = projects!.byKey.get(b)!;
 		return (
-			(pathA || 'Unknown project').localeCompare(pathB || 'Unknown project') ||
-			executorA.localeCompare(executorB)
+			(left.normalizedPath || 'Unknown project').localeCompare(
+				right.normalizedPath || 'Unknown project',
+			) || left.executorId.localeCompare(right.executorId)
 		);
 	};
 	const compareChats = (a: string, b: string): number => {
@@ -224,7 +288,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		if (input.sortMode === 'recent') {
 			const difference =
 				Number(right.status === 'draft') - Number(left.status === 'draft') ||
-				forest.branches.get(b)!.activity - forest.branches.get(a)!.activity;
+				forest.branches.get(b)!.sortActivity - forest.branches.get(a)!.sortActivity;
 			if (difference)
 				return band === 'pinned' && input.pinnedInsertPosition === 'bottom'
 					? -difference
@@ -236,7 +300,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		{
 			kind: 'scope',
 			parentId: null,
-			ids: forest.roots.filter(hasMatches),
+			ids: matchingBranches(forest.roots),
 			depth: 0,
 			path: [],
 			inheritedFields: [],
@@ -254,9 +318,9 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			model.rows.push(row);
 			model.visibleChatIds.push(row.chat.id);
 			if (!row.contextOnly) model.actionableChatIds.push(row.chat.id);
-			const children = forest.branches.get(row.chat.id)!.children;
-			if (children.length && !row.branch?.isCollapsed) {
-				// Full-roster siblings keep inherited headers stable while searching.
+			if (!row.branch || row.branch.isCollapsed) continue;
+			const children = matchingBranches(forest.branches.get(row.chat.id)!.children);
+			if (children.length) {
 				const inheritedFields = fields.filter((field) => {
 					const value = valueFor(field, row.chat);
 					return children.every((id) => valueFor(field, byId.get(id)!) === value);
@@ -264,7 +328,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				tasks.push({
 					kind: 'scope',
 					parentId: row.chat.id,
-					ids: children.filter(hasMatches),
+					ids: children,
 					depth: row.depth + 1,
 					tree: childTreeScope(row.depth, (row.tree?.delegationDepth ?? 0) + 1, row.tree),
 					path: [],
@@ -278,7 +342,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		const field = fields[task.path.length];
 		if (field !== undefined) {
 			if (task.inheritedFields.includes(field)) {
-				// Retains structural scope keys without an invisible collapse gate or extra indent.
 				tasks.push({
 					...task,
 					path: [...task.path, [field, valueFor(field, byId.get(task.ids[0])!)]],
@@ -299,11 +362,12 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				const ids = partitions.get(value)!;
 				const path = [...task.path, [field, value] as const];
 				const key = sidebarGroupCollapseKey(task.parentId, path);
-				const isCollapsed = !filtered && Boolean(input.collapsedProjectKeys?.has(key));
-				const ranges = ids.map((id) => forest.branches.get(id)!).sort((a, b) => a.start - b.start);
+				const isCollapsed = !searching && Boolean(input.collapsedProjectKeys?.has(key));
+				let ranges: { start: number; end: number }[] | undefined;
 				const containsChat = (id: string): boolean => {
 					const target = forest.branches.get(id);
 					if (!target) return false;
+					ranges ??= ids.map((id) => forest.branches.get(id)!).sort((a, b) => a.start - b.start);
 					let low = 0;
 					let high = ranges.length;
 					while (low < high) {
@@ -317,11 +381,11 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 					key,
 					depth: task.depth,
 					tree: task.tree ? { ...task.tree, isLastChild: index === values.length - 1 } : undefined,
-					count: ids.reduce((sum, id) => sum + (matchCounts.get(id) ?? 0), 0),
+					count: ids.reduce((sum, id) => sum + branchCount(id), 0),
 					containsChat,
 					isCollapsed,
 				};
-				let row: Exclude<SidebarVirtualRow, SidebarVirtualChatRow>;
+				let row: SidebarVirtualHeaderRow;
 				if (field === 'executor')
 					row = { ...common, type: 'executor-header', executorId: value, collapseKey: key };
 				else if (field === 'project') {
@@ -330,7 +394,7 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 						...common,
 						type: 'project-header',
 						projectKey: value,
-						projectPath: projectFor(chat),
+						projectPath: projects!.forChat(chat).displayPath,
 						executorId: effectiveExecutorId(chat.executorId),
 						executorGrouped: task.executorGrouped,
 						collapseKey: key,
@@ -342,7 +406,6 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 						ids,
 						path,
 						depth: task.depth + 1,
-						// Root grouping headers do not start delegated tree guides.
 						tree: row.tree
 							? childTreeScope(row.depth, row.tree.delegationDepth, row.tree)
 							: undefined,
@@ -355,16 +418,22 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 		const ordered = [...task.ids].sort(compareChats);
 		const scopes = buildSidebarChatOrderMap(
 			ordered
-				.filter((id) => matches.has(id) && !forest.ambiguousIds.has(id))
+				.filter((id) => (!matches || matches.has(id)) && !forest.ambiguousIds.has(id))
 				.map((id) => byId.get(id)!),
 		);
+		const scopeKeys: Partial<Record<keyof SidebarChatOrderMap, string>> = {};
+		const section = task.path.find(([field]) => field === 'activity')?.[1] as
+			SidebarChatSection | undefined;
 		for (let index = ordered.length - 1; index >= 0; index--) {
 			const id = ordered[index];
 			const chat = byId.get(id)!;
 			const branch = forest.branches.get(id)!;
 			const list = chatOrderGroupFor(chat);
 			const collapseKey = DELEGATION_KEY_PREFIX + id;
-			const contextOnly = !matches.has(id);
+			const contextOnly = matches !== undefined && !matches.has(id);
+			const listedDescendants = matches
+				? (matchCounts.get(id) ?? 0) - Number(matches.has(id))
+				: branch.descendants;
 			const row: SidebarVirtualChatRow = {
 				type: 'chat',
 				key: `chat:${id}`,
@@ -375,23 +444,23 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				isPinned: list === 'pinned',
 				isArchived: list === 'archived',
 				executorGrouped: task.executorGrouped,
-				reorderScopeKey: JSON.stringify([
+				reorderScopeKey: (scopeKeys[list] ??= JSON.stringify([
 					input.nestDelegatedChats,
 					input.nestDelegatedChats && Boolean(input.separateArchivedBranches),
 					task.parentId,
 					list,
 					task.path,
-				]),
+				])),
 				reorderScopeIds: contextOnly || forest.ambiguousIds.has(id) ? [] : scopes[list],
 				contextOnly,
-				section: task.path.find(([field]) => field === 'activity')?.[1] as
-					SidebarChatSection | undefined,
+				section,
 				branch: branch.descendants
 					? {
 							collapseKey,
 							isCollapsed:
-								!filtered &&
-								isSidebarKeyCollapsed(collapseKey, input, input.collapseDelegatedChatsByDefault),
+								!searching &&
+								isSidebarKeyCollapsed(collapseKey, input, collapseDelegatedChatsByDefault),
+							collapsible: !searching && listedDescendants > 0,
 							descendants: branch.descendants,
 							unread: branch.unread - Number(chat.isUnread),
 							processing: branch.processing - Number(chat.isProcessing),
@@ -403,19 +472,26 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 			tasks.push({ kind: 'chat', row });
 		}
 	}
-	const pathsByName = new Map<string, Set<string>>();
-	const projectNameKey = (row: Extract<SidebarVirtualRow, { type: 'project-header' }>) =>
-		JSON.stringify([effectiveExecutorId(row.executorId), splitProjectPath(row.projectPath).name]);
+	const projectsByName = new Map<
+		string,
+		{
+			paths: Set<string>;
+			rows: SidebarVirtualProjectHeaderRow[];
+		}
+	>();
 	for (const row of model.rows) {
 		if (row.type !== 'project-header') continue;
-		const name = projectNameKey(row);
-		const paths = pathsByName.get(name) ?? new Set();
-		paths.add(normalizeProjectPath(row.projectPath));
-		pathsByName.set(name, paths);
+		const name = JSON.stringify([
+			effectiveExecutorId(row.executorId),
+			splitProjectPath(row.projectPath).name,
+		]);
+		let group = projectsByName.get(name);
+		if (!group) projectsByName.set(name, (group = { paths: new Set(), rows: [] }));
+		group.paths.add(row.projectKey);
+		group.rows.push(row);
 	}
-	for (const row of model.rows)
-		if (row.type === 'project-header')
-			row.showParentPath = pathsByName.get(projectNameKey(row))!.size > 1;
+	for (const { paths, rows } of projectsByName.values())
+		for (const row of rows) row.showParentPath = paths.size > 1;
 	return model;
 }
 

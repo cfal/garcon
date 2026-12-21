@@ -1,8 +1,8 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
+import { decodeStoredLedgerRow, readLedgerSnapshot } from '../../support/ledger-fixture.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -31,6 +31,7 @@ describe('scripted Claude inter-agent messaging', () => {
   test('steers an active target before its future-turn queue', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
+    const sourceTail = Promise.withResolvers<void>();
     let releasePath = '';
     let continuation: ReturnType<typeof testEnvironment.model.scriptHeldTurn> | undefined;
 
@@ -53,8 +54,9 @@ describe('scripted Claude inter-agent messaging', () => {
             command: `touch "${startedPath}"; while [ ! -f "${releasePath}" ]; do sleep 0.05; done`,
           }),
         ]);
-        // Keeps a trailing visible block as the persistence witness for the preceding command.
-        testEnvironment.model.scriptTurn([claudeText(command), claudeText(sourceReply)]);
+        testEnvironment.model.scriptTurn([claudeText(command), claudeText(sourceReply)], {
+          holdBlock: { index: 1, until: sourceTail.promise },
+        });
         continuation = testEnvironment.model.scriptHeldTurn([
           claudeText('Target received the message.'),
         ]);
@@ -80,9 +82,23 @@ describe('scripted Claude inter-agent messaging', () => {
             && event.chatId === sourceChatId
             && event.messages.some((entry) => (
               entry.message.type === 'transcript-notice'
+              && entry.message.content === body
               && entry.message.detail?.type === 'inter-agent-message-outcome'
+              && entry.message.detail.results.length === 1
+              && entry.message.detail.results[0]?.chatId === targetChatId
+              && entry.message.detail.results[0]?.status === 'delivered'
             )),
           'Claude source inter-agent outcome',
+          { afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
+        );
+        sourceTail.resolve();
+        await fixture.client.waitForEvent(
+          (event): event is ChatMessagesMessage => event.type === 'chat-messages'
+            && event.chatId === sourceChatId
+            && event.messages.some((entry) => (
+              entry.message.type === 'assistant-message' && entry.message.content === sourceReply
+            )),
+          'Claude source trailing assistant row',
           { afterIndex: sourceCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
         );
 
@@ -136,27 +152,19 @@ describe('scripted Claude inter-agent messaging', () => {
         )).toEqual([]);
         expect(JSON.stringify(reloadedSource.messages)).not.toContain('<garcon-send-message');
 
-        const store = new TranscriptLedgerStore(
-          path.join(fixture.dirs.workspace, 'transcript-ledgers'),
+        const sourceLedger = readLedgerSnapshot(fixture.dirs.workspace, sourceChatId);
+        expect(reloadedSource.transcriptViewId).toBe(sourceLedger.viewId);
+        expect(sourceLedger.rows.map(decodeStoredLedgerRow)).toContainEqual(
+          expect.objectContaining({
+            kind: 'notice',
+            detail: {
+              type: 'inter-agent-send-request',
+              recipients: [targetChatId],
+              hideSender: false,
+              body,
+            },
+          }),
         );
-        try {
-          const sourceView = store.currentView(sourceChatId);
-          if (!sourceView) throw new Error('Reloaded source has no current transcript view.');
-          expect(reloadedSource.transcriptViewId).toBe(sourceView.viewId);
-          expect(store.rowsAfter(sourceChatId, sourceView.viewId, 0)).toContainEqual(
-            expect.objectContaining({
-              kind: 'notice',
-              detail: {
-                type: 'inter-agent-send-request',
-                recipients: [targetChatId],
-                hideSender: false,
-                body,
-              },
-            }),
-          );
-        } finally {
-          store.close();
-        }
 
         await reloadUntilNativeContains(fixture, targetChatId, 'Target received the message.');
         const reloadedTarget = await fixture.client.getMessages(targetChatId);
@@ -174,6 +182,7 @@ describe('scripted Claude inter-agent messaging', () => {
         testEnvironment.model.assertSettled();
       }, { serverEnvironment: testEnvironment.serverEnvironment });
     } finally {
+      sourceTail.resolve();
       if (releasePath) await writeFile(releasePath, 'release', 'utf8').catch(() => undefined);
       continuation?.release();
       testEnvironment.model.reset();

@@ -20,19 +20,21 @@
 	import {
 		getChatSessions,
 		getAuth,
+		getScheduledPrompts,
 		getNotifications,
 		getSidebarSearch,
 		setTicketSourceNavigation,
-		getFileSessions,
 		getGitBranchActions,
 		getGitQuickSummary,
 		getExecutors,
+		getAppShell,
 		getChatProcessingReconciler,
 		getModelCatalog,
 		getLocalSettings,
 		getProjectResolution,
-		getSurfaceFrames,
+		getPullRequestReviews,
 		getTerminalRegistry,
+		getWs,
 		getWorkspaceCoordinator,
 		getWorkspaceHostGeometry,
 		setConversationUi,
@@ -51,7 +53,6 @@
 		UserMessageNavigatorCommand,
 		UserMessageNavigatorRegistration,
 	} from '$lib/chat/transcript/user-message-navigator-controller.svelte.js';
-	import { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
@@ -63,6 +64,10 @@
 		type ConversationPanelDescriptor,
 	} from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 	import { ConversationTranscriptOverlayStore } from '$lib/chat/transcript/conversation-transcript-overlay-store.svelte.js';
+	import {
+		ScriptPermissionDenialNavigationController,
+		setScriptPermissionDenialNavigation,
+	} from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
 	import type { GitQuickProjectLease } from '$lib/git/surface/git-quick-summary.svelte.js';
 	import { composerStatusBarNeedsGit } from '$lib/chat/composer/composer-status-bar.js';
 	import {
@@ -83,14 +88,14 @@
 		ChatDraftAppendResult,
 	} from '$lib/chat/composer/chat-draft-append.js';
 	import FileDialogHost from '$lib/components/files/FileDialogHost.svelte';
-	import { surfaceFrame } from '$lib/workspace/surface-frame-action.js';
+	import WorkspaceConversationHost from './WorkspaceConversationHost.svelte';
+	import { createWorkspaceSurfaceCatalog } from './workspace-surface-catalog.svelte.js';
 	import {
 		renderedPortablePresentations,
 		visibleChatPresentations,
 		fullscreenHiddenChatPresentations,
 		visiblePortablePresentations,
 	} from '$lib/workspace/visible-presentations.js';
-	import { cn } from '$lib/utils/cn';
 	import * as m from '$lib/paraglide/messages.js';
 	import { projectTargetKey, type ProjectTarget } from '$shared/project-resolution';
 
@@ -116,20 +121,25 @@
 	const gitBranchActions = getGitBranchActions();
 	const gitQuickSummary = getGitQuickSummary();
 	const executors = getExecutors();
-	const fileSessions = getFileSessions();
-	const surfaceFrames = getSurfaceFrames();
+	const appShell = getAppShell();
+	setScriptPermissionDenialNavigation(
+		new ScriptPermissionDenialNavigationController({ appShell, executors }),
+	);
 	const processingReconciler = getChatProcessingReconciler();
-	const subagentToolbar = new SubagentToolbarState();
 	const chatTranscriptCache = new ChatTranscriptCache({ limit: INITIAL_VISIBLE_MESSAGES });
-	const conversationUi: ConversationUiState = new ConversationUiState((chatId, control) => {
-		conversationPanels.reconcileQueuedSteers(chatId, control);
-	});
+	const pullRequestReviews = getPullRequestReviews();
+	const conversationUi: ConversationUiState = new ConversationUiState(
+		(chatId, control) => conversationPanels.reconcileQueuedSteers(chatId, control),
+		(instance) => pullRequestReviews.confirmServerInstance(instance),
+		(chatId, kind, text) => conversationPanels.appendLocalNotice(chatId, kind, text, 'steer'),
+	);
 	const asyncQuestions = new AsyncQuestionController();
 	setAsyncQuestionController(asyncQuestions);
 	setConversationUi(conversationUi);
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
+		pushEvents: getWs(),
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -160,7 +170,7 @@
 	const searchNavigation = new SearchResultNavigationController({
 		navigation: transcriptNavigation,
 		notifications: getNotifications(),
-		discardStaleResult: (target) => sidebarSearch.discardStaleTranscriptResult(target),
+		discardStaleResult: (target) => sidebarSearch.transcript.discardStaleTranscriptResult(target),
 	});
 	$effect(() =>
 		onRegisterSearchNavigation?.({
@@ -177,9 +187,6 @@
 	});
 	const unregisterChatSurfaceTransfers =
 		workspace.registerChatSurfaceTransferPort(conversationPanels);
-	conversationUi.mountExecutionControlPruning({
-		getActiveChatIds: () => new Set(Object.keys(sessions.byId)),
-	});
 	let openUserMessageNavigator = $state<UserMessageNavigatorCommand | null>(null);
 	let chatDraftAppend: ChatDraftAppend | null = null;
 	let renamingTerminalId = $state<string | null>(null);
@@ -194,24 +201,45 @@
 	const projectedWindowId = $derived(fullscreenWindowId);
 	const presentedCurrentWindowId = $derived(projectedWindowId ?? currentWindowId);
 	const portablePresentations = $derived(visiblePortablePresentations(snapshot, isMobile));
-	const chatPresentations = $derived.by<ConversationPanelDescriptor[]>(() =>
-		visibleChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop').flatMap((presentation) => {
-			const chat = sessions.byId[presentation.chatId] ?? null;
-			if (resolveChatSurfacePresentation(chat, sessions.isLoadingChats) !== 'conversation') {
-				return [];
-			}
-			return [
-				{
-					...presentation,
-					snapshotAdmission: chat?.status === 'draft' ? 'deferred' : 'admitted',
-				},
-			];
+	const visibleChatPlacements = $derived(
+		visibleChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop'),
+	);
+	const visibleChatAdmissions = $derived(
+		visibleChatPlacements
+			.map(({ chatId }) => {
+				const chat = sessions.byId[chatId] ?? null;
+				if (resolveChatSurfacePresentation(chat, sessions.isLoadingChats) !== 'conversation')
+					return '-';
+				return chat?.status === 'draft' ? 'd' : 'a';
+			})
+			.join(''),
+	);
+	const chatPresentations = $derived(
+		visibleChatPlacements.flatMap((placement, index): ConversationPanelDescriptor[] => {
+			const admission = visibleChatAdmissions[index];
+			return admission === '-'
+				? []
+				: [{ ...placement, snapshotAdmission: admission === 'd' ? 'deferred' : 'admitted' }];
 		}),
 	);
-	const fullscreenHiddenChats = $derived(
-		fullscreenHiddenChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop')
-			.filter(item => resolveChatSurfacePresentation(sessions.byId[item.chatId] ?? null, sessions.isLoadingChats) === 'conversation'),
+	const scheduledPrompts = getScheduledPrompts();
+	const needsSchedules = $derived(
+		auth.isAuthenticated && chatPresentations.some((item) => item.snapshotAdmission === 'admitted'),
 	);
+	$effect(() => {
+		if (needsSchedules) untrack(() => void scheduledPrompts.loadSummaryInBackground());
+	});
+
+	const fullscreenHiddenChats = $derived(
+		fullscreenHiddenChatPresentations(snapshot, isMobile ? 'mobile' : 'desktop').filter(
+			(item) =>
+				resolveChatSurfacePresentation(
+					sessions.byId[item.chatId] ?? null,
+					sessions.isLoadingChats,
+				) === 'conversation',
+		),
+	);
+
 	const existingChatSurfaceIds = $derived.by(
 		() =>
 			new Set<ChatViewSurfaceId>(
@@ -240,7 +268,7 @@
 		});
 	});
 	const visibleProjectTargetsKey = $derived.by(() =>
-		visibleProjectTargets()
+		visibleProjectTargets
 			.map((target) => projectResolution.lifecycleKey(target))
 			.sort()
 			.join('\u0000'),
@@ -248,7 +276,7 @@
 
 	$effect(() => {
 		if (!visibleProjectTargetsKey) return;
-		const targets = untrack(visibleProjectTargets);
+		const targets = untrack(() => visibleProjectTargets);
 		const leases = untrack(() => targets.map((target) => projectResolution.retain(target)));
 		return () => {
 			for (const lease of leases) lease.release();
@@ -257,7 +285,7 @@
 
 	$effect(() => {
 		if (!composerStatusBarNeedsGit(localSettings) || !visibleProjectTargetsKey) return;
-		const targets = untrack(visibleProjectTargets);
+		const targets = untrack(() => visibleProjectTargets);
 		const leases = untrack(() =>
 			targets.map((target) => {
 				const lease = projectResolution.retain(target);
@@ -270,7 +298,7 @@
 		};
 	});
 
-	function visibleProjectTargets(): ProjectTarget[] {
+	const visibleProjectTargets = $derived.by(() => {
 		return [
 			...new Map(
 				chatPresentations.flatMap(({ chatId }) => {
@@ -281,7 +309,7 @@
 				}),
 			).values(),
 		];
-	}
+	});
 
 	function targetForChat(chat: {
 		id: string;
@@ -443,8 +471,11 @@
 		const activeChatIds = new Set(Object.keys(sessions.byId));
 		untrack(() => {
 			conversationLifecycles.prune(activeChatIds);
-			conversationTranscriptOverlays.prune(activeChatIds);
+			conversationTranscriptOverlays.prune(
+				new Set([...activeChatIds, ...conversationLifecycles.pendingReplyChatIds()]),
+			);
 			asyncQuestions.prune(activeChatIds);
+			conversationUi.pruneExecutionControls(activeChatIds);
 		});
 	});
 
@@ -482,40 +513,9 @@
 		rootState.destroy();
 	});
 
-	function label(surfaceId: string): string {
-		const surface = snapshot.surfaces[surfaceId];
-		if (!surface) return m.workspace_surface_view();
-		if (surface.type === 'chat') {
-			return surface.chatId
-				? sessions.byId[surface.chatId]?.title || m.chat_window_untitled()
-				: m.workspace_surface_chat();
-		}
-		if (surface.type === 'terminal') {
-			const metadata = terminals.sessions[surface.terminalId]?.metadata;
-			return metadata ? terminals.displayName(metadata) : m.workspace_surface_terminal();
-		}
-		if (surface.type === 'file') {
-			const session = fileSessions.get(surface.fileSessionId);
-			return session
-				? `${session.fileName}${session.dirty ? ' *' : ''}`
-				: m.workspace_surface_file();
-		}
-		if (surface.type === 'terminal-launcher') return m.workspace_surface_terminal();
-		const labels = {
-			git: m.workspace_surface_git(),
-			'git-history': m.workspace_surface_git_history(),
-			'git-compare': m.workspace_surface_git_compare(),
-			'pull-requests': m.workspace_surface_pull_requests_short(),
-			files: m.workspace_surface_files(),
-			commit: m.workspace_surface_commit(),
-			'chat-map': m.workspace_surface_chat_map(),
-			'chat-canvas': m.workspace_surface_chat_canvas(),
-			'chat-board': m.workspace_surface_chat_board(),
-			tickets: m.tickets_title(),
-			usage: m.workspace_surface_usage(),
-		};
-		return labels[surface.kind];
-	}
+	const surfaceCatalog = createWorkspaceSurfaceCatalog((chat) =>
+		chatActions.requestProjectPath(chat),
+	);
 
 	function rectStyle(rect: WorkspaceWindowRect): string {
 		return `left: ${rect.left * 100}%; top: ${rect.top * 100}%; width: ${rect.width * 100}%; height: ${rect.height * 100}%;`;
@@ -567,6 +567,7 @@
 				: undefined}
 			onRename={() => chatActions.requestRename(chat)}
 			onDetails={() => chatActions.requestDetails(chat)}
+			onFreshSession={conversationPanelActions?.freshSessionAction?.(chat.id)}
 			onReload={() => chatActions.reload(chat)}
 			onShare={() => chatActions.requestShare(chat)}
 			onConfigurePreambles={panel?.transcript.transcriptViewId
@@ -574,6 +575,8 @@
 				: undefined}
 			onProjectPath={() => chatActions.requestProjectPath(chat)}
 			onSetParent={() => chatActions.requestParent(chat)}
+			isArchiveMutationPending={sessions.isArchiveMutationPending(chat.id)}
+			onToggleArchive={() => chatActions.toggleArchive(chat)}
 			onFork={() => chatActions.fork(chat)}
 			onDelete={() => chatActions.requestDelete(chat)}
 		/>
@@ -600,11 +603,7 @@
 				{visible}
 				style={PORTABLE_SURFACE_STYLE}
 				onAppendToChatDraft={appendToChatDraft}
-				onChooseProjectFolder={modelCatalog
-					.forExecutor(sessions.selectedChat?.executorId)
-					.supportsUpdateProjectPath(sessions.selectedChat?.agentId ?? '') && sessions.selectedChat
-					? () => chatActions.requestProjectPath(sessions.selectedChat!)
-					: undefined}
+				onChooseProjectFolder={surfaceCatalog.onChooseProjectFolder}
 				frameBridge={rootState.frameBridge(surface.id)}
 			/>
 		{/key}
@@ -635,16 +634,16 @@
 				hasRightSeparator={hasRightSeparator(renderedRect)}
 				presentations={renderedPresentations}
 				style={rectStyle(renderedRect)}
-				labelFor={label}
+				labelFor={surfaceCatalog.label}
 				panelActions={conversationPanelActions}
 				{composerInsetPx}
 				composerNotice={composerBound ? composerNotice : null}
-				{subagentToolbar}
 				{titlebarMetrics}
 				{surfaceMenuItems}
 				frameBridge={(surfaceId) => rootState.frameBridge(surfaceId)}
 				surfaceStyle={PORTABLE_SURFACE_STYLE}
 				onAppendToChatDraft={appendToChatDraft}
+				onChooseProjectFolder={surfaceCatalog.onChooseProjectFolder}
 			/>
 		{/each}
 		{#if !projectedWindowId}
@@ -699,56 +698,31 @@
 		</div>
 	{/if}
 
-	<div
-		class="pointer-events-none absolute z-30 overflow-hidden"
-		class:invisible={!liveChatLayerVisible}
+	<WorkspaceConversationHost
+		surfaceId={composerPlacement?.surface.id}
+		fallbackSurfaceId={fallbackChatSurfaceId}
+		host={composerBound && composerPlacement ? (composerPlacement.windowId ?? 'mobile') : null}
+		visible={liveChatLayerVisible}
 		style={liveLayerRectStyle}
-		aria-hidden={!liveChatLayerVisible}
-		inert={!liveChatLayerVisible}
+		topPx={composerPlacement && !isMobile ? titlebarMetrics.heightPx : undefined}
+		leftSeparator={composerHasLeftSeparator}
+		rightSeparator={composerHasRightSeparator}
 	>
-		<div
-			class={cn(
-				'pointer-events-none absolute overflow-visible',
-				composerPlacement && !isMobile ? 'inset-x-0 bottom-0' : 'inset-0',
-				composerHasLeftSeparator && 'any-pointer-coarse:ml-3',
-				composerHasRightSeparator && 'any-pointer-coarse:mr-3',
-			)}
-			style:top={composerPlacement && !isMobile ? `${titlebarMetrics.heightPx}px` : undefined}
-			data-workspace-live-chat-body
-			data-workspace-live-chat-body-top-px={composerPlacement && !isMobile
-				? titlebarMetrics.heightPx
-				: undefined}
-			data-workspace-surface-id={composerPlacement?.surface.id}
-			onpointerdowncapture={() => {
-				if (composerPlacement) workspace.noteSurfaceFocus(composerPlacement.surface.id);
-			}}
-			onfocusincapture={() => {
-				if (composerPlacement) workspace.noteSurfaceFocus(composerPlacement.surface.id);
-			}}
-			use:surfaceFrame={{
-				registry: surfaceFrames,
-				surfaceId: composerPlacement?.surface.id ?? fallbackChatSurfaceId,
-				host: composerBound && composerPlacement ? (composerPlacement.windowId ?? 'mobile') : null,
-				version: 0,
-			}}
-		>
-			<ChatSurface
-				{isMobile}
-				isVisible={composerBound}
-				isInteractive={liveChatLayerVisible && workspace.isChatInteractive}
-				{onRegisterReload}
-				onRegisterUserMessageNavigator={(command: UserMessageNavigatorRegistration) =>
-					(openUserMessageNavigator = command)}
-				onRegisterAppendToDraft={(append) => (chatDraftAppend = append)}
-				onRegisterPanelActions={(actions) => (conversationPanelActions = actions)}
-				onComposerHeightChange={(height) => (composerInsetPx = height)}
-				onComposerNoticeChange={(notice) => (composerNotice = notice)}
-				{subagentToolbar}
-				{chatActions}
-				transcriptCache={chatTranscriptCache}
-			/>
-		</div>
-	</div>
+		<ChatSurface
+			{isMobile}
+			isVisible={composerBound}
+			isInteractive={liveChatLayerVisible && workspace.isChatInteractive}
+			{onRegisterReload}
+			onRegisterUserMessageNavigator={(command: UserMessageNavigatorRegistration) =>
+				(openUserMessageNavigator = command)}
+			onRegisterAppendToDraft={(append) => (chatDraftAppend = append)}
+			onRegisterPanelActions={(actions) => (conversationPanelActions = actions)}
+			onComposerHeightChange={(height) => (composerInsetPx = height)}
+			onComposerNoticeChange={(notice) => (composerNotice = notice)}
+			{chatActions}
+			transcriptCache={chatTranscriptCache}
+		/>
+	</WorkspaceConversationHost>
 
 	{#if isMobile}
 		{#each renderedMobilePresentations as item (`${item.presentation}:${item.surfaceId}`)}
@@ -757,7 +731,6 @@
 	{/if}
 	{#if highlightedWindow}
 		{@const rect = highlightedWindow.rect}
-		<!-- Covers the shared separators' pixels instead of drawing a second inset line. -->
 		<div
 			data-workspace-window-active-border={highlightedWindow.workspaceWindow.id}
 			aria-hidden="true"
@@ -774,7 +747,11 @@
 
 {#if gitBranchActions.showNewBranchModal}
 	<NewBranchModal
-		contextKey={JSON.stringify([gitBranchActions.executorId, gitBranchActions.newBranchEffectiveProjectKey, gitBranchActions.newBranchSurfaceId])}
+		contextKey={JSON.stringify([
+			gitBranchActions.executorId,
+			gitBranchActions.newBranchEffectiveProjectKey,
+			gitBranchActions.newBranchSurfaceId,
+		])}
 		currentBranch={gitBranchActions.newBranchCurrentBranch || 'HEAD'}
 		newBranchName={gitBranchActions.newBranchName}
 		refOptions={gitBranchActions.newBranchRefs}

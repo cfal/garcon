@@ -7,7 +7,7 @@ import {
   type BrowserContext,
   type Page,
 } from 'puppeteer-core';
-import type { ServerWsMessage } from '../../common/ws-events.js';
+import type { ServerWsMessage } from '../../contract/ws-events.js';
 import {
   createIntegrationFixture,
   type IntegrationFixture,
@@ -114,7 +114,6 @@ export class E2eFixture {
                 try {
                   scope.__garconSpaWsEvents?.push(JSON.parse(String(event.data)));
                 } catch {
-                  // Product code owns protocol validation; the fixture only records parseable events.
                 }
               });
             }

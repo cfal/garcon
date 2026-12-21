@@ -23,9 +23,8 @@ modules:
 - `transcript-lifecycle.test.ts` covers immediate input and steering durability,
   duplicate non-redispatch, observed order, start/resume session facts,
   interrupt/successor behavior, and crash non-recovery;
-- `legacy-history-adoption.test.ts` covers legacy absence, fail-closed import,
-  quarantine, native missing/read-failure/valid-empty behavior, and the
-  Direct/OpenCode source constraints represented by its registered drivers;
+- `native-history-import.test.ts` covers native missing/read-failure/valid-empty
+  Reload behavior, first-use forks, and Direct's provider-owned history;
 - `native-forking.test.ts` covers native point-fork fidelity for providers with
   that facet. For providers without native forking, it checks the selected ledger
   prefix reaches the model in a fresh session and excludes later source turns;
@@ -60,10 +59,12 @@ driver establishes provider-native barriers and translates provider requests;
 it does not choose an oracle.
 
 The reference scripted drivers are Claude, Codex, OpenCode, Pi, Antigravity,
-and the three Direct integrations. OpenCode's real-binary tier is Linux-only.
-Antigravity registers only when `ANTIGRAVITY_BIN` names the pinned `agy`
-binary, which CI installs; it has no history import facets, since it postdates
-the ledger and its native history cannot be parsed. New
+Vercel fx, and the three Direct integrations. OpenCode's real-binary tier is
+Linux-only. CI installs the pinned binaries for Antigravity and fx.
+Antigravity registers when `ANTIGRAVITY_BIN` names the pinned `agy` binary and
+exercises native history import and native forking. Vercel fx registers when
+`FX_BIN` names the pinned binary. It supports native history import and uses
+ledger-seeded handoffs for whole and point forks. New
 reference-tier integrations register in `drivers.ts`, after which every shared
 case runs automatically.
 
@@ -73,7 +74,7 @@ substring counts as occurrence identity.
 
 ## Remote Coverage
 
-CI runs SACS in-process and in both public dial directions. The shared
+CI runs SACS on the managed Local worker and in both public dial directions. The shared
 `test:server:lane` inventory runs provider-specific permission, escalation,
 queue, compaction, and shutdown suites on the same three backends, using pinned
 CLIs and synthetic model endpoints. Each server lane is sharded four ways;

@@ -19,6 +19,28 @@ import {
 	type TransientFeedApplyResult,
 } from '$lib/chat/transcript/transient-feed-state.js';
 import { untrack } from 'svelte';
+import * as m from '$lib/paraglide/messages.js';
+import { PendingAgentHandoffStore } from './pending-agent-handoff-store.svelte.js';
+
+const EMPTY_PENDING_PERMISSIONS: readonly PendingPermissionRequest[] = Object.freeze([]);
+
+function planExitsWithoutControls(
+	requests: readonly PendingPermissionRequest[],
+): PendingPermissionRequest[] {
+	return requests.filter(
+		(request) => request.requestedTool.type === 'exit-plan-mode-tool-use' && !request.control,
+	);
+}
+
+function pruneByChatId<T>(records: Record<string, T>, removed: (chatId: string) => boolean): Record<string, T> {
+	let retained = records;
+	for (const chatId of Object.keys(records)) {
+		if (!removed(chatId)) continue;
+		if (retained === records) retained = { ...records };
+		delete retained[chatId];
+	}
+	return retained;
+}
 
 export type PendingPermissionRequestUpdate =
 	| PendingPermissionRequest[]
@@ -32,6 +54,7 @@ export type ExecutionResponseReceiver = Pick<ConversationUiPort,
 	'setExecutionControlFromLiveUpdate' | 'setExecutionControlFromRefresh' | 'setTransientFeedFromSnapshot'>;
 
 export interface ConversationUiPort {
+	readonly pendingAgentHandoffs: PendingAgentHandoffStore;
 	readonly pendingPermissionRequests: PendingPermissionRequest[];
 	pendingViewChat: PendingViewChat | null;
 	readonly previousPermissionMode: PermissionMode | null;
@@ -52,7 +75,7 @@ export interface ConversationUiPort {
 	finishPlanModeForChat(chatId: string): PermissionMode | null;
 	getExecutionControl(chatId: string | null | undefined): ChatExecutionControlState | null;
 	markExecutionControlSocketDisconnected(): void;
-	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): boolean;
+	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): 'current' | 'restart' | null;
 	acceptsExecutionControlSocketObservation(serverInstanceId: string, startedAt: number): boolean;
 	isExecutionControlSocketInstanceConfirmed(serverInstanceId: string): boolean;
 	setExecutionControlFromLiveUpdate(chatId: string, control: ChatExecutionControlState): void;
@@ -68,21 +91,25 @@ export interface ConversationUiPort {
 }
 
 export class ConversationUiState implements ConversationUiPort {
+	readonly pendingAgentHandoffs = new PendingAgentHandoffStore();
 	pendingViewChat = $state<PendingViewChat | null>(null);
-	private executionControlByChatId = $state<Record<string, ChatExecutionControlState>>({});
+	private executionControlByChatId = $state.raw<Record<string, ChatExecutionControlState>>({});
 	private transientFeedByChatId = $state.raw<Record<string, ChatTransientFeedSnapshot>>({});
 	private pendingPermissionRequestsByChatId = $state.raw<
 		Record<string, PendingPermissionRequest[]>
 	>({});
-	private unassignedPendingPermissionRequests = $state<PendingPermissionRequest[]>([]);
+	private unassignedPendingPermissionRequests = $state.raw<PendingPermissionRequest[]>([]);
 	private previousPermissionModeByChatId = $state.raw<Record<string, PermissionMode>>({});
 	private unassignedPreviousPermissionMode = $state<PermissionMode | null>(null);
 	private activeTransientChatId = $state<string | null>(null);
+	#observedChatIds: ReadonlySet<string> = new Set();
 	private readonly executionControlAuthority = new ExecutionControlInstanceAuthority();
 
-	constructor(private readonly onExecutionControlChanged?: (
-		chatId: string, control: ChatExecutionControlState | null,
-	) => void) {}
+	constructor(
+		private readonly onExecutionControlChanged?: (chatId: string, control: ChatExecutionControlState | null) => void,
+		private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void,
+		private readonly onSteerNotice?: (chatId: string, kind: 'warning' | 'error', text: string) => void,
+	) {}
 
 	get pendingPermissionRequests(): PendingPermissionRequest[] {
 		const chatId = this.activeTransientChatId;
@@ -128,18 +155,11 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	clearTurnPermissionRequests(): void {
-		const chatId = this.activeTransientChatId;
-		if (chatId) {
-			this.clearTurnPermissionRequestsForChat(chatId);
-			return;
-		}
-		this.unassignedPendingPermissionRequests = this.unassignedPendingPermissionRequests.filter(
-			(request) => request.requestedTool.type === 'exit-plan-mode-tool-use',
-		);
+		this.setPendingPermissionRequests(planExitsWithoutControls);
 	}
 
 	pendingPermissionsFor(chatId: string): readonly PendingPermissionRequest[] {
-		return this.pendingPermissionRequestsByChatId[chatId] ?? [];
+		return this.pendingPermissionRequestsByChatId[chatId] ?? EMPTY_PENDING_PERMISSIONS;
 	}
 
 	updatePendingPermissionsForChat(chatId: string, update: PendingPermissionRequestUpdate): void {
@@ -154,9 +174,7 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	clearTurnPermissionRequestsForChat(chatId: string): void {
-		this.updatePendingPermissionsForChat(chatId, (requests) =>
-			requests.filter((request) => request.requestedTool.type === 'exit-plan-mode-tool-use'),
-		);
+		this.updatePendingPermissionsForChat(chatId, planExitsWithoutControls);
 	}
 
 	setPendingViewChat(chat: PendingViewChat | null): void {
@@ -213,9 +231,9 @@ export class ConversationUiState implements ConversationUiPort {
 		return this.executionControlAuthority.acceptsSocketObservation(serverInstanceId, startedAt);
 	}
 
-	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): boolean {
+	confirmExecutionControlSocketInstance(serverInstanceId: string, probeStartedAt?: number): 'current' | 'restart' | null {
 		const decision = this.executionControlAuthority.confirmSocketInstance(serverInstanceId, probeStartedAt);
-		if (!decision) return false;
+		if (!decision) return null;
 		if (decision.kind === 'replace') {
 			this.#clearExecutionControls();
 			this.transientFeedByChatId = {};
@@ -224,7 +242,8 @@ export class ConversationUiState implements ConversationUiPort {
 			this.unassignedPendingPermissionRequests = [];
 			this.unassignedPreviousPermissionMode = null;
 		}
-		return true;
+		this.onSocketInstanceConfirmed?.(serverInstanceId);
+		return decision.restarted ? 'restart' : 'current';
 	}
 
 	isExecutionControlSocketInstanceConfirmed(serverInstanceId: string): boolean {
@@ -247,7 +266,6 @@ export class ConversationUiState implements ConversationUiPort {
 				const current = this.getTransientFeed(snapshot.chatId);
 				const capturedView = captured?.serverInstanceId === snapshot.serverInstanceId ? captured.transcriptViewId : undefined;
 				const currentView = current?.serverInstanceId === snapshot.serverInstanceId ? current.transcriptViewId : undefined;
-				// Same-view responses still converge through the feed's revision ordering.
 				if (currentView !== capturedView && currentView !== snapshot.transcriptViewId) return { kind: 'stale' };
 				return this.setTransientFeedFromSnapshot(snapshot);
 			},
@@ -275,8 +293,23 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	#installExecutionControl(chatId: string, control: ChatExecutionControlState): void {
+		const previous = this.executionControlByChatId[chatId];
 		this.executionControlByChatId = { ...this.executionControlByChatId, [chatId]: control };
+
+		this.pendingAgentHandoffs.observeQueue(chatId, control.queue);
 		this.onExecutionControlChanged?.(chatId, control);
+		if (!this.onSteerNotice || previous?.serverInstanceId !== control.serverInstanceId) return;
+		for (const dispatch of control.queue.recentlyDispatched) {
+			if (dispatch.steerOutcome !== 'not-sent' && dispatch.steerOutcome !== 'unknown') continue;
+			if (previous.queue.recentlyDispatched.some(item =>
+				item.entryId === dispatch.entryId && item.revision === dispatch.revision
+			)) continue;
+			if (dispatch.steerOutcome === 'not-sent') {
+				this.onSteerNotice(chatId, 'error', m.chat_notice_pending_steer_not_sent());
+			} else {
+				this.onSteerNotice(chatId, 'warning', m.chat_notice_pending_steer_unknown());
+			}
+		}
 	}
 
 	#clearExecutionControls(): void {
@@ -325,6 +358,11 @@ export class ConversationUiState implements ConversationUiPort {
 	}
 
 	pruneExecutionControls(activeChatIds: ReadonlySet<string>): void {
+		const removed = (chatId: string) => this.#observedChatIds.has(chatId) && !activeChatIds.has(chatId);
+		this.transientFeedByChatId = pruneByChatId(this.transientFeedByChatId, removed);
+		this.pendingPermissionRequestsByChatId = pruneByChatId(this.pendingPermissionRequestsByChatId, removed);
+		this.previousPermissionModeByChatId = pruneByChatId(this.previousPermissionModeByChatId, removed);
+		this.#observedChatIds = activeChatIds;
 		const staleIds = Object.keys(this.executionControlByChatId).filter(
 			(chatId) => !activeChatIds.has(chatId),
 		);
@@ -417,12 +455,10 @@ export class ConversationUiState implements ConversationUiPort {
 		const snapshot = this.getTransientFeed(chatId);
 		if (!snapshot) return;
 		const transientPermissions = pendingPermissionsFromTransientFeed(snapshot);
-		const exitPlanPermissions = this.pendingPermissionsFor(chatId).filter(
-			(request) => request.requestedTool.type === 'exit-plan-mode-tool-use',
-		);
+		const localPlanExits = planExitsWithoutControls(this.pendingPermissionsFor(chatId));
 		this.#setPendingPermissionsForChat(
 			chatId,
-			this.#mergePermissionRequests(exitPlanPermissions, transientPermissions),
+			this.#mergePermissionRequests(localPlanExits, transientPermissions),
 		);
 	}
 

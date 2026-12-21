@@ -30,7 +30,7 @@
 	const catalog = new ModelCatalogStore();
 	setModelCatalog(catalog);
 	const snapshot = () => ({
-		providers: apiProviderCatalog,
+		providers: apiProviderCatalog.map(profile => ({ proxy: { mode: 'inherit' as const }, ...profile })),
 		assignments: {
 			revision: 0,
 			assignments: assignments ?? { local: apiProviderCatalog.map((profile) => profile.id) },

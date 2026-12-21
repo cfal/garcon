@@ -1,15 +1,18 @@
 import { expect, test } from 'bun:test';
 import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutorsChangedMessage } from '../../../common/ws-events.js';
-import type { AgentHandoffRequest } from '../../../common/chat-command-contracts.js';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import type { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
+import type { AgentHandoffRequest } from '../../../contract/chat-command-contracts.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { executionBackend as selectedExecutionBackend } from '../../support/execution-backend.js';
+import { waitForReloadIdleActivity } from '../../support/reload-activity-barrier.js';
 
-for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'in-process')) {
+const LINK_FAILURE_NOTICE_MS = 1_000;
+
+for (const executionBackend of [selectedExecutionBackend()].filter(backend => backend !== 'local')) {
   test(`Shell output and side effects survive reconnect without replay (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -29,16 +32,22 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
         expect(await readFile(join(executionDirs.project, 'executions'), 'utf8')).toBe('once');
         expect((await client.getMessages(chatId)).messages.some(row => row.message.type === 'command-output')).toBe(false);
         const cursor = client.markEvents();
-        proxy!.refuseConnections();
+        proxy!.holdConnections();
         proxy!.disconnect();
+        await client.waitForEvent(
+          (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
+            && event.executors.some(executor => executor.id === client.executorId && executor.lastError !== null),
+          'executor link failure notice', { afterIndex: cursor, timeoutMs: 20_000 },
+        );
+        const failureNoticedAt = performance.now();
         await client.waitForEvent(
           (event): event is ExecutorsChangedMessage => event.type === 'executors-changed'
             && event.executors.some(executor => executor.id === client.executorId && executor.availability === 'reconnecting'),
           'executor reconnecting', { afterIndex: cursor, timeoutMs: 20_000 },
         );
+        proxy!.releaseConnections();
+        await waitForExecutorReconnect(fixture, cursor, { bulkReady: true });
         await writeFile(join(executionDirs.project, 'release'), '');
-        proxy!.acceptConnections();
-        await waitForExecutorReconnect(fixture, cursor);
         expect((await client.waitForTurnTerminal(chatId, started.turnId, { afterIndex: cursor })).type).toBe('agent-run-finished');
         await client.waitForProcessing(chatId, false);
         expect(await readFile(join(executionDirs.project, 'executions'), 'utf8')).toBe('once');
@@ -46,7 +55,9 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
           .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
         expect(before.flatMap(message => message.type === 'command-output' && message.channel === 'stdout'
           ? [message.content] : []).join('')).toBe('readyretained');
+        await Bun.sleep(Math.max(0, failureNoticedAt + LINK_FAILURE_NOTICE_MS - performance.now()));
         await fixture.crashAndRestartExecutorWorker();
+        const reloadCursor = client.markEvents();
         await client.reloadChat(chatId);
         const after = (await client.getMessages(chatId)).messages.map(row => row.message)
           .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
@@ -54,6 +65,9 @@ for (const executionBackend of [selectedExecutionBackend()].filter(backend => ba
         expect(await readFile(join(executionDirs.project, 'executions'), 'utf8')).toBe('once');
         expect(fixture.fakeProviders.openAi.requests()).toHaveLength(0);
         expect(fixture.fakeProviders.anthropic.requests()).toHaveLength(0);
+        if (process.env.GARCON_TEST_TRACE_DIR) {
+          await waitForReloadIdleActivity(client, chatId, reloadCursor);
+        }
       }, {
         executionBackend,
         interceptExecutorConnection: async url => { proxy = await tcpLinkProxy(url); return proxy.url; },

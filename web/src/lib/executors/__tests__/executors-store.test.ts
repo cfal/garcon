@@ -14,6 +14,7 @@ describe('ExecutorsStore', () => {
 			executors.applySnapshot([localExecutor, { ...remote, bulk: { availability, lastError: null } }]);
 			expect(executors.isReady(remote.id)).toBe(true);
 			expect(executors.filesAvailable(remote.id)).toBe(true);
+			expect(executors.scriptEvaluationAvailable(remote.id)).toBe(availability === 'ready');
 			expect(executors.gitAvailable(remote.id)).toBe(true);
 			expect(executors.gitContextKey(remote.id)).toBe(gitContext);
 			expect(executors.pathContextKey(remote.id)).toBe(pathContext);
@@ -24,6 +25,8 @@ describe('ExecutorsStore', () => {
 	it('changes path context only for the affected executor, including missed disconnects', () => {
 		const executors = new ExecutorsStore();
 		executors.applySnapshot([localExecutor, remoteExecutor]);
+		expect(executors.scriptEvaluationAvailable('local')).toBe(true);
+		expect(executors.scriptEvaluationAvailable(remoteExecutor.id)).toBe(false);
 		const local = executors.pathContextKey('local');
 		const initial = executors.pathContextKey(remoteExecutor.id);
 		executors.applySnapshot([localExecutor, { ...remoteExecutor, label: 'Renamed' }]);
@@ -56,7 +59,7 @@ describe('ExecutorsStore', () => {
 		const services = localExecutor.executorServices;
 		executors.applySnapshot([
 			localExecutor,
-			{ ...remoteExecutor, executorServices: { ...services, directoryCreation: false } },
+			{ ...remoteExecutor, executorServices: { ...services, directoryCreation: false, browser: false, scriptEvaluation: false } },
 		]);
 		expect(executors.supportsDirectoryCreation('local')).toBe(true);
 		expect(executors.filesAvailable(remoteExecutor.id)).toBe(true);

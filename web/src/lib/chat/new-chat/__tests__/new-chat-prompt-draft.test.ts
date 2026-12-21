@@ -7,7 +7,6 @@ function image(name: string): File {
 	return new File(['image'], name, { type: 'image/png' });
 }
 
-// Each store is one tab, or one page load of the same tab; each draft is one mount of the form.
 function openForm(tab: NewChatPromptDraftStore, prefill = '', prospectiveChatId?: ChatId) {
 	const draft = new NewChatPromptDraft(tab);
 	return { draft, seeded: draft.seed(prefill, prospectiveChatId) };

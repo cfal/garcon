@@ -1,0 +1,542 @@
+use std::{
+    convert::Infallible,
+    future::{Future, poll_fn},
+    pin::Pin,
+    task::{Context, Poll, Waker},
+    time::Duration,
+};
+
+use crate::{
+    log::{Logger, create_logger},
+    performance_clock::performance_now_ms,
+};
+use tokio::{
+    task::{JoinHandle, spawn_local},
+    time::{Sleep, sleep},
+};
+
+const STEP_BUDGET: Duration = Duration::from_millis(10);
+const SLOW_STEP: Duration = Duration::from_millis(50);
+const TIMER_TURN: Duration = Duration::from_millis(1);
+
+pub async fn microtask_hop() {
+    let mut hopped = false;
+    poll_fn(|cx| {
+        if hopped {
+            return Poll::Ready(());
+        }
+        hopped = true;
+        cx.waker().wake_by_ref();
+        Poll::Pending
+    })
+    .await;
+}
+
+pub fn spawn_started<F>(future: F) -> JoinHandle<F::Output>
+where
+    F: Future + 'static,
+    F::Output: 'static,
+{
+    let mut future = Box::pin(future);
+    let poll = {
+        let mut start = tokio::task::unconstrained(future.as_mut());
+        Pin::new(&mut start).poll(&mut Context::from_waker(Waker::noop()))
+    };
+    match poll {
+        Poll::Ready(value) => spawn_local(async move { value }),
+        Poll::Pending => spawn_local(future),
+    }
+}
+
+pub async fn yield_to_event_loop() {
+    let _ = tokio::spawn(tokio::task::yield_now()).await;
+}
+
+type SlowStepReporter = dyn Fn(&str, f64);
+
+fn log_slow_step(operation: &str, step_ms: f64) {
+    create_logger("server").warn(&format!(
+        "Slow step, operation: {operation}, stepMs: {}",
+        garcon_js::math_round(step_ms),
+    ));
+}
+
+pub struct EventLoopSteps {
+    operation: String,
+    report_slow_step: Box<SlowStepReporter>,
+    now_ms: Box<dyn Fn() -> f64>,
+    step_start: f64,
+    step_end: f64,
+    holding: Pin<Box<Sleep>>,
+}
+
+impl EventLoopSteps {
+    pub fn new(operation: impl Into<String>) -> Self {
+        Self::with_clock(operation, performance_now_ms)
+    }
+
+    pub fn with_clock(operation: impl Into<String>, now_ms: impl Fn() -> f64 + 'static) -> Self {
+        Self::with_clock_and_reporter(operation, now_ms, log_slow_step)
+    }
+
+    fn with_clock_and_reporter(
+        operation: impl Into<String>,
+        now_ms: impl Fn() -> f64 + 'static,
+        report_slow_step: impl Fn(&str, f64) + 'static,
+    ) -> Self {
+        let step_start = now_ms();
+        Self {
+            operation: operation.into(),
+            report_slow_step: Box::new(report_slow_step),
+            now_ms: Box::new(now_ms),
+            step_start,
+            step_end: step_start + STEP_BUDGET.as_secs_f64() * 1000.0,
+            holding: holding_probe(),
+        }
+    }
+
+    pub fn due(&self) -> bool {
+        (self.now_ms)() >= self.step_end
+    }
+
+    pub async fn next(&mut self) {
+        if !self.due() {
+            return;
+        }
+        let step_ms = (self.now_ms)() - self.step_start;
+        if step_ms >= SLOW_STEP.as_secs_f64() * 1000.0 && !self.holding.is_elapsed() {
+            (self.report_slow_step)(&self.operation, step_ms);
+        }
+        yield_to_event_loop().await;
+        self.step_start = (self.now_ms)();
+        self.step_end = self.step_start + STEP_BUDGET.as_secs_f64() * 1000.0;
+        self.holding = holding_probe();
+    }
+
+    pub async fn for_each<T>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+        mut visit: impl FnMut(T),
+    ) {
+        let result = self
+            .try_for_each(items, |item| {
+                visit(item);
+                Ok::<_, Infallible>(())
+            })
+            .await;
+        match result {
+            Ok(()) => {}
+            Err(impossible) => match impossible {},
+        }
+    }
+
+    pub async fn try_for_each<T, E>(
+        &mut self,
+        items: impl IntoIterator<Item = T>,
+        mut visit: impl FnMut(T) -> Result<(), E>,
+    ) -> Result<(), E> {
+        for item in items {
+            visit(item)?;
+            if self.due() {
+                self.next().await;
+            }
+        }
+        Ok(())
+    }
+}
+
+fn holding_probe() -> Pin<Box<Sleep>> {
+    let mut timer = Box::pin(sleep(TIMER_TURN));
+    let mut register = tokio::task::unconstrained(timer.as_mut());
+    let _ = Pin::new(&mut register).poll(&mut Context::from_waker(Waker::noop()));
+    timer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::{
+        cell::{Cell, RefCell},
+        io::Write,
+        pin::pin,
+        rc::Rc,
+    };
+    use tokio::{io::AsyncReadExt, net::TcpListener, sync::oneshot, task::LocalSet};
+
+    async fn hop_order(hop: impl Future<Output = ()> + 'static) -> Vec<&'static str> {
+        LocalSet::new()
+            .run_until(async {
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let mut peer =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let order = Rc::new(RefCell::new(Vec::new()));
+                let (armed, waiting) = oneshot::channel();
+                let reader = tokio::task::spawn_local({
+                    let order = order.clone();
+                    async move {
+                        let mut byte = [0];
+                        let mut read = pin!(socket.read_exact(&mut byte));
+                        assert!(futures::poll!(&mut read).is_pending());
+                        armed.send(()).unwrap();
+                        read.await.unwrap();
+                        order.borrow_mut().push("I/O");
+                    }
+                });
+                waiting.await.unwrap();
+
+                let task = tokio::task::spawn_local({
+                    let order = order.clone();
+                    async move {
+                        order.borrow_mut().push("before hop");
+                        peer.write_all(b"x").unwrap();
+                        hop.await;
+                        order.borrow_mut().push("after hop");
+                    }
+                });
+                for name in ["first queued", "second queued"] {
+                    let order = order.clone();
+                    tokio::task::spawn_local(async move { order.borrow_mut().push(name) });
+                }
+                task.await.unwrap();
+                reader.await.unwrap();
+                order.take()
+            })
+            .await
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn microtask_hop_resumes_after_queued_local_work_but_before_later_socket_io() {
+        assert_eq!(
+            hop_order(microtask_hop()).await,
+            [
+                "before hop",
+                "first queued",
+                "second queued",
+                "after hop",
+                "I/O"
+            ],
+        );
+        assert_eq!(
+            hop_order(tokio::task::yield_now()).await,
+            [
+                "before hop",
+                "first queued",
+                "second queued",
+                "I/O",
+                "after hop"
+            ],
+        );
+    }
+
+    #[tokio::test(flavor = "current_thread")]
+    async fn spawn_started_runs_the_prefix_before_the_caller_continues_and_later_socket_io() {
+        LocalSet::new()
+            .run_until(async {
+                let listener = TcpListener::bind(("127.0.0.1", 0)).await.unwrap();
+                let mut peer =
+                    std::net::TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+                let (mut socket, _) = listener.accept().await.unwrap();
+                let started = Rc::new(Cell::new(false));
+                let (armed, waiting) = oneshot::channel();
+                let (release, continuation) = oneshot::channel();
+                let reader = spawn_local({
+                    let started = started.clone();
+                    async move {
+                        let mut byte = [0];
+                        let mut read = pin!(socket.read_exact(&mut byte));
+                        assert!(futures::poll!(&mut read).is_pending());
+                        armed.send(()).unwrap();
+                        read.await.unwrap();
+                        assert!(started.get(), "later I/O must see the prefix's effect");
+                        release.send(()).unwrap();
+                    }
+                });
+                waiting.await.unwrap();
+
+                let task = spawn_started({
+                    let started = started.clone();
+                    async move {
+                        started.set(true);
+                        continuation.await.unwrap();
+                    }
+                });
+                assert!(started.get(), "the caller must see the prefix's effect");
+                peer.write_all(b"x").unwrap();
+                reader.await.unwrap();
+                task.await.unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn spawn_started_returns_a_value_ready_in_the_prefix() {
+        LocalSet::new()
+            .run_until(async {
+                let value = Rc::new(42);
+                let output = spawn_started({
+                    let value = value.clone();
+                    async move { value }
+                });
+                assert!(Rc::ptr_eq(&output.await.unwrap(), &value));
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn spawn_started_progresses_after_a_wake_during_the_prefix() {
+        LocalSet::new()
+            .run_until(async {
+                let mut woke = false;
+                let task = spawn_started(poll_fn(move |cx| {
+                    if woke {
+                        return Poll::Ready(42);
+                    }
+                    woke = true;
+                    cx.waker().wake_by_ref();
+                    Poll::Pending
+                }));
+                assert_eq!(
+                    tokio::time::timeout(Duration::from_secs(1), task)
+                        .await
+                        .expect("the inline wake must not strand the task")
+                        .unwrap(),
+                    42
+                );
+            })
+            .await;
+    }
+
+    #[tokio::test]
+    async fn spawn_started_finishes_the_prefix_after_the_caller_spends_its_cooperative_budget() {
+        LocalSet::new()
+            .run_until(async {
+                tokio::task::spawn_local(async {
+                    let lock = tokio::sync::Mutex::new(());
+                    let locked = Rc::new(Cell::new(false));
+                    for _ in 0..128 {
+                        let mut guard = pin!(lock.lock());
+                        assert!(futures::poll!(&mut guard).is_ready());
+                    }
+                    assert!(!tokio::task::coop::has_budget_remaining());
+                    let task = spawn_started({
+                        let locked = locked.clone();
+                        async move {
+                            let _guard = lock.lock().await;
+                            locked.set(true);
+                            std::future::pending::<()>().await;
+                        }
+                    });
+                    assert!(
+                        locked.get(),
+                        "the prefix must pass the uncontended lock without budget"
+                    );
+                    task.abort();
+                })
+                .await
+                .unwrap();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn yielding_does_not_wait_for_a_timer_deadline() {
+        let before = tokio::time::Instant::now();
+        LocalSet::new().run_until(yield_to_event_loop()).await;
+        assert_eq!(tokio::time::Instant::now(), before);
+    }
+
+    #[tokio::test]
+    async fn yielding_polls_the_driver_for_a_pending_timer() {
+        LocalSet::new()
+            .run_until(async {
+                tokio::task::spawn_local(async {
+                    let timer = holding_probe();
+                    std::thread::sleep(Duration::from_millis(10));
+                    assert!(!timer.is_elapsed(), "the driver has not run");
+                    yield_to_event_loop().await;
+                    assert!(timer.is_elapsed(), "the driver polled the due timer");
+                })
+                .await
+                .unwrap();
+            })
+            .await;
+    }
+
+    fn steps(operation: &str, now: &Rc<Cell<f64>>) -> EventLoopSteps {
+        let clock = now.clone();
+        EventLoopSteps::with_clock(operation, move || clock.get())
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn visits_every_item_in_order_while_bounding_each_step_by_elapsed_time() {
+        LocalSet::new()
+            .run_until(async {
+                let now = Rc::new(Cell::new(0.0));
+                let counts = Rc::new(RefCell::new(Vec::new()));
+                let ticks = counts.clone();
+                let probe_time = now.clone();
+                let probe = tokio::task::spawn_local(async move {
+                    for _ in 0..60 {
+                        tokio::task::yield_now().await;
+                        ticks.borrow_mut().push(probe_time.get());
+                    }
+                });
+                let mut visited = Vec::new();
+                steps("synthetic-pass", &now)
+                    .for_each(0..60, |item| {
+                        visited.push(item);
+                        now.set(now.get() + 2.0);
+                    })
+                    .await;
+                yield_to_event_loop().await;
+                probe.abort();
+                assert_eq!(visited, (0..60).collect::<Vec<_>>());
+                let ticks = counts.borrow();
+                assert!(ticks.len() > 2, "bulk work must let other local tasks run");
+                assert!(ticks.windows(2).all(|tick| tick[1] - tick[0] <= 20.0));
+                assert!(ticks.last().is_some_and(|tick| now.get() - tick <= 20.0));
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn finishes_cheap_work_without_yielding() {
+        LocalSet::new()
+            .run_until(async {
+                let ran = Rc::new(Cell::new(false));
+                let flag = ran.clone();
+                let probe = tokio::task::spawn_local(async move { flag.set(true) });
+                let now = Rc::new(Cell::new(0.0));
+                steps("synthetic-pass", &now)
+                    .for_each([1, 2, 3], |_| {})
+                    .await;
+                assert!(!ran.get());
+                probe.abort();
+            })
+            .await;
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn consecutive_passes_on_shared_steps_yield_once_their_combined_work_uses_the_budget() {
+        LocalSet::new()
+            .run_until(async {
+                let ran = Rc::new(Cell::new(false));
+                let flag = ran.clone();
+                let probe = tokio::task::spawn_local(async move { flag.set(true) });
+                let now = Rc::new(Cell::new(0.0));
+                let mut steps = steps("synthetic-passes", &now);
+                steps.for_each([1, 2], |_| now.set(now.get() + 4.0)).await;
+                assert!(!ran.get());
+                steps.for_each([3], |_| now.set(now.get() + 4.0)).await;
+                assert!(ran.get());
+                assert!(!steps.due());
+                probe.await.unwrap();
+            })
+            .await;
+    }
+
+    type StepHistory = Rc<RefCell<Vec<(String, f64)>>>;
+
+    fn recording_steps(operation: &str, now: &Rc<Cell<f64>>) -> (EventLoopSteps, StepHistory) {
+        let history = Rc::new(RefCell::new(Vec::new()));
+        let writes = history.clone();
+        let clock = now.clone();
+        let steps = EventLoopSteps::with_clock_and_reporter(
+            operation,
+            move || clock.get(),
+            move |operation, ms| writes.borrow_mut().push((operation.to_owned(), ms)),
+        );
+        (steps, history)
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn step_budget_restarts_at_the_fractional_yield_time() {
+        let now = Rc::new(Cell::new(0.25));
+        let mut steps = steps("synthetic-pass", &now);
+        now.set(10.125);
+        assert!(!steps.due());
+        now.set(10.25);
+        assert!(steps.due());
+        now.set(11.5);
+        steps.next().await;
+        now.set(21.375);
+        assert!(!steps.due());
+        now.set(21.5);
+        assert!(steps.due());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn reports_a_step_that_held_the_event_loop_past_the_slow_step_limit_with_its_operation() {
+        let now = Rc::new(Cell::new(0.0));
+        let (mut steps, history) = recording_steps("synthetic-slow-pass", &now);
+        now.set(49.875);
+        steps.next().await;
+        assert!(history.borrow().is_empty());
+        now.set(99.875);
+        steps.next().await;
+        assert_eq!(*history.borrow(), [("synthetic-slow-pass".into(), 50.0)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn does_not_report_a_long_step_that_let_the_event_loop_run_while_it_waited() {
+        let now = Rc::new(Cell::new(0.0));
+        let (mut steps, history) = recording_steps("synthetic-waiting-pass", &now);
+        sleep(Duration::from_millis(60)).await;
+        now.set(60.0);
+        steps.next().await;
+        assert!(history.borrow().is_empty());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn interleaved_operations_keep_their_own_slow_step_reporters() {
+        let now = Rc::new(Cell::new(0.0));
+        let (mut first, first_history) = recording_steps("first", &now);
+        let (mut second, second_history) = recording_steps("second", &now);
+        now.set(50.0);
+        first.next().await;
+        assert!(second_history.borrow().is_empty());
+        drop(first);
+        now.set(75.0);
+        second.next().await;
+        assert_eq!(*first_history.borrow(), [("first".into(), 50.0)]);
+        assert_eq!(*second_history.borrow(), [("second".into(), 75.0)]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn visit_failure_stops_before_the_next_item() {
+        let now = Rc::new(Cell::new(0.0));
+        let mut visited = Vec::new();
+        let failure = steps("synthetic-pass", &now)
+            .try_for_each(0..3, |item| {
+                visited.push(item);
+                if item == 1 { Err("synthetic") } else { Ok(()) }
+            })
+            .await;
+        assert_eq!(failure, Err("synthetic"));
+        assert_eq!(visited, [0, 1]);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_due_step_lets_a_ready_socket_progress() {
+        LocalSet::new()
+            .run_until(async {
+                let listener = tokio::net::TcpListener::bind(("0.0.0.0", 0)).await.unwrap();
+                let port = listener.local_addr().unwrap().port();
+                let _peer = std::net::TcpStream::connect(("127.0.0.1", port)).unwrap();
+                let (accepted, mut done) = tokio::sync::oneshot::channel();
+                let accept = tokio::task::spawn_local(async move {
+                    let _socket = listener.accept().await.unwrap();
+                    accepted.send(()).unwrap();
+                });
+                let now = Rc::new(Cell::new(0.0));
+                let mut steps = steps("synthetic-socket-readiness", &now);
+                now.set(10.0);
+                steps.next().await;
+                done.try_recv()
+                    .expect("socket progresses during a due step");
+                accept.await.unwrap();
+            })
+            .await;
+    }
+}

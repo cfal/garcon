@@ -1,0 +1,163 @@
+class _g_ref:
+    def __init__(self, key, display=None):
+        self._g_display = display
+        self._g_key = key
+
+_g_clear = _g_ref("")
+_g_silent = _g_ref("")
+_g_location = [1, 1]
+
+def _g_at(line, column, fn):
+    def invoke(*args, **kwargs):
+        _g_location[1] = column
+        _g_location[0] = line
+        return fn(*args, **kwargs)
+    return invoke
+
+def _g_fail(reason):
+    _g_error(reason, _g_location[0], _g_location[1])
+
+def _g_check(x, budget, depth, measured=None, saving=False):
+    if depth > 32 or budget[0] < 1:
+        _g_fail("persist" if saving else "limit")
+    budget[0] -= 1
+    t = type(x)
+    if t is _g_ref and len(budget) == 2 and x._g_display is not None:
+        budget[1] = True
+        budget[0] -= 18 + len(x._g_display)
+    elif t is str:
+        if len(x) > budget[0]:
+            _g_fail("persist" if saving else "limit")
+        budget[0] -= len(x.encode())
+    elif t is list or t is dict:
+        if measured is None:
+            measured = {}
+        prior = measured.get(depth)
+        if prior is not None and prior[0] is x:
+            budget[0] -= prior[1]
+            if budget[0] < 0:
+                _g_fail("persist" if saving else "limit")
+            return
+        before = budget[0]
+        for k in x:
+            if t is dict:
+                if type(k) is not str:
+                    _g_fail("persist" if saving else "invalid")
+                _g_check(k, budget, depth + 1, measured, saving)
+                _g_check(x[k], budget, depth + 1, measured, saving)
+            else:
+                _g_check(k, budget, depth + 1, measured, saving)
+        measured[depth] = (x, before - budget[0])
+    elif t is int:
+        if x < -9223372036854775808 or x > 9223372036854775807:
+            _g_fail("persist" if saving else "invalid")
+    elif t is not bool and t is not float:
+        _g_fail("persist" if saving else "invalid")
+    if budget[0] < 0:
+        _g_fail("persist" if saving else "limit")
+
+def _g_args(kind, name, args):
+    result = []
+    budget = _g_program if kind == "declaration" and name != "bundled_text" else [_g_limit]
+    for x in args:
+        if type(x) is _g_ref:
+            if not x._g_key:
+                _g_fail("invalid")
+            result.append(["ref", x._g_key])
+        else:
+            clear = []
+            if name == "tickets.update" and type(x) is dict and type(x.get("patch")) is dict:
+                for k in ["assignee", "parent_id"]:
+                    if x["patch"].get(k) is _g_clear:
+                        clear.append(k)
+                if clear:
+                    x = x.copy()
+                    x["patch"] = x["patch"].copy()
+                    for k in clear:
+                        x["patch"].pop(k)
+            if x is not None:
+                _g_check(x, budget, 0)
+            result.append(["data", x, clear])
+    return result
+
+def _g_answer(answer):
+    tag, value, extra = answer
+    if tag == "checkpoint":
+        ref = _g_ref(extra[0], extra[1])
+        if value is None:
+            return ref
+        value["checkpoint"] = ref
+    if tag == "ref":
+        return _g_ref(value)
+    if tag == "refs":
+        return [_g_ref(k) for k in extra]
+    if tag == "delivery":
+        return [value, [_g_ref(k) for k in extra]]
+    if tag == "result":
+        value["checkpoint"] = _g_ref(extra)
+    return value
+
+def _g_call(kind, name, receiver, args):
+    return _g_answer(_g_export(kind, name, None if receiver is None else receiver._g_key, _g_args(kind, name, args), _g_location[0], _g_location[1]))
+
+def _g_project(x):
+    if type(x) is _g_ref:
+        return {"$checkpoint": x._g_display}
+    if type(x) is list:
+        return [_g_project(v) for v in x]
+    if type(x) is dict:
+        return {k: _g_project(x[k]) for k in x}
+    return x
+
+def _g_finish(value, saved):
+    silent = value is _g_silent
+    if silent:
+        value = None
+    if value is not None:
+        budget = [_g_limit, False]
+        _g_check(value, budget, 0)
+        if budget[1]:
+            value = _g_project(value)
+    if saved is not None:
+        _g_check(saved, [_g_limit], 0, saving=True)
+    return [silent, value, saved]
+
+def _g_checked(line, column, fn):
+    def invoke(*args, **kwargs):
+        _g_location[1] = column
+        _g_location[0] = line
+        result = fn(*args, **kwargs)
+        _g_location[0] = 1
+        _g_location[1] = 1
+        return result
+    return invoke
+
+def _g_script_site(line, column, name, required):
+    def invoke(*args, **kwargs):
+        _g_location[1] = column
+        _g_location[0] = line
+        if len(args) > len(required):
+            _g_fail("invalid")
+        for i in range(len(args)):
+            key = required[i]
+            if key in kwargs:
+                _g_fail("invalid")
+            kwargs[key] = args[i]
+        result = _g_call("script", name, None, [kwargs])
+        _g_location[0] = 1
+        _g_location[1] = 1
+        return result
+    return invoke
+
+def _g_emit(*args):
+    return _g_call("emit", "emit_signal", None, args)
+
+def _g_str(x):
+    if type(x) is str or type(x) is int or type(x) is float or type(x) is bool:
+        return str(x)
+    _g_fail("invalid")
+
+def _g_number(x):
+    if type(x) is int or type(x) is float:
+        return x
+    _g_fail("invalid")

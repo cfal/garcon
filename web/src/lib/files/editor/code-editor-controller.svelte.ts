@@ -16,6 +16,7 @@ import {
 	Compartment,
 	Prec,
 	type Extension,
+	type StateEffect,
 	type Text,
 } from '@codemirror/state';
 import {
@@ -28,6 +29,7 @@ import {
 	moveLineDown,
 	moveLineUp,
 	defaultKeymap,
+	isolateHistory,
 	toggleComment,
 } from '@codemirror/commands';
 import {
@@ -61,13 +63,34 @@ import {
 	FileDocumentRuntime,
 	clampSelection,
 	documentPosition,
+	type FileDocumentRuntimeHost,
 	type FileDocumentViewAdapter,
 } from '$lib/files/editor/file-document-runtime.js';
 import { FileVimMode } from '$lib/files/editor/file-vim-mode.svelte.js';
 import { editorFont } from '$lib/theme/editor-font.js';
 import { SYSTEM_EDITOR_FONT } from '$lib/theme/fonts.js';
-import type { FileViewSession } from '$lib/files/sessions/file-view-session.svelte.js';
+import type { FileDocumentRuntimePort } from '$lib/files/documents/file-document-state.svelte.js';
 import { editorThemeExtension, type EditorThemeId } from '$lib/files/editor/editor-themes.js';
+
+export interface CodeEditorDocument extends FileDocumentRuntimeHost {
+	readonly editorRuntime: FileDocumentRuntimePort | null;
+}
+
+export interface CodeEditorViewState {
+	readonly id: string;
+	readonly document: CodeEditorDocument;
+	readonly content: string;
+	readonly relativePath: string;
+	readonly language?: string;
+	readonly readOnly: boolean;
+	readonly refreshing: boolean;
+	editorState: EditorState | null;
+	editorScrollSnapshot: StateEffect<unknown> | null;
+	textScrollLeft: number;
+	textScrollTop: number;
+	requestedLine: number | null;
+	requestedColumn: number | null;
+}
 
 export interface EditorPresentationSettings {
 	readonly editorThemeId: EditorThemeId;
@@ -108,6 +131,28 @@ export interface EditorStatusSnapshot {
 }
 
 const MIN_TOUCH_EDITOR_FONT_SIZE = 16;
+const editorChrome = EditorView.theme({
+	'&': { isolation: 'isolate' },
+	'.cm-content, .cm-gutters': {
+		fontSize: `max(${MIN_TOUCH_EDITOR_FONT_SIZE}px, var(--file-editor-font-size))`,
+	},
+	'.cm-panel input, .cm-panel select, .cm-panel button': {
+		fontSize: 'max(16px, calc(12px * var(--interface-font-scale, 1)))',
+	},
+	'.cm-panels': {
+		backgroundColor: 'hsl(var(--card))',
+		color: 'hsl(var(--foreground))',
+		fontFamily: 'var(--interface-font-override, var(--system-ui-font))',
+	},
+	'.cm-searchMatch': { backgroundColor: 'hsl(var(--accent) / 0.45)' },
+	'.cm-searchMatch.cm-searchMatch-selected': { outline: '2px solid hsl(var(--ring))' },
+	'@media (pointer: fine)': {
+		'.cm-content, .cm-gutters': { fontSize: 'var(--file-editor-font-size)' },
+		'.cm-panel input, .cm-panel select, .cm-panel button': {
+			fontSize: 'calc(12px * var(--interface-font-scale, 1))',
+		},
+	},
+});
 const INDENTATION_SAMPLE_LENGTH = 16 * 1024;
 const CONFIGURABLE_EDITOR_BINDINGS = new Set([
 	'Alt-ArrowUp',
@@ -161,13 +206,20 @@ const EDITOR_COMMANDS: Record<
 export class CodeEditorController {
 	readonly vim = new FileVimMode({
 		getView: () => this.#view,
-		undo: () => this.#runtime.undo(this.session.id),
-		redo: () => this.#runtime.redo(this.session.id),
+		undo: () => this.run('undo'),
+		redo: () => this.run('redo'),
 		save: () => this.onSave?.(),
 	});
 	#view: EditorView | null = null;
 	#languageCompartment = new Compartment();
 	#dynamicCompartment = new Compartment();
+	#presentation:
+		| (Omit<EditorPresentationSettings, 'vimMode'> & {
+				readOnly: boolean;
+				extensions: Extension[];
+		  })
+		| null = null;
+	#vimEnabled: boolean | null = null;
 	#languageGeneration = 0;
 	#rendererGeneration = 0;
 	#unregisterRuntime: (() => void) | null = null;
@@ -178,13 +230,18 @@ export class CodeEditorController {
 	#syntaxLabel = $state<string>(m.editor_status_plain_text());
 	readonly #handleScroll = (): void => {
 		const view = this.#view;
-		if (view) this.#captureScroll(view);
+		if (!view?.scrollDOM.isConnected) return;
+		if (this.session.textScrollTop !== view.scrollDOM.scrollTop ||
+			this.session.textScrollLeft !== view.scrollDOM.scrollLeft) {
+			this.#captureScroll(view);
+		}
 	};
 
 	constructor(
-		readonly session: FileViewSession,
+		readonly session: CodeEditorViewState,
 		private readonly settings: EditorPresentationSettings,
 		private readonly onSave?: () => void,
+		private readonly ownerExtensions: Extension = [],
 	) {
 		const existing = session.document.editorRuntime;
 		this.#runtime =
@@ -273,9 +330,15 @@ export class CodeEditorController {
 		if (this.#view) throw new Error('File editor renderer is already attached');
 		const lease = ++this.#rendererGeneration;
 		const storedState = this.session.editorState;
-		const editorState = storedState
+		let editorState = storedState
 			? this.#stateWithCanonicalDocument(storedState)
 			: this.createState(this.#runtime.canonicalState.doc);
+		const extensions = this.dynamicExtensions();
+		if (this.#dynamicCompartment.get(editorState) !== extensions) {
+			editorState = editorState.update({
+				effects: this.#dynamicCompartment.reconfigure(extensions),
+			}).state;
+		}
 		this.session.editorState = editorState;
 		const scrollSnapshot = this.session.editorScrollSnapshot;
 		const scrollLeft = this.session.textScrollLeft;
@@ -287,7 +350,7 @@ export class CodeEditorController {
 			dispatchTransactions: (transactions) => {
 				if (this.#view !== attachedView || lease !== this.#rendererGeneration) return;
 				if (
-					attachedView.state.readOnly &&
+					(attachedView.state.readOnly || this.#readOnly) &&
 					transactions.some((transaction) => transaction.docChanged)
 				)
 					return;
@@ -295,8 +358,8 @@ export class CodeEditorController {
 			},
 		});
 		this.#view = attachedView;
-		attachedView.scrollDOM.addEventListener('scroll', this.#handleScroll);
-		this.reconfigure();
+		attachedView.scrollDOM.addEventListener('scroll', this.#handleScroll, { passive: true });
+		this.#configureVim();
 		void this.applyLanguage();
 		attachedView.requestMeasure({
 			key: this,
@@ -338,17 +401,53 @@ export class CodeEditorController {
 		this.session.editorState = view.state;
 		view.destroy();
 		this.#view = null;
+		this.#vimEnabled = null;
 	}
 
 	reconfigure(): void {
-		this.#view?.dispatch({
-			effects: this.#dynamicCompartment.reconfigure(this.dynamicExtensions()),
-		});
-		this.vim.configure(Boolean(this.settings.vimMode));
+		const view = this.#view;
+		if (!view) return;
+		const extensions = this.dynamicExtensions();
+		if (this.#dynamicCompartment.get(view.state) !== extensions) {
+			view.dispatch({ effects: this.#dynamicCompartment.reconfigure(extensions) });
+		}
+		this.#configureVim();
+	}
+
+	#configureVim(): void {
+		const enabled = Boolean(this.settings.vimMode);
+		if (enabled === this.#vimEnabled) return;
+		this.#vimEnabled = enabled;
+		this.vim.configure(enabled);
 	}
 
 	focus(): void {
 		this.#view?.focus();
+	}
+
+	insertAtSelection(text: string): boolean {
+		const view = this.#view;
+		if (!view || this.#readOnly || !text) return false;
+		const { from, to } = view.state.selection.main;
+		view.dispatch({
+			changes: { from, to, insert: text },
+			selection: { anchor: from + text.length },
+			annotations: isolateHistory.of('full'),
+			userEvent: 'input',
+			scrollIntoView: true,
+		});
+		view.focus();
+		return true;
+	}
+
+	dispatchOwnerEffects(effects: readonly StateEffect<unknown>[]): void {
+		const view = this.#view;
+		if (view) {
+			view.dispatch({ effects });
+			return;
+		}
+		const current = this.session.editorState;
+		if (current) this.session.editorState = current.update({ effects }).state;
 	}
 
 	currentContent(): string {
@@ -463,9 +562,7 @@ export class CodeEditorController {
 						const command = historyCommandForInputType(event.inputType);
 						if (!command) return false;
 						event.preventDefault();
-						return command === 'undo'
-							? this.#runtime.undo(this.session.id)
-							: this.#runtime.redo(this.session.id);
+						return this.run(command);
 					},
 				}),
 				EditorView.updateListener.of((update) => {
@@ -480,16 +577,16 @@ export class CodeEditorController {
 				search({ top: true, createPanel: createFileSearchPanel }),
 				Prec.high(
 					keymap.of([
-						{ key: 'Mod-z', run: () => this.#runtime.undo(this.session.id), preventDefault: true },
+						{ key: 'Mod-z', run: () => this.run('undo'), preventDefault: true },
 						{
 							key: 'Mod-y',
 							mac: 'Mod-Shift-z',
-							run: () => this.#runtime.redo(this.session.id),
+							run: () => this.run('redo'),
 							preventDefault: true,
 						},
 						{
 							linux: 'Ctrl-Shift-z',
-							run: () => this.#runtime.redo(this.session.id),
+							run: () => this.run('redo'),
 							preventDefault: true,
 						},
 					]),
@@ -502,6 +599,8 @@ export class CodeEditorController {
 				]),
 				this.#languageCompartment.of([]),
 				editorFont(SYSTEM_EDITOR_FONT),
+				editorChrome,
+				this.ownerExtensions,
 				this.#dynamicCompartment.of(this.dynamicExtensions()),
 			],
 		});
@@ -509,37 +608,34 @@ export class CodeEditorController {
 	}
 
 	private dynamicExtensions(): Extension[] {
-		const configuredFontSize = this.settings.fontSize;
-		const extensions: Extension[] = [
-			EditorView.theme({
-				'&': { isolation: 'isolate' },
-				'.cm-content, .cm-gutters': {
-					fontSize: `${Math.max(MIN_TOUCH_EDITOR_FONT_SIZE, configuredFontSize)}px`,
-				},
-				'.cm-panel input, .cm-panel select, .cm-panel button': {
-					fontSize: 'max(16px, calc(12px * var(--interface-font-scale, 1)))',
-				},
-				'.cm-panels': {
-					backgroundColor: 'hsl(var(--card))',
-					color: 'hsl(var(--foreground))',
-					fontFamily: 'var(--interface-font-override, var(--system-ui-font))',
-				},
-				'.cm-searchMatch': { backgroundColor: 'hsl(var(--accent) / 0.45)' },
-				'.cm-searchMatch.cm-searchMatch-selected': { outline: '2px solid hsl(var(--ring))' },
-				'@media (pointer: fine)': {
-					'.cm-content, .cm-gutters': { fontSize: `${configuredFontSize}px` },
-					'.cm-panel input, .cm-panel select, .cm-panel button': {
-						fontSize: 'calc(12px * var(--interface-font-scale, 1))',
-					},
-				},
-			}),
-		];
-		extensions.push(editorThemeExtension(this.settings.editorThemeId));
-		if (this.settings.showLineNumbers) extensions.push(lineNumbers());
-		if (this.settings.wordWrap) extensions.push(EditorView.lineWrapping);
-		if (this.#readOnly) {
-			extensions.push(EditorState.readOnly.of(true));
+		const { fontSize, editorThemeId, showLineNumbers, wordWrap } = this.settings;
+		const readOnly = this.#readOnly;
+		const current = this.#presentation;
+		if (
+			current &&
+			current.fontSize === fontSize &&
+			current.editorThemeId === editorThemeId &&
+			current.showLineNumbers === showLineNumbers &&
+			current.wordWrap === wordWrap &&
+			current.readOnly === readOnly
+		) {
+			return current.extensions;
 		}
+		const extensions: Extension[] = [
+			EditorView.editorAttributes.of({ style: `--file-editor-font-size: ${fontSize}px` }),
+			editorThemeExtension(editorThemeId),
+		];
+		if (showLineNumbers) extensions.push(lineNumbers());
+		if (wordWrap) extensions.push(EditorView.lineWrapping);
+		if (readOnly) extensions.push(EditorState.readOnly.of(true));
+		this.#presentation = {
+			fontSize,
+			editorThemeId,
+			showLineNumbers,
+			wordWrap,
+			readOnly,
+			extensions,
+		};
 		return extensions;
 	}
 
@@ -550,6 +646,10 @@ export class CodeEditorController {
 
 	#captureScroll(view: EditorView): void {
 		this.session.editorScrollSnapshot = view.scrollSnapshot();
+		this.#captureScrollOffsets(view);
+	}
+
+	#captureScrollOffsets(view: EditorView): void {
 		this.session.textScrollLeft = view.scrollDOM.scrollLeft;
 		this.session.textScrollTop = view.scrollDOM.scrollTop;
 	}
@@ -566,7 +666,10 @@ export class CodeEditorController {
 
 	private async applyLanguage(): Promise<void> {
 		const generation = ++this.#languageGeneration;
-		const loaded = await loadCodeMirrorLanguageForFile({ filePath: this.session.relativePath });
+		const loaded = await loadCodeMirrorLanguageForFile({
+			filePath: this.session.relativePath,
+			language: this.session.language,
+		});
 		if (generation !== this.#languageGeneration || !this.#view) return;
 		this.#syntaxLabel = loaded?.key ?? syntaxLabel(this.session.relativePath);
 		this.#view.dispatch({

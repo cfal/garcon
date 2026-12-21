@@ -266,7 +266,7 @@ describe('SidebarOrderController', () => {
 					targetChatId: target,
 					closestEdge: edge,
 				});
-				expect(f.controller.projection.rowModel.visibleChatIds).toEqual(expected);
+				expect(f.controller.projection.rowModel.visibleChatIds).toEqual(['a', 'x', 'y', 'c']);
 				const request = f.controller.finish('normal');
 				expect(request).not.toBeNull();
 				f.refresh.mockResolvedValue(false);
@@ -300,7 +300,7 @@ describe('SidebarOrderController', () => {
 			targetChatId: 'hidden',
 			closestEdge: 'top',
 		});
-		expect(f.controller.orders.normal).toEqual(['a', 'c', 'hidden', 'b']);
+		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
 		expect(f.controller.finish('normal')?.placement.referenceChatId).toBe('hidden');
 	});
 	it('drops stale previews when a peer leaves the scope and accepts another live peer', () => {
@@ -487,8 +487,9 @@ describe('SidebarOrderController', () => {
 			'b',
 		]);
 	});
-	it('keeps drag previews idempotent and cancels only transient state', () => {
+	it('keeps the list fixed throughout a drag and cancels only transient state', () => {
 		const f = fixture();
+		const original = f.controller.projection;
 		f.controller.begin('normal', 'a', { ids: ['a', 'b', 'c'] });
 		for (let index = 0; index < 3; index++)
 			f.controller.preview({
@@ -497,7 +498,7 @@ describe('SidebarOrderController', () => {
 				targetChatId: 'c',
 				closestEdge: 'bottom',
 			});
-		expect(f.controller.orders.normal).toEqual(['hidden', 'b', 'c', 'a']);
+		expect(f.controller.projection).toBe(original);
 		f.controller.cancel();
 		expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
 		expect(f.controller.finish('normal')).toBeNull();

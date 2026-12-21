@@ -1,6 +1,8 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
+import { tick } from 'svelte';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
@@ -17,44 +19,64 @@ import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.j
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
 import type { GitRepositoryClassification } from '$lib/git/surface/git-quick-summary.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
-import { AssistantMessage, AskUserQuestionToolUseMessage, UserMessage } from '$shared/chat-types';
+import { HIDEABLE_TOOL_GROUPS } from '$lib/stores/local-settings.svelte.js';
+import {
+	AssistantMessage,
+	BashToolUseMessage,
+	CodexSubagentToolUseMessage,
+	AskUserQuestionToolUseMessage,
+	ExitPlanModeToolUseMessage,
+	UserMessage,
+} from '$shared/chat-types';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
+import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 import { composerQuestion, composerQuestionKey } from '$lib/chat/composer/composer-question.js';
 
+let permissions: ConversationUiState;
 const executors = new ExecutorsStore();
 const asyncQuestions = new AsyncQuestionController();
 
 vi.mock('$lib/chat/conversation/async-question-context.js', async (importOriginal) => ({
-	...(await importOriginal<typeof import('$lib/chat/conversation/async-question-context.js')>()),
+	...await importOriginal<typeof import('$lib/chat/conversation/async-question-context.js')>(),
 	getAsyncQuestionController: () => asyncQuestions,
 }));
 
 const runtime = vi.hoisted(() => ({
 	autoScrollToBottom: false,
 	processing: true,
+	scriptPolicyConfigured: false,
+	hiddenToolTypes: [] as readonly string[],
+	child: null as ChatSessionRecord | null,
 	reduceMotion: false,
-	composerStatusBarGitProjects: true,
-	composerStatusBarNonGitProjects: false,
 	composerStatusBarProjectPath: true,
 	composerStatusBarGitBranch: true,
 	composerStatusBarCommit: true,
 	classification: 'git' as GitRepositoryClassification,
 	pathUpdatesSupported: false,
 	queue: null as ChatQueueState | null,
-	permissions: [] as PendingPermissionRequest[],
 	summary: null as GitQuickSummaryReady | null,
 }));
 
 vi.mock('$lib/context', () => ({
+	getRemoteSettings: () => ({
+		snapshot: runtime.scriptPolicyConfigured
+			? { features: { agentCommands: { enabled: true, scriptPolicyConfigured: true, scriptsEnabled: false } } }
+			: null,
+	}),
 	getExecutors: () => executors,
 	getAppShell: () => ({ isMobile: false }),
-	getChatSessions: () => ({ isChatProcessing: () => runtime.processing }),
+	getScheduledPrompts: () => new ScheduledPromptsStore(),
+	getChatSessions: () => ({
+		byId: runtime.child ? { [runtime.child.id]: runtime.child } : {},
+		childrenByParent: runtime.child ? new Map([[runtime.child.parentChatId, [runtime.child]]]) : new Map(),
+		isChatProcessing: () => runtime.processing,
+	}),
 	getConversationUi: () => ({
 		getExecutionControl: () => (runtime.queue ? { queue: runtime.queue } : null),
-		pendingPermissionsFor: () => runtime.permissions,
+		pendingPermissionsFor: (id: string) => permissions.pendingPermissionsFor(id),
 	}),
 	getGitBranchActions: () => ({
 		currentProjectPath: '/project',
@@ -71,11 +93,10 @@ vi.mock('$lib/context', () => ({
 		classificationFor: () => runtime.classification,
 	}),
 	getLocalSettings: () => ({
+		hiddenToolTypes: runtime.hiddenToolTypes,
 		autoScrollToBottom: runtime.autoScrollToBottom,
 		chatMaxWidth: 'default',
 		reduceMotion: runtime.reduceMotion,
-		composerStatusBarGitProjects: runtime.composerStatusBarGitProjects,
-		composerStatusBarNonGitProjects: runtime.composerStatusBarNonGitProjects,
 		composerStatusBarProjectPath: runtime.composerStatusBarProjectPath,
 		composerStatusBarGitBranch: runtime.composerStatusBarGitBranch,
 		composerStatusBarCommit: runtime.composerStatusBarCommit,
@@ -206,12 +227,22 @@ function makePanel() {
 	return { panel, prepareForInteractionLoss };
 }
 
+function seedReviewer(panel: ConversationPanelRegistration) {
+	seedTranscript(panel.transcript, panel.chatId, 'view-1', [{
+		ordinal: 1,
+		message: new CodexSubagentToolUseMessage('2026-01-01T00:00:00Z', 'spawn-1', 'spawn_agent', {
+			taskName: 'Reviewer',
+		}),
+	}], { lastOrdinal: 1, pageOldestOrdinal: 1, nextBeforeOrdinal: null, hasMore: false });
+}
+
 function makeActions(): ConversationPanelActions {
 	return {
 		reload: vi.fn(),
 		isDirectAdmissionPending: vi.fn().mockReturnValue(false),
 		choiceStatus: vi.fn(),
 		answerChoice: vi.fn().mockResolvedValue(true),
+		selectDelegate: vi.fn(),
 		decidePermission: vi.fn(),
 		exitPlanMode: vi.fn(),
 		fork: vi.fn(),
@@ -239,7 +270,60 @@ function makeActions(): ConversationPanelActions {
 	};
 }
 
+function permission(permissionOccurrenceId: string, chatId = 'chat-1') {
+	return {
+		chatId,
+		permissionOccurrenceId,
+		requestedTool: new BashToolUseMessage('', permissionOccurrenceId, 'true'),
+		control: { serverInstanceId: 'server', chatId, runId: 'run', permissionOccurrenceId },
+	};
+}
+
+function questionPermission(permissionOccurrenceId: string, allowNotes = false) {
+	return {
+		chatId: 'chat-1',
+		permissionOccurrenceId,
+		requestedTool: new AskUserQuestionToolUseMessage('2026-01-01T00:00:00Z', 'question-tool', undefined, [
+			{
+				id: 'mode',
+				prompt: 'Which mode?',
+				...(allowNotes ? { allowNotes: true } : {}),
+				options: [
+					{ id: 'fast', label: 'Fast' },
+					{ id: 'careful', label: 'Careful' },
+				],
+			},
+		]),
+		control: { serverInstanceId: 'server', chatId: 'chat-1', runId: 'run', permissionOccurrenceId },
+	};
+}
+
+function renderProcessingPanel() {
+	const { panel } = makePanel();
+	render(ConversationPanel, {
+		surfaceId: panel.surfaceId,
+		chat: chat(),
+		panel,
+		isCommandOwner: true,
+		ownsComposer: true,
+		actions: makeActions(),
+	});
+	return panel.lifecycle;
+}
+
+async function expectProcessing(label: string, interruptible = true) {
+	await tick();
+	expect(screen.getByText(label + '...')).toBeTruthy();
+	const stop = screen.queryByRole<HTMLButtonElement>('button', { name: m.chat_loading_stop() });
+	if (interruptible) expect(stop?.disabled).toBe(false);
+	else expect(stop).toBeNull();
+}
+
 describe('ConversationPanel', () => {
+	beforeEach(() => {
+		permissions = new ConversationUiState();
+	});
+
 	function choicePanel(ownsComposer = true) {
 		runtime.processing = false;
 		executors.applySnapshot([localExecutor]);
@@ -288,28 +372,6 @@ describe('ConversationPanel', () => {
 	it('hides choices in a panel that does not own the composer', () => {
 		choicePanel(false);
 		expect(screen.queryByRole('button', { name: 'Fast' })).toBeNull();
-	});
-
-	it.each([false, true])('reserves question dock space only for a visible status bar (visible=%s)', (visible) => {
-		runtime.composerStatusBarGitProjects = visible;
-		const { rendered } = choicePanel();
-		const questionDock = rendered.container.querySelector('[data-composer-question-dock]')!;
-		const statusAnchor = rendered.container.querySelector('[data-conversation-panel-status-anchor]')!;
-		expect(Boolean(questionDock.closest('.pb-14'))).toBe(visible);
-		expect(statusAnchor.children.length > 0).toBe(visible);
-	});
-
-	it('restores the stable queue slot when a compact question dock is dismissed', async () => {
-		runtime.composerStatusBarGitProjects = false;
-		runtime.queue = queue();
-		const { rendered } = choicePanel();
-		const spacer = rendered.container.querySelector('[data-conversation-panel-composer-spacer]');
-		const queued = screen.getByText('Queued input');
-		expect(queued.closest('.pb-14')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: m.chat_async_dismiss_question() }));
-		expect(rendered.container.querySelector('[data-composer-question-dock]')).toBeNull();
-		expect(queued.closest('.pb-14')).toBeTruthy();
-		expect(rendered.container.querySelector('[data-conversation-panel-composer-spacer]')).toBe(spacer);
 	});
 
 	it('offers choices when the assistant closes with a separate reminder block', async () => {
@@ -387,7 +449,7 @@ describe('ConversationPanel', () => {
 		expect(actions.answerChoice).not.toHaveBeenCalled();
 	});
 	it('retains permission selections and notes when composer ownership remounts the dock', async () => {
-		runtime.permissions = [{ permissionOccurrenceId: 'retained', requestedTool: new AskUserQuestionToolUseMessage('2026-01-01T00:00:00Z', 'tool', undefined, [{ id: 'mode', prompt: 'Which mode?', allowNotes: true, options: [{ id: 'fast', label: 'Fast' }, { id: 'careful', label: 'Careful' }] }]) }];
+		permissions.updatePendingPermissionsForChat('chat-1', [questionPermission('retained', true)]);
 		const { rendered, actions } = choicePanel();
 		await fireEvent.click(screen.getByRole('button', { name: 'Careful' }));
 		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'Keep this note' } });
@@ -399,26 +461,7 @@ describe('ConversationPanel', () => {
 		expect(actions.decidePermission).not.toHaveBeenCalled();
 	});
 	it('renders pending structured questions in the dock and submits canonical responses', async () => {
-		runtime.permissions = [
-			{
-				permissionOccurrenceId: 'choice-permission',
-				requestedTool: new AskUserQuestionToolUseMessage(
-					'2026-01-01T00:00:00Z',
-					'question-tool',
-					undefined,
-					[
-						{
-							id: 'mode',
-							prompt: 'Which mode?',
-							options: [
-								{ id: 'fast', label: 'Fast' },
-								{ id: 'careful', label: 'Careful' },
-							],
-						},
-					],
-				),
-			},
-		];
+		permissions.updatePendingPermissionsForChat('chat-1', [questionPermission('choice-permission')]);
 		const { actions, panel } = choicePanel();
 		await fireEvent.click(screen.getByRole('button', { name: 'Careful' }));
 		expect(actions.decidePermission).toHaveBeenCalledWith(
@@ -436,12 +479,15 @@ describe('ConversationPanel', () => {
 		);
 	});
 
+
 	afterEach(() => {
 		cleanup();
-		runtime.permissions = [];
 		asyncQuestions.prune(new Set());
 		runtime.autoScrollToBottom = false;
 		runtime.processing = true;
+		runtime.scriptPolicyConfigured = false;
+		runtime.hiddenToolTypes = [];
+		runtime.child = null;
 		runtime.reduceMotion = false;
 		Object.assign(runtime, COMPOSER_STATUS_BAR_DEFAULTS);
 		runtime.classification = 'git';
@@ -452,10 +498,64 @@ describe('ConversationPanel', () => {
 		vi.clearAllMocks();
 	});
 
-	it('shows only the path for an enabled non-Git project', () => {
+	it('waits until the last matching permission control leaves this chat', async () => {
+		const lifecycle = renderProcessingPanel();
+		const other = permission('other', 'chat-2');
+		permissions.updatePendingPermissionsForChat('chat-2', [other]);
+		const unrelated: PendingPermissionRequest[] = [
+			{ permissionOccurrenceId: 'plan', requestedTool: new ExitPlanModeToolUseMessage('', 'plan', 'Plan') },
+			{ ...other, chatId: 'chat-1' },
+			{ ...permission('stale'), permissionOccurrenceId: 'new' },
+		];
+		permissions.updatePendingPermissionsForChat('chat-1', unrelated);
+		await expectProcessing(m.chat_loading_processing());
+		const second = permission('second');
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('first'), second]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-2');
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.updatePendingPermissionsForChat('chat-1', [second]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_processing());
+		lifecycle.setLoadingStatus(null);
+		await expectProcessing(m.chat_loading_thinking());
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('third')]);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_thinking());
+	});
+
+	it('keeps Stop unavailable for a late request and restores waiting after rollback', async () => {
+		const lifecycle = renderProcessingPanel();
+		const snapshot = lifecycle.beginStopping('chat-1', 'stop');
+		await expectProcessing(m.chat_loading_stopping(), false);
+		lifecycle.markTurnRunning('chat-1');
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('late')]);
+		await expectProcessing(m.chat_loading_stopping(), false);
+		lifecycle.restoreStopping('chat-1', 'stop', snapshot);
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		lifecycle.applyProcessingPhase('chat-1', 'stopping');
+		await expectProcessing(m.chat_loading_stopping(), false);
+	});
+
+	it('resumes waiting after reconnect only while a control remains', async () => {
+		const lifecycle = renderProcessingPanel();
+		permissions.updatePendingPermissionsForChat('chat-1', [permission('request')]);
+		lifecycle.applyProcessingPhase('chat-1', 'reconnecting');
+		await expectProcessing(m.chat_loading_reconnecting());
+		lifecycle.applyProcessingPhase('chat-1', 'running');
+		await expectProcessing(m.chat_loading_waiting_for_permission());
+		lifecycle.applyProcessingPhase('chat-1', 'reconnecting');
+		permissions.clearPendingPermissionsForChat('chat-1');
+		await expectProcessing(m.chat_loading_reconnecting());
+		lifecycle.applyProcessingPhase('chat-1', 'running');
+		await expectProcessing(m.chat_loading_processing());
+	});
+
+	it('shows only the path for a non-Git project', () => {
 		runtime.processing = false;
 		runtime.classification = 'non-git';
-		runtime.composerStatusBarNonGitProjects = true;
 		const { panel } = makePanel();
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
@@ -471,9 +571,9 @@ describe('ConversationPanel', () => {
 	});
 
 	it.each([false, true])(
-		'keeps processing and Stop independent of optional items (Git enabled=%s)',
+		'keeps processing and Stop independent of optional items (branch enabled=%s)',
 		(enabled) => {
-			runtime.composerStatusBarGitProjects = enabled;
+			runtime.composerStatusBarGitBranch = enabled;
 			runtime.composerStatusBarCommit = false;
 			runtime.summary = gitSummary();
 			const { panel } = makePanel();
@@ -491,7 +591,7 @@ describe('ConversationPanel', () => {
 		},
 	);
 
-	it('omits an idle bar with no included items', () => {
+	it('keeps the idle tray without a button when there are no agents or optional items', () => {
 		runtime.processing = false;
 		runtime.composerStatusBarProjectPath = false;
 		runtime.composerStatusBarGitBranch = false;
@@ -506,7 +606,104 @@ describe('ConversationPanel', () => {
 			ownsComposer: true,
 			actions: makeActions(),
 		});
-		expect(container.querySelector('[data-composer-status-bar]')).toBeNull();
+		const tray = container.querySelector('[data-conversation-panel-status-dock]');
+		expect(tray?.querySelector('[data-composer-status-bar="idle"]')).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
+	});
+
+	it('retains counts but disables native jumps when Tasks and plans is hidden', async () => {
+		runtime.hiddenToolTypes = HIDEABLE_TOOL_GROUPS.find((group) => group.id === 'tasks')!.toolTypes;
+		const { panel } = makePanel();
+		seedReviewer(panel);
+		runtime.child = { ...chat(), id: 'child', parentChatId: panel.chatId, title: 'Child' };
+		const actions = makeActions();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: chat(),
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+		const trigger = screen.getByRole('button', { name: 'Agents' });
+		expect(trigger.title).toBe('2 active · 2 total');
+		await fireEvent.click(trigger);
+		const row = await screen.findByText('Reviewer');
+		expect(row.closest('[data-subagent-id]')?.hasAttribute('disabled')).toBe(true);
+		const input = screen.getByRole('combobox');
+		await fireEvent.keyDown(input, { key: 'ArrowDown' });
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await waitFor(() =>
+			expect(actions.selectDelegate).toHaveBeenCalledWith(panel.surfaceId, panel.chatId, 'child'),
+		);
+	});
+
+	it.each([false, true])('reveals older loaded tools before jumping (view replaced=%s)', async (replaceView) => {
+		const { panel } = makePanel();
+		seedReviewer(panel);
+		const { transcript } = panel;
+		const messages = Array.from({ length: 105 }, (_, index) => ({
+			ordinal: index + 2,
+			message: new AssistantMessage('2026-01-01T00:00:00Z', 'Synthetic response'),
+		}));
+		expect(transcript.applyMessages(panel.chatId, 'view-1', messages, 2, 106)).toBe('applied');
+		expect(transcript.visibleRows).toHaveLength(100);
+		const reveal = transcript.revealAllLoadedMessages.bind(transcript);
+		const expand = vi.spyOn(transcript, 'revealAllLoadedMessages').mockImplementation(() => {
+			reveal();
+			if (replaceView) queueMicrotask(() => { transcript.transcriptViewId = 'view-2'; });
+		});
+		const jump = vi.spyOn(panel.scroll, 'jumpToDomAnchor').mockResolvedValue(true);
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: chat(),
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Agents' }));
+		await fireEvent.click(await screen.findByText('Reviewer'));
+		await tick();
+		expect(expand).toHaveBeenCalledOnce();
+		expect(transcript.visibleRows).toHaveLength(106);
+		if (replaceView) {
+			expect(transcript.transcriptViewId).toBe('view-2');
+			expect(jump).not.toHaveBeenCalled();
+		} else {
+			expect(jump).toHaveBeenCalledWith('tool-input-spawn-1');
+		}
+	});
+
+	it('opens native tools in their visible panel even without command ownership', async () => {
+		const { panel } = makePanel();
+		seedReviewer(panel);
+		let visible = true;
+		const source = { ...panel, get isPresentationVisible() { return visible; } };
+		const jump = vi.spyOn(panel.scroll, 'jumpToDomAnchor').mockResolvedValue(true);
+		const actions = makeActions();
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: chat(),
+			panel: source,
+			isCommandOwner: false,
+			ownsComposer: false,
+			isVisible: false,
+			actions,
+		});
+		expect(rendered.container.querySelector('[data-agents-trigger]')).toBeNull();
+		await rendered.rerender({ isVisible: true });
+		const trigger = screen.getByRole('button', { name: 'Agents' });
+		expect(trigger.title).toBe('1 active · 1 total');
+		await fireEvent.click(trigger);
+		await fireEvent.click(await screen.findByText('Reviewer'));
+		await waitFor(() => expect(jump).toHaveBeenCalledWith('tool-input-spawn-1'));
+		await fireEvent.click(trigger);
+		const row = await screen.findByText('Reviewer');
+		visible = false;
+		await fireEvent.click(row);
+		expect(jump).toHaveBeenCalledTimes(1);
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
 	});
 
 	it('retains the path during executor reconnects while disabling mutations and Git controls', async () => {
@@ -601,22 +798,15 @@ describe('ConversationPanel', () => {
 
 	it('passes each simultaneous panel its own executor and project context', async () => {
 		const localChat = chat();
-		const remoteChat = {
-			...chat(),
-			id: 'chat-remote',
-			executorId: '22222222-2222-4222-8222-222222222222',
-			projectPath: '/remote/project',
-		};
-		const panels = [localChat, remoteChat].map((entry) =>
-			render(ConversationPanel, {
-				surfaceId: `chat-view:window-${entry.id}`,
-				chat: entry,
-				panel: makePanel().panel,
-				isCommandOwner: entry === localChat,
-				ownsComposer: entry === localChat,
-				actions: makeActions(),
-			}),
-		);
+		const remoteChat = { ...chat(), id: 'chat-remote', executorId: '22222222-2222-4222-8222-222222222222', projectPath: '/remote/project' };
+		const panels = [localChat, remoteChat].map((entry) => render(ConversationPanel, {
+			surfaceId: `chat-view:window-${entry.id}`,
+			chat: entry,
+			panel: makePanel().panel,
+			isCommandOwner: entry === localChat,
+			ownsComposer: entry === localChat,
+			actions: makeActions(),
+		}));
 		for (const [index, entry] of [localChat, remoteChat].entries()) {
 			const feed = panels[index].container.querySelector('[data-conversation-feed-stub]');
 			expect(JSON.parse(feed?.getAttribute('data-chat-context') ?? 'null')).toEqual({
@@ -625,6 +815,47 @@ describe('ConversationPanel', () => {
 				projectPath: entry.projectPath,
 			});
 		}
+	});
+
+	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {
+		runtime.scriptPolicyConfigured = true;
+		const { panel } = makePanel();
+		const savedChat = { ...chat(), agentOwnershipEpoch: 'owner-1' };
+		const setView = (viewId: string) => seedTranscript(panel.transcript, savedChat.id, viewId, [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		setView('view-1');
+		const props = {
+			surfaceId: panel.surfaceId,
+			chat: savedChat,
+			panel,
+			isVisible: true,
+			isCommandOwner: false,
+			ownsComposer: false,
+			actions: makeActions(),
+		};
+		const rendered = render(ConversationPanel, props);
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const readTarget = () => JSON.parse(feed.getAttribute('data-script-policy-target') ?? 'null');
+		const initialTarget = { chatId: savedChat.id, transcriptViewId: 'view-1', agentOwnershipEpoch: 'owner-1' };
+		expect(readTarget()).toEqual(initialTarget);
+		expect(feed.getAttribute('data-announcements-enabled')).toBe('false');
+
+		await rendered.rerender({ ...props, isCommandOwner: true });
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		expect(readTarget()).toEqual(initialTarget);
+
+		await rendered.rerender({ ...props, isVisible: false, isCommandOwner: true });
+		expect(readTarget()).toBeNull();
+		setView('view-2');
+		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: 'owner-2' } });
+		expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' });
+
+		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: null } });
+		expect(readTarget()).toBeNull();
 	});
 
 	it('leaves remount scroll restoration to the panel registry', async () => {
@@ -824,7 +1055,7 @@ describe('ConversationPanel', () => {
 	});
 
 	it.each([false, true])(
-		'places the notice above the cap without hiding it (processing=%s)',
+		'keeps the notice between the queue and tray (processing=%s)',
 		async (processing) => {
 			runtime.processing = processing;
 			runtime.summary = gitSummary();
@@ -856,13 +1087,8 @@ describe('ConversationPanel', () => {
 			expect(
 				queued.compareDocumentPosition(notice) & Node.DOCUMENT_POSITION_FOLLOWING,
 			).toBeTruthy();
-			expect(notice.classList.contains('pb-11')).toBe(true);
+			expect(notice.classList.contains('pb-11')).toBe(false);
 			expect(queued.closest('.pb-14')).toBeNull();
-			expect(
-				rendered.container
-					.querySelector('[data-reserve-composer-cap-space]')
-					?.getAttribute('data-reserve-composer-cap-space'),
-			).toBe('false');
 			expect(dock.nextElementSibling).toBe(spacer);
 			expect(spacer.getAttribute('style')).toContain('height: 96px');
 			await fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
@@ -880,43 +1106,9 @@ describe('ConversationPanel', () => {
 
 			await rendered.rerender({ ...props, composerNotice: null });
 			expect(rendered.container.querySelector('[data-conversation-panel-notice]')).toBeNull();
-			expect(queued.closest('.pb-14')).toBeTruthy();
+			expect(queued.closest('.pb-2')).toBeTruthy();
 			expect(spacer.getAttribute('style')).toContain('height: 96px');
 			expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();
 		},
 	);
-
-	it('omits the notice cap slot when the status bar is hidden and restores queue reservation without a notice', async () => {
-		runtime.processing = false;
-		runtime.composerStatusBarGitProjects = false;
-		runtime.queue = queue();
-		const { panel } = makePanel();
-		const composerNotice: ComposerAvailabilityNoticePresentation = {
-			chatId: 'chat-1',
-			notice: { kind: 'catalog-failed', message: 'Catalog unavailable' },
-			onRetryProject: vi.fn(),
-			onRetryCatalog: vi.fn(),
-		};
-		const props = {
-			surfaceId: panel.surfaceId,
-			chat: chat(),
-			panel,
-			isCommandOwner: true,
-			ownsComposer: true,
-			actions: makeActions(),
-			composerNotice,
-		};
-		const rendered = render(ConversationPanel, props);
-		const notice = rendered.container.querySelector('[data-conversation-panel-notice]')!;
-		const queued = screen.getByText('Queued input');
-		expect(notice.classList.contains('pb-11')).toBe(false);
-		expect(notice.classList.contains('pb-14')).toBe(false);
-		expect(queued.closest('.pb-14')).toBeNull();
-		expect(
-			rendered.container.querySelector('[data-conversation-panel-status-anchor]')?.children.length,
-		).toBe(0);
-
-		await rendered.rerender({ ...props, composerNotice: null });
-		expect(queued.closest('.pb-14')).toBeTruthy();
-	});
 });

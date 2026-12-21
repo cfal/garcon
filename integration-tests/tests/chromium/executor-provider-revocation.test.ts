@@ -23,7 +23,7 @@ test('remote provider revocation preserves composer text and attachments until e
     await composer.fill(content);
     await browserExpect(send).toBeEnabled();
     const image = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
-    const attachments = page.locator('input[type="file"]');
+    const attachments = page.locator('[data-composer] input[type="file"]');
     await browserExpect(attachments).toHaveAttribute('accept', /image\/\*/);
     await attachments.setInputFiles({ name: 'synthetic.png', mimeType: 'image/png', buffer: image });
     const attachment = page.getByRole('button', { name: 'Remove attachment synthetic.png', exact: true });
@@ -51,7 +51,6 @@ test('remote provider revocation preserves composer text and attachments until e
     expect(requests).toEqual([]);
     await browserExpect(composer).toHaveValue(content);
     await browserExpect(attachment).toBeVisible();
-    // The browser request event travels over CDP and can arrive after the fake model sees the turn.
     const runRequest = page.waitForRequest(request => new URL(request.url()).pathname === '/api/v1/chats/run');
     await send.click();
     await runRequest;

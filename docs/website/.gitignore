@@ -1,0 +1,4 @@
+.astro/
+src/content/docs/cli-reference.md
+public/favicon.svg
+public/screenshots/readme-*.png

@@ -1,7 +1,9 @@
 import { expect, test } from 'bun:test';
 import { mkdir, rename } from 'node:fs/promises';
 import { join } from 'node:path';
+import type { PermissionConfirmation } from '../../../contract/permission-review.js';
 import { claudeText } from '../../support/fake-claude-model.js';
+import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
@@ -36,7 +38,9 @@ test('retries a refused project-path change after restoring native history witho
 
       const nextProjectPath = join(fixture.dirs.project, 'destination');
       await mkdir(nextProjectPath);
-      expect(await rejectionOf(fixture.client.updateProjectPath({ chatId, projectPath: nextProjectPath }))).toMatchObject({
+      const move = (permissionConfirmation?: PermissionConfirmation) =>
+        fixture.client.updateProjectPath({ chatId, projectPath: nextProjectPath, permissionConfirmation });
+      expect(await rejectionOf(acceptPermissionReview(move))).toMatchObject({
           status: 409,
           body: { errorCode: 'PROJECT_PATH_NATIVE_PATH_UNRESOLVED' },
         });
@@ -44,7 +48,7 @@ test('retries a refused project-path change after restoring native history witho
         .toMatchObject({ projectPath: fixture.dirs.project });
 
       await rename(backup, nativePath);
-      expect(await fixture.client.updateProjectPath({ chatId, projectPath: nextProjectPath })).toMatchObject({ success: true, projectPath: nextProjectPath });
+      expect(await acceptPermissionReview(move)).toMatchObject({ success: true, projectPath: nextProjectPath });
       const resumedCursor = fixture.client.markEvents();
       const resumed = await fixture.client.runChat(liveClaudeRunRequest({
         chatId,

@@ -48,7 +48,7 @@ function createForm(
 			selectionLabel: 'Model', inputFormatByModel: {},
 			id, label: id, executionPolicy: catalogOverrides.executionPolicy ?? 'conversation', defaultModel: 'gpt-5',
 			supportsCompact: false, supportsFork: false, supportsForkAtMessage: false,
-			supportsForkWhileRunning: false, supportsUpdateProjectPath: false, supportsSteering: false,
+			supportsForkWhileRunning: false, supportsUpdateProjectPath: false, supportsSteering: false, supportsSingleQuery: true,
 			supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
 			supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: ['default'],
 			supportedThinkingModes: ['none'], settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
@@ -76,6 +76,24 @@ function createForm(
 	form.startup.loadSettingsAndModels = vi.fn().mockResolvedValue(undefined);
 	return form;
 }
+
+it('seeds create mode with the originating chat before startup completes', async () => {
+	const form = createForm();
+	const loading = Promise.withResolvers<void>();
+	vi.mocked(form.startup.loadSettingsAndModels).mockReturnValue(loading.promise);
+	const initialized = form.initialize(null, '123');
+	expect(form.targetType).toBe('existing-chat');
+	expect(form.existingChatId).toBe('123');
+	expect(form.mode).toBe('create');
+	expect(form.prompt).toBe('');
+	loading.resolve();
+	await initialized;
+	form.prompt = 'Synthetic task';
+	form.date = '2099-01-01';
+	expect(form.buildDefinition()?.target).toEqual({
+		type: 'existing-chat', chatId: '123', busyBehavior: 'queue',
+	});
+});
 
 function existingPrompt(schedule: ScheduledPrompt['schedule']): ScheduledPrompt {
 	return {
@@ -438,7 +456,7 @@ describe('ScheduledPromptFormState', () => {
 	it.each(['conversation', 'literal'] as const)('validates template expansion on the normalized %s source', async (executionPolicy) => {
 		const form = createForm(undefined, undefined, { executionPolicy });
 		await form.initialize(existingPrompt({ type: 'once', nextRunAt: '2099-01-02T09:00:00.000Z' }));
-		form.prompt = ' '.repeat(100) + 'x'.repeat(32_000 - 100 - '{{chat_id}} '.length) + '{{chat_id}} ';
+		form.prompt = ' '.repeat(100) + 'x'.repeat(SCHEDULED_PROMPT_MAX_LENGTH - 100 - '{{chat_id}} '.length) + '{{chat_id}} ';
 		expect(form.canSave).toBe(executionPolicy === 'conversation');
 		if (executionPolicy === 'conversation') expect(form.buildDefinition()?.prompt).toBe(form.prompt.trim());
 	});

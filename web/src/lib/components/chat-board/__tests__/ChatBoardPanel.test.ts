@@ -417,8 +417,10 @@ describe('ChatBoardPanel', () => {
 		const readySelector = `[data-chat-board-lane-list="${column.id}"]`;
 		const reviewSelector = `[data-chat-board-lane-list="${reviewColumn.id}"]`;
 		const panel = container.querySelector<HTMLElement>('[data-chat-board-panel]')!;
-		let panelWidth = 700;
-		vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(
+		let panelWidth = 899.75;
+		Object.defineProperty(panel, 'clientWidth', { get: () => Math.round(panelWidth) });
+		TestResizeObserver.emit(panelWidth);
+		const bounds = vi.spyOn(panel, 'getBoundingClientRect').mockImplementation(
 			() => ({ width: panelWidth }) as DOMRect,
 		);
 		const ready = container.querySelector<HTMLElement>(readySelector)!;
@@ -430,24 +432,34 @@ describe('ChatBoardPanel', () => {
 		await fireEvent.scroll(ready);
 		await fireEvent.scroll(review);
 		await nextAnimationFrame();
+		bounds.mockClear();
+		await fireEvent.scroll(ready);
+		await fireEvent.scroll(review);
+		expect(bounds).not.toHaveBeenCalled();
+		await nextAnimationFrame();
 
+		review.scrollTop = 61;
+		review.dispatchEvent(new Event('scroll'));
 		panelWidth = 420;
 		ready.scrollTop = 0;
+		review.scrollTop = 0;
 		await fireEvent.scroll(ready);
+		await fireEvent.scroll(review);
+		await nextAnimationFrame();
 		TestResizeObserver.emit(panelWidth);
 		await waitFor(() =>
 			expect(container.querySelector<HTMLElement>(readySelector)?.scrollTop).toBe(37),
 		);
 		await fireEvent.click(screen.getByRole('tab', { name: 'Review 0' }));
 		await waitFor(() =>
-			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(83),
+			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(61),
 		);
 
 		panelWidth = 700;
 		TestResizeObserver.emit(panelWidth);
 		await waitFor(() => {
 			expect(container.querySelector<HTMLElement>(readySelector)?.scrollTop).toBe(37);
-			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(83);
+			expect(container.querySelector<HTMLElement>(reviewSelector)?.scrollTop).toBe(61);
 		});
 	});
 

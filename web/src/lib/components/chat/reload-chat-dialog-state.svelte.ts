@@ -12,12 +12,9 @@ interface PendingReload {
 	readonly fail: (error: unknown) => void;
 }
 
-// Owns the reload confirmation: the pending request, the running reload's
-// progress, and its cancellation.
 export class ReloadChatDialogState {
 	#pending = $state.raw<PendingReload | null>(null);
 	#progress = $state.raw<ChatReloadProgress | null>(null);
-	// Set exactly while a confirmed reload runs.
 	#cancellation = $state.raw<AbortController | null>(null);
 	#cancelling = $state(false);
 
@@ -45,14 +42,12 @@ export class ReloadChatDialogState {
 		return this.#progress;
 	}
 
-	/** Opens the confirmation. Settles when it is dismissed or the reload ends. */
 	request(chatId: string, candidates: readonly ResendCandidate[]): Promise<void> {
 		return new Promise<void>((complete, fail) => {
 			this.#pending = { chatId, candidates, complete, fail };
 		});
 	}
 
-	/** Dismisses an idle confirmation, or asks a running reload to stop. */
 	cancel(): void {
 		const pending = this.#pending;
 		if (!pending) return;
@@ -90,7 +85,6 @@ export class ReloadChatDialogState {
 		}
 	}
 
-	/** Settles the pending confirmation without stopping a running reload. */
 	dispose(): void {
 		const pending = this.#pending;
 		this.#pending = null;

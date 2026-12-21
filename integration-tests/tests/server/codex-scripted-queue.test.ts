@@ -1,9 +1,6 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { assistantContents } from '../../support/chat-assertions.js';
-import {
-  codexAssistantMessage,
-  codexExecCommandCall,
-} from '../../support/fake-codex-model.js';
+import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   expectFinished,
@@ -11,6 +8,7 @@ import {
 } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
 import {
+  scriptGatedCodexToolTurn,
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
@@ -33,29 +31,29 @@ describe('scripted Codex queue lifecycle', () => {
     const firstReply = marker('FIRST_REPLY');
     const secondPrompt = marker('SECOND_PROMPT');
     const secondReply = marker('SECOND_REPLY');
-    testEnvironment.model.scriptTurn([
-      codexExecCommandCall('call_queue_sleep', 'sleep 5'),
-    ]);
-    testEnvironment.model.scriptTurn([codexAssistantMessage(firstReply)]);
+    const tool = scriptGatedCodexToolTurn(testEnvironment.model, 'call_queue_sleep', firstReply);
     testEnvironment.model.scriptTurn([codexAssistantMessage(secondReply)]);
 
     await withIntegrationFixture('codex-scripted-queue', async (fixture) => {
       const chatId = fixture.newChatId();
+      const projectPath = fixture.executionDirs.project;
       const firstCursor = fixture.client.markEvents();
-      const first = await fixture.client.startChat(liveCodexStartRequest({
-        chatId,
-        projectPath: fixture.dirs.project,
-        command: firstPrompt,
-        permissionMode: 'bypassPermissions',
-      }));
-      await fixture.client.waitForProcessing(chatId, true, {
-        afterIndex: firstCursor,
-        timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      });
-
-      const queueCursor = fixture.client.markEvents();
-      const queued = await fixture.client.enqueueNew(chatId, secondPrompt);
-      expect(queued.control.queue.entries.map((entry) => entry.content)).toEqual([secondPrompt]);
+      let first;
+      let queueCursor;
+      try {
+        first = await fixture.client.startChat(liveCodexStartRequest({
+          chatId, projectPath, command: firstPrompt, permissionMode: 'bypassPermissions',
+        }));
+        await fixture.client.waitForProcessing(chatId, true, {
+          afterIndex: firstCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        await tool.waitForEntry(projectPath);
+        queueCursor = fixture.client.markEvents();
+        const queued = await fixture.client.enqueueNew(chatId, secondPrompt);
+        expect(queued.control.queue.entries.map((entry) => entry.content)).toEqual([secondPrompt]);
+      } finally {
+        await tool.release(projectPath);
+      }
       const firstTerminal = await fixture.client.waitForTurnTerminal(chatId, first.turnId, {
         afterIndex: firstCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,

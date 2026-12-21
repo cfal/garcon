@@ -11,9 +11,7 @@
 		localDirectoryCreation = true,
 		...props
 	}: ComponentProps<typeof DirectoryBrowser> & {
-		/** Replaces the default inventory of Local and one ready worker. */
 		executors?: ExecutorsStore;
-		/** Applies to the default inventory only. */
 		localDirectoryCreation?: boolean;
 	} = $props();
 

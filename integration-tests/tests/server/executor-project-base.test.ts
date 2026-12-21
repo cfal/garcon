@@ -1,9 +1,9 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ExecutorSnapshot } from '../../../common/executors.js';
-import type { FileTreeResponse, ReadTextResponse } from '../../../common/file-contracts.js';
-import type { ServerWsMessage } from '../../../common/ws-events.js';
+import type { ExecutorSnapshot } from '../../../contract/executors.js';
+import type { FileTreeResponse, ReadTextResponse } from '../../../contract/file-contracts.js';
+import type { ServerWsMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 

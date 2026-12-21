@@ -1,4 +1,3 @@
-/** Compares original and generated fonts across the application's typography range. */
 import { chromium } from 'playwright';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';

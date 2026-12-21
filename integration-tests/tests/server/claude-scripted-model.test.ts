@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, describe, expect, test } from 'bun:test';
-import type { ApiProviderCatalogEntry } from '../../../common/api-providers.js';
+import type { ApiProviderCatalogEntry } from '../../../contract/api-providers.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from '../../support/anthropic-test-contract.js';
 import {
   assistantContents,
@@ -25,8 +25,6 @@ import {
   type ScriptedClaudeTestEnvironment,
 } from '../../support/scripted-claude.js';
 
-// The real pinned Claude CLI runs the whole turn -- spawn, local tool execution, JSONL
-// transcript persistence -- while the model behind it is a deterministic script.
 describe('Claude against a scripted model', () => {
   let environment: ScriptedClaudeTestEnvironment | undefined;
 
@@ -134,7 +132,6 @@ describe('Claude against a scripted model', () => {
     const childPrompt = `Inspect the scripted project ${crypto.randomUUID()}.`;
     const childReply = `SCRIPTED_CHILD_${crypto.randomUUID().replaceAll('-', '')}`;
     const reply = `SCRIPTED_PARENT_${crypto.randomUUID().replaceAll('-', '')}`;
-    // An unknown custom ID reproduces Claude Code's Opus fallback; a Haiku alias cannot.
     const wireModel = 'integration-custom-claude-model';
     const selectedModel = `${wireModel}${suffix}`;
     const requestStart = testEnvironment.model.markRequests();
@@ -361,6 +358,70 @@ describe('Claude against a scripted model', () => {
       serverEnvironment: testEnvironment.serverEnvironment,
     });
   });
+
+  test('[TLV5-L11.03-CLAUDE-SCRIPTED-01] isolates a failed provider stream from another active chat', async () => {
+    if (!environment) throw new Error('Scripted Claude environment was not initialized.');
+    const { model, serverEnvironment } = environment;
+    const healthyPrompt = 'Hold this healthy Claude turn.';
+    const failingPrompt = 'Fail only this Claude turn.';
+    const healthyReply = 'CLAUDE_HEALTHY_STREAM_COMPLETE';
+    const failedRetry = 'CLAUDE_FAILED_STREAM_RETRY';
+    const held = model.scriptHeldTurn([claudeText(healthyReply)]);
+    const requestStart = model.markRequests();
+
+    await withIntegrationFixture('claude-scripted-stream-isolation', async (fixture) => {
+      const { client, executionDirs } = fixture;
+      const healthy = fixture.newChatId();
+      const failing = fixture.newChatId();
+      const cursor = client.markEvents();
+      const start = (chatId: string, command: string) => client.startChat(liveClaudeStartRequest({
+        chatId,
+        projectPath: executionDirs.project,
+        command,
+        permissionMode: 'bypassPermissions',
+      }));
+      const healthyTurn = await start(healthy, healthyPrompt);
+      try {
+        expect((await held.requested).lastUserText).toContain(healthyPrompt);
+        model.scriptFault({ kind: 'stream-error', message: 'Synthetic Claude stream failure' });
+        model.scriptTurn([claudeText(failedRetry)]);
+        const failedTurn = await start(failing, failingPrompt);
+        expect((await client.waitForTurnTerminal(failing, failedTurn.turnId, {
+          afterIndex: cursor,
+          timeoutMs: 30_000,
+        })).type).toBe('agent-run-failed');
+        expect((await client.ping()).processing).toEqual({
+          outcome: 'snapshot',
+          chats: [{ chatId: healthy, phase: 'running' }],
+        });
+      } finally {
+        held.release();
+      }
+
+      expect((await client.waitForTurnTerminal(healthy, healthyTurn.turnId, {
+        afterIndex: cursor,
+        timeoutMs: 30_000,
+      })).type).toBe('agent-run-finished');
+      const healthyPage = await client.getMessages(healthy);
+      const failedPage = await client.getMessages(failing);
+      expect(userContents(healthyPage.messages)).toEqual([healthyPrompt]);
+      expect(assistantContents(healthyPage.messages)).toEqual([healthyReply]);
+      expect(userContents(failedPage.messages)).toEqual([failingPrompt]);
+      expect(assistantContents(failedPage.messages)).not.toContain(healthyReply);
+      const replyRow = healthyPage.messages.find(({ message }) => message.type === 'assistant-message'
+        && message.content === healthyReply);
+      if (!replyRow) throw new Error('The healthy reply has no ledger address.');
+      const replyBroadcasts = client.eventsSince(cursor).flatMap((event) => event.type === 'chat-messages'
+        ? event.messages.flatMap(({ ordinal, message }) => message.type === 'assistant-message'
+          && message.content === healthyReply ? [[event.chatId, event.transcriptViewId, ordinal]] : [])
+        : []);
+      expect(replyBroadcasts).toEqual([[healthy, healthyPage.transcriptViewId, replyRow.ordinal]]);
+      const requests = model.requestsSince(requestStart);
+      expect(requests).toHaveLength(3);
+      expect(requests.slice(1).every((request) => request.lastUserText.includes(failingPrompt))).toBe(true);
+      model.assertSettled();
+    }, { serverEnvironment });
+  }, 60_000);
 
   for (const fault of [
     { kind: 'stream-error' as const, message: 'scripted SSE failure' },

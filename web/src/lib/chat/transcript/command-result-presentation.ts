@@ -17,7 +17,6 @@ export function trailingDiagnosticNoticeDuplicate(
 		if (isCleanCommandSuccess(messageRow.message.result)) return null;
 	} else if (messageRow.message.type !== 'transcript-notice') return null;
 
-	// Only the first trailing diagnostic can duplicate the final durable message.
 	const notice = rows.slice(messageIndex + 1).find(row =>
 		row.kind === 'local-notice' && (row.noticeType === 'error' || row.noticeType === 'warning'));
 	if (notice?.kind !== 'local-notice') return null;

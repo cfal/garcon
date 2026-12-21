@@ -1,0 +1,519 @@
+{
+  "name": "chat-queue-entries",
+  "description": "Queue entries behind a held turn: create validation, a duplicate and a conflicting retry, moves, edits, deletes, clear, pause, and resume.",
+  "server": {
+    "modelFixture": "openai-sse",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}"
+    }
+  },
+  "steps": [
+    {
+      "name": "target",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/rows?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "create-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {}
+      }
+    },
+    {
+      "name": "create-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-unknown",
+          "clientMessageId": "queue-unknown-input",
+          "chatId": "1999999999999999",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-foreign-view",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-foreign",
+          "clientMessageId": "queue-foreign-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "foreign-view",
+          "content": "queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-blank-content",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-blank",
+          "clientMessageId": "queue-blank-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "   "
+        }
+      }
+    },
+    {
+      "name": "run",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/run",
+        "json": {
+          "clientRequestId": "hold-queue-turn",
+          "clientMessageId": "hold-queue-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "command": "Synthetic prompt before queued input"
+        }
+      }
+    },
+    {
+      "name": "create-first",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "waitForModelRequest": true,
+        "json": {
+          "clientRequestId": "queue-first",
+          "clientMessageId": "queue-first-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "First queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-second",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-second",
+          "clientMessageId": "queue-second-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "Second queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-third",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-third",
+          "clientMessageId": "queue-third-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "Third queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-first-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-first",
+          "clientMessageId": "queue-first-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "First queued prompt"
+        }
+      }
+    },
+    {
+      "name": "create-first-conflict",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "queue-first",
+          "clientMessageId": "queue-first-input",
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{target.body.transcriptViewId}}",
+          "content": "Changed prompt"
+        }
+      }
+    },
+    {
+      "name": "move-empty-body",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {}
+      }
+    },
+    {
+      "name": "move-same-entry",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-same",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-second.body.entryId}}",
+          "targetEntryId": "{{create-second.body.entryId}}",
+          "placement": "before",
+          "expectedReorderRevision": 0,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "move-bad-placement",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-placement",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-third.body.entryId}}",
+          "targetEntryId": "{{create-first.body.entryId}}",
+          "placement": "above",
+          "expectedReorderRevision": 0,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "move-missing-revisions",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-missing",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-third.body.entryId}}",
+          "targetEntryId": "{{create-first.body.entryId}}",
+          "placement": "before"
+        }
+      }
+    },
+    {
+      "name": "move-unknown-entry",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-unknown",
+          "chatId": "1000000000000001",
+          "entryId": "unknown-entry",
+          "targetEntryId": "{{create-first.body.entryId}}",
+          "placement": "before",
+          "expectedReorderRevision": 0,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "move-stale-revision",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-stale",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-third.body.entryId}}",
+          "targetEntryId": "{{create-first.body.entryId}}",
+          "placement": "before",
+          "expectedReorderRevision": 5,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "move-third-first",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-third",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-third.body.entryId}}",
+          "targetEntryId": "{{create-first.body.entryId}}",
+          "placement": "before",
+          "expectedReorderRevision": 0,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "move-third-back",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries/move",
+        "json": {
+          "clientRequestId": "move-back",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-third.body.entryId}}",
+          "targetEntryId": "{{create-second.body.entryId}}",
+          "placement": "after",
+          "expectedReorderRevision": 1,
+          "expectedSourceRevision": 1,
+          "expectedTargetRevision": 1
+        }
+      }
+    },
+    {
+      "name": "replace-empty-body",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {}
+      }
+    },
+    {
+      "name": "replace-bad-revision",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "edit-zero",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-second.body.entryId}}",
+          "content": "edited",
+          "expectedRevision": 0
+        }
+      }
+    },
+    {
+      "name": "replace-unknown-entry",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "edit-unknown",
+          "chatId": "1000000000000001",
+          "entryId": "unknown-entry",
+          "content": "edited",
+          "expectedRevision": 1
+        }
+      }
+    },
+    {
+      "name": "replace-second",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "edit-second",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-second.body.entryId}}",
+          "content": "Second edited",
+          "expectedRevision": 1
+        }
+      }
+    },
+    {
+      "name": "replace-second-stale",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "edit-stale",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-second.body.entryId}}",
+          "content": "Stale edit",
+          "expectedRevision": 1
+        }
+      }
+    },
+    {
+      "name": "delete-empty-body",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {}
+      }
+    },
+    {
+      "name": "delete-unknown-entry",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "delete-unknown",
+          "chatId": "1000000000000001",
+          "entryId": "unknown-entry"
+        }
+      }
+    },
+    {
+      "name": "delete-second",
+      "http": {
+        "method": "DELETE",
+        "path": "/api/v1/chats/queue/entries",
+        "json": {
+          "clientRequestId": "delete-second",
+          "chatId": "1000000000000001",
+          "entryId": "{{create-second.body.entryId}}"
+        }
+      }
+    },
+    {
+      "name": "queue-after-edits",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/queue?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "clear-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/clear",
+        "json": {}
+      }
+    },
+    {
+      "name": "clear-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/clear",
+        "json": {
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "pause-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/pause",
+        "json": {}
+      }
+    },
+    {
+      "name": "pause-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/pause",
+        "json": {
+          "chatId": "1999999999999999"
+        }
+      }
+    },
+    {
+      "name": "pause",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/pause",
+        "json": {
+          "chatId": "1000000000000001"
+        }
+      }
+    },
+    {
+      "name": "resume-empty-body",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/resume",
+        "json": {}
+      }
+    },
+    {
+      "name": "resume-unknown-chat",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/resume",
+        "json": {
+          "chatId": "1999999999999999",
+          "pauseId": "foreign-pause"
+        }
+      }
+    },
+    {
+      "name": "resume-foreign-pause",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/resume",
+        "json": {
+          "chatId": "1000000000000001",
+          "pauseId": "foreign-pause"
+        }
+      }
+    },
+    {
+      "name": "resume",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/resume",
+        "json": {
+          "chatId": "1000000000000001",
+          "pauseId": "{{pause.body.control.queue.pause.id}}"
+        }
+      }
+    },
+    {
+      "name": "resume-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/resume",
+        "json": {
+          "chatId": "1000000000000001",
+          "pauseId": "{{pause.body.control.queue.pause.id}}"
+        }
+      }
+    },
+    {
+      "name": "pause-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/pause",
+        "json": { "chatId": "1000000000000001" }
+      }
+    },
+    {
+      "name": "clear-paused",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/clear",
+        "json": { "chatId": "1000000000000001" }
+      }
+    },
+    {
+      "name": "clear-again",
+      "http": {
+        "method": "POST",
+        "path": "/api/v1/chats/queue/clear",
+        "json": { "chatId": "1000000000000001" }
+      }
+    },
+    {
+      "name": "queue-at-end",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/queue?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "finish-held-turn",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/turn-receipt?chatId=1000000000000001&turnId={{run.body.turnId}}",
+        "waitForTurnReceipt": true
+      }
+    }
+  ]
+}

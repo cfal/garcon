@@ -5,6 +5,7 @@ export interface SidebarBranch {
 	parentId: string | null;
 	children: string[];
 	activity: number;
+	sortActivity: number;
 	descendants: number;
 	unread: number;
 	processing: number;
@@ -22,16 +23,26 @@ export interface SidebarDelegationForest {
 
 export function buildSidebarDelegationForest(
 	chats: readonly ChatSessionRecord[],
-	options: { nestDelegatedChats: boolean; separateArchivedBranches?: boolean },
+	options: {
+		nestDelegatedChats: boolean;
+		separateArchivedBranches?: boolean;
+		detectFlatCycles?: boolean;
+	},
 ): SidebarDelegationForest {
 	const byId = new Map(chats.map((chat) => [chat.id, chat]));
 	const branches = new Map<string, SidebarBranch>();
+	const trackParents = options.nestDelegatedChats || Boolean(options.detectFlatCycles);
 	for (const chat of byId.values()) {
-		const parent = options.nestDelegatedChats ? chat.parentChatId : null;
+		const parent = trackParents ? chat.parentChatId : null;
+		const activity = chatActivityTimeMs(chat);
+		const sortActivity = chat.isProcessing && chat.activeOrderAt
+			? chatActivityTimeMs({ id: chat.id, createdAt: chat.createdAt, lastActivityAt: chat.activeOrderAt })
+			: activity;
 		branches.set(chat.id, {
 			parentId: parent && byId.has(parent) ? parent : null,
 			children: [],
-			activity: chatActivityTimeMs(chat),
+			activity,
+			sortActivity,
 			descendants: 0,
 			unread: Number(chat.isUnread),
 			processing: Number(chat.isProcessing),
@@ -65,6 +76,7 @@ export function buildSidebarDelegationForest(
 	}
 	const roots: string[] = [];
 	for (const [id, branch] of branches) {
+		if (!options.nestDelegatedChats) branch.parentId = null;
 		if (branch.parentId === null) roots.push(id);
 		else branches.get(branch.parentId)!.children.push(id);
 	}
@@ -72,7 +84,6 @@ export function buildSidebarDelegationForest(
 		const pending = [...roots];
 		while (pending.length) {
 			const id = pending.pop()!;
-			// Archived branches retain all descendants, regardless of their own archive state.
 			if (byId.get(id)!.isArchived) continue;
 			const branch = branches.get(id)!;
 			const retainedChildren: string[] = [];
@@ -104,6 +115,7 @@ export function buildSidebarDelegationForest(
 		if (branch.parentId === null) continue;
 		const parent = branches.get(branch.parentId)!;
 		parent.activity = Math.max(parent.activity, branch.activity);
+		parent.sortActivity = Math.max(parent.sortActivity, branch.sortActivity);
 		parent.descendants += branch.descendants + 1;
 		parent.unread += branch.unread;
 		parent.processing += branch.processing;

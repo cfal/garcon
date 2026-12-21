@@ -268,7 +268,6 @@ export class GitProjectSelectionController {
 		target: GitProjectTarget,
 		isCurrent: () => boolean,
 	): Promise<ProjectResolutionSnapshot> {
-		// A path-context change can invalidate the lease without changing the Git context.
 		while (true) {
 			const lease = this.#deps.projectResolution.retain({ kind: 'path', ...target });
 			this.#lease = lease;

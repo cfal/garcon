@@ -1,0 +1,46 @@
+[
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "27b4444d3afc4b73acfc72c450c3c96f1c1d6d5e7a2729a1f556efb0d5a6ede7"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "3b3d274cc41449588420dc28f1cae0095d39e0fc094cfbd9bd8765d790b7222a"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 1024,
+    "maximumEntryBudget": null,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "7c8ea013abed721261bfe2a0d9046a7832585045264e40fcd9d40a8d79761e19"
+  },
+  {
+    "destination": {
+      "agentId": "claude",
+      "model": "synthetic-model",
+      "prompt": "<Keep> going"
+    },
+    "window": 32768,
+    "maximumEntryBudget": 1024,
+    "summary": "Synthetic compaction summary & next step.",
+    "assessmentSha256": "79fd44ad547fbb5d11e84bb2dcefbe67ac6dd4c1b05935db90cb246cd4fc24d2"
+  }
+]

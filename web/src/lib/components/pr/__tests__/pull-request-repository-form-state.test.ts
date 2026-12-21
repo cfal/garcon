@@ -269,7 +269,6 @@ it('loads startup settings after reconnection without losing the saved target or
 		},
 	} satisfies PullRequestReviewRepository;
 	const load = vi.spyOn(form.startup, 'loadSettingsAndModels');
-	// Path validity is supplied by the executor's validation port in this recovery check.
 	vi.spyOn(form.startup, 'validateChangedPath').mockImplementation(() => {
 		form.startup.validationStatus = 'valid';
 	});

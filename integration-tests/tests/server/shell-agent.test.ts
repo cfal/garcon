@@ -1,13 +1,13 @@
 import { expect, test } from 'bun:test';
 import { mkdir, readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import type { ModelCatalogResponse } from '../../../common/model-catalog.js';
+import { spawnCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
+import type { ModelCatalogResponse } from '../../../contract/model-catalog.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 
 async function runCli(fixture: IntegrationFixture, args: string[]) {
-  const child = Bun.spawn([process.execPath, fileURLToPath(new URL('../../../cli/main.ts', import.meta.url)), ...args], {
+  const child = spawnCli(args, {
     cwd: fixture.executionDirs.project,
     env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config,
       GARCON_RUNTIME: fixture.client.executorId === 'local' ? 'controller' : 'executor' }),
@@ -17,7 +17,7 @@ async function runCli(fixture: IntegrationFixture, args: string[]) {
   return { exitCode, stdout, stderr };
 }
 
-for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const backend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Shell literal execution, cwd continuity, queue pause and native Reload (${backend})`, async () => {
     await withIntegrationFixture(`shell-${backend}`, async fixture => {
       const client = fixture.client;
@@ -104,7 +104,6 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       const before = (await client.getMessages(chatId)).messages.map(row => row.message).filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
       await client.reloadChat(chatId);
       const after = (await client.getMessages(chatId)).messages.map(row => row.message).filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
-      // Stop admits the successor before late cleanup rows; native Reload groups each command.
       expect(after.map(message => JSON.stringify(message)).sort())
         .toEqual(before.map(message => JSON.stringify(message)).sort());
 
@@ -121,7 +120,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
       expect((await client.getMessages(forkId)).messages.filter(row => row.message.type === 'user-message'))
         .toHaveLength(before.filter(message => message.type === 'user-message').length + 1);
 
-      if (backend !== 'in-process') await client.patch(`/api/v1/executors/${client.executorId}`, { allowControllerCli: true });
+      if (backend !== 'local') await setExecutorCliPolicy(client, client.executorId, { mode: 'full' });
       const cliAgents = await runCli(fixture, ['list', 'agents', '--json']);
       expect(cliAgents).toMatchObject({ exitCode: 0, stderr: '' });
       expect(JSON.parse(cliAgents.stdout).agents).toContainEqual(expect.objectContaining({
@@ -154,7 +153,7 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         "head -c 5242880 /dev/zero | tr '\\0' x; printf receipt-tail"]);
       expect(large).toMatchObject({ exitCode: 0, stderr: '' });
       expect(large.stdout).toEndWith('receipt-tail\n');
-      if (backend !== 'in-process') expect(large.stdout).toContain('[CLI output truncated;');
+      if (backend !== 'local') expect(large.stdout).toContain('[CLI output truncated;');
       const cliOutput = (await client.getMessages(cliChatId)).messages.map(row => row.message)
         .find(message => message.type === 'command-output' && message.content.endsWith('receipt-tail'));
       expect(cliOutput?.type === 'command-output' && Buffer.byteLength(cliOutput.content)).toBe(64 * 1024);
@@ -170,6 +169,6 @@ for (const backend of ['in-process', 'remote-controller-dials', 'remote-executor
         .filter(message => ['user-message', 'command-output', 'command-result'].includes(message.type));
       expect(recovered).toEqual(after);
       expect((await fixture.client.listChats()).sessions.find(chat => chat.id === chatId)?.projectPath).toBe(next);
-    }, { executionBackend: backend, projectRoots: 'separate' });
+    }, { executionBackend: backend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
   }, 60_000);
 }

@@ -5,8 +5,6 @@ import { withChromiumFixture, type ChromiumFixture } from '../../support/chromiu
 const CHAT_LIST_SELECTOR = '[data-workspace-chat-list]';
 const CHAT_LIST_PANEL_SELECTOR = '[data-workspace-chat-list-panel]';
 const WINDOW_SELECTOR = '[data-workspace-window-id]';
-// Wide enough that the canonical 0.62 window separator lands inside the panel
-// for both dock sides, keeping the traversal check meaningful.
 const SIDEBAR_WIDTH = 1000;
 
 type ChatListDock = 'left' | 'right';
@@ -60,8 +58,6 @@ async function openChat(fixture: ChromiumFixture, chatId: string): Promise<void>
   await fixture.page.locator(CHAT_LIST_PANEL_SELECTOR).waitFor({ state: 'attached' });
 }
 
-// The canonical desktop layout opens Chat on the left and Files on the right,
-// so the edge windows are read positionally instead of opened per test.
 async function edgeWindowIds(page: Page): Promise<{ left: string; right: string }> {
   const windows = await page.locator(WINDOW_SELECTOR).evaluateAll((workspaceWindows) =>
     workspaceWindows.flatMap((workspaceWindow) => {
@@ -154,6 +150,17 @@ async function verifyPanelTraversal(page: Page, dock: ChatListDock): Promise<voi
   }
 }
 
+async function revealPanelFromEdge(page: Page, dock: ChatListDock): Promise<void> {
+  const viewport = page.viewportSize();
+  if (!viewport) throw new Error('Chromium viewport is unavailable.');
+  const edgeX = dock === 'left' ? 4 : viewport.width - 4;
+  const edgeY = 200;
+  await waitForPointToBelongToChatList(page, edgeX, edgeY);
+
+  await page.mouse.move(edgeX, edgeY);
+  await waitForPanelHidden(page, false);
+}
+
 async function verifyEdgeReveal(
   page: Page,
   dock: ChatListDock,
@@ -161,18 +168,29 @@ async function verifyEdgeReveal(
 ): Promise<void> {
   await activateWindow(page, currentWindowId);
   await collapsePanel(page, dock);
-
-  const viewport = page.viewportSize();
-  if (!viewport) throw new Error('Chromium viewport is unavailable.');
-  const edgeX = dock === 'left' ? 4 : viewport.width - 4;
-  const edgeY = 200;
-  // Modal-menu teardown briefly suspends body hit testing after moving a workspace view.
-  await waitForPointToBelongToChatList(page, edgeX, edgeY);
-
-  await page.mouse.move(edgeX, edgeY);
-  await waitForPanelHidden(page, false);
+  await revealPanelFromEdge(page, dock);
   await verifyPanelTraversal(page, dock);
   await collapsePanel(page, dock);
+}
+
+async function verifySidebarDragLayer(page: Page, chatId: string): Promise<void> {
+  const row = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+  await row.hover();
+  const box = await row.boundingBox();
+  if (!box) throw new Error('Missing sidebar drag geometry.');
+  const x = box.x + box.width / 2;
+  const y = box.y + box.height / 2 + 16;
+  await page.mouse.down();
+  try {
+    await page.mouse.move(x, y, { steps: 5 });
+    await page.locator('[data-workspace-window-drop-layer]').first().waitFor();
+    expect(await pointBelongsToChatList(page, x, y)).toBe(true);
+    expect(await page.locator('[data-workspace-window-drop-layer] > *').count()).toBe(0);
+    expect(await page.locator('[data-workspace-window-drop-result]').count()).toBe(0);
+  } finally {
+    await page.keyboard.press('Escape');
+    await page.mouse.up();
+  }
 }
 
 describe('Chromium chat-list autohide layering', () => {
@@ -196,6 +214,10 @@ describe('Chromium chat-list autohide layering', () => {
 
           markPhase('dismissing from actual workspace content');
           await collapsePanel(fixture.page, dock);
+
+          markPhase('keeping the sidebar above workspace drop targets during a drag');
+          await revealPanelFromEdge(fixture.page, dock);
+          await verifySidebarDragLayer(fixture.page, chatId);
           fixture.assertNoBrowserErrors();
         },
       );

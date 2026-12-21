@@ -7,7 +7,14 @@ import {
 } from '$lib/executors/executor-service-notice.js';
 import type { ProjectResolutionSnapshot } from '$lib/workspace/project-resolution-store.svelte.js';
 
+export interface MissingSessionNotice {
+	readonly kind: 'session-missing';
+	readonly retry: () => void;
+	readonly recover?: () => void;
+}
+
 export type ComposerAvailabilityNotice =
+	| MissingSessionNotice
 	| ExecutorAvailabilityNotice
 	| {
 			readonly kind: 'project-unavailable';
@@ -35,8 +42,6 @@ export interface ComposerAvailabilityInput {
 	readonly providerAvailable: boolean;
 }
 
-// Reports only the outermost obstacle: later checks depend on a reachable executor
-// and project, and loading states are explained by the disabled send button.
 export function resolveComposerAvailabilityNotice(
 	input: ComposerAvailabilityInput,
 ): ComposerAvailabilityNotice | null {

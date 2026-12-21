@@ -31,6 +31,10 @@ function entry(id: string, activityStatus: ChatListEntry['activityStatus'] = nul
 	};
 }
 
+function runningEntry(id: string): ChatListEntry {
+	return { ...entry(id, 'working'), isActive: true, isProcessing: true, processingPhase: 'running' };
+}
+
 function response(...sessions: ChatListEntry[]): ChatListResponse {
 	return { sessions, total: sessions.length, lastSelectedChatId: null };
 }
@@ -46,6 +50,47 @@ function deferredList() {
 }
 
 describe('ChatSessionsStore activity snapshot reconciliation', () => {
+	it('preserves a newer active input across a stale list and start receipt, then releases it on idle', async () => {
+		const pending = deferredList();
+		const store = new ChatSessionsStore({ listChats: () => pending.promise });
+		const running = runningEntry('a');
+		running.activity.activeOrderAt = '2026-02-01T09:00:00.000Z';
+		store.upsertFromServer([running]);
+		expect(store.byId.a.activeOrderAt).toBe(running.activity.activeOrderAt);
+		const refreshing = store.refreshChats();
+		const activeOrderAt = '2026-02-01T10:00:00.000Z';
+		store.patchChat('a', { activityStatus: 'working', activeOrderAt });
+		const updated = store.byId.a;
+		store.patchChat('a', { activityStatus: 'working', activeOrderAt });
+		expect(store.byId.a).toBe(updated);
+		pending.resolve(response(running));
+		await refreshing;
+		expect(store.byId.a.activeOrderAt).toBe(activeOrderAt);
+		store.applyStartEntry(running);
+		expect(store.byId.a.activeOrderAt).toBe(activeOrderAt);
+		store.applyProcessingEvent('a', 'reconnecting');
+		expect(store.byId.a.activeOrderAt).toBe(activeOrderAt);
+		store.reconcileProcessing([]);
+		expect(store.byId.a.activeOrderAt).toBeUndefined();
+		store.patchChat('a', { activityStatus: 'working', activeOrderAt });
+		expect(store.byId.a.activeOrderAt).toBeUndefined();
+		store.applyProcessingEvent('a', 'running');
+		expect(store.byId.a.activeOrderAt).toBeUndefined();
+	});
+
+	it('applies timestamp-only list changes and drops the active timestamp after a failed start', () => {
+		const store = new ChatSessionsStore();
+		const running = runningEntry('a');
+		store.upsertFromServer([running]);
+		running.activity.activeOrderAt = '2026-02-01T10:00:00.000Z';
+		store.upsertFromServer([running]);
+		expect(store.byId.a.activeOrderAt).toBe(running.activity.activeOrderAt);
+		store.applyProcessingEvent('a', null);
+		expect(store.byId.a.activeOrderAt).toBeUndefined();
+		store.applyProcessingEvent('a', 'running');
+		expect(store.byId.a.activeOrderAt).toBeUndefined();
+	});
+
 	it('hydrates every consecutive response despite events for known, unknown and unchanged chats', async () => {
 		const listChats = vi.fn<NonNullable<ChatSessionsStoreDeps['listChats']>>();
 		const store = new ChatSessionsStore({ listChats });
@@ -78,6 +123,29 @@ describe('ChatSessionsStore activity snapshot reconciliation', () => {
 		expect(store.byId.first.activityStatus).toBe('complete');
 		expect(store.byId.absent.activityStatus).toBe('working');
 		expect(store.byId.second).toBeUndefined();
+	});
+
+	it('keeps the roster stable for a duplicate completion without suppressing mixed patches', () => {
+		const store = new ChatSessionsStore();
+		store.upsertFromServer([
+			entry('foreground'),
+			{ ...entry('receiver', 'working'), isProcessing: true, processingPhase: 'running' },
+		]);
+		const working = store.byId.receiver;
+		store.patchChat('receiver', { activityStatus: 'complete' });
+		expect(store.byId.receiver).not.toBe(working);
+		expect(store.byId.receiver.activityStatus).toBe('complete');
+		store.applyProcessingEvent('receiver', null);
+		const idle = store.byId;
+		const roster = store.orderedChats;
+		store.patchChat('receiver', { activityStatus: 'complete' });
+		expect(store.byId).toBe(idle);
+		expect(store.orderedChats).toBe(roster);
+		expect(store.byId.receiver.processingPhase).toBeNull();
+
+		store.patchChat('receiver', { activityStatus: 'complete', title: 'Updated title' });
+		expect(store.byId.receiver.title).toBe('Updated title');
+		expect(store.byId.foreground).toBe(idle.foreground);
 	});
 
 	it('retains unchanged activity events without discarding unrelated fetched fields', async () => {

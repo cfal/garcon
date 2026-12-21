@@ -1,0 +1,14 @@
+{
+  "frames": [
+    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"echo\",\"params\":{\"1\":\"first\",\"2\":\"second\",\"z\":1,\"a\":null}}\n",
+    "{\"jsonrpc\":\"2.0\",\"method\":\"session/cancel\",\"params\":{\"sessionId\":\"session-1\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":\"permission-1\",\"result\":{\"outcome\":\"selected\",\"optionId\":\"deny\"}}\n",
+    "{\"jsonrpc\":\"2.0\",\"id\":42,\"error\":{\"code\":-32601,\"message\":\"Method not found\"}}\n"
+  ],
+  "reply": {
+    "ok": true
+  },
+  "stderr": [
+    "ACP transport received invalid JSON: JSON Parse error: Unexpected identifier \"not\""
+  ]
+}

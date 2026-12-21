@@ -1,4 +1,14 @@
-import { LOCAL_STORAGE_KEYS, SESSION_STORAGE_KEYS } from '$lib/utils/local-persistence';
+import {
+	LOCAL_STORAGE_KEYS,
+	LOCAL_STORAGE_PREFIXES,
+	SESSION_STORAGE_KEYS,
+} from '$lib/utils/local-persistence';
+import {
+	CHAT_TRANSCRIPT_INDEX_KEY,
+	CHAT_TRANSCRIPT_SNAPSHOT_PREFIX,
+} from '$lib/utils/local-storage-cache-recovery';
+import { CREDENTIAL_PENDING_KEY } from './session.js';
+import { CANVAS_RECOVERY_STORAGE_PREFIX } from '$lib/chat-canvas/canvas-recovery-storage.js';
 import {
 	readBrowserLogoutEpoch,
 	canClearBrowserData,
@@ -17,9 +27,9 @@ const TAB_EPOCH_KEY = 'garcon.tab-logout-epoch';
 const tabKeys = new Set<string>(Object.values(SESSION_STORAGE_KEYS));
 const localKeys = new Set<string>([
 	...Object.values(LOCAL_STORAGE_KEYS),
-	'garcon.credential-update-pending',
+	CREDENTIAL_PENDING_KEY,
 	'garcon-tickets-preferences-v1',
-	'chat_snapshot_index_v3',
+	CHAT_TRANSCRIPT_INDEX_KEY,
 ]);
 
 function removeMatching(storage: Storage, matches: (key: string) => boolean): void {
@@ -35,7 +45,7 @@ export function clearTabPrivateData(): boolean {
 			(key) =>
 				tabKeys.has(key) ||
 				key.startsWith('garcon-ticket-draft-v1:') ||
-				key.startsWith('chat-canvas-recovery-v1:'),
+				key.startsWith(CANVAS_RECOVERY_STORAGE_PREFIX),
 		);
 		sessionStorage.setItem(TAB_EPOCH_KEY, readBrowserLogoutEpoch() ?? '');
 		return true;
@@ -44,7 +54,6 @@ export function clearTabPrivateData(): boolean {
 	}
 }
 
-// A reopened or duplicated tab may retain sessionStorage after missing every event.
 export function reconcileTabPrivateData(): boolean {
 	try {
 		const epoch = readBrowserLogoutEpoch() ?? '';
@@ -73,7 +82,6 @@ function clearDatabaseData(
 				try {
 					transaction?.abort();
 				} catch {
-					/* Already settled. */
 				}
 			}
 			database?.close();
@@ -82,7 +90,6 @@ function clearDatabaseData(
 		const timer = setTimeout(() => finish(false), Math.max(0, logout.deadline - Date.now()));
 		const request = indexedDB.open(name);
 		request.onupgradeneeded = () => {
-			// An absent database needs no cleanup; preserve its owner's schema initialization.
 			request.transaction?.abort();
 			finish(true);
 		};
@@ -123,8 +130,12 @@ export async function clearBrowserPrivateData(logout: BrowserLogout): Promise<bo
 			localStorage,
 			(key) =>
 				localKeys.has(key) ||
-				key.startsWith('chat_draft_') ||
-				key.startsWith('chat_snapshot_') ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.chatDraft) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowDraft) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowRunView) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowIntentReceipt) ||
+				key.startsWith(LOCAL_STORAGE_PREFIXES.workflowRunReceipt) ||
+				key.startsWith(CHAT_TRANSCRIPT_SNAPSHOT_PREFIX) ||
 				key.startsWith('garcon_terminal_client_identity_claim_v1:'),
 		);
 	} catch {

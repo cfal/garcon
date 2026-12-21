@@ -148,7 +148,6 @@ export class FileDocumentState {
 		this.editorRuntime = null;
 		this.#content = '';
 		this.baseline = '';
-		// An awaiting open may transfer pending recovery to a replacement document after disposal.
 		this.#changeListeners.clear();
 	}
 }

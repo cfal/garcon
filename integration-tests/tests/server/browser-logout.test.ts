@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
-import type { AuthSessionResponse } from '../../../common/auth.js';
-import type { TerminalCreateResponse, TerminalListResponse } from '../../../common/terminal.js';
-import { webSocketProtocolsForAuth } from '../../../common/ws-auth.js';
+import type { AuthSessionResponse } from '../../../contract/auth.js';
+import type { TerminalCreateResponse, TerminalListResponse } from '../../../contract/terminal.js';
+import { webSocketProtocolsForAuth } from '../../../contract/ws-auth.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`logout revokes only the browser session and preserves execution (${executionBackend})`, async () => {
     await withIntegrationFixture(`browser-logout-${executionBackend}`, async fixture => {
       const base = fixture.garcon.baseUrl;
@@ -29,6 +29,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           const turn = await fixture.client.startDirectChat({ chatId, content: 'Synthetic logout continuity',
             projectPath: fixture.executionDirs.project, agent: fixture.directAgents.openAi });
           await held.received;
+          await fixture.client.waitForStartupPreferences();
           const retired = new Promise<CloseEvent>(resolve => { socket.onclose = resolve; });
           for (let attempt = 0; attempt < 2; attempt++) {
             const response = await fetch(`${base}/api/v1/auth/logout`, { method: 'POST', headers: { Authorization: `Bearer ${original}` } });

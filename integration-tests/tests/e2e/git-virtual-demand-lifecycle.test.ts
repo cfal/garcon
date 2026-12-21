@@ -26,7 +26,6 @@ async function switchWorkspaceSurface(
   readySelector: string,
 ): Promise<void> {
   await page.evaluate(() => {
-    // Keeps Lightpanda's CDP acknowledgement outside the palette's DOM update.
     setTimeout(() => {
       window.dispatchEvent(new KeyboardEvent('keydown', { key: 'p', ctrlKey: true, bubbles: true }));
     }, 0);
@@ -61,6 +60,47 @@ async function showWorkbenchDiff(page: Page): Promise<void> {
     });
   }
   await page.waitForSelector('[data-git-diff-pane][aria-hidden="false"]');
+}
+
+async function waitForSettledGitBodies(page: Page): Promise<void> {
+  await page.waitForFunction(
+    () => {
+      const scope = globalThis as typeof globalThis & {
+        __garconGitBodyRequestsInFlight?: number;
+      };
+      const hasLoadingPlaceholder = [
+        ...document.querySelectorAll<HTMLElement>('[data-git-placeholder-row]'),
+      ].some((row) => row.dataset.gitPlaceholderState === 'loading');
+      return (scope.__garconGitBodyRequestsInFlight ?? 0) === 0 && !hasLoadingPlaceholder;
+    },
+    { timeout: 20_000 },
+  );
+}
+
+async function settleGitVirtualScrollTop(page: Page, scrollTop: number): Promise<void> {
+  let settledScrollTop = Number.NaN;
+  for (let attempt = 0; attempt < 3 && settledScrollTop !== scrollTop; attempt += 1) {
+    await setLightpandaVirtualScrollTop(
+      page,
+      '[data-git-virtual-diff-root]',
+      '[data-git-virtual-diff-sizer]',
+      scrollTop,
+    );
+    await page.waitForFunction(
+      () =>
+        Number(document.querySelector<HTMLElement>('[data-git-virtual-row]')?.dataset.index ?? 0) >
+        0,
+      { timeout: 20_000 },
+    );
+    await waitForSettledGitBodies(page);
+    settledScrollTop = await page.$eval(
+      '[data-git-virtual-diff-root]',
+      (viewport) => (viewport as HTMLElement).scrollTop,
+    );
+  }
+  if (settledScrollTop !== scrollTop) {
+    throw new Error(`Git virtual viewport settled at ${settledScrollTop}, not ${scrollTop}.`);
+  }
 }
 
 describe('Lightpanda Git virtual demand lifecycle', () => {
@@ -183,6 +223,7 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         () => document.querySelectorAll('[data-git-virtual-row]').length > 0,
         { timeout: 20_000 },
       );
+      await waitForSettledGitBodies(fixture.page);
 
       await setLightpandaVirtualScrollTop(
         fixture.page,
@@ -197,31 +238,8 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
           ) > 0,
         { timeout: 20_000 },
       );
-      await fixture.page.waitForFunction(
-        () => {
-          const scope = globalThis as typeof globalThis & {
-            __garconGitBodyRequestsInFlight?: number;
-          };
-          const hasLoadingPlaceholder = [
-            ...document.querySelectorAll<HTMLElement>('[data-git-placeholder-row]'),
-          ].some((row) => row.dataset.gitPlaceholderState === 'loading');
-          return (scope.__garconGitBodyRequestsInFlight ?? 0) === 0 && !hasLoadingPlaceholder;
-        },
-        { timeout: 20_000 },
-      );
-      await setLightpandaVirtualScrollTop(
-        fixture.page,
-        '[data-git-virtual-diff-root]',
-        '[data-git-virtual-diff-sizer]',
-        2_000,
-      );
-      await fixture.page.waitForFunction(
-        () =>
-          Number(
-            document.querySelector<HTMLElement>('[data-git-virtual-row]')?.dataset.index ?? 0,
-          ) > 0,
-        { timeout: 20_000 },
-      );
+      await waitForSettledGitBodies(fixture.page);
+      await settleGitVirtualScrollTop(fixture.page, 2_000);
       await fixture.page.evaluate(
         () =>
           new Promise<void>((resolve) => {
@@ -262,6 +280,7 @@ describe('Lightpanda Git virtual demand lifecycle', () => {
         { timeout: 20_000 },
       );
       await showWorkbenchDiff(fixture.page);
+      await waitForSettledGitBodies(fixture.page);
       const retainedAfter = await fixture.page.evaluate(() => {
         const viewport = document.querySelector<HTMLElement>('[data-git-virtual-diff-root]');
         const firstRow = document.querySelector<HTMLElement>('[data-git-virtual-row]');

@@ -1,24 +1,20 @@
-// Owns chat lifecycle and delegates all viewport operations through the dependency interface.
-
-import { getChatSnapshot, handoffChat, interruptAndSendChat, stopChat } from '$lib/api/chats.js';
+import { HandoffPermissionReviews } from './handoff-permission-review.js';
+import { freshSession, handoffChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
-import { isStopSatisfied, type ChatImage } from '$shared/chat-types';
+import type { ChatImage } from '$shared/chat-types';
 import { createClientCommandId } from '$lib/chat/conversation/client-command-id.js';
-import {
-	INITIAL_VISIBLE_MESSAGES,
-	type ChatLoadMessagesOptions,
-} from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { AgentSettingDescriptor } from '$shared/agent-integration';
 import type { JsonValue } from '$shared/json';
 import type {
 	PermissionDecisionPayload,
 	QueueEntryPlacement,
-	AgentHandoffRequest,
+	AgentHandoffCommandResponse,
 } from '$shared/chat-command-contracts';
-import type { QueueEntry } from '$shared/queue-state';
+import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
 import {
 	ConversationAgentSwitchService,
+	ReviewedSwitchBusy,
 	type AgentSwitchSelection,
 } from '$lib/chat/conversation/conversation-agent-switch-service.js';
 import {
@@ -27,13 +23,25 @@ import {
 } from '$lib/chat/conversation/conversation-slash-command-service.js';
 import { ConversationQueueController } from '$lib/chat/conversation/conversation-queue-controller.svelte.js';
 import { ConversationSettingsController } from '$lib/chat/conversation/conversation-settings-controller.svelte.js';
+import { requestInterruptAndSend, requestTurnStop } from './conversation-turn-stop.js';
+import {
+	loadChatTranscript,
+	type TranscriptActivationOptions,
+} from './conversation-transcript-activation.js';
+import { activateDraftStartup } from './conversation-draft-startup.js';
 import { HandoffForkConfirmationState } from './handoff-fork-confirmation.svelte.js';
+import { NativeSessionRecovery } from './native-session-recovery.svelte.js';
 import { ConversationClearController } from './conversation-clear-controller.svelte.js';
 import { ExecutorHandoffProjectState } from './executor-handoff-project.svelte.js';
 import { ConversationPermissionService } from './conversation-permission-service.js';
 import { AcceptedInputSubmissionService } from '$lib/chat/conversation/accepted-input-submission-service.js';
 import type { ConversationSubmissionOutcome } from '$lib/chat/conversation/conversation-submission-outcome.js';
 import { classifySubmission } from '$lib/chat/conversation/submission-classifier.js';
+import {
+	ConversationAgentTarget,
+	type DisplayedExecutionSelection,
+} from './conversation-agent-target.js';
+import type { PendingAgentHandoff } from './pending-agent-handoff-store.svelte.js';
 import {
 	errorDetail,
 	prepareChatImages,
@@ -51,13 +59,18 @@ import {
 import * as m from '$lib/paraglide/messages.js';
 import {
 	executionSelectionFromProjection,
+	sameExecutionProjection,
 	type ConversationExecutionSelection,
 } from './conversation-execution-selection.js';
 import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
-import { isClearCommand, isControllerSlashCommand } from '$lib/chat/composer/slash-commands.js';
+import {
+	chatCommandTarget,
+	isClearCommand,
+	isControllerSlashCommand,
+} from '$lib/chat/composer/slash-commands.js';
 import type {
 	SessionControllerDeps,
 	SessionTranscriptLoadTarget,
@@ -77,28 +90,55 @@ export class ConversationSessionController {
 	readonly #queue: ConversationQueueController;
 	readonly #settings: ConversationSettingsController;
 	readonly #permissions: ConversationPermissionService;
-	#observedExecutionSelection = '';
+	#observedExecutionProjection: DisplayedExecutionSelection | undefined;
+	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
+	readonly permissionReviews: HandoffPermissionReviews;
 	readonly executorHandoff: ExecutorHandoffProjectState;
+	readonly recovery: NativeSessionRecovery;
 	readonly clearHistory: ConversationClearController;
 
 	constructor(private deps: SessionControllerDeps) {
-		this.clearHistory = new ConversationClearController(deps);
-		this.executorHandoff = new ExecutorHandoffProjectState(
-			(executorId, selection) => {
-				if (!deps.canSubmitToExecutor(executorId)) return false;
-				const catalog = deps.modelCatalogForExecutor(executorId);
-				const target = this.executorHandoff.target;
-				const isDraft = target !== null && deps.sessions.isDraft(target.chatId);
-				if (!isDraft && catalog.getAgent(selection.agentId)?.executionPolicy === 'literal') return false;
-				return Boolean(catalog.getModelForSelection(selection.agentId, selection.model, selection.modelEndpointId));
-			},
+		this.recovery = new NativeSessionRecovery(
+			deps,
+			(chatId) => this.isDirectAdmissionPending(chatId),
+			(chatId, binding) =>
+				this.#commitHandoff(chatId, binding.agentOwnershipEpoch, (clientRequestId) =>
+					freshSession({ chatId, clientRequestId, binding }),
+				),
 		);
-		this.#acceptedInputs = new AcceptedInputSubmissionService();
+		this.clearHistory = new ConversationClearController(deps);
+		this.executorHandoff = new ExecutorHandoffProjectState((executorId, selection) => {
+			if (!deps.canSubmitToExecutor(executorId)) return false;
+			const catalog = deps.modelCatalogForExecutor(executorId);
+			const target = this.executorHandoff.target;
+			const isDraft = target !== null && deps.sessions.isDraft(target.chatId);
+			if (!isDraft && catalog.getAgent(selection.agentId)?.executionPolicy === 'literal')
+				return false;
+			return Boolean(
+				catalog.getModelForSelection(selection.agentId, selection.model, selection.modelEndpointId),
+			);
+		});
+		this.permissionReviews = new HandoffPermissionReviews(deps);
+		this.#acceptedInputs = new AcceptedInputSubmissionService(
+			undefined,
+			undefined,
+			this.permissionReviews,
+		);
+		const agentTarget = new ConversationAgentTarget(deps);
+		this.#agentTarget = agentTarget;
 		this.#slashCommands = new ConversationSlashCommandService(
 			{
 				...deps,
-				refetchTranscript: (chatId) => this.#loadChat(chatId),
+				refetchTranscript: (chatId) => loadChatTranscript(this.deps, chatId),
+				refreshForkSource: async (chatId, executorId) => {
+					await Promise.allSettled([
+						deps.sessions.quietRefreshChats(),
+						deps.modelCatalogForExecutor(executorId).syncWithServer({ force: true }),
+						deps.sessions.selectedChatId === chatId &&
+							loadChatTranscript(this.deps, chatId, { restoreBottom: false }),
+					]);
+				},
 				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
 				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
 			},
@@ -110,7 +150,39 @@ export class ConversationSessionController {
 			modelCatalogForExecutor: (executorId) => deps.modelCatalogForExecutor(executorId),
 			chooseDestination: (chatId, executorId, path, model) =>
 				this.executorHandoff.ask(chatId, executorId, path, model),
-			commitHandoff: (chatId, handoff) => this.#commitHandoff(chatId, handoff),
+			commitHandoff: (chatId, handoff) =>
+				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
+					this.permissionReviews.review({ chatId, clientRequestId, handoff }, async (request) => {
+						try {
+							return await handoffChat(request);
+						} catch (error) {
+							const mode = request.handoff.target.permissionMode;
+							if (
+								mode &&
+								mode !== handoff.target.permissionMode &&
+								error instanceof ApiError &&
+								error.errorCode === 'AGENT_HANDOFF_REQUIRES_IDLE'
+							)
+								throw new ReviewedSwitchBusy(error, mode);
+							throw error;
+						}
+					}),
+				),
+			pendingHandoffs: agentTarget.pendingHandoffs,
+			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
+			restoreEffectiveOwner: (chatId, modelValue) => {
+				this.#reconcileExecutionSelection(chatId);
+				if (
+					modelValue &&
+					modelValue !== deps.agentState.model &&
+					!agentTarget.restoringSettings(chatId)
+				)
+					this.#settings.handleModelChange(modelValue);
+			},
+			effectiveOwner: (chatId) => agentTarget.effectiveOwner(chatId),
+
+			handoffMustWait: (chatId) =>
+				this.isDirectAdmissionPending(chatId) || agentTarget.handoffMustWait(chatId),
 			projectUnavailable: (chatId) => deps.isProjectUnavailable?.(chatId) ?? false,
 			getExecutionDefaults: deps.getExecutionDefaults,
 		});
@@ -141,6 +213,7 @@ export class ConversationSessionController {
 				return queue;
 			},
 			executionSelectionForChat: (chatId) => this.#executionSelectionForChat(chatId),
+			showsActiveAgentSettings: (chatId) => agentTarget.showsActiveAgentSettings(chatId),
 		});
 		this.#settings = new ConversationSettingsController({
 			get sessions() {
@@ -158,9 +231,40 @@ export class ConversationSessionController {
 			get agentSwitch() {
 				return agentSwitch;
 			},
+			pendingAgentSelection: agentTarget,
+			reviews: this.permissionReviews,
+			catalog: (id) => deps.modelCatalogForExecutor(id),
 		});
 		this.#admissions = new ConversationAdmissionController(deps.sessions.settingsMutations, this.#queue);
 		this.choices = new ConversationChoiceService(deps, this.#admissions, this.#acceptedInputs);
+	}
+
+	pendingAgentHandoff(chatId: string | null): PendingAgentHandoff | null {
+		return this.#agentTarget.pending(chatId);
+	}
+
+	discardPendingAgentHandoff(chatId: string): void {
+		this.#agentTarget.discard(chatId);
+	}
+
+	executionSettingsLocked(chatId: string | null): boolean {
+		return this.#agentTarget.executionSettingsLocked(chatId);
+	}
+
+	restoringQueuedSettings(chatId: string | null): boolean {
+		return this.#agentTarget.restoringSettings(chatId);
+	}
+
+	inheritsQueuedOwner(chatId: string | null): boolean {
+		return this.#agentTarget.inheritsQueuedOwner(chatId);
+	}
+
+	displayedSelection(chatId: string | null): ConversationExecutionSelection | null {
+		return chatId ? this.#agentTarget.displayedSelection(chatId) : null;
+	}
+
+	reconcileDisplayedSelection(): void {
+		this.#reconcileExecutionSelection(this.deps.sessions.selectedChatId);
 	}
 
 	#executionSelectionForChat(chatId: string): ConversationExecutionSelection | null {
@@ -175,40 +279,22 @@ export class ConversationSessionController {
 		};
 	}
 
-	#applyExecutionSelection(selection: ConversationExecutionSelection): void {
-		const { agentState } = this.deps;
-		agentState.executorId = selection.executorId ?? 'local';
-		agentState.projectPath = selection.projectPath ?? '';
-		const modelCatalog = this.deps.modelCatalogForExecutor(agentState.executorId);
-		agentState.setAgentId(selection.agentId);
-		agentState.setModelSelection({
-			model: modelCatalog.selectionValueFor(
-				selection.agentId,
-				selection.model,
-				selection.modelEndpointId,
-			),
-			apiProviderId: selection.apiProviderId,
-			modelEndpointId: selection.modelEndpointId,
-			modelProtocol: selection.modelProtocol,
-		});
-		agentState.permissionMode = selection.permissionMode;
-		agentState.thinkingMode = selection.thinkingMode;
-		agentState.setAgentSettings(selection.agentSettings);
-	}
-
-	async #commitHandoff(chatId: string, handoff: AgentHandoffRequest): Promise<void> {
+	async #commitHandoff(
+		chatId: string,
+		expectedEpoch: string,
+		submit: (clientRequestId: string) => Promise<AgentHandoffCommandResponse>,
+	): Promise<void> {
 		const admission = this.#admissions.claim(chatId);
 		if (!admission) throw new Error(m.chat_notice_handoff_requires_idle());
-		const request = { chatId, handoff, clientRequestId: createClientCommandId() };
+		const clientRequestId = createClientCommandId();
 		try {
 			const pendingSettings = this.#admissions.settleSettings(chatId);
 			if (pendingSettings && !(await pendingSettings)) return;
-			const response = await handoffChat(request);
+			const response = await submit(clientRequestId);
 			const current = this.deps.sessions.byId[chatId];
-			if (current?.agentOwnershipEpoch === handoff.expectedAgentOwnershipEpoch) {
+			if (current?.agentOwnershipEpoch === expectedEpoch) {
 				this.deps.sessions.reconcileAcceptedHandoffProjection(response.chat);
 			} else {
-				// A newer projection may already include later settings or another handoff.
 				await this.deps.sessions.quietRefreshChats();
 			}
 			this.#reconcileExecutionSelection(chatId);
@@ -229,7 +315,7 @@ export class ConversationSessionController {
 
 	#resetSelectionState(): void {
 		const { deps } = this;
-		this.#observedExecutionSelection = '';
+		this.#observedExecutionProjection = undefined;
 		deps.chatState.activateChat(null);
 		deps.lifecycle.setCurrentChatId(null);
 		deps.conversationUi.activateTransientFeed(null);
@@ -239,24 +325,28 @@ export class ConversationSessionController {
 
 	#reconcileExecutionSelection(chatId: string | null): void {
 		if (!chatId || chatId !== this.deps.sessions.selectedChatId) return;
-		const selection = executionSelectionFromProjection(this.deps.sessions.byId[chatId]);
-		const key = JSON.stringify(selection);
-		if (key === this.#observedExecutionSelection) return;
-		this.#observedExecutionSelection = key;
-		if (selection) this.#applyExecutionSelection(selection);
+		this.#agentTarget.reconcilePending(chatId);
+		const displayed = this.#agentTarget.displayedSelection(chatId) ?? undefined;
+		const previous = this.#observedExecutionProjection;
+		if (
+			previous?.modelValue === displayed?.modelValue &&
+			sameExecutionProjection(previous, displayed)
+		)
+			return;
+		this.#observedExecutionProjection = displayed;
+		if (displayed) this.#agentSwitch.applySelection(displayed, displayed.modelValue);
 	}
 
-	// Deduplicates chat-switch calls so the component effect can be stateless.
 	handleChatSwitchIfChanged(chatId: string | null): void {
+		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
 		if (chatId === this.#lastChatId) {
 			this.#reconcileExecutionSelection(chatId);
 			return;
 		}
+		this.permissionReviews.invalidate();
 		this.clearHistory.handleChatSwitch(chatId);
-		// Route selection can arrive before the chat-list record. Defers the
-		// transition so hydration can retry without poisoning the dedupe key.
 		if (chatId && !this.deps.sessions.byId[chatId]) return;
 		if (this.#lastChatId) {
 			this.deps.composerState.saveDraft(this.#lastChatId);
@@ -265,7 +355,6 @@ export class ConversationSessionController {
 		this.handleChatSwitch(chatId);
 	}
 
-	// Resets per-chat state and loads messages when the selected chat changes.
 	handleChatSwitch(chatId: string | null): void {
 		const { deps } = this;
 		if (!chatId) {
@@ -284,7 +373,6 @@ export class ConversationSessionController {
 			deps.setInitialBottomRestorePending(selected.status === 'draft' ? null : chatId);
 		}
 
-		// Restores cached messages immediately while the server round-trip completes.
 		const restored = deps.chatState.activateChat(chatId);
 		if (!preservesMountedPresentation && restored) {
 			requestAnimationFrame(() => deps.scrollToBottom());
@@ -293,43 +381,15 @@ export class ConversationSessionController {
 		deps.conversationUi.activateTransientFeed(chatId);
 		if (!preservesMountedPresentation) deps.setIsViewportPinnedToBottom(true);
 
-		this.#observedExecutionSelection = '';
+		this.#observedExecutionProjection = undefined;
 		this.#reconcileExecutionSelection(chatId);
 
 		if (selected.status === 'draft') {
 			deps.lifecycle.setCurrentChatId(null);
 			deps.composerState.restoreDraft(chatId);
-			const startup = deps.sessions.startupByChatId[chatId];
-			if (startup) {
-				deps.agentState.executorId = startup.executorId ?? 'local';
-				deps.agentState.projectPath = selected.projectPath;
-				deps.agentState.setAgentId(
-					startup.agentId as Parameters<typeof deps.agentState.setAgentId>[0],
-				);
-				const modelValue = deps.modelCatalog.selectionValueFor(
-					startup.agentId,
-					startup.model,
-					startup.modelEndpointId,
-				);
-				deps.agentState.setModelSelection({
-					model: modelValue,
-					apiProviderId: startup.apiProviderId ?? null,
-					modelEndpointId: startup.modelEndpointId ?? null,
-					modelProtocol: startup.modelProtocol ?? null,
-				});
-				deps.agentState.permissionMode = startup.permissionMode;
-				deps.agentState.thinkingMode = startup.thinkingMode;
-				deps.agentState.setAgentSettings(startup.agentSettings);
-				if (startup.firstMessage?.trim() || (startup.initialImages?.length ?? 0) > 0) {
-					const startupText = startup.firstMessage;
-					const startupImages = startup.initialImages ?? [];
-					const startupChatId = chatId;
-					queueMicrotask(() => {
-						if (!deps.sessions.byId[startupChatId]) return;
-						void this.#submitForChat('automatic-start', startupChatId, startupText, startupImages);
-					});
-				}
-			}
+			activateDraftStartup(deps, chatId, selected.projectPath, (startupChatId, text, images) =>
+				this.#submitForChat('automatic-start', startupChatId, text, images),
+			);
 			return;
 		}
 
@@ -352,15 +412,10 @@ export class ConversationSessionController {
 		});
 	}
 
-	async loadChat(
-		chatId: string,
-		options: { minimumMessageLimit?: number; restoreBottom?: boolean } = {},
-	): Promise<void> {
+	async loadChat(chatId: string, options: TranscriptActivationOptions = {}): Promise<void> {
 		try {
-			await this.#loadChat(chatId, options);
-		} catch {
-			// Leaves restored messages visible until reconnect or a manual retry.
-		}
+			await loadChatTranscript(this.deps, chatId, options);
+		} catch {}
 	}
 
 	async loadPanelChat(
@@ -369,79 +424,14 @@ export class ConversationSessionController {
 		loadPanelSnapshot: PanelTranscriptSnapshotLoader,
 	): Promise<void> {
 		try {
-			await this.#loadChat(chatId, { restoreBottom: false }, transcript, loadPanelSnapshot);
-		} catch {
-			// Leaves the panel's load error visible for another explicit retry.
-		}
-	}
-
-	async #loadChat(
-		chatId: string,
-		options: { minimumMessageLimit?: number; restoreBottom?: boolean } = {},
-		transcript: SessionTranscriptLoadTarget = this.deps.chatState,
-		loadPanelSnapshot?: PanelTranscriptSnapshotLoader,
-	): Promise<void> {
-		const { deps } = this;
-		let minimumMessageLimit =
-			options.minimumMessageLimit ??
-			Math.min(transcript.chatMessages.length, INITIAL_VISIBLE_MESSAGES);
-
-		// Restore from cache if no messages are loaded yet (e.g., WS reconnect path).
-		// The primary restore happens earlier in handleChatSwitch.
-		if (transcript.chatMessages.length === 0) {
-			const restored = transcript.activateChat(chatId);
-			minimumMessageLimit = Math.max(minimumMessageLimit, restored?.count ?? 0);
-		}
-
-		if (options.restoreBottom !== false && transcript.chatMessages.length > 0) {
-			this.#requestBottomRestore(chatId);
-		}
-
-		const executionResponse = deps.conversationUi.captureExecutionResponse();
-		const initialSnapshotPromise = getChatSnapshot(chatId, 1).catch(() => null);
-		const loadOptions: ChatLoadMessagesOptions = {
-			minimumLimit: minimumMessageLimit,
-			purpose: 'activation',
-		};
-		if (loadPanelSnapshot) {
-			const loaded = await loadPanelSnapshot(loadOptions);
-			if (!loaded) return;
-		} else {
-			await transcript.loadMessages(chatId, loadOptions);
-		}
-		if (deps.sessions.selectedChatId !== chatId) return;
-
-		if (options.restoreBottom !== false) this.#requestBottomRestore(chatId);
-
-		const record = deps.sessions.byId[chatId];
-		if (
-			record?.lastActivityAt &&
-			(!record.lastReadAt || record.lastReadAt < record.lastActivityAt)
-		) {
-			deps.readReceiptOutbox.enqueue(chatId, record.lastActivityAt);
-			deps.sessions.patchLastReadAt(chatId, record.lastActivityAt);
-		}
-
-		const initialSnapshot = await initialSnapshotPromise;
-		const loadedCursor = transcript.transcriptCache.readAppliedCursor(chatId);
-		if (
-			deps.sessions.selectedChatId === chatId &&
-			initialSnapshot?.chat.id === chatId &&
-			initialSnapshot.transcript.availability === 'available' &&
-			!loadedCursor?.stale &&
-			initialSnapshot.transcript.transcriptViewId === loadedCursor?.transcriptViewId
-		) {
-			executionResponse.setTransientFeedFromSnapshot(initialSnapshot.transientFeed);
-		}
-	}
-
-	#requestBottomRestore(chatId: string): void {
-		requestAnimationFrame(() => {
-			if (this.deps.sessions.selectedChatId !== chatId || this.deps.chatState.isUserScrolledUp) {
-				return;
-			}
-			this.deps.scrollToBottom();
-		});
+			await loadChatTranscript(
+				this.deps,
+				chatId,
+				{ restoreBottom: false },
+				transcript,
+				loadPanelSnapshot,
+			);
+		} catch {}
 	}
 
 	isDirectAdmissionPending(chatId: string | null): boolean {
@@ -463,7 +453,6 @@ export class ConversationSessionController {
 		);
 	}
 
-	// Accepts an explicit chat ID so draft startup cannot race selection changes.
 	submitForChat(
 		chatId: string,
 		messageOverride?: string,
@@ -513,9 +502,10 @@ export class ConversationSessionController {
 		const draft = deps.composerState.draftSnapshot(chatId);
 		let text = messageOverride ?? draft.text;
 		const submissionImages = imageOverride ?? draft.attachments;
+		const chatCatalog = deps.modelCatalogForExecutor(selected.executorId ?? 'local');
+		const owner = isDraft ? null : chatCatalog.getAgent(selected.agentId);
 		if (source === 'explicit' && isClearCommand(text)) {
 			if (isDraft) return 'no-op';
-			const owner = deps.modelCatalogForExecutor(selected.executorId ?? 'local').getAgent(selected.agentId ?? '');
 			if (owner?.executionPolicy !== 'literal') {
 				deps.chatState.appendLocalNoticeForChat(chatId, 'error', m.chat_clear_unsupported());
 				return 'rejected';
@@ -533,75 +523,99 @@ export class ConversationSessionController {
 			(!isDraft || !startup || (!startup.firstMessage?.trim() && !startup.initialImages?.length))
 		)
 			return 'no-op';
+		const commandTarget = isDraft
+			? null
+			: chatCommandTarget(text, owner?.executionPolicy, chatCatalog.supportsFork(selected.agentId));
+		if (commandTarget === 'unavailable') return 'no-op';
+
+		const isSelected = deps.sessions.selectedChatId === chatId;
 		let selection: Parameters<typeof isCustomProviderSelectionAvailable>[1] & {
 			executorId?: string | null;
 		} = selected;
-		if (selected.status === 'draft' && startup) {
-			selection = startup;
-		} else if (deps.sessions.selectedChatId === chatId) {
-			selection = deps.agentState;
-		}
+		if (isDraft && startup) selection = startup;
+		else if (commandTarget !== 'executor' && isSelected) selection = deps.agentState;
+
 		const executorId = selection.executorId ?? 'local';
-		const agent = deps.modelCatalogForExecutor(executorId).getAgent(selection.agentId ?? '');
-		if (!agent) return isDraft && source === 'automatic-start' ? rejectUnavailableDraftStart(deps, chatId) : 'no-op';
-		const literal = agent.executionPolicy === 'literal';
-		const contentMode = literal ? 'literal' as const : undefined;
-		const contentFormat = literal ? literalInputFormat(agent.inputFormatByModel, selection.model ?? '') : undefined;
-		const capturedSelection = {
-			model: literal ? selection.model ?? undefined : undefined,
-			expectedAgentId: selection.agentId ?? undefined,
-			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
-		};
-		if (!literal) text = text.trim();
-		if (
-			(isDraft || !isControllerSlashCommand(text, agent.executionPolicy)) &&
-			(!deps.canSubmitToExecutor(executorId) ||
-				!isCustomProviderSelectionAvailable(deps.modelCatalogForExecutor(executorId), selection))
-		) {
-			return selected.status === 'draft' && source === 'automatic-start'
-				? rejectUnavailableDraftStart(deps, chatId)
-				: 'no-op';
+		const catalog = deps.modelCatalogForExecutor(executorId);
+		const agent = catalog.getAgent(selection.agentId ?? '');
+		if (commandTarget !== 'controller') {
+			const blocked = this.restoringQueuedSettings(chatId) || this.recovery.missing(chatId);
+			const targetReady =
+				agent &&
+				deps.canSubmitToExecutor(executorId) &&
+				isCustomProviderSelectionAvailable(catalog, selection);
+			const inheritsQueuedOwner =
+				commandTarget === null && isSelected && this.inheritsQueuedOwner(chatId);
+			if (blocked || (!targetReady && !inheritsQueuedOwner)) {
+				return isDraft && source === 'automatic-start'
+					? rejectUnavailableDraftStart(deps, chatId)
+					: 'no-op';
+			}
 		}
 		if (!text.trim() && submissionImages.length === 0) return 'no-op';
 		const previousText = draft.text;
 		const previousImages = [...draft.attachments];
-		const slash = literal && source === 'automatic-start'
-			? { kind: 'continue' as const, content: text }
-			: this.#slashCommands.dispatchSubmission({
-			chatId,
-			chat: selected,
-			text,
-			images: [...submissionImages],
-			ownsComposer,
-			executionPolicy: agent.executionPolicy,
-			expectedSelection: literal ? {
-				agentId: agent.id,
-				agentOwnershipEpoch: selected.agentOwnershipEpoch,
-				model: selection.model ?? null,
-			} : undefined,
-		});
-		if (slash.kind === 'handled') return slash.outcome;
-
-		const specializedContext = {
-			...capturedSelection,
-			contentMode,
-			contentFormat,
+		const literal = agent?.executionPolicy === 'literal';
+		const handoff = !isDraft && isSelected ? this.pendingAgentHandoff(chatId) : null;
+		const submission = {
 			chatId,
 			chat: selected,
 			startup,
-			text,
-			content: slash.content,
-			images: [] as ChatImage[],
+			contentMode: literal ? ('literal' as const) : undefined,
+			contentFormat: literal
+				? literalInputFormat(agent.inputFormatByModel, selection.model ?? '')
+				: undefined,
+			model: literal && !handoff ? (selection.model ?? undefined) : undefined,
+			expectedAgentId: (isDraft ? selection.agentId : selected.agentId) ?? undefined,
+			expectedAgentOwnershipEpoch: selected.agentOwnershipEpoch ?? undefined,
 			previousText,
 			previousImages,
 			ownsComposer,
-			composerRevisionAfterClear: null,
 		};
+		const commandAgent = isDraft ? agent : owner;
+		const literalCommand = commandAgent?.executionPolicy === 'literal';
+		const slash =
+			literal && source === 'automatic-start'
+				? { kind: 'continue' as const, content: text }
+				: this.#slashCommands.dispatchSubmission({
+						chatId,
+						chat: selected,
+						text: literalCommand ? text : text.trim(),
+						images: [...submissionImages],
+						ownsComposer,
+						executionPolicy: commandAgent?.executionPolicy,
+						expectedSelection: literalCommand
+							? {
+									agentId: commandAgent.id,
+									agentOwnershipEpoch: selected.agentOwnershipEpoch,
+									model:
+										(this.#agentTarget.showsActiveAgentSettings(chatId) ? selection : selected)
+											.model ?? null,
+								}
+							: undefined,
+					});
+		if (slash.kind === 'handled') return slash.outcome;
 		if (slash.kind === 'steer') {
-			return submitSteerRoute(deps, this.#acceptedInputs, specializedContext);
+			return submitSteerRoute(deps, this.#acceptedInputs, {
+				...submission,
+				text: text.trim(),
+				content: slash.content,
+				images: [],
+				composerRevisionAfterClear: null,
+			});
 		}
+		text = literal ? slash.content : slash.content.trim();
 		if (isDraft && !startup) return rejectMissingDraftStartup(deps, chatId);
 
+		if (
+			handoff &&
+			(this.pendingAgentHandoff(chatId) !== handoff ||
+				this.#agentTarget.pendingHandoffs.isSubmitting(handoff))
+		)
+			return 'no-op';
+		const captured = isDraft
+			? null
+			: this.#agentTarget.captureQueueDestination(selected, isSelected);
 		const activeTurn = selected.status === 'running' && selected.isProcessing;
 		let directAdmission: DirectAdmissionBarrier | null = null;
 		if (!activeTurn) {
@@ -609,7 +623,6 @@ export class ConversationSessionController {
 			if (!directAdmission) return 'no-op';
 		}
 		if (source === 'automatic-start') {
-			// Consumes the one-shot trigger even when delivery later becomes uncertain.
 			deps.sessions.patchDraftStartup(chatId, { firstMessage: '', initialImages: [] });
 		}
 
@@ -618,6 +631,7 @@ export class ConversationSessionController {
 			composerRevisionAfterClear = deps.composerState.clearAfterSubmit(chatId);
 		}
 
+		const carried = handoff ? this.#agentTarget.carry(chatId) : null;
 		try {
 			const pendingSettings = this.#admissions.settleSettings(chatId);
 			if (pendingSettings && !(await pendingSettings)) {
@@ -631,11 +645,13 @@ export class ConversationSessionController {
 			}
 			const pendingControl = !isDraft && !activeTurn ? this.#admissions.settleQueueControl(chatId) : undefined;
 			if (pendingControl) await pendingControl;
-			const route = classifySubmission({
-				isDraft,
-				isProcessing: activeTurn,
-				control: deps.conversationUi.getExecutionControl(chatId),
-			});
+			const route = captured?.pinned
+				? 'queue'
+				: classifySubmission({
+						isDraft,
+						isProcessing: activeTurn,
+						control: deps.conversationUi.getExecutionControl(chatId),
+					});
 			if (route !== 'direct' && route !== 'draft' && directAdmission) {
 				this.#admissions.release(chatId, directAdmission);
 				directAdmission = null;
@@ -662,33 +678,54 @@ export class ConversationSessionController {
 				return 'rejected';
 			}
 
+			if (
+				handoff &&
+				(this.pendingAgentHandoff(chatId) !== handoff ||
+					deps.sessions.selectedChatId !== chatId ||
+					deps.sessions.byId[chatId]?.agentOwnershipEpoch !==
+						carried?.request.expectedAgentOwnershipEpoch)
+			) {
+				this.#restorePreflightSubmission(
+					chatId,
+					previousText,
+					previousImages,
+					composerRevisionAfterClear,
+				);
+				return 'rejected';
+			}
+
 			const context = {
-				...capturedSelection,
-				contentMode,
-				contentFormat,
-				chatId,
-				chat: selected,
-				startup,
+				...submission,
 				text,
-				content: slash.content,
+				content: text,
 				images: imagePayload,
-				previousText,
-				previousImages,
-				ownsComposer,
 				composerRevisionAfterClear,
+				...(carried ? { handoff: carried.request } : {}),
 			};
 			if (route === 'queue') {
-				return submitQueueRoute(deps, this.#acceptedInputs, this.#queue, context);
+				const outcome = await submitQueueRoute(
+					deps,
+					this.#acceptedInputs,
+					this.#queue,
+					{
+						...context,
+						expectedQueueDestination: captured?.destination,
+					},
+					carried?.trackQueueReceipt,
+				);
+				return carried?.settle(outcome) ?? outcome;
 			}
 			if (route === 'draft') {
 				if (!startup) return 'rejected';
 				return await submitDraftRoute(deps, this.#acceptedInputs, { ...context, startup });
 			}
 			this.#reconcileExecutionSelection(chatId);
-			const outcome = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const ran = await submitRunRoute(deps, this.#acceptedInputs, this.#queue, context);
+			const outcome = carried?.settle(ran) ?? ran;
 			await deps.requestProcessingSnapshot('admission').catch(() => undefined);
 			return outcome;
 		} finally {
+			carried?.release();
 			if (directAdmission) this.#admissions.release(chatId, directAdmission);
 		}
 	}
@@ -700,16 +737,24 @@ export class ConversationSessionController {
 			return 'no-op';
 		}
 		if (isClearCommand(deps.composerState.inputText)) return this.submitForChat(chatId);
-		const agent = deps.modelCatalogForExecutor(deps.agentState.executorId).getAgent(deps.agentState.agentId);
+
+		if (this.#agentTarget.nextMessageChangesOwner(chatId)) return this.submitForChat(chatId);
+		const agent = deps
+			.modelCatalogForExecutor(deps.agentState.executorId)
+			.getAgent(deps.agentState.agentId);
 		if (!agent) return 'no-op';
 		const selected = deps.sessions.byId[chatId];
 		if (!selected?.projectPath) return 'no-op';
-		const text = agent.executionPolicy === 'literal' ? deps.composerState.inputText : deps.composerState.inputText.trim();
+		const text =
+			agent.executionPolicy === 'literal'
+				? deps.composerState.inputText
+				: deps.composerState.inputText.trim();
 		const hasAttachments = deps.composerState.images.length > 0;
 		if (!text.trim() && !hasAttachments) return 'no-op';
 		if (selected.status === 'running' && isControllerSlashCommand(text, agent.executionPolicy))
 			return this.submitForChat(chatId);
 		if (
+			this.recovery.missing(chatId) ||
 			!deps.canSubmitToExecutor(deps.agentState.executorId) ||
 			!isCustomProviderSelectionAvailable(
 				deps.modelCatalogForExecutor(deps.agentState.executorId),
@@ -726,18 +771,16 @@ export class ConversationSessionController {
 			chat: selected,
 			text,
 			contentMode: agent.executionPolicy === 'literal' ? 'literal' : undefined,
-			contentFormat: agent.executionPolicy === 'literal'
-				? literalInputFormat(agent.inputFormatByModel, deps.agentState.model) : undefined,
+			contentFormat:
+				agent.executionPolicy === 'literal'
+					? literalInputFormat(agent.inputFormatByModel, deps.agentState.model)
+					: undefined,
 			supportsSteering: deps
 				.modelCatalogForExecutor(selected.executorId ?? 'local')
 				.supportsSteering(selected.agentId),
 		});
 	}
 
-	// Forks a chat without sending a new message, then selects the fork. Backs
-	// both the in-chat Fork button and the bare `/fork` command. For agents that
-	// support it the server snapshots the transcript up to the last completed
-	// turn, so this works while the source chat is still processing.
 	get handoffForkConfirmation(): HandoffForkConfirmationState {
 		return this.#handoffForkConfirmation;
 	}
@@ -751,7 +794,7 @@ export class ConversationSessionController {
 			? ({
 					transcript,
 					refetchTranscript: () =>
-						this.#loadChat(sourceChatId, { restoreBottom: false }, transcript),
+						loadChatTranscript(this.deps, sourceChatId, { restoreBottom: false }, transcript),
 				} satisfies ConversationForkSource)
 			: undefined;
 		return this.#slashCommands.forkChat(sourceChatId, upToOrdinal, source);
@@ -763,52 +806,11 @@ export class ConversationSessionController {
 	}
 
 	handleAbortForChat(chatId: string): Promise<void> {
-		return this.#requestTurnStop(chatId, stopChat);
+		return requestTurnStop(this.deps, chatId);
 	}
 
 	handleInterruptAndSendForChat(chatId: string): Promise<void> {
-		return this.#requestTurnStop(chatId, interruptAndSendChat);
-	}
-
-	#requestTurnStop(
-		chatId: string,
-		request: typeof stopChat | typeof interruptAndSendChat,
-	): Promise<void> {
-		const { deps } = this;
-		const response = deps.conversationUi.captureExecutionResponse();
-		const chat = deps.sessions.byId[chatId];
-		if (!chat) return Promise.resolve();
-		const lifecycle = deps.lifecycleForChat(chatId);
-		if (lifecycle.loadingStatus?.can_interrupt === false) return Promise.resolve();
-		const clientRequestId = createClientCommandId();
-		const previous = lifecycle.beginStopping(chatId, clientRequestId);
-		const restore = () => lifecycle.restoreStopping(chatId, clientRequestId, previous);
-		const appendFailure = (detail: string) => {
-			if (!deps.sessions.byId[chatId]) return;
-			deps.chatState.appendLocalNoticeForChat(
-				chatId,
-				'error',
-				m.chat_notice_failed_stop_chat({ detail }),
-			);
-		};
-		return request({
-			clientRequestId,
-			chatId,
-			agentId: chat.agentId,
-		})
-			.then(async (result) => {
-				if (deps.sessions.byId[chatId]) {
-					response.setExecutionControlFromLiveUpdate(chatId, result.control);
-				}
-				await deps.requestProcessingSnapshot('stop-probe').catch(() => undefined);
-				if (isStopSatisfied(result.outcome)) return;
-				restore();
-				appendFailure(m.chat_notice_stop_request_failed());
-			})
-			.catch((error) => {
-				restore();
-				appendFailure(errorDetail(error));
-			});
+		return requestInterruptAndSend(this.deps, chatId);
 	}
 
 	handlePermissionDecisionForChat(
@@ -844,8 +846,12 @@ export class ConversationSessionController {
 		await this.#queue.resumeForChat(chatId, pauseId);
 	}
 
-	async createQueueEntryForChat(chatId: string, content: string): Promise<void> {
-		await this.#queue.createForChat(chatId, content);
+	async createQueueEntryForChat(
+		chatId: string,
+		content: string,
+		owner: QueueEntryOwner | null,
+	): Promise<void> {
+		await this.#queue.createForChat(chatId, content, owner);
 	}
 
 	async replaceQueueEntryForChat(
@@ -855,10 +861,6 @@ export class ConversationSessionController {
 		expectedRevision: number,
 	): Promise<void> {
 		await this.#queue.replaceForChat(chatId, entryId, content, expectedRevision);
-	}
-
-	async deleteQueueEntryForChat(chatId: string, entryId: string): Promise<void> {
-		await this.#queue.deleteForChat(chatId, entryId);
 	}
 
 	async deleteQueueEntryFromPanelForChat(chatId: string, entryId: string): Promise<void> {
@@ -887,11 +889,6 @@ export class ConversationSessionController {
 		if (this.isDirectAdmissionPending(this.deps.sessions.selectedChatId)) return;
 		this.#reconcileExecutionSelection(this.deps.sessions.selectedChatId);
 		this.#settings.handleModelSelectionChange(next);
-	}
-
-	handleModelChange(model: string): void {
-		if (this.isDirectAdmissionPending(this.deps.sessions.selectedChatId)) return;
-		this.#settings.handleModelChange(model);
 	}
 
 	handlePermissionModeChange(mode: PermissionMode): void {

@@ -1,4 +1,3 @@
-// @vitest-environment node
 import { afterEach, expect, it, vi } from 'vitest';
 import { AuthStore } from '$lib/stores/auth.svelte';
 import {

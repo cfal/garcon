@@ -1,6 +1,4 @@
 <script lang="ts">
-	// Empty-state panel shown when no chat is selected. Provides a CTA
-	// to open the new-chat dialog.
 
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import { Button } from '$lib/components/ui/button';

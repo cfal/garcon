@@ -1,17 +1,17 @@
 <script lang="ts">
-	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+	import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 	import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
 	import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 	import { unusedSingletonFactories } from '$lib/workspace/__tests__/unused-singleton-factories';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	setExecutorsTestContext();
 	import { onDestroy, tick, untrack } from 'svelte';
-	import { SubagentToolbarState } from '$lib/chat/transcript/subagent-toolbar-state.svelte.js';
 	import ConversationWorkspace from '../ConversationWorkspace.svelte';
 	import ConversationPanel from '../ConversationPanel.svelte';
 	import {
 		setAppShell,
 		setChatSessions,
+		setScheduledPrompts,
 		setSidebarOrder,
 		setLocalSettings,
 		setModelCatalog,
@@ -36,7 +36,6 @@
 	import { createGitSurfaceTestDeps } from '$lib/git/__tests__/git-surface-test-deps.js';
 	import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 	import { PullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-	import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -67,12 +66,17 @@
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
-	import { AssistantMessage } from '$shared/chat-types';
+	import { AssistantMessage, type ScriptResultContent } from '$shared/chat-types';
 	import type { ChatQueueState } from '$shared/queue-state';
 	import { composerQuestion, composerQuestionKey } from '$lib/chat/composer/composer-question.js';
+	import type { AgentCommandsFeatureSettings } from '$shared/settings';
+	import type { ScriptPermissionDenialNavigationController } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { setScriptPermissionDenialNavigation } from '$lib/chat/conversation/script-permission-denial-navigation.svelte.js';
+	import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
+	import GarconScriptResultSummary from '../transcript/rows/GarconScriptResultSummary.svelte';
 
 	interface ConversationWorkspaceEscapeHostProps {
-		composerStatusBarGitProjects?: boolean;
+		gitControls?: boolean;
 		executionPolicy?: 'conversation' | 'literal' | null;
 		onRegisterSubmit?: (submit: (message: string) => Promise<boolean>) => void;
 		onRegisterAppendToDraft?: (append: ChatDraftAppend) => void;
@@ -82,10 +86,15 @@
 		quickSummary?: GitQuickSummaryStore;
 		onOpenCommit?: WorkspaceCoordinator['openSingletonAsTab'];
 		notifications?: ReturnType<typeof createNotificationsStore>;
+		permissionNavigation?: ScriptPermissionDenialNavigationController;
+		agentCommands?: AgentCommandsFeatureSettings;
+		transcriptViewId?: string;
+		denialContent?: ScriptResultContent;
+		denialPanelChatId?: string;
 	}
 
 	let {
-		composerStatusBarGitProjects = false,
+		gitControls = false,
 		executionPolicy = 'conversation',
 		onRegisterSubmit,
 		onRegisterAppendToDraft,
@@ -95,7 +104,16 @@
 		quickSummary,
 		onOpenCommit,
 		notifications,
+		permissionNavigation,
+		agentCommands,
+		transcriptViewId,
+		denialContent,
+		denialPanelChatId = 'chat-1',
 	}: ConversationWorkspaceEscapeHostProps = $props();
+
+	untrack(() => {
+		if (permissionNavigation) setScriptPermissionDenialNavigation(permissionNavigation);
+	});
 
 	let selectedChat = $state<ChatSessionRecord>({
 		id: 'chat-1',
@@ -132,7 +150,7 @@
 		...unusedSingletonFactories,
 		...gitDeps,
 		createCommit: () => commit ?? new CommitController(gitDeps),
-		createPullRequests: () => new PullRequestsStore({ reviews: new PullRequestReviewsStore() }),
+		createPullRequests: () => new PullRequestsStore(),
 	});
 	setSingletonSurfaces(singletonSurfaces);
 	onDestroy(() => singletonSurfaces.destroy());
@@ -152,6 +170,7 @@
 	setConversationUi(conversationUi);
 
 	const sessions = {
+		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
 		settingsMutations: new ChatSettingsMutations(),
 		get selectedChatId() {
 			return selectedChat.id;
@@ -187,13 +206,18 @@
 		quietRefreshChats: () => Promise.resolve(),
 	};
 
+	setScheduledPrompts(new ScheduledPromptsStore());
 	setChatSessions(sessions as never);
 	setSidebarOrder({ moveChatToBoundary: async () => null });
 	setLocalSettings({
+		hiddenToolTypes: [],
 		...COMPOSER_STATUS_BAR_DEFAULTS,
 		autoScrollToBottom: true,
-		get composerStatusBarGitProjects() {
-			return composerStatusBarGitProjects;
+		get composerStatusBarCommit() {
+			return gitControls;
+		},
+		get composerStatusBarGitBranch() {
+			return gitControls;
 		},
 		chatMaxWidth: 'default',
 	} as never);
@@ -209,6 +233,8 @@
 		trimOffset: 0,
 		trimConsumedMessages: () => {},
 		isConnected: false,
+		onMessageType: () => () => {},
+		onConnectionChange: () => () => {},
 		registerCursor: (_cursor: DrainCursor) => () => {},
 		addMessageConsumer: () => () => {},
 		sendRequest: () => Promise.resolve({}),
@@ -220,7 +246,11 @@
 	setReadReceiptOutbox({
 		enqueue: () => {},
 	} as never);
-	setRemoteSettings({} as never);
+	setRemoteSettings(
+		untrack(() =>
+			agentCommands ? { snapshot: { features: { agentCommands } } } : {},
+		) as never,
+	);
 	setModelCatalog({
 		isValidated: true,
 		getAgent: (id: string): AgentMetadata | null => executionPolicy === null ? null : ({
@@ -228,7 +258,7 @@
 			inputFormatByModel: {},
 			id, label: id, executionPolicy, defaultModel: 'sonnet',
 			supportsCompact: false, supportsFork: true, supportsForkAtMessage: true,
-			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true,
+			supportsForkWhileRunning: true, supportsUpdateProjectPath: true, supportsSteering: true, supportsSingleQuery: true,
 			supportsImages: false, fileAttachmentMimeTypes: [], acceptsApiProviderEndpoints: false,
 			supportedProtocols: [], authLoginSupported: false, supportedPermissionModes: [],
 			supportedThinkingModes: [], settings: [], defaultSettings: { ownerId: id, schemaVersion: 1, values: {} },
@@ -252,6 +282,7 @@
 		}),
 		getPermissionModes: () => ['default', 'acceptEdits', 'manualBypass', 'bypassPermissions'],
 		getThinkingModes: () => ['none', 'low', 'medium', 'high', 'xhigh', 'max'],
+		supportsUpdateProjectPath: () => true,
 		supportsFork: () => true,
 		supportsForkWhileRunning: () => true,
 		supportsSteering: (agentId: string) => agentId === 'claude' || agentId === 'codex',
@@ -335,6 +366,7 @@
 	const conversationLifecycles = new ConversationLifecycleRegistry({
 		sessions,
 		processing: processingReconciler,
+		pushEvents: { onMessageType: () => () => {} },
 		conversationUi,
 	});
 	setConversationLifecycles(conversationLifecycles);
@@ -356,8 +388,16 @@
 	]);
 	setConversationPanels(conversationPanels);
 	const conversationPanel = conversationPanels.panel(CANONICAL_CHAT_SURFACE_ID)!;
+	untrack(() => {
+		if (!transcriptViewId) return;
+		seedTranscript(conversationPanel.transcript, selectedChat.id, transcriptViewId, [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+	});
 
-	const subagentToolbar = new SubagentToolbarState();
 	let panelActions = $state.raw<ConversationPanelActions | null>(null);
 	let branchAction = Promise.resolve();
 	let showTestLayer = $state(false);
@@ -554,7 +594,6 @@
 	{onRegisterAppendToDraft}
 	isVisible={!showTestLayer}
 	isPresented={true}
-	{subagentToolbar}
 	onRegisterPanelActions={(actions) => (panelActions = actions)}
 />
 <ConversationPanel
@@ -565,3 +604,8 @@
 	ownsComposer={true}
 	actions={null}
 />
+{#if denialContent}
+	<div data-conversation-panel="probe" data-conversation-panel-chat-id={denialPanelChatId}>
+		<GarconScriptResultSummary content={denialContent} />
+	</div>
+{/if}

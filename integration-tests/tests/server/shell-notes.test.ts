@@ -1,11 +1,11 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { writeFile } from 'node:fs/promises';
-import type { ChatTitleUpdatedMessage } from '../../../common/ws-events.js';
+import type { ChatTitleUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`Notes persist without execution and preserve mixed formats across Reload (${executionBackend})`, async () => {
     await withIntegrationFixture(`shell-notes-${executionBackend}`, async fixture => {
       const chatId = fixture.newChatId();
@@ -57,7 +57,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect.objectContaining({ content: queuedSource, metadata: expect.objectContaining({ contentMode: 'literal', contentFormat: 'plain' }) }),
         expect.objectContaining({ content: markdown, metadata: expect.objectContaining({ contentMode: 'literal', contentFormat: 'markdown' }) }),
       ]);
-      if (executionBackend !== 'in-process') await fixture.crashAndRestartExecutorWorker();
+      if (executionBackend !== 'local') await fixture.crashAndRestartExecutorWorker();
       await fixture.restartGarcon();
       await fixture.client.reloadChat(chatId);
       expect(await inputs()).toEqual(before);
@@ -66,7 +66,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         expect(await Bun.file(join(fixture.executionDirs.project, name)).exists()).toBe(false);
       }
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(0);
-    }, { executionBackend });
+    }, { executionBackend, executorReadiness: 'primary-and-bulk' });
   }, 90_000);
 }
 

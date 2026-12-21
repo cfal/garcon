@@ -1,7 +1,14 @@
 <script lang="ts">
+	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import type { ChatQueueState, QueueEntry } from '$lib/types/chat';
 	import type { QueueEntryPlacement } from '$shared/chat-command-contracts';
+	import type { QueueEntryOwner } from '$shared/queue-state';
+	import {
+		canSteerQueuedEntry,
+		queuedOwnerSwitches,
+		type QueueOwnerSelection,
+	} from '$lib/chat/conversation/effective-agent-owner.js';
 	import { CHAT_DOCK_SURFACE_CLASS } from '$lib/chat/conversation/chat-max-width.js';
 	import { isQueuedInputDragData } from './queued-input-dnd.js';
 	import QueuedInputTrayRow from './QueuedInputTrayRow.svelte';
@@ -37,6 +44,9 @@
 			reorderRevision: number,
 		) => Promise<void>;
 		announcementsEnabled?: boolean;
+
+		currentOwner?: QueueOwnerSelection | null;
+		ownerLabel?: (owner: QueueEntryOwner) => string;
 	}
 
 	let {
@@ -54,6 +64,8 @@
 		onDelete,
 		onMove,
 		announcementsEnabled = true,
+		currentOwner = null,
+		ownerLabel = (owner) => owner.agentId,
 	}: Props = $props();
 
 	type MutationKind = 'pausing' | 'resuming' | 'interrupting' | 'steering' | 'deleting' | 'moving';
@@ -66,6 +78,9 @@
 	let listElement = $state<HTMLDivElement | null>(null);
 	const entries = $derived(queue?.entries ?? []);
 	const entriesById = $derived(new Map(entries.map((entry) => [entry.id, entry])));
+	const ownerSwitches = $derived(
+		currentOwner ? queuedOwnerSwitches(entries, currentOwner) : new Map<string, QueueEntryOwner>(),
+	);
 	const listController = new QueuedInputListController();
 	export function prepareForHide(): void {
 		listController.prepareForHide();
@@ -199,7 +214,8 @@
 		await moveRelative(entryId, target.id, direction === -1 ? 'before' : 'after');
 		await tick();
 		if (
-			!isVisible || chatId !== operationChatId ||
+			!isVisible ||
+			chatId !== operationChatId ||
 			!(focusedGrip instanceof HTMLElement) ||
 			focusedGrip.dataset.queueDragId !== entryId ||
 			focusedGrip.getAttribute('aria-pressed') !== 'true' ||
@@ -216,7 +232,8 @@
 		}
 		await tick();
 		if (
-			isVisible && chatId === operationChatId &&
+			isVisible &&
+			chatId === operationChatId &&
 			(document.activeElement === focusedGrip || document.activeElement === document.body) &&
 			focusedGrip.isConnected
 		)
@@ -250,6 +267,7 @@
 						{@const steering =
 							queue.steeringEntryId === entry.id ||
 							(mutation?.kind === 'steering' && mutation.entryId === entry.id)}
+						{@const switchesTo = ownerSwitches.get(entry.id)}
 						<QueuedInputTrayRow
 							{isVisible}
 							{chatId}
@@ -265,7 +283,16 @@
 							{steering}
 							{announcementsEnabled}
 							deleting={mutation?.kind === 'deleting' && mutation.entryId === entry.id}
-							canSteer={canSteer && entry.kind !== 'steer' && Boolean(onSteer)}
+							agentSwitchLabel={switchesTo
+								? ownerLabel(switchesTo) +
+									(switchesTo.permissionMode
+										? ' · ' + buildPermissionOptions([switchesTo.permissionMode])[0].label
+										: '')
+								: null}
+							canSteer={canSteer &&
+								entry.kind !== 'steer' &&
+								canSteerQueuedEntry(entry, currentOwner) &&
+								Boolean(onSteer)}
 							canInterrupt={index === 0 && canInterrupt && !queue.pause && Boolean(onInterrupt)}
 							onSteer={() => {
 								if (onSteer && queue && entries.some((candidate) => candidate.id === entry.id)) {

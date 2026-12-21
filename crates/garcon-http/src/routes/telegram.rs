@@ -1,0 +1,470 @@
+use std::{error::Error, future::Future, rc::Rc, time::Duration};
+
+use async_trait::async_trait;
+use garcon_base::{
+    errors::{ErrorInput, error_message},
+    event_loop::spawn_started,
+    tracked_tasks::TrackedTasks,
+};
+use garcon_contract::{error_codes::ErrorCode, strict_json, trimmed_string::NonEmptyTrimmedString};
+use garcon_interface::resources::ExecutorResult;
+use garcon_js::Number;
+use garcon_stores::{
+    settings::SettingsStore,
+    telegram_settings_store::{
+        TelegramBotIdentity, TelegramLinkResolution, TelegramPendingRecipientLink,
+        TelegramSettingsStore,
+    },
+};
+use http::{Method, Response, StatusCode};
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+use tokio_util::{sync::CancellationToken, task::TaskTracker};
+
+use super::app_settings::{AppSettingsSnapshot, RemoteSettingsSource};
+use crate::{
+    compose_routes::RouteMap,
+    http_route_types::{Route, RouteMetadata, RouteResponse, RouteResult, own_detached_route},
+    json_route::{json_response, read_json_body},
+    route_error::{RouteError, shutting_down},
+};
+
+const TELEGRAM_LINK_POLL: Duration = Duration::from_secs(20);
+
+#[async_trait(?Send)]
+pub trait TelegramDelivery {
+    fn is_configured(&self) -> bool;
+    fn set_bot_token(&self, bot_token: &str);
+    async fn send_text(&self, chat_id: &str, message: &str) -> bool;
+    async fn bot_identity(&self, bot_token: Option<&str>) -> ExecutorResult<TelegramBotIdentity>;
+    async fn resolve_link(
+        &self,
+        link_code: &str,
+        offset: Option<Number>,
+        timeout_seconds: Number,
+    ) -> ExecutorResult<TelegramLinkResolution>;
+}
+
+#[derive(Clone)]
+pub struct TelegramRouteServices {
+    pub delivery: Rc<dyn TelegramDelivery>,
+    pub telegram: Rc<TelegramSettingsStore>,
+    pub settings: Rc<SettingsStore>,
+    pub remote_settings: Rc<dyn RemoteSettingsSource>,
+    pub requests: TrackedTasks,
+    pub writes: TaskTracker,
+}
+
+#[derive(Clone, Copy)]
+enum Action {
+    Test,
+    TokenTest,
+    PutToken,
+    DeleteToken,
+    Link,
+    Resolve,
+    DeleteRecipient,
+}
+
+#[derive(Clone, Copy)]
+enum Body {
+    Ignored,
+    Json,
+}
+
+pub fn create_telegram_routes(services: TelegramRouteServices) -> RouteMap<Route> {
+    let route = |action, body| {
+        let services = services.clone();
+        let route = Route::new(RouteMetadata::default(), move |request, _, context| {
+            let services = services.clone();
+            async move {
+                let signal = request.body().cancellation().clone();
+                let raw = match body {
+                    Body::Ignored => Value::Null,
+                    Body::Json => read_json_body(request).await?,
+                };
+                dispatch(services, action, raw, context, signal).await
+            }
+        });
+        if matches!(action, Action::Test | Action::TokenTest) {
+            route
+        } else {
+            route.workspace_mutation()
+        }
+    };
+    use Action::*;
+    RouteMap::from([
+        (
+            "/api/v1/app/telegram/test".into(),
+            [(Method::POST, route(Test, Body::Ignored))].into(),
+        ),
+        (
+            "/api/v1/app/telegram/token/test".into(),
+            [(Method::POST, route(TokenTest, Body::Json))].into(),
+        ),
+        (
+            "/api/v1/app/telegram/token".into(),
+            [
+                (Method::PUT, route(PutToken, Body::Json)),
+                (Method::DELETE, route(DeleteToken, Body::Ignored)),
+            ]
+            .into(),
+        ),
+        (
+            "/api/v1/app/telegram/recipient/link".into(),
+            [(Method::POST, route(Link, Body::Ignored))].into(),
+        ),
+        (
+            "/api/v1/app/telegram/recipient/resolve".into(),
+            [(Method::POST, route(Resolve, Body::Ignored))].into(),
+        ),
+        (
+            "/api/v1/app/telegram/recipient".into(),
+            [(Method::DELETE, route(DeleteRecipient, Body::Ignored))].into(),
+        ),
+    ])
+}
+
+async fn dispatch(
+    services: TelegramRouteServices,
+    action: Action,
+    raw: Value,
+    context: crate::http_route_types::HttpRouteContext,
+    signal: CancellationToken,
+) -> RouteResult {
+    let (requests, writes) = (services.requests.clone(), services.writes.clone());
+    let run = async move {
+        let handle = handle(&services, action, &raw, &context);
+        if matches!(action, Action::Resolve) {
+            tokio::select! {
+                biased;
+                () = signal.cancelled() => Ok(Response::builder().status(499).body(None)?),
+                reply = handle => reply,
+            }
+        } else {
+            handle.await
+        }
+    };
+    if matches!(
+        action,
+        Action::DeleteToken | Action::Link | Action::DeleteRecipient
+    ) {
+        spawn_started(writes.track_future(own_detached_route("http.telegram.write", run))).await?
+    } else {
+        requests
+            .spawn_started(own_detached_route("http.telegram.request", run))
+            .await?
+            .unwrap_or_else(|| Ok(shutting_down()))
+    }
+}
+
+async fn handle(
+    services: &TelegramRouteServices,
+    action: Action,
+    raw: &Value,
+    context: &crate::http_route_types::HttpRouteContext,
+) -> RouteResult {
+    use Action::*;
+    match action {
+        Test => reply_to_test(test(services).await),
+        TokenTest => token_test(services, bot_token(raw)).await.or_else(reported),
+        PutToken => put_token(services, bot_token(raw), context)
+            .await
+            .or_else(reported),
+        DeleteToken => delete_token(services).await.or_else(reported),
+        Link => reply_or_corrupt(link(services).await),
+        Resolve => reply_or_corrupt(resolve(services, context).await),
+        DeleteRecipient => delete_recipient(services).await.or_else(reported),
+    }
+}
+
+async fn test(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+    if !services.delivery.is_configured() {
+        return RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "Telegram bot token is not configured",
+            false,
+        )
+        .into_response();
+    }
+    let chat_id = services.telegram.recipient_chat_id();
+    if chat_id.is_empty() {
+        return RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            ErrorCode::VALIDATION_FAILED.as_str(),
+            "Telegram recipient is not linked",
+            false,
+        )
+        .into_response();
+    }
+    if !services
+        .delivery
+        .send_text(
+            &chat_id,
+            "Garcon: test notification. Your Telegram integration is working.",
+        )
+        .await
+    {
+        return RouteError::envelope(
+            StatusCode::BAD_GATEWAY,
+            "telegram_delivery_failed",
+            "Telegram delivery failed. Check your bot token and linked recipient.",
+            false,
+        )
+        .into_response();
+    }
+    Ok(json_response(
+        StatusCode::OK,
+        &Map::from_iter([("success".to_owned(), Value::Bool(true))]),
+    )?)
+}
+
+fn token_test_failed(error: &(dyn std::error::Error + 'static)) -> RouteResult {
+    RouteError::envelope_with_details(
+        StatusCode::BAD_REQUEST,
+        "telegram_token_test_failed",
+        "Telegram token test failed",
+        false,
+        error.to_string(),
+    )
+    .into_response()
+}
+
+fn link_changed_response() -> RouteResult {
+    RouteError::envelope(
+        StatusCode::CONFLICT,
+        "telegram_link_changed",
+        "Telegram link expired or changed. Start a new link.",
+        false,
+    )
+    .into_response()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct TokenInput {
+    bot_token: NonEmptyTrimmedString,
+}
+
+fn bot_token(body: &Value) -> Option<String> {
+    strict_json::decode::<TokenInput>(body)
+        .ok()
+        .map(|input| input.bot_token.into_string())
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct BotReply<'a> {
+    success: bool,
+    bot: TelegramBotIdentityReply<'a>,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct TelegramBotIdentityReply<'a> {
+    id: &'a Number,
+    username: &'a str,
+    first_name: &'a str,
+}
+
+async fn token_test(
+    services: &TelegramRouteServices,
+    bot_token: Option<String>,
+) -> ExecutorResult<RouteResponse> {
+    let token = bot_token.unwrap_or_else(|| services.telegram.bot_token());
+    let identity = match services.delivery.bot_identity(Some(&token)).await {
+        Ok(identity) => identity,
+        Err(error) => return token_test_failed(error.as_ref()),
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        &BotReply {
+            success: true,
+            bot: TelegramBotIdentityReply {
+                id: &identity.id,
+                username: &identity.username,
+                first_name: &identity.first_name,
+            },
+        },
+    )?)
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct Changed<'a> {
+    success: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    link_url: Option<&'a str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<&'a str>,
+    settings: &'a AppSettingsSnapshot,
+}
+
+async fn put_token(
+    services: &TelegramRouteServices,
+    bot_token: Option<String>,
+    context: &crate::http_route_types::HttpRouteContext,
+) -> ExecutorResult<RouteResponse> {
+    let Some(bot_token) = bot_token else {
+        return RouteError::envelope(
+            StatusCode::BAD_REQUEST,
+            "telegram_bot_token_required",
+            "botToken is required",
+            false,
+        )
+        .into_response();
+    };
+    let identity = match services.delivery.bot_identity(Some(&bot_token)).await {
+        Ok(identity) => identity,
+        Err(error) => return token_test_failed(error.as_ref()),
+    };
+    context.assert_workspace_write()?;
+    persist(services, |services| async move {
+        services
+            .telegram
+            .set_bot_token(&bot_token, identity)
+            .await?;
+        services.delivery.set_bot_token(&bot_token);
+        services.telegram.begin_recipient_link().await?;
+        saved(&services).await
+    })
+    .await
+}
+
+async fn delete_token(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+    services.telegram.clear_bot_token().await?;
+    services.delivery.set_bot_token("");
+    let telegram = Map::from_iter([("enabled".to_owned(), Value::Bool(false))]);
+    let notifications = Map::from_iter([("telegram".to_owned(), Value::Object(telegram))]);
+    services
+        .settings
+        .set_ui_settings(&Map::from_iter([(
+            "notifications".to_owned(),
+            Value::Object(notifications),
+        )]))
+        .await?;
+    saved(services).await
+}
+
+async fn link(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+    let link_url = services.telegram.begin_recipient_link().await?;
+    let snapshot = services.remote_settings.remote_settings_snapshot().await?;
+    Ok(json_response(
+        StatusCode::OK,
+        &Changed {
+            success: true,
+            link_url: Some(&link_url),
+            error: None,
+            settings: &snapshot,
+        },
+    )?)
+}
+
+async fn resolve(
+    services: &TelegramRouteServices,
+    context: &crate::http_route_types::HttpRouteContext,
+) -> ExecutorResult<RouteResponse> {
+    let Some(pending) = services.telegram.pending_recipient_link() else {
+        return link_changed_response();
+    };
+    let result = services
+        .delivery
+        .resolve_link(
+            &pending.link_code,
+            pending.offset,
+            Number(TELEGRAM_LINK_POLL.as_secs_f64()),
+        )
+        .await?;
+    context.assert_workspace_write()?;
+    persist(services, |services| async move {
+        link_result(&services, &pending, result).await
+    })
+    .await
+}
+
+async fn link_result(
+    services: &TelegramRouteServices,
+    expected: &TelegramPendingRecipientLink,
+    result: TelegramLinkResolution,
+) -> ExecutorResult<RouteResponse> {
+    let unresolved = result.recipient.is_none();
+    if !services
+        .telegram
+        .apply_recipient_link_result(expected, result)
+        .await?
+    {
+        return link_changed_response();
+    }
+    let snapshot = services.remote_settings.remote_settings_snapshot().await?;
+    let (success, error) = if unresolved {
+        (false, Some("No matching Telegram /start message found yet"))
+    } else {
+        (true, None)
+    };
+    Ok(json_response(
+        StatusCode::OK,
+        &Changed {
+            success,
+            link_url: None,
+            error,
+            settings: &snapshot,
+        },
+    )?)
+}
+
+async fn delete_recipient(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+    services.telegram.clear_recipient().await?;
+    saved(services).await
+}
+
+async fn saved(services: &TelegramRouteServices) -> ExecutorResult<RouteResponse> {
+    let snapshot = services.remote_settings.remote_settings_snapshot().await?;
+    Ok(json_response(
+        StatusCode::OK,
+        &Changed {
+            success: true,
+            link_url: None,
+            error: None,
+            settings: &snapshot,
+        },
+    )?)
+}
+
+async fn persist<F, Fut>(services: &TelegramRouteServices, write: F) -> RouteResult
+where
+    F: FnOnce(TelegramRouteServices) -> Fut,
+    Fut: Future<Output = RouteResult> + 'static,
+{
+    let write = own_detached_route("http.telegram.persist", write(services.clone()));
+    spawn_started(services.writes.track_future(write)).await?
+}
+
+fn reply_to_test(result: ExecutorResult<RouteResponse>) -> RouteResult {
+    match result {
+        Ok(response) => Ok(response),
+        Err(error) => {
+            let message = error_message(ErrorInput::Error(error.as_ref()), None);
+            let status = if message.starts_with("Telegram ") || message.contains("bot token") {
+                StatusCode::BAD_REQUEST
+            } else {
+                StatusCode::INTERNAL_SERVER_ERROR
+            };
+            RouteError::reported_with_status(error, status).into_response()
+        }
+    }
+}
+
+fn reply_or_corrupt(result: ExecutorResult<RouteResponse>) -> RouteResult {
+    match result {
+        Ok(response) => Ok(response),
+        Err(error) => RouteError::bad_request_unless_corrupt_state(error).into_response(),
+    }
+}
+
+fn reported(error: Box<dyn Error>) -> RouteResult {
+    RouteError::reported(error).into_response()
+}
+
+#[cfg(test)]
+mod tests;

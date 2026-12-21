@@ -12,8 +12,10 @@ import type {
 	VirtualKeyScrollResult,
 	LogicalVirtualItem,
 	VirtualListSnapshot,
+	VirtualMeasurementAnchor,
 	VirtualMutationAnchor,
 	VirtualMutationResult,
+	VirtualPositionView,
 	VirtualRange,
 	VirtualResumeResult,
 	VirtualResumeTarget,
@@ -47,14 +49,23 @@ type MutableTransactionRecord = {
 	-readonly [Key in keyof VirtualTransactionRecord]: VirtualTransactionRecord[Key];
 };
 type CapturedAnchor =
-	| { kind: 'item'; key: string; nextKey: string; index: number; start: number }
+	| {
+			kind: 'item';
+			key: string;
+			nextKey: string;
+			index: number;
+			start: number;
+			viewportOffset?: number;
+	  }
 	| { kind: 'end' }
 	| { kind: 'none' };
+
+const SCROLL_EDGE_TOLERANCE_PX = 1;
 
 export interface VirtualListTransactionOptions {
 	readonly environment: VirtualListEnvironment;
 	getOverscan(): number;
-	getMeasurementAnchor(): 'geometric' | 'end';
+	getMeasurementAnchor(): VirtualMeasurementAnchor;
 	publish(snapshot: VirtualListSnapshot): void;
 	onTransaction?(record: VirtualTransactionRecord): void;
 }
@@ -150,15 +161,15 @@ export class VirtualListTransaction {
 		if (mutation.kind === 'reset-measurements') this.geometry.resetMeasurements();
 		this.geometry.setItems(mutation.keys, mutation.estimates);
 		this.#driver?.pruneKeys((key) => this.geometry.indexOf(key) !== undefined);
-		if (mutation.anchor.kind === 'item-remap') {
-			const pendingCommit = this.#pendingCommit;
-			const pendingAnchor = pendingCommit?.measurementAnchor;
-			if (pendingCommit && pendingAnchor?.kind === 'item' && pendingAnchor.key === mutation.anchor.oldKey) {
-				pendingCommit.measurementAnchor = {
-					kind: 'item',
-					key: mutation.anchor.newKey,
-				};
-			}
+		const pendingCommit = this.#pendingCommit;
+		if (pendingCommit?.measurementAnchor?.kind === 'item') {
+			const key = pendingCommit.measurementAnchor.key;
+			const nextKey =
+				mutation.anchor.kind === 'item-remap' && mutation.anchor.oldKey === key
+					? mutation.anchor.newKey
+					: key;
+			if (this.geometry.indexOf(nextKey) === undefined) delete pendingCommit.measurementAnchor;
+			else if (nextKey !== key) pendingCommit.measurementAnchor = { kind: 'item', key: nextKey };
 		}
 		if (this.#suspended) return { kind: 'applied' };
 
@@ -172,7 +183,6 @@ export class VirtualListTransaction {
 				const logicalOffset = pendingTarget
 					? this.#logicalOffsetForTarget(pendingTarget, dom)
 					: dom.scrollTop - dom.leadingOffset + this.#deviation.value;
-				// A new key has no meaningful position within the replaced row.
 				correction -= Math.max(0, logicalOffset - anchor.start);
 			}
 		} else if (anchor.kind === 'end') {
@@ -181,19 +191,24 @@ export class VirtualListTransaction {
 			correction = 0;
 		}
 
-		const provenance = anchor.kind === 'end' ? 'follow' : 'measurement';
 		this.#applyCorrection({
 			source: 'items',
-			provenance,
-			anchor: mutation.anchor,
-			anchorIndex: anchor.kind === 'item' ? anchor.index : null,
-			anchorStart: anchor.kind === 'item' ? anchor.start - this.#deviation.value : null,
+			anchor,
+			mutationAnchor: mutation.anchor,
 			correction,
 			dom,
 			started,
-			followEnd: anchor.kind === 'end',
 		});
 		return { kind: 'applied' };
+	}
+
+	observeSizes(measurements: readonly VirtualElementMeasurement[]): void {
+		if (
+			!this.#pendingCommit &&
+			this.#deviation.value === 0 &&
+			measurements.every(({ key, size }) => this.geometry.measuredSize(key) === size)
+		) return;
+		this.measure(measurements, 'resize');
 	}
 
 	measure(measurements: readonly VirtualElementMeasurement[], source: 'mount' | 'resize'): void {
@@ -206,9 +221,8 @@ export class VirtualListTransaction {
 		);
 		this.#driver?.recordIgnoredEntries(measurements.length - accepted.length);
 		if (accepted.length === 0) return;
-		const dom = this.#driver?.read() ?? this.#lastDom;
+		let dom = this.#driver?.read() ?? this.#lastDom;
 		const started = this.options.environment.now();
-		const oldTotal = this.geometry.totalSize();
 		const firstMeasurements = new Set<string>();
 		for (const measurement of accepted) {
 			if (this.geometry.measuredSize(measurement.key) === undefined)
@@ -219,24 +233,33 @@ export class VirtualListTransaction {
 			return;
 		}
 		const anchor = this.#captureMeasurementAnchor(dom, firstMeasurements);
-		this.geometry.measureMany(accepted);
-		const correction =
-			anchor.kind === 'end'
-				? this.geometry.totalSize() - oldTotal
-				: anchor.kind === 'item'
-					? (this.geometry.item(this.geometry.indexOf(anchor.key) ?? -1)?.start ?? anchor.start) -
-						anchor.start
-					: 0;
+		const { delta, changedCount } = this.geometry.measureMany(accepted);
+		let correction = 0;
+		let exactOffset: number | undefined;
+		if (anchor.kind === 'end') {
+			correction = delta;
+		} else if (anchor.kind === 'item') {
+			const start = this.geometry.item(anchor.index)!.start;
+			correction = start - anchor.start;
+			if (anchor.viewportOffset !== undefined && this.#activity === 'idle' && dom) {
+				if (
+					!dom.inPhysicalBounds && dom.scrollTop > dom.physicalMaximum &&
+					dom.scrollTop <= dom.physicalMaximum + SCROLL_EDGE_TOLERANCE_PX
+				) {
+					dom = { ...dom, inPhysicalBounds: true };
+				}
+				if (changedCount > 0 && dom.inPhysicalBounds && this.#deviation.value === 0) {
+					exactOffset = start - anchor.viewportOffset;
+				}
+			}
+		}
 		this.#applyCorrection({
 			source,
-			provenance: anchor.kind === 'end' ? 'follow' : 'measurement',
-			anchor: anchor.kind === 'item' ? { kind: 'item', key: anchor.key } : anchor,
-			anchorIndex: anchor.kind === 'item' ? anchor.index : null,
-			anchorStart: anchor.kind === 'item' ? anchor.start - this.#deviation.value : null,
+			anchor,
 			correction,
+			exactOffset,
 			dom,
 			started,
-			followEnd: anchor.kind === 'end',
 		});
 	}
 
@@ -267,7 +290,7 @@ export class VirtualListTransaction {
 
 		let correction = dom.leadingOffset - this.#lastDom.leadingOffset;
 		let clampedRemainder = 0;
-		if (boundsChanged && this.#deviation.value !== 0 && dom.scrollTop !== this.#lastDom.scrollTop) {
+		if (boundsChanged && this.#deviation.value !== 0 && wasPhysicallyClamped(this.#lastDom, dom)) {
 			const logicalMaximum = Math.max(0, this.geometry.totalSize() - dom.viewportSize);
 			const desired = clamp(this.#lastLogicalOffset, 0, logicalMaximum);
 			const solvedDeviation = desired - (dom.scrollTop - dom.leadingOffset);
@@ -275,17 +298,12 @@ export class VirtualListTransaction {
 			clampedRemainder = this.#lastLogicalOffset - desired;
 		}
 
-		const anchor = this.#captureMeasurementAnchor(this.#lastDom);
 		this.#applyCorrection({
 			source: 'viewport',
-			provenance: anchor.kind === 'end' ? 'follow' : 'measurement',
-			anchor: anchor.kind === 'item' ? { kind: 'item', key: anchor.key } : anchor,
-			anchorIndex: anchor.kind === 'item' ? anchor.index : null,
-			anchorStart: anchor.kind === 'item' ? anchor.start - this.#deviation.value : null,
+			anchor: this.#captureMeasurementAnchor(this.#lastDom),
 			correction,
 			dom,
 			started,
-			followEnd: anchor.kind === 'end',
 			clampedRemainder,
 		});
 	}
@@ -299,13 +317,11 @@ export class VirtualListTransaction {
 			previous &&
 			(dom.viewportSize !== previous.viewportSize ||
 				dom.physicalMaximum !== previous.physicalMaximum);
-		if (boundsChanged && this.#deviation.value !== 0 && dom.scrollTop !== previous.scrollTop) {
+		if (boundsChanged && this.#deviation.value !== 0 && wasPhysicallyClamped(previous, dom)) {
 			this.viewportChanged(true);
 			return;
 		}
-		this.#lastDom = dom;
-		this.#lastLogicalOffset = dom.scrollTop - dom.leadingOffset + this.#deviation.value;
-		this.#publish(dom);
+		this.#publishScrollPosition(dom);
 		if (this.#deviation.value !== 0 && this.#activity === 'idle' && dom.inPhysicalBounds) {
 			this.#queueViewportChanged();
 		}
@@ -389,21 +405,27 @@ export class VirtualListTransaction {
 		this.#driver?.resume();
 		const dom = this.#driver?.read();
 		if (!dom) return { kind: 'not-ready' };
+		if (target.kind === 'start') {
+			return this.#scheduleTarget({ kind: 'logical', offset: 0 }, 'resume', dom);
+		}
+		if (target.kind === 'end') return this.#scheduleTarget(target, 'resume', dom);
+		const index = this.geometry.indexOf(target.key);
+		const item = index === undefined ? null : this.geometry.item(index);
+		if (item) {
+			return this.#scheduleTarget(
+				{ kind: 'logical', offset: item.start - target.viewportOffset },
+				'resume',
+				dom,
+			);
+		}
 		this.#replacementPending = false;
 		this.#setDeviation(SETTLED_VIRTUAL_DEVIATION);
 		this.#publish(dom, true);
-		if (target.kind === 'start') return this.#scheduleLogicalTarget(0, 'resume');
-		if (target.kind === 'end') return this.#scheduleTarget({ kind: 'end' }, 'resume');
-		const index = this.geometry.indexOf(target.key);
-		if (index === undefined) return { kind: 'missing-key' };
-		const item = this.geometry.item(index);
-		return item
-			? this.#scheduleLogicalTarget(item.start - target.viewportOffset, 'resume')
-			: { kind: 'missing-key' };
+		return { kind: 'missing-key' };
 	}
 
 	cancelOwnedScroll(): void {
-		const restoreDeviation = this.#pendingCommit?.restoreDeviation;
+		const pending = this.#pendingCommit;
 		this.#pendingCommit = null;
 		this.#ownedEpoch += 1;
 		this.#ownsScrollPosition = false;
@@ -411,9 +433,10 @@ export class VirtualListTransaction {
 			this.options.environment.cancelAnimationFrame(this.#ownedFrame);
 			this.#ownedFrame = null;
 		}
-		if (restoreDeviation && !this.#destroyed) {
-			this.#setDeviation(restoreDeviation);
-			this.#publish(this.#driver?.read() ?? this.#lastDom, true);
+		if (pending && !this.#destroyed) {
+			if (pending.restoreDeviation) this.#setDeviation(pending.restoreDeviation);
+			const dom = this.#driver?.read() ?? this.#lastDom;
+			if (dom) this.#publishScrollPosition(dom);
 		}
 	}
 
@@ -425,18 +448,15 @@ export class VirtualListTransaction {
 		this.#driver?.destroy();
 	}
 
-	#scheduleLogicalTarget(
-		offset: number,
-		source: 'programmatic' | 'resume' = 'programmatic',
-	): VirtualScrollResult {
-		return this.#scheduleTarget({ kind: 'logical', offset }, source);
+	#scheduleLogicalTarget(offset: number): VirtualScrollResult {
+		return this.#scheduleTarget({ kind: 'logical', offset });
 	}
 
 	#scheduleTarget(
 		target: PendingTarget,
 		source: 'programmatic' | 'resume' = 'programmatic',
+		dom = this.#driver?.read(),
 	): VirtualScrollResult {
-		const dom = this.#driver?.read();
 		if (!dom || this.#suspended) return { kind: 'not-ready' };
 		this.#replacementPending = false;
 		this.#setDeviation(SETTLED_VIRTUAL_DEVIATION);
@@ -457,23 +477,27 @@ export class VirtualListTransaction {
 
 	#applyCorrection(input: {
 		source: VirtualTransactionSource;
-		provenance: VirtualCorrectionProvenance;
-		anchor: VirtualMutationAnchor;
-		anchorIndex: number | null;
-		anchorStart: number | null;
+		anchor: CapturedAnchor;
+		mutationAnchor?: VirtualMutationAnchor;
 		correction: number;
+		exactOffset?: number;
 		dom: VirtualDomGeometry | null;
 		started: number;
-		followEnd: boolean;
 		clampedRemainder?: number;
 	}): void {
+		const { anchor } = input;
+		const mutationAnchor: VirtualMutationAnchor =
+			input.mutationAnchor ?? (anchor.kind === 'item' ? { kind: 'item', key: anchor.key } : anchor);
+		const correctionProvenance = anchor.kind === 'end' ? 'follow' : 'measurement';
 		const pendingCorrection = this.#pendingCommit;
 		const pendingNavigation = pendingCorrection?.provenance === 'navigation';
-		const provenance = pendingNavigation ? 'navigation' : input.provenance;
+		const provenance = pendingNavigation ? 'navigation' : correctionProvenance;
 		const source = pendingNavigation ? pendingCorrection.source : input.source;
-		const record = this.#record(source, provenance, input.anchor, input.dom, input.started);
-		record.anchorIndex = input.anchorIndex;
-		record.anchorPaintedStartBefore = input.anchorStart;
+		const record = this.#record(source, provenance, mutationAnchor, input.dom, input.started);
+		if (anchor.kind === 'item') {
+			record.anchorIndex = anchor.index;
+			record.anchorPaintedStartBefore = anchor.start - this.#deviation.value;
+		}
 		record.correction = input.correction;
 		record.clampedRemainder = input.clampedRemainder ?? 0;
 		const decision = applyVirtualCorrection({
@@ -486,8 +510,8 @@ export class VirtualListTransaction {
 		});
 		this.#setDeviation(decision.state);
 		record.deviationAfter = decision.state.value;
-		if (input.anchor.kind === 'item' || input.anchor.kind === 'item-remap') {
-			const key = input.anchor.kind === 'item' ? input.anchor.key : input.anchor.newKey;
+		if (mutationAnchor.kind === 'item' || mutationAnchor.kind === 'item-remap') {
+			const key = mutationAnchor.kind === 'item' ? mutationAnchor.key : mutationAnchor.newKey;
 			const index = this.geometry.indexOf(key);
 			const item = index === undefined ? undefined : this.geometry.item(index);
 			record.anchorPaintedStartAfter = item ? item.start - decision.state.value : null;
@@ -499,7 +523,7 @@ export class VirtualListTransaction {
 			return;
 		}
 
-		if (decision.kind === 'settled') {
+		if (decision.kind === 'settled' && input.exactOffset === undefined) {
 			const revision = this.#snapshot.revision;
 			const intendedLogicalOffset =
 				this.#pendingCommit && input.dom
@@ -511,32 +535,38 @@ export class VirtualListTransaction {
 			return;
 		}
 
-		const target: PendingTarget =
-			input.followEnd || pendingCorrection?.target.kind === 'end'
-				? { kind: 'end' }
-				: {
-						kind: 'relative',
-						offset:
-							(input.dom && pendingCorrection
-								? this.#physicalOffsetForTarget(pendingCorrection.target, input.dom)
-								: (input.dom?.scrollTop ?? 0)) + decision.amount,
-						leadingOffset: input.dom?.leadingOffset ?? 0,
-					};
+		const amount = decision.kind === 'redeem' ? decision.amount : 0;
+		let target: PendingTarget;
+		if (anchor.kind === 'end' || pendingCorrection?.target.kind === 'end') {
+			target = { kind: 'end' };
+		} else if (input.exactOffset !== undefined) {
+			target = { kind: 'logical', offset: input.exactOffset };
+		} else if (input.source === 'viewport' && pendingCorrection?.target.kind === 'logical') {
+			target = pendingCorrection.target;
+		} else {
+			const from = input.dom && pendingCorrection
+				? this.#physicalOffsetForTarget(pendingCorrection.target, input.dom)
+				: (input.dom?.scrollTop ?? 0);
+			target = {
+				kind: 'relative',
+				offset: from + amount,
+				leadingOffset: input.dom?.leadingOffset ?? 0,
+			};
+		}
 		this.#publish(
 			input.dom,
 			true,
 			false,
 			input.dom ? this.#logicalOffsetForTarget(target, input.dom) : undefined,
 		);
-		record.redeemed = true;
-		let measurementAnchor: VirtualMutationAnchor;
-		if (input.source !== 'items') {
-			measurementAnchor = pendingCorrection?.measurementAnchor ?? input.anchor;
-		} else if (input.anchor.kind === 'item-remap') {
-			measurementAnchor = { kind: 'item', key: input.anchor.newKey };
-		} else {
-			measurementAnchor = input.anchor;
+		record.redeemed = decision.kind === 'redeem';
+		let measurementAnchor = mutationAnchor;
+		if (mutationAnchor.kind === 'item-remap') {
+			measurementAnchor = { kind: 'item', key: mutationAnchor.newKey };
+		} else if (input.source !== 'items' && mutationAnchor.kind === 'none') {
+			measurementAnchor = pendingCorrection?.measurementAnchor ?? mutationAnchor;
 		}
+		const restoreValue = (pendingCorrection?.restoreDeviation?.value ?? 0) + amount;
 		this.#queueCommit({
 			revision: this.#snapshot.revision,
 			source,
@@ -545,12 +575,9 @@ export class VirtualListTransaction {
 			measurementAnchor,
 			barriers: 0,
 			restoreDeviation:
-				pendingCorrection?.provenance === 'navigation'
+				pendingNavigation || Math.abs(restoreValue) < Number.EPSILON
 					? null
-					: {
-							value: (pendingCorrection?.restoreDeviation?.value ?? 0) + decision.amount,
-							pendingSince: input.started,
-						},
+					: { value: restoreValue, pendingSince: input.started },
 			record,
 		});
 	}
@@ -570,8 +597,13 @@ export class VirtualListTransaction {
 		dom: VirtualDomGeometry | null,
 		firstMeasurements?: ReadonlySet<string>,
 	): CapturedAnchor {
-		if (this.options.getMeasurementAnchor() === 'end') return { kind: 'end' };
+		const policy = this.options.getMeasurementAnchor();
+		if (policy === 'end') return { kind: 'end' };
 		if (!dom || this.geometry.count === 0) return { kind: 'none' };
+		if (policy !== 'geometric') {
+			const anchor = this.#captureMutationAnchor(policy);
+			if (anchor.kind === 'item') return { ...anchor, viewportOffset: policy.viewportOffset };
+		}
 		const pendingAnchor = this.#pendingCommit?.measurementAnchor;
 		if (pendingAnchor?.kind === 'end') return pendingAnchor;
 		if (pendingAnchor?.kind === 'item') return this.#captureMutationAnchor(pendingAnchor);
@@ -593,7 +625,6 @@ export class VirtualListTransaction {
 			this.geometry.itemAtOffset(logicalOffset) ?? this.geometry.item(this.geometry.count - 1);
 		if (item && firstMeasurements?.has(item.key)) {
 			const viewportEnd = logicalOffset + dom.viewportSize;
-			// Pins the last measured in-view row so interleaved first measurements cannot shift it.
 			for (let index = item.index + 1; index < this.geometry.count; index += 1) {
 				const candidate = this.geometry.item(index);
 				if (!candidate || candidate.start >= viewportEnd) break;
@@ -620,10 +651,14 @@ export class VirtualListTransaction {
 				: this.#clampLogicalOffset(intendedLogicalOffset, dom);
 		const visibleRange =
 			!notReady && dom ? this.geometry.range(logicalOffset, dom.viewportSize) : null;
-		const overscanRange = visibleRange ? this.#overscanRange(visibleRange) : null;
 		const sizerSize = Math.max(0, this.geometry.totalSize() - this.#deviation.value);
 		const geometryChanged = this.#publishedGeometryRevision !== this.geometry.revision;
 		const deviationChanged = this.#publishedDeviation !== this.#deviation.value;
+		const positions =
+			geometryChanged || deviationChanged
+				? this.geometry.positionView(this.#deviation.value)
+				: this.#snapshot.positions;
+		const overscanRange = visibleRange ? this.#overscanRange(visibleRange, positions) : null;
 		if (
 			!force &&
 			!geometryChanged &&
@@ -640,7 +675,7 @@ export class VirtualListTransaction {
 			visibleRange,
 			overscanRange,
 			sizerSize,
-			positions: this.geometry.positionView(this.#deviation.value),
+			positions,
 		};
 		this.#publishedGeometryRevision = this.geometry.revision;
 		this.#publishedDeviation = this.#deviation.value;
@@ -667,12 +702,11 @@ export class VirtualListTransaction {
 		return target.offset + dom.leadingOffset - target.leadingOffset;
 	}
 
-	#overscanRange(visible: VirtualRange): VirtualRange | null {
+	#overscanRange(visible: VirtualRange, positions: VirtualPositionView): VirtualRange | null {
 		const overscan = Math.max(0, Math.floor(this.options.getOverscan()));
 		let startIndex = Math.max(0, visible.startIndex - overscan);
 		const endIndex = Math.min(this.geometry.count - 1, visible.endIndex + overscan);
-		const view = this.geometry.positionView(this.#deviation.value);
-		while (startIndex <= endIndex && (view.itemAt(startIndex)?.end ?? 0) <= 0) startIndex += 1;
+		while (startIndex <= endIndex && (positions.itemAt(startIndex)?.end ?? 0) <= 0) startIndex += 1;
 		return startIndex <= endIndex ? { startIndex, endIndex } : null;
 	}
 
@@ -756,6 +790,19 @@ export class VirtualListTransaction {
 		commit.record.intendedScrollTop = intended;
 		commit.record.leadingOffsetAfter = dom.leadingOffset;
 		commit.record.published = true;
+		const atRoundedBottom =
+			intended === dom.physicalMaximum && Math.abs(intended - dom.scrollTop) <= SCROLL_EDGE_TOLERANCE_PX;
+		if (
+			commit.provenance === 'measurement' &&
+			commit.target.kind === 'logical' &&
+			(intended === dom.scrollTop || atRoundedBottom)
+		) {
+			commit.record.attainedScrollTop = dom.scrollTop;
+			commit.record.clampedRemainder += intended - dom.scrollTop;
+			this.#publishScrollPosition(dom);
+			this.#emitRecord(commit.record);
+			return;
+		}
 		this.#writeScroll(intended, commit.record);
 	}
 
@@ -782,14 +829,16 @@ export class VirtualListTransaction {
 		this.#ownedFrame = this.options.environment.requestAnimationFrame(() => {
 			if (this.#ownedEpoch !== epoch) return;
 			const dom = driver.read();
-			if (dom) {
-				this.#lastDom = dom;
-				this.#lastLogicalOffset = dom.scrollTop - dom.leadingOffset + this.#deviation.value;
-				this.#publish(dom);
-			}
+			if (dom) this.#publishScrollPosition(dom);
 			this.#ownsScrollPosition = false;
 			this.#ownedFrame = null;
 		});
+	}
+
+	#publishScrollPosition(dom: VirtualDomGeometry): void {
+		this.#lastDom = dom;
+		this.#lastLogicalOffset = dom.scrollTop - dom.leadingOffset + this.#deviation.value;
+		this.#publish(dom);
 	}
 
 	#record(
@@ -857,6 +906,15 @@ function validateMutation(
 
 function clamp(value: number, minimum: number, maximum: number): number {
 	return Math.min(maximum, Math.max(minimum, value));
+}
+
+function wasPhysicallyClamped(previous: VirtualDomGeometry, current: VirtualDomGeometry): boolean {
+	const attainable = clamp(previous.scrollTop, 0, current.physicalMaximum);
+	return (
+		previous.scrollTop !== current.scrollTop &&
+		previous.scrollTop !== attainable &&
+		Math.abs(current.scrollTop - attainable) <= SCROLL_EDGE_TOLERANCE_PX
+	);
 }
 
 function rangesEqual(left: VirtualRange | null, right: VirtualRange | null): boolean {

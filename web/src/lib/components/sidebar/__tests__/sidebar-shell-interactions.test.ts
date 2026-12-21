@@ -1,5 +1,6 @@
 import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
+import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import SidebarHost from './SidebarHost.svelte';
 import { chat, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
@@ -69,6 +70,55 @@ describe('sidebar search dialog flow', () => {
 
 	afterEach(() => {
 		cleanup();
+	});
+
+	it('tiles the full roster despite a sidebar filter and reports the outcome', async () => {
+		const chats = [
+			createChat('busy', 'Working', { isProcessing: true, processingPhase: 'running' }),
+			createChat('idle', 'Idle'),
+			createChat('waiting', 'Waiting', {
+				isProcessing: true,
+				processingPhase: 'running',
+				activityStatus: 'pending-user-action',
+			}),
+		];
+		const sidebarSearch = createSidebarSearchStore({
+			getChats: () => chats,
+			getSelectedChatId: () => null,
+			getTranscriptSearchEnabled: () => false,
+			getSearchResultSort: () => 'activity',
+			notifyError: vi.fn(),
+		});
+		sidebarSearch.applyQuery('Idle');
+		const onTileWorkingChats = vi
+			.fn<(ids: readonly string[]) => Promise<number>>()
+			.mockResolvedValueOnce(1)
+			.mockResolvedValueOnce(2)
+			.mockRejectedValueOnce(new Error('Workspace busy'));
+		const notifications = { info: vi.fn(), error: vi.fn(), dismissKey: vi.fn() };
+		render(SidebarHost, {
+			chats,
+			sidebarSearch,
+			onTileWorkingChats,
+			notifications,
+			autoLoadSavedSearches: false,
+		});
+		expect(sidebarSearch.filteredChats.map((chat) => chat.id)).toEqual(['idle']);
+		async function tile(): Promise<void> {
+			await fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Tile working chats' }));
+			await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		}
+		await tile();
+		expect(onTileWorkingChats).toHaveBeenCalledWith(['waiting', 'busy']);
+		expect(notifications.info).toHaveBeenCalledWith(
+			'Tiled 1 of 2 working chats. The rest could not fit.',
+			{ key: 'tile-working-chats' },
+		);
+		await tile();
+		expect(notifications.dismissKey).toHaveBeenCalledWith('tile-working-chats');
+		await tile();
+		expect(notifications.error).toHaveBeenCalledWith('Workspace busy');
 	});
 
 	it('starts a project chat without toggling its collapsed group', async () => {
@@ -174,16 +224,17 @@ describe('sidebar search dialog flow', () => {
 		});
 		sidebarSearch.searchDialogOpen = true;
 		sidebarSearch.draftQuery = 'needle';
-		sidebarSearch.transcriptSearchQuery = 'needle';
-		sidebarSearch.transcriptSearchPage = {
+		sidebarSearch.transcript.transcriptSearchQuery = 'needle';
+		sidebarSearch.transcript.transcriptSearchPage = {
 			offset: 400,
 			limit: 100,
 			total: 600,
 			hasMore: true,
 			nextOffset: 500,
 		};
-		sidebarSearch.refreshTranscriptSearch = refreshTranscriptSearch;
-		sidebarSearch.scheduleTranscriptSearchRevalidation = scheduleTranscriptSearchRevalidation;
+		sidebarSearch.transcript.refreshTranscriptSearch = refreshTranscriptSearch;
+		sidebarSearch.transcript.scheduleTranscriptSearchRevalidation =
+			scheduleTranscriptSearchRevalidation;
 		const view = render(SidebarHost, {
 			chats,
 			sidebarSearch,
@@ -254,8 +305,8 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project-a"]')).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
@@ -269,9 +320,9 @@ describe('sidebar search dialog flow', () => {
 		for (const action of ['Apply', 'Cancel', 'Close', 'Escape']) {
 			trigger.focus();
 			await openDisplay();
-			const checkbox = screen.getByRole('checkbox', { name: 'Project path' });
-			checkbox.focus();
-			if (action === 'Escape') await fireEvent.keyDown(checkbox, { key: 'Escape' });
+			const layout = screen.getByRole('radio', { name: 'Single-line' });
+			layout.focus();
+			if (action === 'Escape') await fireEvent.keyDown(layout, { key: 'Escape' });
 			else await fireEvent.click(screen.getByRole('button', { name: action }));
 			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 			await waitFor(() => expect(document.activeElement).toBe(trigger));
@@ -291,8 +342,10 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Activity' }));
+		await openDisplay('Grouping');
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'activity' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(document.querySelector('[data-sidebar-section-header="inactive"]')).toBeTruthy(),
@@ -313,9 +366,11 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Status' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('button', { name: 'Remove Project path grouping' }));
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Add grouping' }), {
+			target: { value: 'status' },
+		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
@@ -369,22 +424,21 @@ describe('sidebar search dialog flow', () => {
 				row.getAttribute('data-sidebar-virtual-row'),
 			);
 		expect(order()).toEqual(['child', 'parent']);
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+		await openDisplay('Delegated chats');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		expect(order()).toEqual(['child', 'parent']);
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['parent', 'child']));
 		expect(document.querySelector('[data-sidebar-virtual-row-content] > button')).toBeNull();
-		await openDisplay();
-		expect(screen.getByRole('checkbox', { name: 'Combine nested paths' })).toHaveProperty(
-			'checked',
-			false,
-		);
-		expect(screen.getByRole('checkbox', { name: 'Nest delegated chats' })).toHaveProperty(
-			'checked',
-			true,
-		);
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+		await openDisplay('Grouping');
+		expect(
+			screen.getByRole('switch', { name: 'Combine nested paths' }).getAttribute('aria-checked'),
+		).toBe('false');
+		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
+		expect(
+			screen.getByRole('switch', { name: 'Nest delegated chats' }).getAttribute('aria-checked'),
+		).toBe('true');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Nest delegated chats' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() => expect(order()).toEqual(['child', 'parent']));
 	});
@@ -397,8 +451,8 @@ describe('sidebar search dialog flow', () => {
 			],
 			autoLoadSavedSearches: false,
 		});
-		await openDisplay();
-		await fireEvent.click(screen.getByRole('checkbox', { name: 'Combine nested paths' }));
+		await openDisplay('Grouping');
+		await fireEvent.click(screen.getByRole('switch', { name: 'Combine nested paths' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 		await waitFor(() =>
 			expect(
@@ -406,43 +460,6 @@ describe('sidebar search dialog flow', () => {
 			).toBeNull(),
 		);
 		expect(document.querySelector('[data-sidebar-project-header="/tmp/project"]')).toBeTruthy();
-	});
-
-	it('updates chat sidebar autohide and docking from the sidebar actions menu', async () => {
-		render(SidebarHost, {
-			autoLoadSavedSearches: false,
-			chatListAutohideAvailable: true,
-		});
-
-		let [menuTrigger] = screen.getAllByRole('button', { name: 'More actions' });
-		await fireEvent.click(menuTrigger);
-
-		let autohideItem = await screen.findByRole('menuitemcheckbox', {
-			name: 'Autohide sidebar',
-		});
-		expect(autohideItem.getAttribute('aria-checked')).toBe('false');
-		await fireEvent.click(autohideItem);
-
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		autohideItem = await screen.findByRole('menuitemcheckbox', {
-			name: 'Autohide sidebar',
-		});
-		expect(autohideItem.getAttribute('aria-checked')).toBe('true');
-
-		const dockItem = screen.getByRole('menuitemcheckbox', {
-			name: 'Dock sidebar on the right',
-		});
-		expect(dockItem.getAttribute('aria-checked')).toBe('false');
-		await fireEvent.click(dockItem);
-
-		menuTrigger = screen.getAllByRole('button', { name: 'More actions' })[0];
-		await fireEvent.click(menuTrigger);
-		expect(
-			(
-				await screen.findByRole('menuitemcheckbox', { name: 'Dock sidebar on the right' })
-			).getAttribute('aria-checked'),
-		).toBe('true');
 	});
 
 	it('applies compact row appearance from the display dialog', async () => {
@@ -486,7 +503,7 @@ describe('sidebar search dialog flow', () => {
 			expect(summary?.querySelector('[data-slot="chat-project-path"]')).toBeNull();
 			for (const enabled of [true, false]) {
 				await openDisplay();
-				await fireEvent.click(screen.getByRole('checkbox', { name: 'Show project path' }));
+				await fireEvent.click(screen.getByRole('switch', { name: 'Show project path' }));
 				await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
 				await waitFor(() => {
 					expect(Boolean(summary?.querySelector('[data-slot="chat-project-path"]'))).toBe(enabled);
@@ -522,6 +539,33 @@ describe('sidebar back-to-top control', () => {
 	afterEach(() => {
 		cleanup();
 		restoreResizeObserver();
+	});
+
+	it('enables edge autoscroll when only the sidebar bottom padding begins to overflow', async () => {
+		const { container } = render(SidebarHost, {
+			chats: [chat('one'), chat('two')],
+			autoLoadSavedSearches: false,
+		});
+		const viewport = container.querySelector<HTMLElement>('[data-slot="scroll-area-viewport"]')!;
+		const list = viewport.querySelector<HTMLElement>('[data-sidebar-virtual-list]')!;
+		const sizer = list.querySelector<HTMLElement>('[data-sidebar-virtual-sizer]')!;
+		const height = Number.parseFloat(list.style.height);
+		expect(height).toBeGreaterThan(Number.parseFloat(sizer.style.height) + 1);
+		async function resize(viewportHeight: number) {
+			Object.defineProperties(viewport, {
+				clientHeight: { configurable: true, value: viewportHeight },
+				scrollHeight: { configurable: true, value: Math.max(height, viewportHeight) },
+			});
+			ResizeObserverHarness.emit(viewport, 320, viewportHeight);
+			await tick();
+			await vi.dynamicImportSettled();
+			return viewport.hasAttribute('data-auto-scrollable');
+		}
+		expect(await resize(height)).toBe(false);
+		expect(await resize(height - 1)).toBe(true);
+		expect(await resize(0)).toBe(false);
+		expect(await resize(height - 1)).toBe(true);
+		expect(await resize(height)).toBe(false);
 	});
 
 	it('returns the scroll viewport to the top without losing keyboard focus', async () => {
@@ -589,8 +633,9 @@ describe('sidebar back-to-top control', () => {
 	});
 });
 
-async function openDisplay() {
+async function openDisplay(section?: 'Grouping' | 'Delegated chats') {
 	await fireEvent.click(screen.getAllByRole('button', { name: 'More actions' })[0]);
-	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Sidebar display' }));
-	await screen.findByRole('dialog');
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Configure sidebar' }));
+	const dialog = await screen.findByRole('dialog');
+	if (section) await fireEvent.click(within(dialog).getByRole('button', { name: section }));
 }

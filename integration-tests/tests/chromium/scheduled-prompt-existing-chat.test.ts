@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
-import type { ChatPreambleSelectionTargetResponse } from '../../../common/chat-preamble-selection-contracts.js';
-import type { StartChatCommandResponse } from '../../../common/chat-command-contracts.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
+import type { ChatPreambleSelectionTargetResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import type { StartChatCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
 import { userContents } from '../../support/chat-assertions.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`scheduled existing-chat copies keep configuration but not history (${executionBackend})`, async () => {
     await withChromiumFixture(`scheduled-existing-chat-${executionBackend}`, async ({ page, integration }, phase) => {
       const { client } = integration;
@@ -22,7 +22,6 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       const started = await client.startChat({
         ...client.directStartRequest({ chatId: sourceId, agent, projectPath: integration.executionDirs.project,
           content: 'Synthetic source history, not part of the copied chat.', orderedPreambleIds: [] }),
-        // CLI starts keep the source configuration out of New Chat defaults.
         origin: 'cli',
         tags: ['source-tag'],
       });

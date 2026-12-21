@@ -35,7 +35,6 @@ test('ArrowUp recalls current-chat prompts without replacing drafts or remountin
       await browserExpect(textarea).toHaveValue('');
     }
     await page.setViewportSize({ width: 1440, height: 900 });
-    // The desktop baseline requires Svelte's responsive handoff and textarea sizing to finish.
     await browserExpect(textarea).toHaveCSS('height', '52px');
     const bounds = (await composer.boundingBox())!;
     const historyRequested = Promise.withResolvers<void>();
@@ -62,7 +61,6 @@ test('ArrowUp recalls current-chat prompts without replacing drafts or remountin
           releaseHistory.resolve();
         }
         const prompt = `Synthetic prompt ${id === ids[0] ? 0 : 1}`;
-        // URL publication precedes cold history, so recall waits for the selected transcript.
         await browserExpect(page.locator(`[data-conversation-panel-chat-id="${id}"]`)
           .getByRole('region', { name: 'Chat messages', exact: true })
           .getByText(prompt, { exact: true })).toBeVisible();

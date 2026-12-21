@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { isPermissionReviewCancelled } from '$lib/chat/conversation/permission-review.svelte.js';
 	import { onDestroy, tick, untrack } from 'svelte';
 	import { getExecutors } from '$lib/context';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -121,7 +122,6 @@
 		focusOrigin = null;
 		if (!origin || origin.trigger.isConnected) return;
 		event.preventDefault();
-		// Changing paths can remove the opener; the originating chat remains focusable.
 		void tick().then(() => {
 			if (origin.panel.dataset.conversationPanelChatId !== origin.chatId) return;
 			origin.panel
@@ -158,15 +158,17 @@
 	async function submitProjectPath(): Promise<void> {
 		if (!projectPathDialog || !projectPathDialogState.canSubmit) return;
 
+		const target = projectPathDialog;
 		projectPathDialogState.isSubmitting = true;
 		projectPathDialogState.submitError = null;
 		try {
-			await onConfirm(projectPathDialog, projectPathDialogState.nonblankPath);
-			onClose();
+			await onConfirm(target, projectPathDialogState.nonblankPath);
+			if (projectPathDialog === target) onClose();
 		} catch (error) {
-			projectPathDialogState.setSubmitFailure(error);
+			if (projectPathDialog === target && !isPermissionReviewCancelled(error))
+				projectPathDialogState.setSubmitFailure(error);
 		} finally {
-			projectPathDialogState.isSubmitting = false;
+			if (projectPathDialog === target) projectPathDialogState.isSubmitting = false;
 		}
 	}
 </script>

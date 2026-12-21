@@ -67,7 +67,7 @@ export function mapWindows(
 	};
 }
 
-export function replaceWindowNode(
+function replaceWindowNode(
 	node: DesktopWorkspaceNode,
 	windowId: WorkspaceWindowId,
 	replacement: DesktopWorkspaceNode,
@@ -127,18 +127,12 @@ export function insertWindowAtEdge(
 	return replaceWindowNode(root, targetWindowId, partition);
 }
 
-export interface BalancedWindowRow {
+interface BalancedWindowRow {
 	readonly root: DesktopWorkspaceNode;
 	readonly columnCount: number;
 	readonly windowIds: readonly WorkspaceWindowId[];
 }
 
-/**
- * Gives every column in a window's row an equal width. The row is the outermost run of
- * horizontal partitions enclosing the window; the windows and vertical partitions inside it are
- * its columns. Returns null when the window has no row or an equal share needs a ratio outside
- * the partition bounds.
- */
 export function balanceWindowRow(
 	root: DesktopWorkspaceNode,
 	windowId: WorkspaceWindowId,
@@ -191,17 +185,17 @@ export interface WorkspaceWindowRect {
 	readonly height: number;
 }
 
-export interface WorkspaceWindowRectEntry {
+interface WorkspaceWindowRectEntry {
 	readonly workspaceWindow: WorkspaceWindowNode;
 	readonly rect: WorkspaceWindowRect;
 }
 
-export interface WorkspacePartitionRectEntry {
+interface WorkspacePartitionRectEntry {
 	readonly partition: WorkspacePartitionNode;
 	readonly bounds: WorkspaceWindowRect;
 }
 
-export interface WorkspaceWindowTreeGeometry {
+interface WorkspaceWindowTreeGeometry {
 	readonly windows: readonly WorkspaceWindowRectEntry[];
 	readonly partitions: readonly WorkspacePartitionRectEntry[];
 }

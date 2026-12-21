@@ -27,7 +27,6 @@
 			publication = next;
 			node.ownerDocument.removeEventListener('selectionchange', publish);
 		};
-		// Changing child nodes would invalidate an active browser text selection.
 		node.ownerDocument.addEventListener('selectionchange', publish);
 		publish();
 		return () => node.ownerDocument.removeEventListener('selectionchange', publish);

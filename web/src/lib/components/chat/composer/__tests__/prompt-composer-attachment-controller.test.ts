@@ -11,7 +11,6 @@ function fileTransfer(file: File): DataTransfer {
 
 function dragEvent(type: string, transfer: DataTransfer): DragEvent {
 	const event = new DragEvent(type, { cancelable: true });
-	// Happy DOM does not initialize DragEvent.dataTransfer from the constructor.
 	Object.defineProperty(event, 'dataTransfer', { value: transfer });
 	return event;
 }

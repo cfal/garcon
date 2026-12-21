@@ -34,7 +34,6 @@ export function editorFont(
 	return [
 		font.of(themes[0]),
 		ViewPlugin.define((view) => {
-			// Alternates cached themes to refresh metrics without accumulating document stylesheets.
 			const refresh = () => {
 				const next = font.get(view.state) === themes[0] ? themes[1] : themes[0];
 				view.dispatch({ effects: font.reconfigure(next) });

@@ -1,7 +1,7 @@
-import { cliConnectionArguments } from '../../support/cli-fixture.js';
+import { cliConnectionArguments, spawnCli } from '../../support/cli-fixture.js';
 import { expect, test } from 'bun:test';
 import { fileURLToPath } from 'node:url';
-import type { ChatMessagesMessage, ServerWsMessage } from '../../../common/ws-events.js';
+import type { ChatMessagesMessage, ServerWsMessage } from '../../../contract/ws-events.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
 import { withCliFixture, type IntegrationFixture } from '../../support/cli-fixture.js';
@@ -40,7 +40,7 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
       const heldChild = model.holdNext({ lastUserText: 'Synthetic child task.' });
       let child: string;
       if (creation === 'cli') {
-        const processRun = Bun.spawn([process.execPath, 'cli/main.ts', ...cliConnectionArguments(fixture), 'start-async', '--cwd', fixture.executionDirs.project, '--agent', agent.agentId,
+        const processRun = spawnCli([...cliConnectionArguments(fixture), 'start-async', '--cwd', fixture.executionDirs.project, '--agent', agent.agentId,
           '--provider', agent.provider.providerId, '--endpoint', agent.provider.endpointId,
           '--model', agent.provider.model, '--parent', parent, 'Synthetic child task.'], {
           cwd: fileURLToPath(new URL('../../..', import.meta.url)),
@@ -74,15 +74,19 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
       const stopCursor = fixture.client.markEvents();
       const stop = await fixture.client.runDirectChat({ chatId: parent, content: 'Stop synthetic child.', agent });
       await stopEmission.received;
-      heldChild.expectAbort();
+      const childAborted = heldChild.expectAbort();
       stopEmission.releaseText(`Synthetic stop issued.\n<garcon-stop-agent chat-id="${child}"${remove ? ' remove="true"' : ''} />`);
+      await Promise.all([
+        childAborted,
+        remove
+          ? fixture.client.waitForEvent((event): event is ServerWsMessage => event.type === 'chat-session-deleted' && event.chatId === child,
+            'delegated child deleted', { afterIndex: stopCursor })
+          : fixture.client.waitForSessionStopped(child, { afterIndex: stopCursor }),
+      ]);
       if (remove) {
-        await fixture.client.waitForEvent((event): event is ServerWsMessage => event.type === 'chat-session-deleted' && event.chatId === child,
-          'delegated child deleted', { afterIndex: stopCursor });
         expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === child)).toBe(false);
         expect(await throwingRejectionOf(fixture.client.getMessages(child))).toThrow();
       } else {
-        await fixture.client.waitForSessionStopped(child, { afterIndex: stopCursor });
         expect(userContents((await fixture.client.getMessages(child)).messages)).toEqual(['Synthetic child task.']);
       }
       await fixture.client.waitForTurnTerminal(parent, stop.turnId!, { afterIndex: stopCursor });
@@ -103,11 +107,15 @@ for (const creation of ['markup', 'cli'] as const) for (const remove of [false, 
         expect(await childOutcome(fixture, parent, 'resumed', 'accepted', resumeCursor)).toMatchObject({ chatId: child });
         await next.received;
         await ack.received;
+        const ackCursor = fixture.client.markEvents();
         ack.releaseText('Synthetic resume acknowledged.');
         next.releaseText('Synthetic resumed final.');
         await fixture.client.waitForProcessing(child, false, { afterIndex: resumeCursor });
         expect(userContents((await fixture.client.getMessages(child)).messages))
           .toEqual(['Synthetic child task.', 'Synthetic resumed task.']);
+        await fixture.client.waitForTurnTerminal(child, undefined, { afterIndex: resumeCursor });
+        await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: ackCursor });
+        await fixture.client.waitForProcessing(parent, false, { afterIndex: ackCursor });
       }
     }, { namedWorkspace: WORKSPACE });
   }, 60_000);
@@ -132,9 +140,9 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await ack.received;
     await fixture.client.enqueueNew(child, 'Synthetic queued work.');
     const pending = await fixture.client.getExecutionControl(child);
-    childRun.expectAbort();
+    const childAborted = childRun.expectAbort();
     ack.releaseText(`<garcon-stop-agent chat-id="${child}" remove="${remove}" />`);
-    const interrupted = await childOutcome(fixture, parent, 'pending', 'interrupted', cursor);
+    const [, interrupted] = await Promise.all([childAborted, childOutcome(fixture, parent, 'pending', 'interrupted', cursor)]);
     expect(interrupted).toMatchObject({ reason: remove ? 'chat-deleted' : 'user-stop',
       output: { availability: 'unavailable', reason: 'no-final-response' } });
     await terminal.received;
@@ -143,6 +151,22 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await fixture.client.waitForProcessing(parent, false, { afterIndex: terminalCursor });
     if (remove) {
       expect((await fixture.client.listChats()).sessions.some((chat) => chat.id === child)).toBe(false);
+      const answerEvent = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
+          && event.messages.some(({ message }) => message.type === 'assistant-message'
+            && message.content === 'Synthetic terminal observed.'),
+        'parent reply to interrupted child result', { afterIndex: terminalCursor },
+      );
+      const answer = answerEvent.messages.find(({ message }) => message.type === 'assistant-message'
+        && message.content === 'Synthetic terminal observed.')!;
+      const span = await fixture.client.waitForEvent(
+        (event): event is ChatMessagesMessage => event.type === 'chat-messages' && event.chatId === parent
+          && event.transcriptViewId === answerEvent.transcriptViewId && event.lastOrdinal > answer.ordinal
+          && event.turnId !== undefined,
+        'identified parent terminal row', { afterIndex: terminalCursor },
+      );
+      expect(await fixture.client.waitForTurnTerminal(parent, span.turnId!, { afterIndex: terminalCursor }))
+        .toMatchObject({ type: 'agent-run-finished', outcome: 'finished' });
       return;
     }
 
@@ -157,6 +181,7 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     resume.releaseText(`<garcon-resume-agent ref="busy" chat-id="${child}">Must not overtake the queue.</garcon-resume-agent>`);
     expect(await childOutcome(fixture, parent, 'busy', 'rejected', resumeCursor)).toMatchObject({ reason: 'busy' });
     await rejected.received;
+    const rejectedCursor = fixture.client.markEvents();
     rejected.releaseText('Synthetic busy rejection observed.');
     expect((await fixture.client.getExecutionControl(child)).queue.pause).toEqual(stopped.queue.pause);
     expect(model.requests().some((request) => request.lastUserText.includes('Must not overtake'))).toBe(false);
@@ -169,5 +194,6 @@ for (const remove of [false, true]) test(`stop with remove=${remove} releases pa
     await fixture.client.waitForProcessing(child, false, { afterIndex: queueCursor });
     expect((await fixture.client.getExecutionControl(child)).queue.entries).toEqual([]);
     expect(JSON.stringify(await fixture.client.getMessages(parent))).not.toContain('stop-agent-result');
+    await fixture.client.waitForTurnTerminal(parent, undefined, { afterIndex: rejectedCursor });
   }, { namedWorkspace: WORKSPACE });
 }, 60_000);

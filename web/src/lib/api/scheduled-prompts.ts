@@ -1,4 +1,4 @@
-import { apiDelete, apiGet, apiPost, apiPut, ApiError, ApiMutationOutcomeUnknownError, type ApiFetchOptions } from './client.js';
+import { apiDelete, apiGet, apiPost, apiPut, ApiMutationOutcomeUnknownError, isDefiniteMutationFailure, type ApiFetchOptions } from './client.js';
 import * as m from '$lib/paraglide/messages.js';
 import {
 	parseRenderScheduledPromptResponse,
@@ -8,6 +8,10 @@ import {
 import {
 	normalizeCreateScheduledPromptResponse,
 	normalizeScheduledPromptsSnapshot,
+	normalizeScheduledPromptsDetails,
+	normalizeScheduledPromptsSummary,
+	type ScheduledPromptsDetails,
+	type ScheduledPromptsSummary,
 	type CreateScheduledPromptRequest,
 	type CreateScheduledPromptResponse,
 	type ReorderScheduledPromptsRequest,
@@ -43,8 +47,16 @@ function normalizeMutation(value: unknown): ScheduledPromptsMutationResponse {
 	return { success: true, snapshot: normalizeSnapshot(raw.snapshot) };
 }
 
-export async function getScheduledPrompts(): Promise<ScheduledPromptsSnapshot> {
-	return normalizeSnapshot(await apiGet<unknown>('/api/v1/scheduled-prompts'));
+export async function getScheduledPromptsSummary(): Promise<ScheduledPromptsSummary> {
+	const summary = normalizeScheduledPromptsSummary(await apiGet<unknown>('/api/v1/scheduled-prompts/summary'));
+	if (!summary) throw new Error('Invalid scheduled prompts summary');
+	return summary;
+}
+
+export async function getScheduledPrompts(): Promise<ScheduledPromptsDetails> {
+	const details = normalizeScheduledPromptsDetails(await apiGet<unknown>('/api/v1/scheduled-prompts/details'));
+	if (!details) throw new Error('Invalid scheduled prompts details');
+	return details;
 }
 
 export async function createScheduledPrompt(
@@ -89,8 +101,7 @@ async function createPrompt(url: string, request: CreateScheduledPromptRequest |
 		if (!result) throw new Error('Invalid scheduled prompt creation response');
 		return result;
 	} catch (error) {
-		// Even a coded 500 can follow a committed schedule whose durability is uncertain.
-		if (error instanceof ApiError && error.status >= 400 && error.status < 500 && error.errorCode) throw error;
+		if (isDefiniteMutationFailure(error, { clientErrorOnly: 'coded' })) throw error;
 		throw new ApiMutationOutcomeUnknownError(m.scheduled_prompts_creation_unconfirmed(), { cause: error });
 	}
 }

@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { openDialogModelSelector, selectExecutor } from '../../support/executor-ui.js';
+import { selectExecutor, selectModelOption } from '../../support/executor-ui.js';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { E2eFixture } from '../../support/e2e-fixture.js';
@@ -9,7 +9,6 @@ import { initializeFixtureRepository, runFixtureGit, runFixtureGitAt } from '../
 import { SpaDriver } from '../../support/spa-driver.js';
 
 const GIT_PANEL = '[role="tabpanel"][data-workspace-surface-id="singleton:git"][aria-hidden="false"]';
-// Stashes pushed at one timestamp share a reflog second, which once gave their rows one key.
 const SAME_SECOND = '2026-01-01T00:00:00Z';
 
 async function openGit(fixture: E2eFixture): Promise<void> {
@@ -135,6 +134,44 @@ test('hidden Workbench return reloads retained files after an editor save', asyn
     expect(saved.status()).toBe(200);
     await app.selectWorkspaceWindowSurfaceById('singleton:git', gitWindow);
     await waitForDiff(fixture, 'Synthetic refreshed change');
+    fixture.assertNoBrowserErrors();
+  }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
+}, 90_000);
+
+test('Git reloads the inspector without discarding an open review comment on executor reconnect', async () => {
+  await withE2eFixture('executor-git-inspector-with-draft', async fixture => {
+    const { client, executionDirs, directAgents } = fixture.integration;
+    const project = executionDirs.project;
+    await initializeFixtureRepository(project);
+    await writeFile(join(project, 'example.txt'), 'Original stash content\n');
+    await runFixtureGit(project, 'stash', 'push', '-m', 'Original synthetic stash');
+    await writeFile(join(project, 'example.txt'), 'Pending review content\n');
+    const chatId = fixture.integration.newChatId();
+    const accepted = await client.startDirectChat({
+      chatId, projectPath: project, content: 'Synthetic review chat', agent: directAgents.openAi,
+    });
+    await client.waitForTurnTerminal(chatId, accepted.turnId);
+    const app = new SpaDriver(fixture.page, fixture.integration);
+    await app.setViewport(1_600, 900);
+    await app.openChat(chatId);
+    await openGit(fixture);
+    await showGitDiff(fixture);
+    await waitForDiff(fixture, 'Pending review content');
+    await fixture.page.$eval(`${GIT_PANEL} [data-git-virtual-diff-root] button[aria-label="Add to chat"]`,
+      button => (button as HTMLButtonElement).click());
+    const comment = `${GIT_PANEL} [data-git-comment-composer] textarea`;
+    await app.fill(comment, 'Retained synthetic comment');
+    await app.clickButton('Stash');
+    await waitForStashes(fixture, ['Original synthetic stash']);
+    const cursor = client.events().length;
+    await client.patch(`/api/v1/executors/${client.executorId}`, { enabled: false });
+    await waitForGitExecutorOutage(fixture);
+    await runFixtureGit(project, 'stash', 'drop');
+    await client.patch(`/api/v1/executors/${client.executorId}`, { enabled: true });
+    await waitForExecutorReconnect(fixture.integration, cursor);
+    await app.waitForText('No stashes');
+    expect(await fixture.page.$eval(comment, element => (element as HTMLTextAreaElement).value))
+      .toBe('Retained synthetic comment');
     fixture.assertNoBrowserErrors();
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
 }, 90_000);
@@ -367,11 +404,8 @@ test('New Chat selects a worktree from its chosen executor', async () => {
       return dialog && !dialog.querySelector('[role="status"][aria-label="Loading chat defaults..."]');
     });
     await selectExecutor(fixture.page, '[role="dialog"] [data-executor-picker]', 'Integration worker');
-    await openDialogModelSelector(fixture.page);
-    await app.waitForButton('Chat Completions');
-    await app.clickButton('Chat Completions');
-    await app.waitForButton('Integration Echo');
-    await app.clickButton('Integration Echo');
+    await app.openAgentModels('Chat Completions');
+    await selectModelOption(fixture.page, 'Integration Echo');
     await app.fill('[role="dialog"] input[aria-label="Project Path"]', executionDirs.project);
     await app.waitForButton('Select a different worktree');
     const listing = fixture.page.waitForResponse(response => {
@@ -417,7 +451,6 @@ test('selected lines from multiple remote files use one review document before r
       ['Synthetic second selection', 3],
       ['Synthetic second final selection', 5],
     ] as const;
-    // Each file's rows load separately, so one file's lines do not imply the other's.
     for (const [text] of selections) await waitForDiff(fixture, text);
     await fixture.page.$eval(GIT_PANEL, (panel, selections) => {
       for (const [text, number] of selections) {
@@ -485,7 +518,7 @@ test('Git views reload and stage on the worker after its process restarts', asyn
   }, { executionBackend: 'remote-controller-dials', projectRoots: 'separate' });
 }, 90_000);
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`stash actions apply, pop, and drop the listed stash (${executionBackend})`, async () => {
     await withE2eFixture(`executor-git-stash-actions-${executionBackend}`, async fixture => {
       const { client, executionDirs, directAgents } = fixture.integration;

@@ -1,17 +1,17 @@
-export interface WebBuildCheckOptions {
+interface WebBuildOptions {
   buildDir?: string;
   environment?: Record<string, string | undefined>;
   inputs?: readonly string[];
   markerPath?: string;
+}
+
+export interface WebBuildCheckOptions extends WebBuildOptions {
   sourcePath?: string;
 }
 
-export interface WebBuildRecordOptions {
-  buildDir?: string;
-  environment?: Record<string, string | undefined>;
+export interface WebBuildPublishOptions extends WebBuildOptions {
   hash?: string;
-  inputs?: readonly string[];
-  markerPath?: string;
+  tarCommand?: string;
 }
 
 export const repoRoot: string;
@@ -30,6 +30,6 @@ export function computeWebBuildHash(
 ): Promise<string>;
 
 export function isWebBuildCurrent(options?: WebBuildCheckOptions): Promise<boolean>;
-export function recordWebBuild(options?: WebBuildRecordOptions): Promise<void>;
+export function publishWebBuild(options?: WebBuildPublishOptions): Promise<void>;
 export function assertWebBuildCurrent(options?: WebBuildCheckOptions): Promise<void>;
 export function assertWebBuildInputsUnchanged(expectedHash: string, actualHash: string): void;

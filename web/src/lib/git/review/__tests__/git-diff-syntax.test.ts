@@ -213,7 +213,6 @@ describe('Git diff syntax eligibility', () => {
 
 describe('Git diff syntax highlighting', () => {
 	it('highlights supported text beyond the former 2,000-row cutoff', async () => {
-		// Parsing correctness is independent of the runner's available CPU time.
 		vi.spyOn(Date, 'now').mockReturnValue(0);
 		const result = await highlightGitDiffFile(
 			input(file('large.ts'), body('large.ts', largeSupportedPatch())),

@@ -1,5 +1,18 @@
 # Garcon Transcript Ledger V5: Core-Owned Append-Only Authority
 
+Legacy adoption amendment (2026-12-09): genesis adoption no longer imports
+history. A registered chat without a ledger is seeded with its registry session
+fact and one `history-not-imported` notice, or with nothing when it records no
+session; explicit Reload imports its native history. A chat whose registry still
+holds carryover segments or a migration quarantine is refused with a typed
+transcript-unavailable error (history error code `CARRYOVER_NOT_IMPORTED`) that
+names Garcon 0.4.2, the last release that imports it, and its segment files are
+left untouched; an ownership transfer keeps those registry references, so
+nothing erases the pointer to them. The `legacyHistoryImport` facet, the frozen
+carryover segment store and its collector are removed. Section 11.1 is authoritative; older
+references to the legacy facet, frozen-prefix loading, and adoption source
+failures elsewhere in this document describe the removed design.
+
 Chat-list activity amendment: list entries and chat snapshots carry nullable
 `activityStatus` (`working`, `complete`, `error`, or `pending-user-action`). This
 is presentation only and never an execution-admission predicate. Working uses
@@ -342,9 +355,10 @@ Disabled, unsupported, and unavailable-route outcomes each append one typed
 error notice. Native import drops request markers and reconstructs an exact
 hidden disclosure input as the single success notice.
 The hidden turn's identity remains a recursion fence for its view: its own
-markers and later markers with no active-run attribution are suppressed until
-view replacement or deletion. When no discovery delivery is pending, markers
-correlated to a different run remain eligible.
+markers are suppressed until conversational user input commits after its
+reservation. Later markers with no active-run attribution remain suppressed
+until view replacement or deletion. When no discovery delivery is pending,
+markers correlated to a different run remain eligible.
 
 Revision 26 adds provider-neutral chat-ID auto-discovery as a core
 canonicalization and control-steering rule. An assistant message beginning
@@ -688,7 +702,13 @@ The decisions:
   never modified, removed, reordered, or re-addressed. The view-wide
   ordinal is dense and never reused. Equal-content rows are distinct by
   address. Ordinary appends preserve `transcriptViewId`, rotate no
-  generation, and invalidate no cursor.
+  generation, and invalidate no cursor. Physical re-encoding is not a
+  modification: sealing hot-tail rows into compressed blocks, vacuuming
+  freed pages, and the one-time rewrite of a legacy `ledger.sqlite` as
+  `ledger-v4.sqlite` may change how rows sit on disk, provided every row
+  decodes to exactly the stored bytes it was appended with, under the same
+  `transcriptViewId` and ordinal, in the same order, with the same public
+  events.
 - **L3 Durable before visible.** `publish()` and every core-originated
   append validate, canonicalize, and commit synchronously before
   returning; acceptance and durability are the same point. Broadcast
@@ -839,10 +859,11 @@ The decisions:
 - **L12 Provider neutrality.** Core never branches on provider ID or
   parses provider formats; each history import source is read by its
   owning integration. Translation, native parsing, probes, and fork
-  mechanics stay behind `@garcon/server-agent-interface` under
-  `server-agents/<id>/`. Capabilities are nullable facets, never
-  optional methods or boolean flags. Preamble selection, target-chat template
-  expansion, ordered per-chat resolution, framing, prompt concatenation,
+  mechanics stay behind `garcon-interface` in
+  each owning `crates/garcon-agent-<id>/` crate. Capabilities
+  are nullable facets, never optional methods or boolean flags. Preamble
+  selection, target-chat template expansion, ordered per-chat resolution,
+  framing, prompt concatenation,
   receipt validation, and normalized-history sanitation remain in
   provider-neutral core. Integrations receive the existing single opaque
   prompt and expose the existing normalized import stream unchanged.
@@ -910,7 +931,7 @@ by reload, continuation/fork seeding, and adoption.
 | Kind | Writer | Rendered |
 | --- | --- | --- |
 | `user-input` | core | yes |
-| `notice` | core, including `add-row`, chat-ID discovery, and accepted producer advisories | yes, except the ledger-private chat-ID request row |
+| `notice` | core, including `add-row`, chat-ID discovery, script evidence, and accepted producer advisories | yes, except the ledger-private chat-ID request row |
 | `agent-switch` | core | yes |
 | `permission-resolved` | core | specialized |
 | `provider-row` | integration | yes |
@@ -925,7 +946,10 @@ Kind semantics:
 - `user-input`: appended when the input becomes outbound (7.1). `detail`
   records the `clientMessageId`, the attachment manifest, whether the input
   was a steer (display styling), and two server-private nullable preamble
-  fields. `preambleBoundary` is `{kind, ownershipEpoch}` and proves that this
+  fields. New writes omit the serialized attachment manifest only when it
+  can be reconstructed exactly, in order, from the message images. Migration
+  preserves the original payload bytes, including inline manifests.
+  `preambleBoundary` is `{kind, ownershipEpoch}` and proves that this
   input consumed the binding's pending boundary, including when zero entries
   matched. `preamblePrefixReceipt` is
   `{format: 'preamble-v1', codeUnitLength, sha256}` and proves
@@ -953,7 +977,8 @@ Kind semantics:
   do not enter search, preview, model context, resend, carryover, or fork seeds. Rendered
   `TranscriptNoticeMessage` and `ErrorMessage` instances own
   their optional top-level `title`; a rendered CLI row's detail is only the
-  `{type: 'cli-row'}` provenance marker.
+  `{type: 'cli-row'}` provenance marker. Garcon Script request, outcome and
+  update evidence uses the private typed notices in 3.3.2.
   A preamble application uses the fixed message `Preambles applied` and exact
   public detail `{type: 'preamble-application', preambles: [{id, title}, ...]}`.
   The ID/title pairs are immutable snapshots; no body, scope, path, catalog
@@ -976,7 +1001,7 @@ Kind semantics:
   projection carries it through reload, continuation, and fork.
 - `provider-row`: one finalized normalized output row (assistant, thinking,
   every tool-use/result family, compaction summary, provider error, and every
-  explicit provider-specific message type from `common/chat-types.ts`). An
+  explicit provider-specific message type from `contract/chat-types.ts`). An
   `ErrorMessage` is presentation-only even though its integration provenance
   keeps it in this row kind; every other provider row is conversational.
   Streaming deltas are overlay, never rows. Core recognizes only an assistant
@@ -1037,6 +1062,69 @@ idempotency and rendering metadata. Presentation maps its title to the shared
 message's top-level `title` and exposes only `{type: 'cli-row'}` as provenance;
 private submission and presentation fields never cross the ledger boundary.
 
+### 3.3.2 Garcon Script rows
+
+A committed assistant script frame becomes one ledger-private `script-request`
+notice in the same batch, with surrounding prose retained on the cleaned
+assistant row. The controller allocates a UUID `invocationId` once at
+publication or import and records the committed notice row's ordinal as
+`requestOrdinal`. Provider-supplied script tool identities, result tags,
+updates and nested script permission tools are rejected at publication and
+import trust boundaries. A Markdown example stays ordinary assistant text.
+
+The private detail is `{type: 'script-request', invocationId, source, kind}`.
+`kind` is `ordinary` or `signal`. The validated `source` arm is `{code}` with
+at most 65,536 UTF-8 bytes. Malformed, mixed, empty or oversized frames store
+`{unavailable: 'rejected', code?}` with the parser's `INVALID_SCRIPT_FRAME`,
+`MIXED_SCRIPT_COMMANDS` or `SCRIPT_TOO_LARGE` code and never retain the raw
+frame. Legacy source-free rows parse as `{type: 'script-request'}` and project
+with `{unavailable: 'unavailable'}`.
+
+Each live completion appends one `script-outcome` notice with `invocationId`,
+`requestViewId`, `requestOrdinal`, `status`, `returnKind`, `effectCount`, and
+optional bounded `code`, `line`, `denialCause` and `executorId`. `status` is
+`ok`, `error` or `unknown`. `returnKind` is `silent`, `value` or `none`, and
+older rows without `returnKind` project as `historical`. `denialCause` appears
+only on a proven policy denial and is one of `workspace-disabled`,
+`executor-limit`, `turn-profile` or `rule`. A request refused before execution
+commits one guarded error outcome with `code: 'PERMISSION_DENIED'`, the proven
+cause and no executor ID, without executing script code or dispatching a
+provider turn. Child and watch completions append distinct `script-update`
+notices with `invocationId`, `requestViewId`, `requestOrdinal`, stable
+`updateId` (`child:<call index>` or `watch:<call index>`), `kind` (`child` or
+`watch`), `status`, `count` and optional `code`. Updates attach to the command
+as secondary information and never form another completion or enter action
+counts.
+
+Imported native control echoes become `script-outcome` or `script-update`
+notices marked `nativeResultInput: true`. They preserve native activity
+evidence and never execute imported code, create a second terminal, append a
+duplicate completion or dispatch control input. Local updates carry no such
+marker and never advance native activity. Hot, sealed and legacy activity
+watermarks treat both notice types alike. Native reload reconstructs an
+assistant script frame as a `script-request` with a fresh invocation ID. A
+reconstructed request without a provable result has no paired outcome. No
+history rewrite, automatic retry or synthesized user input occurs.
+
+Presentation projects these typed details before the private-marker filter into
+`garcon-script-tool-use`, `tool-result` carrying `garcon-script-result`
+content, and `garcon-script-update` messages. `toolId` is
+`garcon-script:<invocationId>` for current rows and
+`garcon-script:legacy:<requestViewId>:<requestOrdinal>` for legacy rows.
+Requests are `tool-calls` entries, and outcomes and updates are `tool-results`
+entries. Projection is read-only.
+
+`PresentationAudience` defaults to `Redacted`. Redacted projection replaces
+every script source with `{unavailable: 'redacted'}` and omits `executorId`,
+including nested script permission request tools. Only authenticated
+interactive browser reads, live broadcasts, reload and reconnect replay use
+`InteractiveBrowser` projection. Private CLI, delegated CLI, read-window,
+shares, exports, handoff artifacts, previews and search use redacted
+projection or omit script evidence. Search omits all three script message
+forms. Seed tool summaries use the fixed `Garcon Script` text. Preview selects
+conversational rows only. Shares apply `withhold_execution_context` again to
+already presented messages.
+
 ### 3.4 Session authority and the content-start boundary
 
 Each transcript view records one normalized ledger-owned field:
@@ -1095,101 +1183,323 @@ is forbidden because it would restore catalog order instead of chat order.
 
 ### 4.1 Authority and physical scope
 
-SQLite via `bun:sqlite` is the authoritative transcript ledger — the
-repository already depends on Bun, so this adds no dependency. One
-database per chat contains that chat's current view and, transiently,
+The Rust ledger uses SQLite through `rusqlite`. One database per chat
+contains that chat's current view and, transiently,
 `staging` views: a view being built by reload or large seeding, and a
 replaced view whose rows are still being deleted after reload cutover:
 
 ```
 <ledger-root>/<chatId>/
-  ledger.sqlite
-  ledger.sqlite-wal
-  ledger.sqlite-shm
+  ledger-v4.sqlite
+  ledger-v4.sqlite-wal
+  ledger-v4.sqlite-shm
 ```
 
+The file name selects the storage format (`crates/garcon-ledger/src/directories.rs`).
+A chat created by this server gets `ledger-v4.sqlite`. A non-empty
+`ledger-v4.sqlite` is authoritative whenever it exists. A chat that only has
+a non-empty legacy `ledger.sqlite` (schema versions 1 to 3, section 4.2.1) is
+served read-only. Ordinary reads of a clean version 3 ledger preserve the
+file, its permissions and committed WAL frames. They change no persistent
+settings, clean up no staging views and do not checkpoint on close. A hot
+rollback journal or the index upgrade from version 1 or 2 requires a short
+writable connection before serving reads. Migration preparation can also
+repair permissions and checkpoint the WAL. None of these paths writes
+transcript rows or views to the legacy ledger.
+
+Mutating workflows first ask the installed `LegacyLedgerUpgrade` to migrate
+the chat. Handoff does this before closing its producer. Without an installed
+upgrade, writes fail with `422 TRANSCRIPT_UNAVAILABLE` caused by
+`LegacyLedgerReadOnly`, leaving reads unfenced. There is no dual writing.
+
 Per-chat databases align corruption and fencing with the chat boundary
-(L11), avoid cross-chat writer contention (`bun:sqlite` is a
-synchronous single writer per database, and Garcon runs many concurrent
-chats), and make deletion, export, and support per-file operations.
+(L11), avoid cross-chat writer contention and make deletion, export, and
+support per-file operations.
 Deleting a chat closes its LRU-held connection, then removes the
 directory. Connection-cache sizing is an implementation detail, not
 protocol. The storage-boundary paragraphs of both `AGENTS.md` and
 `CLAUDE.md` update in the same implementation change; provider-neutral
-transcript search stays in `server-agents/common` and consumes the
+transcript search stays in `crates/garcon-search/` and consumes the
 ledger through a read port.
 
 ### 4.2 Schema
 
-Canonical JSON payloads with only query-critical fields normalized:
+`ledger-v4.sqlite` (`PRAGMA user_version = 4`) stores every row exactly as its
+canonical `payload_json` bytes, either in an uncompressed hot tail or inside
+an immutable zstd block, and keeps narrow lookup tables so that no query has
+to decompress arbitrary blocks. A new file sets `page_size = 4096` and
+`auto_vacuum = INCREMENTAL` before `journal_mode = WAL`, so freed pages can be
+returned to the file system. The schema text is
+`crates/garcon-ledger/src/ledger_v4/schema.sql`:
 
 ```sql
-PRAGMA journal_mode = WAL;
-PRAGMA synchronous = NORMAL;
-PRAGMA foreign_keys = ON;
-
 CREATE TABLE transcript_views (
-  view_id               TEXT PRIMARY KEY,
-  status                TEXT NOT NULL
-                        CHECK (status IN ('current', 'staging')),
-  created_at            TEXT NOT NULL,
-  content_start_ordinal INTEGER NOT NULL
+  view_seq                       INTEGER PRIMARY KEY AUTOINCREMENT,
+  view_id                        TEXT NOT NULL UNIQUE,
+  status                         TEXT NOT NULL CHECK (status IN ('current', 'staging')),
+  created_at                     TEXT NOT NULL,
+  content_start_ordinal          INTEGER NOT NULL,
+  last_provider_activity_ordinal INTEGER,
+  last_provider_activity_at      TEXT
 ) STRICT;
-
-CREATE UNIQUE INDEX transcript_one_current
-  ON transcript_views(status)
+CREATE UNIQUE INDEX transcript_one_current ON transcript_views(status)
   WHERE status = 'current';
 
+-- id = (view_seq << 32) | ordinal
 CREATE TABLE transcript_rows (
-  view_id           TEXT NOT NULL
-                    REFERENCES transcript_views(view_id) ON DELETE CASCADE,
-  ordinal           INTEGER NOT NULL,
-  kind              TEXT NOT NULL,
-  at                TEXT NOT NULL,
-  client_message_id TEXT,
-  payload_json      TEXT NOT NULL,
-  PRIMARY KEY (view_id, ordinal)
-) WITHOUT ROWID, STRICT;
+  id INTEGER PRIMARY KEY, kind TEXT NOT NULL, at TEXT NOT NULL,
+  client_message_id TEXT, payload_bytes INTEGER NOT NULL, payload_json TEXT NOT NULL
+) STRICT;
 
+-- id = (view_seq << 32) | start_ordinal
+CREATE TABLE transcript_blocks (
+  id INTEGER PRIMARY KEY, end_ordinal INTEGER NOT NULL, raw_bytes INTEGER NOT NULL,
+  max_row_bytes INTEGER NOT NULL, payload_zstd BLOB NOT NULL
+) STRICT;
+
+CREATE TABLE transcript_submissions (view_seq, ordinal, client_message_id,
+  PRIMARY KEY (view_seq, ordinal)) WITHOUT ROWID, STRICT;
 CREATE UNIQUE INDEX transcript_submission
-  ON transcript_rows(view_id, client_message_id)
-  WHERE client_message_id IS NOT NULL;
-
-CREATE INDEX transcript_session_rows
-  ON transcript_rows(view_id, ordinal)
-  WHERE kind = 'session';
+  ON transcript_submissions(view_seq, client_message_id);
+CREATE TABLE transcript_sessions (view_seq, ordinal, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_ticket_outcomes (view_seq, request_view_id, request_ordinal,
+  ordinal, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_preamble_boundaries (view_seq, boundary_kind, ownership_epoch,
+  ordinal, selection_revision, ...) WITHOUT ROWID, STRICT;
+CREATE TABLE transcript_activity_markers (view_seq, ordinal, outcome, ...)
+  WITHOUT ROWID, STRICT;
+CREATE TABLE ledger_migration_receipt (...) STRICT;
+CREATE TRIGGER transcript_view_storage_cleanup AFTER DELETE ON transcript_views ...;
 ```
 
-- `transcript_views` is the sole current-view authority: the partial
-  unique index permits at most one `current` view. An established
-  database has exactly one; a brand-new empty database is the sole
-  zero-current case. There is no `meta` or pointer table, no pointer
-  file, and no `retained` status — the reload cutover demotes the
-  replaced view to `staging`, and its rows are then deleted in bounded
-  transactions (section 11).
-- Work proportional to a whole view never runs as one synchronous pass.
-  Staging and seeding insert at most 500 rows or 2 MiB per transaction,
-  whole-view reads page by at most 1,000 rows or 4 MiB, and deletion
-  removes at most 2,000 rows per transaction, with an event-loop turn
-  between steps. Only a view's promotion to `current` is the atomic
-  step readers observe. A generation counter fences each multi-step
-  operation, so one abandoned by chat close or deletion cannot recreate
-  the chat directory or promote its view.
+- `transcript_views` is the sole current-view authority: the partial unique
+  index permits at most one `current` view. An established database has
+  exactly one; a brand-new empty database is the sole zero-current case.
+  There is no `meta` or pointer table, no pointer file, and no `retained`
+  status — the reload cutover demotes the replaced view to `staging`, and its
+  rows are then deleted in bounded transactions (section 11). `view_seq` is an
+  `AUTOINCREMENT` key, so a new view never reuses the row ID range of a
+  deleted one.
+- For each view, sealed blocks partition `[1 ..= sealed_through]` with no gap
+  or overlap and the hot tail holds the rest, so the newest rows are always in
+  the tail. A block holds at most 64 rows or 512 KiB of encoded rows (kind,
+  timestamp, client message ID, payload and their length prefixes); a single
+  larger row seals alone. Its payload is one self-contained zstd level 3 frame
+  with a checksum, its content size and no dictionary, wrapping a versioned
+  layout of length-prefixed kind, timestamp, client message ID and payload
+  bytes per row (`crates/garcon-ledger/src/blocks.rs`). Before allocating, a
+  read refuses a frame that does not record its content size, a recorded
+  `raw_bytes` that differs from it, and a `raw_bytes` no valid block can have
+  (512 KiB plus the layout header for several rows, SQLite's 1 GB value limit
+  for one). A damaged block, a size or range mismatch, and any gap or overlap
+  between blocks, between blocks and the tail, or inside the tail fail as an
+  undecodable row and fence reads, in either scan direction, including a
+  bounded scan whose range ends before rows that exist above it. A cold open,
+  and the end of every staging pass before its view can be promoted, validate
+  the layout once off the loop: one ordered pass over the view's block extents
+  (metadata only, so its cost grows with the number of blocks, never with
+  payloads) rejects any gap or overlap, the final block's frame must hold
+  exactly the rows its extent claims, and the hot tail must start immediately
+  after the sealed prefix and contain exactly one row per remaining ordinal.
+  An invalid layout is refused before any page or point read and before
+  the append head is seeded, so a sealed ordinal is
+  never reissued. Warm reads and appends keep the cheap head check and never
+  decompress for it. Block reads select extent metadata first and fetch a block's
+  payload only when the request needs its rows; a skipped single-row block's
+  kind is read through an incremental blob read capped at one zstd block of
+  compressed input (128 KiB plus the frame and block headers) with the
+  writer's 2 MiB window limit, and fails closed when the kind is not within
+  that budget.
+- The lookup tables are written in the transaction that appends the row:
+  every client message ID (submission idempotency, with the same
+  `SQLITE_CONSTRAINT_UNIQUE` on a duplicate), every `session` row, every
+  ticket-command outcome with a string request view and an integral request
+  ordinal, every preamble boundary proof, and a run-outcome marker for every
+  `user-input`, provider `user-message` and `run-ended` row. The view's
+  `last_provider_activity_*` columns record the newest provider-activity row.
+  Facts are derived from the typed row data with the same predicates the
+  version 3 `json_extract` queries used, and a parity test checks each query
+  against that SQL on the same rows. The current session, a submission, a
+  ticket outcome and a boundary proof use indexed lookups and decode at
+  most one block to validate a hit. Selection revisions are filtered within
+  the ownership epoch. The provider watermark is a column read, and
+  `last_run_outcome` is one indexed marker query at any watermark.
+- Deleting a view row deletes the view's remaining rows and blocks through the
+  trigger. Every such delete either runs off the loop (open-time and
+  close-time abandoned-staging cleanup) or follows bounded batch deletes that
+  leave nothing for the trigger (the staging discard of a replaced view).
 - `PRAGMA user_version` is set at creation and validated at every open;
   schema migrations run lazily and transactionally at open.
-- The current-session lookup behind every transcript read names
-  `transcript_session_rows` with `INDEXED BY`. A view's session row
-  usually sits near its start, and without statistics the planner
-  prefers the primary key and scans the whole view newest-first.
 - The canonical durable row address is `(transcriptViewId, ordinal)`;
   there is no `rowUuid` and no imported-row origin provenance. If future
   diagnostics ever need origin provenance, its only valid
   non-load-bearing form is `{sourceChatId, sourceViewId, ordinal}` — it
   may never become a lookup dependency or second identity.
-- `next_ordinal` is not persisted. The serialized append path seeds an
-  in-memory next ordinal from one primary-key seek at open and advances
-  it; a durable counter would be a second source of truth and is added
-  only if measurement ever justifies it.
+- `next_ordinal` is not persisted. A cold open seeds the serialized append
+  path's in-memory next ordinal from the validated layout: off the loop, it
+  scans every block extent of the current view, peeks at the final block's
+  frame and counts the hot tail, then the append path advances the ordinal
+  in memory. The tail aggregate also seeds idle maintenance. Layout validation
+  scales with block count and hot-tail length. A pending dual-file migration
+  can additionally require a full view scan (section 4.2.2).
+  A durable counter would be a second source of truth and
+  is added only if measurement ever justifies it.
+- Creating a staging view refuses, in the transaction that creates it, a view
+  sequence whose packed row or block range is already occupied, and the last
+  staging batch requires the validated head to end exactly where its batches
+  did, so a seed or replacement never publishes rows it was not given.
+- Work proportional to a whole view never runs as one synchronous pass.
+  Managed staging and seeding batches stop at 500 rows or 2 MiB of UTF-8
+  payload, and whole-view read pages at 1,000 rows or 4 MiB. A single larger
+  row travels alone to guarantee progress. Deletion removes at most
+  2,000 tail rows and 32 blocks per transaction, with an
+  event-loop turn between steps. Only a view's promotion to `current` is the
+  atomic step readers observe. A generation counter fences each multi-step
+  operation, so one abandoned by chat close or deletion cannot recreate the
+  chat directory or promote its view.
+
+#### 4.2.1 Legacy version 3 schema
+
+A legacy `ledger.sqlite` keeps one uncompressed `WITHOUT ROWID`
+`transcript_rows (view_id, ordinal, kind, at, client_message_id,
+payload_json)` table with a partial unique submission index, a session index
+and a `json_extract` ticket-outcome index. It is read through the same
+read folds with its original SQL: paged scans, the `INDEXED BY` session
+lookup, and the paged backward `last_run_outcome` scan on the read-only
+activity worker. It is never appended to.
+
+#### 4.2.2 Legacy migration
+
+`LedgerMigration` (`crates/garcon-ledger/src/migration.rs`) is the installed
+`LegacyLedgerUpgrade`. It rewrites each legacy chat as `ledger-v4.sqlite` and
+removes `ledger.sqlite` only after a verified, durable replacement exists. It
+uses the chat's `Migrate` checkout to recover the source, run any necessary
+index upgrade and perform a `wal_checkpoint(TRUNCATE)` that must report no
+busy frames, so the rows it reads include every committed WAL frame.
+Migration never edits legacy rows or views.
+
+Migration and recovery remove redundant legacy ledgers with their sidecars
+and generated temporaries. Cutover can withdraw its own unconfirmed link
+after checking its identity. It never deletes, replaces or overwrites a
+pre-existing non-empty `ledger-v4.sqlite`. It can clear a zero-byte
+`ledger-v4.sqlite` with an empty WAL and rollback
+journal, which dispatch already treats as absent; under the `Migrate`
+checkout, sidecar removal is synced before the placeholder is unlinked, and
+the directory is synced again. Publication needs a clean final name: no main
+file other than that placeholder, and no WAL, SHM or rollback journal even
+when the main file is absent. Unexplained files there are kept, the legacy file stays, and the
+chat is reported as a destination conflict. Every destructive decision is made
+and carried out inside one `Migrate` custody section, from evidence gathered
+in that section. The threat model is a crash or power loss at any point, this
+process's own concurrent work, state left by earlier crashes or steps, and
+corruption a cheap check can detect; another process writing ledger files
+while the controller holds the workspace lease is out of scope beyond the
+generation checks.
+
+1. **Prepare**, under the `Migrate` checkout, which retires the chat's passive
+   checkpoints, activity readers and cached connection, and refuses while the
+   opener still holds a connection that failed to close. A reservation still
+   waiting behind a pin or an open is cancelled and unwound when migration is
+   cancelled or closed. Prepare sweeps stale temporaries whose names match the
+   generated `ledger-v4.sqlite.tmp.<uuid>` grammar, with their sidecars,
+   recovers the WAL, and records the source
+   generation: directory and file identity, size, modification time when
+   available and up to 100 header bytes. Unix uses device and inode and
+   additionally records change time. Windows uses volume serial and file
+   index. In both cases the WAL and rollback journal must be empty.
+2. **Build and verify** on the `ledger-migration` thread with no controller
+   lock: reject a legacy file whose rows belong to no recorded view, or that
+   has rows other than those of recorded staging views but no current view.
+   A current view's content start must be between 1 and its physical head
+   plus one, including an empty current view. Then
+   stream the current view through `LegacyLedgerReader` into an
+   exclusively created temporary file in the existing chat directory with
+   `LedgerV4BulkWriter`, copying every stored row byte for byte; write
+   `ledger_migration_receipt` (view, row count, SHA-256 over stored bytes and
+   decoded rows); checkpoint, close and fsync; then verify through new
+   read-only connections that never checkpoint on close: `integrity_check`,
+   the receipt, contiguous ordinals, the digest, exact equality of the
+   session, provider-activity, submission, ticket-outcome, preamble-boundary
+   and activity-marker sets in both directions, and the run outcome after each
+   marker. Rows the v4 reader cannot read back, such as an ordinal hole, are a
+   parity mismatch. An empty legacy file migrates the same way, to a ledger
+   with no view and a receipt with an empty view id. The thread records a
+   SHA-256 of the temporary file once its connections are closed, and it never
+   links or unlinks a published name, nor removes a temporary name whose
+   exclusive creation failed. Background work keeps its duty cycle and pauses
+   for live turns through every verification step and the file hash, which is
+   cancellable between chunks; on-demand work is unpaced.
+3. **Cutover**, under the `Migrate` checkout again: rehash the temporary file,
+   confirm the source generation, claim a clean final name, and publish by
+   hard-linking the file to `ledger-v4.sqlite`, which fails rather than
+   replace an existing file. Then fsync the directory. A real sync error
+   withdraws the link and fails the attempt with the legacy file still
+   authoritative. Only `EINVAL`, `ENOTSUP` and `EOPNOTSUPP` on Unix, and
+   invalid-function, not-supported and access denied while flushing an
+   already open directory handle on Windows, mean directory sync is
+   unsupported; that is logged once per process and treated as durable.
+   Reject a nonempty WAL or rollback journal at the final name. Open the
+   published file on a fresh read-only connection and confirm the verified
+   receipt, view layout and row count. Rehash the published file against
+   the verified SHA-256. On mismatch keep the legacy ledger, report the
+   chat and withdraw the link only if its identity and sidecars allow it.
+   Remove the temporary name. Immediately before retiring the legacy ledger,
+   re-stat the published file's identity and
+   the legacy generation: a replaced publication is reported and nothing is
+   unlinked, and a changed legacy file withdraws the publication and counts as
+   a source change. If the temporary name could not be removed, keep the
+   legacy ledger so recovery can sweep the alias. Otherwise remove the legacy
+   WAL, SHM, rollback journal and database, then fsync the directory. A failed
+   legacy removal leaves both files;
+   `ledger-v4.sqlite` is already authoritative and recovery finishes the job.
+   Every other cutover outcome removes the temporary file.
+
+A startup scan, after a grace delay and on a blocking thread, unlinks nothing:
+it sorts and deduplicates the chats holding both files (recovery first) and the
+rest (largest first), and the loop admits them in batches of 256 and walks busy
+candidates in batches of 256 per turn. Recovery runs entirely under custody
+and syncs the directory before validating the files. It removes
+`ledger.sqlite` only when `ledger-v4.sqlite` passes `quick_check`
+and carries a receipt, the legacy row digest recomputed now (with the same row
+ownership rules as the build) equals the receipt's, and the published current
+view passes the managed cold-open layout validation and is either a different,
+replaced view or the receipt's view whose first receipt-count rows hash to
+the same digest. The receipt view's content boundary cannot regress.
+Lookup facts and the provider watermark must match the entire current view,
+including later appends or a replacement view. If the receipt names a view
+but there is no current view, recovery keeps both files. Recovery rechecks
+the published file's identity and the legacy generation before unlinking
+the source.
+
+Before cleaning up staging views or admitting reads and writes, cold open
+rejects an invalid boundary or a missing current view when the receipt
+names one, even without a legacy copy. With both files present, it checks
+the same-view prefix and the full current view's facts and watermark
+without waiting for the startup scan. Valid later appends and view
+replacements remain usable.
+
+Only an observed divergence between source and target is a parity mismatch,
+which halts all migration for the process; a parity result while the source
+moved is a source change, and so is apparent source corruption while the legacy
+generation moved. Source corruption and destination conflicts skip that chat.
+`SQLITE_FULL` and
+`ENOSPC` pause migration for low disk. Every other SQLite or I/O error, a
+failed `integrity_check` on the built file included, is transient: a source
+change or transient failure is retried once in the background and then left
+for an explicit request, which can always try again. A failed
+`integrity_check` also logs a distinct storage alert. An on-demand request
+moves its chat ahead of background work and logs a line with the chat id and
+size when the legacy ledger is 128 MiB or larger. A write that needs a legacy
+ledger upgraded when the upgrade cannot run fails as `TRANSCRIPT_UNAVAILABLE`
+without fencing reads: permanent refusals return a non-retryable `422` and
+temporary refusals return a retryable `503`. Releasing a chat for deletion
+never requeues it, and its release resolves only after the current item has
+returned, or in close after the driver and worker are joined. Progress totals
+equal migrated plus skipped plus failed. A parity halt counts abandoned
+migrations as skipped and does not announce completion. Closing the migration is the first
+step of ledger retirement on every exit path.
+Migration publishes no rows or views, so commit consumers, including the
+derived search index, see no change.
 
 ### 4.3 Writes, durability, and paging
 
@@ -1208,6 +1518,61 @@ CREATE INDEX transcript_session_rows
   auto-checkpoints or a slow filesystem can occasionally stall a
   callback; that is an accepted operational stall, not a buffering
   justification.
+- A warm append inserts its rows into the hot tail and its lookup facts in the
+  same transaction and does no compression on the loop. Sealing and space
+  reclamation run as idle maintenance off the loop: once a chat has had no
+  pin for five seconds, counted from the later of its last use and the drop of
+  its last pin, and its tail holds 64 rows or 512 KiB, or its freelist exceeds
+  64 pages, a `Maintain` checkout moves the writer to the blocking pool. The
+  step runs with the off-loop busy timeout, plans from a bounded prefix of the
+  tail (at most 8 blocks of rows plus one row of lookahead), seals at most 8
+  complete blocks, runs `PRAGMA incremental_vacuum(1024)` while any page is
+  free, updates the tail figures by the rows and bytes it sealed, restores the
+  warm pragmas and returns the writer with its resend cache unchanged. Off-loop
+  staging batches refresh only the freelist, promotions recompute the new
+  view's bounded tail, so a deleted view makes its chat due without a separate
+  signal, and a step that started above 1,024 free pages asks for another step
+  even when the remainder is below the threshold. Steps repeat while the chat
+  stays idle, and every cold open recomputes the tail and freelist, so
+  reclamation converges after a restart or eviction. A step that rolls back
+  cleanly (for example on a busy lock or a full disk) suspends maintenance for
+  that writer until it reopens instead of fencing the chat; only corruption, a
+  rollback failure, a panic, an open transaction or a failed pragma restore
+  fences it. A step that seals and frees nothing while still due, which happens
+  on a file not in incremental auto-vacuum mode (reported at open), is logged
+  once and suspended the same way. One predicate decides whether a chat is
+  maintainable for the candidate, the checkout and idle eviction, and excludes
+  write-fenced and open-failed chats; every idle writer counts toward the
+  cache size, and eviction takes the oldest idle writer without due
+  maintenance before the oldest due one. A pinned chat, including one with an
+  active run, is never maintained, and a synchronous publish that finds the
+  writer checked out takes the same cold path as during idle eviction.
+- The WAL of a chat that stays resident is reclaimed by the same checkout:
+  after the seal transaction and the vacuum step, when the WAL file is larger
+  than 4 MiB, the step attempts one `PRAGMA wal_checkpoint(TRUNCATE)` with
+  `busy_timeout = 0`. A reader holding a snapshot makes it report busy, the
+  WAL stays as it is and the checkout returns the writer without waiting; a
+  failure is logged and does not fence the chat. A completed truncation resets
+  the passive-checkpoint counters. No serving writer sets
+  `journal_size_limit`: the WAL-restart commit would truncate the file
+  synchronously on the loop, which a one-row append measured at 53 ms while
+  shrinking a 272 MB WAL. Idle eviction runs the same truncate
+  (`try_truncate_wal`) at close, so a chat evicted while its maintenance is due
+  still has its WAL emptied; the two never overlap because each holds the
+  chat's exclusive checkout.
+- Discarding a staged or replaced view deletes its tail rows, blocks and
+  lookup facts in bounded batches (2,000 rows, 32 blocks and 2,000 facts per
+  transaction) before the view row, so the final delete cascades nothing. The
+  same bounded drain runs for abandoned staging views at cold open and on a
+  discarding close.
+- A read on the loop decodes only the blocks its range overlaps: a point lookup
+  decodes at most one block, and a page of up to 1,000 rows decodes its own
+  rows plus at most one partial block (63 rows or 512 KiB) at each end. An
+  anchor batch stops as soon as it accepts its last row, before opening the
+  next block. Preview edges filter tail payloads by size in SQL, read only the
+  row kind from a single-row block whose recorded row size exceeds the preview
+  limit (to keep the first omitted ordinal), and scan overlapping head and
+  tail ranges once.
 - Exactly one `wal_checkpoint(FULL)` is protocol-significant: after the
   outgoing sink is closed, immediately before fsyncing the separate
   ownership-journal handoff decision (12.1). Handoff must verify the
@@ -1216,13 +1581,14 @@ CREATE INDEX transcript_session_rows
   operation pre-decision. It protects the sole cross-store dependency:
   the fsynced decision must not survive a power loss that the ledger
   prefix it depends on does not. No other checkpoint is protocol; the
-  passive checkpoint on connection close is housekeeping that keeps an
-  idle chat's WAL from growing unbounded.
-- Raw HTTP history paging (`GET /api/v1/chats/messages`) performs exactly one bounded raw-row keyset query on
-  the `(view_id, ordinal)` primary key per request; there is no offset,
+  passive checkpoints and best-effort truncation on eviction are
+  housekeeping to limit WAL growth.
+- Raw HTTP history paging (`GET /api/v1/chats/messages`) reads one bounded
+  raw-ordinal page per request. V4 traverses the hot tail and sealed blocks;
+  legacy uses the `(view_id, ordinal)` primary key. There is no offset,
   presentation-sized scan loop, or sidecar index. The request `limit` is a
   raw-row budget, not a promise to return that many rendered messages. The
-  newest page is
+  newest legacy page is
   `SELECT ... WHERE view_id = ? ORDER BY ordinal DESC LIMIT ?`; older pages
   are `SELECT ... WHERE view_id = ? AND ordinal < ? ORDER BY ordinal DESC
   LIMIT ?`. An expected `transcriptViewId` is checked before the high-watermark
@@ -1260,8 +1626,9 @@ CREATE INDEX transcript_session_rows
   only that chat and never return a collected prefix. Projection and JSON
   serialization remain synchronous; response memory and latency are accepted
   interval-sized costs. Anchor-only/lazy payloads require workload evidence.
-- Submission idempotency is the `transcript_submission` partial unique
-  index plus canonical payload comparison on conflict: an insert that
+- Submission idempotency uses the `transcript_submission` unique index on
+  `transcript_submissions` (a partial index on legacy rows) plus canonical
+  payload comparison on conflict: an insert that
   conflicts re-reads the existing row; an identical user submission returns
   and never re-dispatches, while an identical presentation-only chat row
   returns the same ordinal and broadcasts nothing. A changed payload or a
@@ -1270,15 +1637,14 @@ CREATE INDEX transcript_session_rows
 
 ### 4.4 Execution model, operations, and failure handling
 
-- Core uses `bun:sqlite` directly, synchronously, behind the ledger port
-  and the existing per-chat serialization. No Worker is introduced until
-  measured event-loop latency warrants one; the search Worker's
-  bulk-indexing rationale does not transfer to small per-event commits.
+- The Rust ledger keeps bounded reads and committed warm writes on the
+  controller loop. Cold opens, cleanup, sealing, checkpoints, migration and
+  close run off the loop. See [the storage boundaries](rust/EVENT-LOOP.md).
 - SQLite WAL recovery is normal startup behavior. There are no
   clean-shutdown markers and no routine `quick_check`; corruption
   surfaces lazily as `SQLITE_CORRUPT` (or another ledger failure) on
-  open or query and fences that chat only (L11). `quick_check` and
-  `.recover` are support tools, not protocol.
+  open or query and fences that chat only (L11). Migration verifies a newly
+  built ledger with `integrity_check`; dual-file recovery uses `quick_check`.
 - A commit failure or unknown commit outcome means no broadcast and the
   chat's ledger fences for writes; the producer holds nothing, and
   whatever the fence loses falls under accepted loss 1 (section 16).
@@ -1289,7 +1655,7 @@ CREATE INDEX transcript_session_rows
   committed terminal row. The write fence remains; neither later input nor
   queued work may dispatch through it. No terminal row is synthesized on restart.
 - Live backups use SQLite's backup API or `VACUUM INTO`; copying only
-  `ledger.sqlite` while the WAL may contain commits is not a valid
+  `ledger-v4.sqlite` while the WAL may contain commits is not a valid
   backup.
 - The durable ledger is paged from disk. The selected chat may hold an
   expanded active interval without mutation-time trimming. With combined tool
@@ -1403,7 +1769,7 @@ interface AgentHistoryImport {
 
 interface AgentIntegrationV5 {
   descriptor; settings; catalog; lifecycle; migration;   // unchanged
-  execution: AgentExecutionV5;    // start/steer/abort + admission;
+  execution: AgentExecution;    // start/steer/abort + admission;
                                   // failures are plain errors;
                                   // start() returns an opaque handle
   legacyHistoryImport: AgentHistoryImport | null;
@@ -1526,8 +1892,9 @@ continuations:
 
 - **In-place handoff** (12.1): acquire the existing per-chat execution
   reservation; require no active run with its `run-ended` committed and
-  an empty future-turn queue; close the sink; run the verified
-  checkpoint; then write the durable ownership decision.
+  an empty future-turn queue for a promptless command, or the same unpaused
+  queue head for a native queued handoff. Close the sink, run the verified
+  checkpoint, then write the durable ownership decision.
 - **Manual reload** (11): acquire the reservation; require no active run
   with its `run-ended` committed and an empty future-turn queue; close
   the sink; then stage. A staging failure issues a fresh sink bound to
@@ -1537,8 +1904,9 @@ continuations:
   cleared, the connection is closed, and the chat directory is removed.
 - **Shutdown**: close sinks; everything accepted is already committed.
 
-The UI directs the user to run or remove queued entries before reload or
-handoff; nothing is silently cleared or retargeted.
+The UI directs the user to run or remove queued entries before reload.
+A busy composer pick waits for a message to carry it. Nothing is silently
+cleared or retargeted.
 
 ## 6. Ordering and the Run Lifecycle
 
@@ -1597,9 +1965,9 @@ in-memory registry cache, schedules the asynchronous registry file
 flush, and broadcasts `ChatSessionCreatedMessage`. Opening a chat
 repairs the registry cache from the authoritative row, closing the
 commit-versus-flush crash window. There is no second value to validate
-for agreement; the V4 session-metadata registry write from `RuntimeRouter`'s
-start return path (`server/controller/agents/runtime-router.ts`) is removed. Startup fences
-orphan provider processes (unchanged policy).
+for agreement. [Runtime launch](../crates/garcon-execution/src/runtime_router/launch.rs)
+does not write a second session-metadata record on start return. Startup fences
+orphan provider processes.
 
 ## 7. Inputs and Resend
 
@@ -1662,10 +2030,10 @@ The guarantee is durable before provider dispatch, not durable at send:
   appends one outcome notice; provider completion is not part of discovery and
   any later failure uses the ordinary provider/run error path.
   The direct route registers its control-turn identity before provider
-  dispatch. Discovery suppresses markers correlated to that turn and, because
-  late provider rows carry no active-run attribution, every later uncorrelated
-  marker until view replacement or deletion. Outside the per-chat in-flight
-  delivery gate, a marker correlated to a different run remains eligible. This
+  dispatch. A conversational `user-input` committed after that reservation
+  lifts suppression for markers correlated to that turn; uncorrelated markers
+  remain suppressed until view replacement or deletion. Outside the per-chat
+  in-flight delivery gate, a marker correlated to a different run remains eligible. This
   conservative recursion fence may drop an independent uncorrelated request
   rather than recursively dispatching a control turn's late output. After a
   delivery settles, a later marker from the same emitting run is eligible
@@ -1913,7 +2281,7 @@ type PermissionLifecycle =
   valid, and appends `permission-resolved` only after response succeeds.
   Ambiguous delivery retires actionability without a resolved row or retry.
 - Ledger schema version 1 intentionally keeps the stored lifecycle JSON key
-  `incarnation`. `server/controller/ledger/codec.ts` encodes
+  `incarnation`. `crates/garcon-ledger/src/codec.rs` encodes
   `permissionOccurrenceId` as `incarnation` and decodes stored `incarnation`
   as `permissionOccurrenceId`; an old extra `requestId` is ignored. No other
   layer knows the durable spelling, no dual public field exists, and no
@@ -1949,9 +2317,10 @@ model context, carryover, or export.
 
 - **Rendering** shows conversational rows, public notices, provider errors,
   and specialized permission rows; the ledger-private chat-ID request notice
-  is filtered at this shared server boundary. Turn state derives from
-  `run-ended` rows and live execution state. Late content renders in observed
-  order.
+  is filtered at this shared server boundary. Typed Garcon Script notices
+  render as the shared script messages with the audience redaction in 3.3.2.
+  Turn state derives from `run-ended` rows and live execution state. Late
+  content renders in observed order.
 - **Search** indexes conversational content only, keyed
   `(chatId, transcriptViewId, ordinal)` with an appended-through
   watermark; normal appends index only the suffix; nothing is ever
@@ -1973,9 +2342,11 @@ model context, carryover, or export.
   most the 10,000 newest matching FTS rows plus one successor probe. A
   successor sets `resultsTruncated`; ranking, clause intersection, result
   counts, and snippets then describe that bounded recent sample rather than an
-  unbounded complete match set.
+  unbounded complete match set. Garcon Script requests, outcomes and updates
+  never enter the index.
 - **Preview** selects the latest conversational row; notices, provider errors,
-  and lifecycle state are separate UI signals, never preview text.
+  and lifecycle state are separate UI signals, never preview text. Garcon
+  Script notices never enter preview text.
   Cold list-cache repair is best effort: after readiness it samples bounded head
   and tail ordinal ranges rather than scanning the full ledger. Oversized tail
   payloads are skipped; an omitted head candidate defers repair unless a readable
@@ -1996,15 +2367,16 @@ model context, carryover, or export.
   dropped by frozen projection and manual native Reload. None of these notices
   enters model context.
 - **Shares are snapshot artifacts**: publishing a share copies its
-  rendering fold into the share store (the existing product behavior —
-  `server/controller/routes/shares.ts`, `server/controller/chats/share-store.ts`,
-  `common/share-types.ts`); the share never reads the ledger again and
+  rendering fold into the share store ([HTTP route](../crates/garcon-http/src/routes/shares.rs),
+  [store](../crates/garcon-stores/src/shares/store.rs), and `contract/share-types.ts`);
+  the share never reads the ledger again and
   is unaffected by reload or deletion of views. Share revocation policy
   is unchanged. Share artifacts withhold execution context the share
   never renders: command output carries a null context and a reported
-  working directory becomes `withheld`. The share index records the
-  renderer revision of each share's artifacts, and a read renders older
-  artifacts again from the stored snapshot before serving them.
+  working directory becomes `withheld`. Script requests carry the redacted
+  source placeholder, and script outcomes omit `executorId`. The share index
+  records the renderer revision of each share's artifacts, and a read renders
+  older artifacts again from the stored snapshot before serving them.
 - **Ordinary user export** captures the current view through one pinned
   watermark and folds raw ledger rows into export entries. It includes
   `user-input`, every rendered `provider-row`, every public `notice`,
@@ -2023,7 +2395,9 @@ model context, carryover, or export.
   `tool-calls`, `tool-results`, `reasoning`, `permissions`, `diagnostics`, and
   `handoffs`. User input, assistant text, compaction summaries, and
   carryover-quarantine disclosures have the non-excludable `conversation`
-  category. Original ordinals are never renumbered. The typed response records
+  category. Garcon Script requests are `tool-calls` entries, and script
+  outcomes and updates are `tool-results` entries. Export folds through the
+  redacted presentation. Original ordinals are never renumbered. The typed response records
   canonical exclusions plus per-category omitted row counts; Markdown carries
   only a compact summary of nonzero omissions. XML omits requested exclusions
   but, when at least one count is positive, emits one compact `<omitted .../>`
@@ -2110,18 +2484,26 @@ One strict rule, single mode:
 
 The provider watermark is the latest native-evidence row for that session:
 `provider-row`, `session`, provider-origin `run-ended`, integration-emitted
-permission rows, imported provider inputs with no `clientMessageId`, and the
-chat-ID request, disclosure, or disabled notice. The request row carries the
-marker's provider timestamp; disclosure reconstructs a provider-native control
-input; disabled is synchronously anchored to the same request. Other user
-inputs and notices — including generic discovery failures — plus
-`permission-resolved` and core-origin `run-ended` are excluded, so they cannot
+permission rows, user inputs without a `clientMessageId`, and notices that
+record native activity. These include chat-ID requests, disclosures and
+disabled discovery, inter-agent sends and received messages, agent and
+ticket command requests, and command rejection inputs. Start, resume,
+schedule and ticket outcomes count only with `nativeResultInput: true`.
+The chat-ID request carries the marker's provider timestamp; disclosure
+reconstructs a provider-native control input; disabled discovery is
+synchronously anchored to the same request. Other user inputs and notices,
+including generic discovery failures, as well as `permission-resolved`
+and core-origin `run-ended`, are excluded, so they cannot
 hide missed native output behind unrelated activity. The watermark carries
 both row ordinal and timestamp: timestamp remains the native comparison value,
-while ordinal fences ledger changes whose timestamps collide. Computing the watermark is a descending
-primary-key scan bounded by `content_start_ordinal`, using a payload predicate (for
-example `json_extract`) for `run-ended` origin; no normalized column or
-index is added before measurement. Rows imported by reload carry native
+while ordinal fences ledger changes whose timestamps collide. A version 4
+ledger records the newest matching row in the view's
+`last_provider_activity_ordinal` and `last_provider_activity_at` columns when
+the row is appended, and the watermark exists only when that ordinal is at or
+after `content_start_ordinal`, so an advanced content start hides it exactly as
+the bounded scan would. A legacy ledger keeps the descending primary-key scan
+bounded by `content_start_ordinal` with a `json_extract` predicate for
+`run-ended` origin. Rows imported by reload carry native
 timestamps and count toward the watermark, which keeps the check quiet
 immediately after a reload. Under the probe obligation, a cleanly
 finished run is quiet by construction; after a crash or interruption,
@@ -2148,66 +2530,36 @@ reconciliation action.
 
 ### 11.1 Genesis adoption
 
-Genesis adoption is the one-time conversion of a registered pre-V5 chat into
-its first ledger view. It occurs on either of two explicit occasions: first
-open, or the enabled transcript-search maintenance backfill. Both occasions
-invoke the same `TranscriptAdoptionService` owner and are keyed only on
-current-view existence: an existing current view means complete; a database
-with no current view remains unadopted and retryable. Search maintenance first
-uses a non-materializing existence probe, processes registered chats
-sequentially under the existing 50% ingest duty-cycle pacer, and never runs on
-the query request path. Under the per-chat adoption lock, core:
+Genesis adoption creates the first ledger view of a registered chat that has
+none. It occurs on either of two explicit occasions: first open, or the enabled
+transcript-search maintenance backfill. Both occasions invoke the same
+`TranscriptAdoptionService` owner and are keyed only on current-view existence:
+an existing current view means complete; a database with no current view
+remains unadopted. Search maintenance first uses a non-materializing existence
+probe, processes registered chats sequentially under the existing 50% ingest
+duty-cycle pacer, and never runs on the query request path. Under the per-chat
+adoption lock, core:
 
-1. Loads the complete frozen carryover/prefix strictly before the current
-   binding, including prior-agent history. Any unavailable, corrupt, or failed
-   prefix read propagates as its typed failure. If the registry already holds
-   a durable carryover migration quarantine, that is positively known prior
-   loss rather than a read attempt: core uses no history rows for that prefix
-   and prepares one transcript-content-free notice carrying the opaque
-   quarantine `artifactId` and `errorCode`.
-2. Calls only the owning integration's explicitly declared
-   `legacyHistoryImport`, when non-null and the chat records a native session;
-   a chat that records none, such as a new chat, has no legacy source, so its
-   adoption never waits on the executor. It never calls or falls back to
-   `nativeHistoryImport`. A completed empty stream is valid only when the
-   supported source is absent or validly contains no importable rows;
-   discovery, open, parse, conversion, sanitation, or iteration failure for a
-   possible supported source propagates.
-3. Rechecks the chat's ownership epoch, then creates the first current view in
-   one initialization transaction. Rows are laid out as the frozen prefix and
-   optional quarantine notice, then the current session fact at
-   `content_start_ordinal` when one exists, then the normalized legacy rows; if
-   there is no session fact, the current binding's first legacy row begins at
-   that boundary. Initialization is the last step and the only
-   adoption-completion marker.
+1. Refuses a chat whose registry entry still holds carryover segments or a
+   carryover migration quarantine. The refusal is a typed transcript-unavailable
+   error (HTTP 422 `TRANSCRIPT_UNAVAILABLE`, history error code
+   `CARRYOVER_NOT_IMPORTED`, not retryable) whose message names Garcon 0.4.2,
+   the last release that imports that history. Commands that need the
+   transcript answer that 422; the read routes (`messages`, `combined-messages`,
+   and the snapshot) answer HTTP 200 with the degraded history state, which
+   carries the same message so the browser and `garcon read` can tell the user to
+   open the chat once with Garcon 0.4.2. No view is created and the segment
+   files are left untouched; nothing collects them.
+2. Otherwise rechecks the chat's ownership epoch and creates the first current
+   view in one initialization transaction with `content_start_ordinal` 1. When
+   the registry records a session, the view holds that session fact followed by
+   one notice, `{type: 'history-not-imported'}`, saying that earlier history was
+   not imported and that Reload imports it; otherwise the view is empty.
 
-No broad catch substitutes an empty source. Failure creates no current view,
-does not affect unrelated chats, and a later first open, catalog refresh, or
-startup search-maintenance pass retries. Search records the failed adoption as
-a visible per-chat derived failure until a later adoption notification repairs
-it; it never reports that chat as indexed or silently absent. The explicit
-quarantine branch creates a usable view and durable visible warning instead of
-silently erasing the loss or permanently dead-ending the chat. The quarantine
-notice is part of the frozen prefix and survives Reload, continuation, fork,
-and handoff. Every integration declares `legacyHistoryImport` explicitly so
-SACS can observe the capability; core contains no provider ID, Direct parser,
-or provider-storage branch. The facet is removed only after eager migration
-covers every registered pre-V5 chat or support for all pre-V5 workspaces is
-deliberately dropped.
-
-The revision 18 facet split preserved the then-supported migration sources;
-subsequent capability changes must be explicit. Claude, Codex, Pi, Amp,
-Factory, and Cursor reuse their existing provider-owned import source and
-translation implementation behind
-both history facets, with thin occasion-specific wrappers where absence
-semantics differ. OpenCode does the same only for its supported
-directory-scoped source. PR #549 removed the old Direct legacy reader and
-relocation paths. All three Direct integrations now declare
-`legacyHistoryImport: null` and expose their current provider-owned JSONL
-through `nativeHistoryImport` (section 13). Core must neither substitute that
-native importer during genesis adoption nor restore the removed legacy path
-implicitly. Conformance asserts each facet's behavior, never object reference
-equality.
+Adoption reads no provider, native, or frozen history and never waits on an
+executor. The notice is ordinary content after the content-start boundary, so an
+explicit Reload (section 11.2) replaces it with the imported native history.
+Search records a refused chat as a per-chat derived failure.
 
 ### 11.2 Manual full reload
 
@@ -2253,7 +2605,11 @@ It is never automatic and is the sole full-transcript replacement path:
    sources. The projection also preserves the durable carryover
    quarantine and typed preamble-application notices, when present, because
    Reload cannot repair prior loss or discard immutable application title
-   snapshots from earlier bindings. The current-session `session` row (3.4)
+   snapshots from earlier bindings. It preserves typed Garcon Script request,
+   outcome and update notices and remaps outcome and update correlation only
+   when the copied view and invocation ID prove the request copy. Orphan
+   outcomes and updates keep their original view and ordinal. The
+   current-session `session` row (3.4)
    is placed at the staging view's `content_start_ordinal`, so the reloaded
    view still knows its bound native session. All other sessions, `run-ended`
    rows, notices, and permission rows are not carried.
@@ -2339,7 +2695,11 @@ control rather than user conversation and reconstructs a typed disclosure
 notice at its provider timestamp. It applies the same assistant request-marker
 canonicalization and reconstructs the ledger-private request row without
 dispatching control. A marker-only native entry therefore remains hidden
-provider evidence without fabricating an outcome.
+provider evidence without fabricating an outcome. Assistant script frames
+become `script-request` notices with fresh invocation IDs. Echoed script
+result and child control inputs become `script-outcome` and `script-update`
+notices marked `nativeResultInput: true` without dispatching them. A
+reconstructed request without a provable result has no paired outcome.
 Live success and failure notices start from the requesting provider row's
 timestamp and clamp forward to the current provider watermark so asynchronous
 delivery cannot regress it. A manual Reload reconstructs success from the exact
@@ -2354,10 +2714,13 @@ before handing off.
 
 Continuation, fork, and genesis adoption reuse the frozen projection defined
 above: a continuation/fork target's ledger begins with the frozen
-projection of the source's conversational fold, agent-switch boundaries, and
-carryover-quarantine notice at or below the captured watermark — copied into
+projection of the source's conversational fold, agent-switch boundaries,
+carryover-quarantine notice and typed Garcon Script notices at or below the
+captured watermark — copied into
 the target chat's database in bounded transactions under a staging view that
-one transaction promotes (4.2) — followed by a fresh binding.
+one transaction promotes (4.2) — followed by a fresh binding. Proven script
+correlation is remapped to the copied request ordinal, and invocation IDs
+remain stable across the copy.
 Target-chat creation builds the target ledger completely first and registers
 the chat last; startup removes unregistered target directories after the
 registry loads. A native-fidelity fork that
@@ -2390,8 +2753,9 @@ unambiguous:
 
 1. Core acquires the per-chat execution reservation, requires no active
    run with its `run-ended` committed, and requires an empty future-turn
-   queue (the UI directs the user to run or remove queued entries;
-   nothing is silently cleared or retargeted).
+   queue for a standalone command. The native controller can instead
+   hand off for the next runnable queue entry. It rechecks that exact
+   entry under queue-control ownership before the durable decision.
 2. Core closes the outgoing sink (5.3); everything accepted is already
    committed.
 3. Core validates the handoff as an in-memory plan — target identity and
@@ -2438,6 +2802,18 @@ The matching prepared result is consumed before reading the conversation fold;
 only an unprepared or mismatched start materializes that fold. Cancellation is
 checked before consuming prepared context and after an awaited history read.
 
+The server requires review for browser switches, runs, queued handoffs and
+settings, model or project changes that widen permissions or carry bypass
+to a different agent, executor, resolved project or provider route.
+HTTP 409 `PERMISSION_REVIEW_REQUIRED` returns `permissionReview` with
+supported modes and a typed confirmation. After approval the browser sends
+that confirmation as top-level `permissionConfirmation`. It binds the
+operation, chat, ownership epoch and resolved source and target, including
+permission modes and provider revisions. The confirmation uses
+`clientMessageId` for queue entries, `clientRequestId` for switches and runs,
+and null for settings and project changes. A mismatch returns HTTP 409
+`STALE_CHAT_OWNERSHIP` and requires refresh.
+
 Composer executor and agent selections commit through the promptless
 `POST /api/v1/chats/agent-handoff` command, under a transcript-snapshot
 reservation. Confirmation completes the ownership change without admitting a
@@ -2449,10 +2825,45 @@ the target, as for a cross-executor handoff. Selection-only changes do not
 plan carryover or invoke compaction; the next explicit dispatch plans against its
 actual input and final target. Switching selections, including switching back,
 must not issue a compaction query. Compaction configuration or generation failures
-are reported on dispatch without reverting the committed target. Model-only changes
-retain the existing owner and use the model PATCH command. An uncertain handoff
-response refreshes the authoritative chat projection; it never automatically
-retries the handoff or rolls back ownership.
+are reported on dispatch without reverting the committed target. When busy, a
+composer pick is attached to the next submission instead of committing immediately.
+Accepting the first queued switch pins existing
+entries to the durable owner and pins the new entry to the destination. Further
+entries inherit the queue tail, so deleting or reordering entries cannot
+retarget their integration, executor or folder. Commands already queued on a
+literal source follow its settled working directory until the switch. Scheduled
+sends stay bound to the current chat and refuse a conflicting queue tail.
+The browser submits the
+destination and the pinned tail it composed for. Under the queue-control
+lock, admission rejects a changed destination or an unprovable match to the
+displayed tail's settings. Browser queue projections correlate
+handoff acceptance by the original message identity, including in the recent
+dispatch markers, rather than by destination. A queued handoff returning to
+the current integration and executor still moves to its pinned folder if that
+folder differs from the current one. Without a queued switch, ordinary entries
+inherit the durable owner and omit explicit owner metadata. A retry of an
+existing queued input compares its original handoff request and does not
+re-resolve the destination against a changed queue.
+On reaching the head, an entry for another owner causes the drain to yield
+and commit the same promptless handoff under the chat mutation lock and
+transcript-snapshot reservation. Before switching, a matching committed
+submission retires just that entry without another handoff. A conflicting
+submission pauses the queue without changing ownership. A new entry stays
+queued until the switch succeeds. At dispatch the controller rechecks the pinned
+predecessor and destination, including permissions and provider revisions.
+A stale approval pauses the queue for review. If the location already matches
+but the pinned settings differ, the queue pauses instead of running with the
+current settings. A queue edit cannot move work behind a switch that would
+require returning to a literal execution agent.
+A destination failure pauses the queue at that entry, except a configured
+but unavailable executor or pending ownership recovery can resume on readiness
+or recovery. Replacing a head waiting for an executor retires its wait and
+reevaluates the replacement. An entry for another owner cannot steer the
+active turn.
+
+Model-only changes retain the existing owner and use the model PATCH command.
+An uncertain handoff response refreshes the authoritative chat projection; it
+never automatically retries the handoff or rolls back ownership.
 
 ### 12.2 Continuation to a new chat (`/handoff`)
 
@@ -2471,6 +2882,14 @@ Identical watermark semantics at a user-chosen row instead of the tip.
 Carryover fork is complete at cutover for every provider.
 Native-fidelity fork ships only where it is reliable — Claude, Codex, and
 OpenCode — through the nullable `forking` facet consuming `providerMeta`.
+
+For a prompted fork the browser sends `sourceChatId` and `expectedSource`
+without execution overrides. The server checks the agent, ownership epoch,
+transcript view, effective executor, project path, permission mode, model,
+provider route and provider revision. A mismatch returns HTTP 409
+`STALE_TRANSCRIPT_VIEW`. The child and its first turn inherit the saved
+source settings. Bare and point forks keep their existing selection rules.
+Consent to history fallback leaves the source expectation unchanged.
 
 Forkability is the integration's decision, never core's. Core selects the
 row, hands its `providerMeta` to the `forking` facet unread, and reports
@@ -2613,7 +3032,7 @@ or export.
 
 ### 13.1 Native storage and execution context
 
-`DirectSessionStore` in `server-agents/common/src/direct/session-store.ts`
+`DirectSessionStore` in `crates/garcon-agent-direct/src/session_store.rs`
 stores one `<sessionId>.jsonl` in the owning integration's
 `direct-sessions-v1` storage namespace. The version-one header binds provider
 owner and session ID. User records retain the actual dispatched prompt and
@@ -2673,13 +3092,13 @@ retry. One-shot `singleQuery` remains separate and uses `store: false`.
 
 Implementation and regression references:
 
-- `server-agents/common/src/direct/{session-store,direct-chat-runtime-base,execution,native-session,openai-compatible-responses-runtime}.ts`
-- `server-agents/{direct-openai-compatible,direct-openai-responses-compatible,direct-anthropic-compatible}/src/index.ts`
-- `server-agents/common/src/direct/__tests__/{session-store.test.ts,native-session.test.ts,execution.test.ts,openai-compatible-responses-runtime.test.js}`
-- `server/controller/agents/__tests__/architecture-boundaries.test.js` and
-  `server/controller/ledger/__tests__/adoption-architecture.test.js`
+- [Shared Direct runtime, storage, history adapters, and unit tests](../crates/garcon-agent-direct/src)
+- [OpenAI Chat Completions](../crates/garcon-agent-direct/src/openai.rs),
+  [OpenAI Responses](../crates/garcon-agent-direct/src/openai_responses.rs), and
+  [Anthropic Messages](../crates/garcon-agent-direct/src/anthropic.rs) integrations
+- [Provider composition boundaries](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
 - `integration-tests/tests/server/direct-native-history.test.ts` and
-  `integration-tests/tests/sacs/legacy-history-adoption.test.ts`
+  `integration-tests/tests/sacs/native-history-import.test.ts`
 
 Core never imports a Direct parser, branches on a Direct provider ID, or reads
 the native store to serve a transcript. `direct-anthropic-compatible`
@@ -2794,11 +3213,10 @@ relevant-entry definition under the 10.2 obligation.
 | Submission qualified by a stale view after reload | Rejected with the typed stale-view error; never deduplicated into the replacement view. |
 | Presentation-only chat-row retry, same `clientMessageId`, type, title, and content | Existing row address returned; no second row, broadcast, or agent work. |
 | Presentation-only chat row changes a reused ID, collides with user input, names a stale view, or races pending ownership | Typed conflict or fence failure; nothing appended or dispatched. |
-| Genesis adoption positively determines no frozen or legacy rows exist | Initializes a valid empty current view; absence is not inferred from an exception. |
-| Frozen-prefix or `legacyHistoryImport` discovery/read/parse/sanitation failure | Typed failure; no current view is created; later open retries; unrelated chats continue. |
+| Genesis adoption of a chat without carryover | Initializes a current view holding the registry session fact and a `history-not-imported` notice, or an empty view without a session; Reload imports native history. |
+| Genesis adoption of a chat that still holds carryover segments or a migration quarantine | Typed `TRANSCRIPT_UNAVAILABLE` refusal with history error code `CARRYOVER_NOT_IMPORTED` naming Garcon 0.4.2; no current view is created and segment files stay untouched; unrelated chats continue. |
 | Search maintenance reaches a registered chat without a current view | A non-materializing probe invokes the sole adoption service under pacing. Success enters ordinary derived indexing; failure creates no view and is reported as a per-chat search failure until a later adoption or maintenance retry. |
 | Search query names an unadopted chat while maintenance is incomplete | No ledger access or adoption occurs on the request path. The chat contributes to `unindexedChatCount`, returns no result, and remains visible as incomplete coverage. |
-| Durable carryover migration quarantine | Positively known prior loss: adoption creates a usable first view with no quarantined prefix rows, one durable warning carrying the artifact reference and error code, the current session fact when present, and any successfully imported current-binding rows. The notice survives frozen-projection flows; the quarantine artifact remains available for support. |
 | Steer arrives before the running turn's provider can take steering input | A browser steer, or a queued message's Steer, waits as a pending steer and is appended and delivered once the run reports that it can take steering input, or dequeued as the next turn if none does. Any other steer is refused with `STEER_TURN_UNAVAILABLE` before anything is appended. |
 | Pending steer refused after it was appended | The entry is consumed rather than retried, since delivering it again would duplicate its row; the row remains an ordinary prior input for the next fold. |
 | Pending steer refused before it was appended | The entry returns to the queue, and that turn is not offered pending steers again, since a refusal such as a stale transcript view would repeat. The drain dispatches the entry as the next turn. |
@@ -3139,16 +3557,12 @@ The catalog cites this revision, but its inventory is not repeated here.
   beginning; Amp, Factory, and unit-only Cursor prove the equivalent provider boundary at
   their strongest deterministic tier. OpenCode adoption remains
   directory-scoped; directoryless discovery is a documented follow-up, not a
-  runtime fallback. Static architecture tests allow Direct package imports
-  only in `server/runtime/agents/default-agent-integrations.ts` for registration and
-  reject Direct IDs, Direct leaf-package or
-  `@garcon/server-agent-common/direct/*` imports, `DirectSessionStore` serving
-  paths, or Direct-specific adoption branches throughout core. The scan still
-  inspects `default-agent-integrations.ts`; only its package-root Direct import
-  declarations are excepted, and it may contain no Direct parser, store,
-  common/direct import, ID branch, or adoption logic. Provider-side tests lock
-  the absence of the old Direct legacy reader and relocation modules and the
-  presence of native session/import facets. The universal execution contract
+  runtime fallback. The [workspace structure suite](../crates/garcon-composition-tests/tests/composition/workspace_structure.rs)
+  restricts provider crate composition to the executor in production.
+  [Default integration registration](../crates/garcon-executor/src/default_agent_integrations.rs)
+  is the composition point. No Direct parser, store, or adoption branch
+  belongs in core. Provider-side tests exercise Direct's null legacy-import
+  facet and its native session/import capabilities. The universal execution contract
   has no ledger `priorContext`; core derives carried context only for start.
   The architecture tests assert the two facets are referenced only by their
   owning flows. Search-specific coverage creates a large synthetic registry
@@ -3189,7 +3603,7 @@ The catalog cites this revision, but its inventory is not repeated here.
   resolution, omitted versus explicit creation, fork/continuation inheritance,
   revision-qualified repeat application, registry-first partial outcomes,
   direct/queued serialization, REST/WS parsing, reconnect refresh, and shared
-  New Chat/existing-chat picker behavior. `server-agents/**` contains no
+  New Chat/existing-chat picker behavior. Provider crates do not own
   preamble-specific code.
 - **Direct native execution**: all three integrations persist and resume from
   their provider-owned sessions. Store units cover mode-0600 creation,
@@ -3388,7 +3802,7 @@ Direct plan without requiring another implementation or migration.
    the exact response capability, and keeps native request IDs private. Remove
    the composite public fields and nested maps across interface, core, API,
    WebSocket, presentation, and browser. Keep schema-v1 payload JSON stable by
-   translating only in `server/controller/ledger/codec.ts`; add an old-payload reopen
+   translating only in `crates/garcon-ledger/src/codec.rs`; add an old-payload reopen
    fixture before changing production readers.
 4. **Separate legacy migration from Reload.** Add required nullable
    `legacyHistoryImport` beside `nativeHistoryImport` on every integration.
@@ -3486,7 +3900,7 @@ Direct plan without requiring another implementation or migration.
    sole transcript representation of accepted control delivery.
 9. Submission idempotency uses the existing `clientMessageId` contract,
    scoped `(chatId, transcriptViewId, clientMessageId)` and enforced by
-   the partial unique index; stale-view submissions are rejected with a
+   the submission unique index; stale-view submissions are rejected with a
    typed error; `(transcriptViewId, ordinal)` is the canonical row
    address — there is no `rowUuid` and no origin provenance. The
    presentation-only chat-row surface shares that identity and mutation lock,
@@ -3515,11 +3929,11 @@ Direct plan without requiring another implementation or migration.
     native drift check for the current binding. No other read or execution
     path schedules it. Equal pending eligibility coalesces, changed exact
     eligibility supersedes it, and every result revalidates execution
-    ownership. The integration-emitted watermark is `(ordinal, at)` — user
-    inputs, notices, `permission-resolved`, and core-origin `run-ended` rows
-    never raise it because they do not evidence native provider history. It is
-    computed by a bounded descending scan with a payload predicate. A newer tail emits only a transient operational
-    warning; there is no ledger notice, persisted warning state, cache, or
+    ownership. The provider watermark is `(ordinal, at)` for the newest
+    evidence of native history, including imported inputs without a client ID
+    and qualifying notices. V4 stores the pair on the view; legacy reads it
+    by a descending scan (section 10.3). A newer tail emits only a transient
+    operational warning; there is no ledger notice, persisted warning state, cache, or
     cooldown. Ownership is concurrent-exclusive: non-concurrent external use
     is the reload product case, not a violation.
 13. Permission lifecycle is durable typed history with one
@@ -3536,14 +3950,13 @@ Direct plan without requiring another implementation or migration.
 14. Shares are self-contained snapshots copied at publish (the existing
     product behavior); they never read the ledger afterward, are
     unaffected by reload or view deletion, and L8 has no exceptions.
-15. Manual reload's cutover atomically deletes the replaced view in the
-    same transaction that promotes staging (user choice): no `retained`
+15. Manual reload atomically demotes the replaced view and promotes staging.
+    Bounded batches then delete the old rows off the loop. There is no `retained`
     status, no retained reads, no disk reporting, no GC policy, no undo;
     stale-view requests receive the same typed error either way; the
     same database file is reused — a fresh database per reload is
     rejected because it would resurrect pointer-file machinery — and
-    freed pages are reused, with optional post-cutover `VACUUM` as
-    housekeeping.
+    freed pages are reused or reclaimed by incremental vacuum.
 16. Handoff staging is an in-memory validated plan; the durable decision
     record contains the target identity/configuration and the captured
     `(transcriptViewId, ordinal)` watermark; carryover is recomputed
@@ -3561,19 +3974,19 @@ Direct plan without requiring another implementation or migration.
     requested exclusions or zero counts. Entry roles and types replace
     redundant rendered category and timestamp labels. A raw support export for
     explicit diagnostics is separate.
-18. The storage engine is SQLite via `bun:sqlite`: one database per chat
+18. The storage engine is SQLite via `rusqlite`: one database per chat
     holding the current view and transient staging; `transcript_views`
     is the sole current-view authority under a one-current partial
-    unique index; `content_start_ordinal` is the only normalized
-    view-level field; canonical JSON payloads over normalized query
+    unique index; the view stores `content_start_ordinal` and the provider
+    watermark; canonical JSON payloads over normalized query
     keys; WAL with `synchronous=NORMAL` (FULL is configuration); one
     transaction per event committed inside the synchronous append; one
     protocol checkpoint, verified, before the ownership-journal
     decision; `user_version` validated with lazy transactional
     migration; no persisted ordinal counter; no routine integrity scans,
     with lazy per-chat corruption fencing; backups via the backup API or
-    `VACUUM INTO`; direct synchronous use behind the ledger port with no
-    Worker; the ownership journal stays a separately synced file; the
+    `VACUUM INTO`; bounded warm operations on the controller loop and cold
+    work off it; the ownership journal stays a separately synced file; the
     workspace FTS search database stays separate, derived, and
     rebuildable, with replaced-view entries deletable and per-chat
     ordering between commits and view replacement.
@@ -3599,7 +4012,7 @@ Direct plan without requiring another implementation or migration.
     last, with unregistered-directory startup cleanup and fork-orphan
     provider artifacts as a named accepted loss.
 22. Raw HTTP history paging validates an expected view before reading, performs one
-    bounded raw-row keyset query, reports `pageNewestOrdinal` as the clamped raw
+    bounded raw-ordinal page read, reports `pageNewestOrdinal` as the clamped raw
     interval ceiling, and returns the oldest raw ordinal as
     `nextBeforeOrdinal` when more dense rows precede it, even when no messages
     render. The client owns visible-row demand: it validates every response and
@@ -3642,7 +4055,7 @@ Direct plan without requiring another implementation or migration.
     absent from native history after commit-before-dispatch failure. Core
     flushes current registry state before Reload can delete the only zero-match
     proof. Provider integrations retain their existing opaque-prompt and
-    normalized-history contracts; `server-agents/**` gains no preamble logic.
+    normalized-history contracts without provider-specific preamble logic.
 26. Preamble catalog identity is canonical server-generated UUID v4 with
     permanent version-2 tombstones. Existing-chat Save is registry-first and
     provider-independent: it never changes current work, arms the next ordinary
@@ -3651,6 +4064,20 @@ Direct plan without requiring another implementation or migration.
     registry-commit/notice-crash gap loses only configuration presentation;
     application remains an adjacent atomic notice/input group with exact native
     sanitation evidence.
+27. Ledger storage reduction keeps in-file staging. Reload, Clear and
+    ClearBefore stage the replacement view inside the chat's
+    `ledger-v4.sqlite`, packed into blocks batch by batch, promote it in one
+    transaction on the loop, delete the replaced view in bounded off-loop
+    batches, and return the freed pages with bounded `incremental_vacuum`
+    steps. A freelist above 64 pages independently triggers maintenance.
+    Building a fresh file and renaming it over the ledger was rejected:
+    it reclaims space at cutover
+    instead of a few idle steps later and has the same peak disk use, but it
+    needs a new tmp-file lifecycle (sweep, fsync, rename, directory fsync and
+    rollback), a checkout that drains every pin and cold-reopens the writer on
+    the interactive path, and rename retries on Windows, where any open handle
+    blocks the rename. A legacy-only chat is first rewritten through the
+    upgrade seam and then reloaded or cleared on version 4.
 
 Also resolved across revisions: store-what-you-showed with one core ledger and
 view-wide ordinals; pre-V5 adoption reconstructing the served composite from

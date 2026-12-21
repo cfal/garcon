@@ -4,6 +4,7 @@ import {
 	closestEdgeForRow,
 	mountedRowAtPoint,
 	mountedVirtualItemAtPoint,
+	mountedWorkflowRowAtPoint,
 	pointIsInsideViewport,
 } from './sidebar-chat-list-dom';
 import {
@@ -32,7 +33,11 @@ export function sidebarPointDropContext(
 	if (!viewport || !pointIsInsideViewport(viewport, clientX, clientY)) return { kind: 'outside' };
 	const virtualItem = mountedVirtualItemAtPoint(clientX, clientY);
 	const row = mountedRowAtPoint(clientX, clientY);
-	if (!row) return virtualItem ? { kind: 'blocked-item' } : { kind: 'empty' };
+	if (!row) {
+		if (mountedWorkflowRowAtPoint(clientX, clientY)) return { kind: 'blocked-row' };
+		return virtualItem ? { kind: 'blocked-item' } : { kind: 'empty' };
+	}
+	if (row.hasAttribute('data-sidebar-workflow-key')) return { kind: 'blocked-row' };
 	const chatId = row.dataset.sidebarVirtualRow;
 	const list = row.dataset.sidebarVirtualListRow;
 	const reorderScopeKey = row.dataset.sidebarVirtualReorderScope;
@@ -86,7 +91,6 @@ export function sidebarFallbackDropInstruction(
 	source: SidebarChatDragData,
 	context: SidebarPointDropContext,
 	fallback: SidebarDropInstruction | null,
-	rows: readonly SidebarVirtualRow[],
 ): SidebarDropInstruction | null {
 	if (context.kind === 'compatible-row') return context.instruction;
 	if (
@@ -96,21 +100,5 @@ export function sidebarFallbackDropInstruction(
 		fallback.sourceScopeKey !== source.reorderScopeKey
 	)
 		return null;
-	if (context.kind === 'empty') return fallback;
-	if (context.kind !== 'source-row') return null;
-	// A preview can move the source under the pointer; only peer roots establish adjacency.
-	const peers = rows.flatMap((row) =>
-		row.type === 'chat' && row.reorderScopeKey === source.reorderScopeKey ? [row.chat.id] : [],
-	);
-	const sourceIndex = peers.indexOf(source.chatId);
-	const targetIndex = peers.indexOf(fallback.targetChatId);
-	if (sourceIndex < 0 || targetIndex < 0) return null;
-	switch (fallback.closestEdge) {
-		case 'top':
-			return sourceIndex === targetIndex - 1 ? fallback : null;
-		case 'bottom':
-			return sourceIndex === targetIndex + 1 ? fallback : null;
-		default:
-			return Math.abs(sourceIndex - targetIndex) === 1 ? fallback : null;
-	}
+	return context.kind === 'empty' ? fallback : null;
 }

@@ -1,7 +1,7 @@
 import { access, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../common/ws-protocol.js';
+import type { PrimaryWsServerMessage as ServerWsMessage } from '../../../contract/ws-protocol.js';
 import {
   assistantContents,
   messagesOfType,
@@ -14,6 +14,7 @@ import {
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
   LIVE_TURN_TIMEOUT_MS,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -24,8 +25,6 @@ import {
   type ScriptedPiTestEnvironment,
 } from '../../support/scripted-pi.js';
 
-// Locks Pi's process-kill stop contract. The RPC abort command is deliberately not used because
-// it can restart queued steering as a continuation.
 let environment: ScriptedPiTestEnvironment | undefined;
 
 describe('scripted Pi interrupt lifecycle', () => {
@@ -144,6 +143,7 @@ export default function (pi) {
         `${chatId} chat-session-stopped`,
         { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
+      await waitForInterruptedTurn(fixture.client, chatId, active.turnId, stopCursor);
       expectPiStoppedTurnEventOrder(
         fixture.client.eventsSince(stopCursor),
         chatId,
@@ -205,8 +205,6 @@ export default function (pi) {
     }, withScriptedPi());
   }, 120_000);
 
-  // A stop before Pi persists the first turn leaves only the ready-time session identity. The
-  // steering stop suite bootstraps history before testing recovery from a held model response.
 });
 
 function requireEnvironment(): ScriptedPiTestEnvironment {

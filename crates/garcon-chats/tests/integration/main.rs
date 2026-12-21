@@ -1,0 +1,14 @@
+mod agent_command_controllers;
+mod agent_command_replies;
+mod carryover_compaction;
+mod chat_mutations;
+mod chat_transient_feed;
+mod derived_chat_name;
+mod handoff_artifact;
+mod metadata;
+mod ownership_journal;
+mod registry;
+mod registry_owner_races;
+mod shares;
+mod token_fitting_worker;
+mod transcript_export;

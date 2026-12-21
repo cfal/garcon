@@ -1,0 +1,53 @@
+{
+  "name": "executor-files",
+  "description": "Capture executor qualification, service errors, binary and text responses, and revision-checked mutations on a seeded project.",
+  "server": {
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"local-fixture\",\"agentSettingsById\":{},\"projectPath\":\"nested\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null},\"1000000000000002\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"remote-fixture\",\"agentSettingsById\":{},\"projectPath\":\"nested\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null,\"executorId\":\"33333333-3333-4333-8333-333333333333\"}}}",
+      "project/README.txt": "first line\nsecond line\n",
+      "project/nested/sample.JS": "export const sample = 1;\n",
+      "project/nested/.json": "{}\n",
+      "project/nested/untyped.fixture-unknown": "\u0000raw\u0001\n"
+    }
+  },
+  "steps": [
+    { "name": "tree", "http": { "method": "GET", "path": "/api/v1/files/tree" } },
+    { "name": "tree-path-is-absolute", "http": { "method": "GET", "path": "/api/v1/files/tree?executorId=local&path={{projectDir}}/nested" } },
+    { "name": "tree-not-found", "http": { "method": "GET", "path": "/api/v1/files/tree?path={{projectDir}}/missing" } },
+    { "name": "tree-not-a-directory", "http": { "method": "GET", "path": "/api/v1/files/tree?path={{projectDir}}/README.txt" } },
+    { "name": "tree-outside-base", "http": { "method": "GET", "path": "/api/v1/files/tree?path={{workspaceDir}}" } },
+    { "name": "browse-outside-base", "http": { "method": "GET", "path": "/api/v1/files/browse?path={{workspaceDir}}" } },
+    { "name": "browse-nested", "http": { "method": "GET", "path": "/api/v1/files/browse?path={{projectDir}}/nested" } },
+    { "name": "browse-remote-unavailable", "http": { "method": "GET", "path": "/api/v1/files/browse?executorId=33333333-3333-4333-8333-333333333333" } },
+    { "name": "duplicate-executor", "http": { "method": "GET", "path": "/api/v1/files/browse?executorId=local&executorId=local" } },
+    { "name": "invalid-executor", "http": { "method": "GET", "path": "/api/v1/files/browse?executorId=remote" } },
+    { "name": "list-files", "http": { "method": "GET", "path": "/api/v1/files/list?projectPath={{projectDir}}" } },
+    { "name": "list-not-a-project", "http": { "method": "GET", "path": "/api/v1/files/list?projectPath=README.txt" } },
+    { "name": "list-missing-chat", "http": { "method": "GET", "path": "/api/v1/files/list?chatId=1999999999999999" } },
+    { "name": "list-target-required", "http": { "method": "GET", "path": "/api/v1/files/list" } },
+    { "name": "identity", "http": { "method": "GET", "path": "/api/v1/files/identity?projectPath=.&path=./README.txt" } },
+    { "name": "identity-on-chat-project", "http": { "method": "GET", "path": "/api/v1/files/identity?chatId=1000000000000001&projectPath=missing&path=sample.JS" } },
+    { "name": "chat-executor-changed", "http": { "method": "GET", "path": "/api/v1/files/identity?chatId=1000000000000002&executorId=local&path=sample.JS" } },
+    { "name": "chat-remote-not-local", "http": { "method": "GET", "path": "/api/v1/files/identity?chatId=1000000000000002&path=sample.JS" } },
+    { "name": "identity-empty-file-path", "http": { "method": "GET", "path": "/api/v1/files/identity?projectPath=.&path=" } },
+    { "name": "identity-null-in-path", "http": { "method": "GET", "path": "/api/v1/files/identity?projectPath=.&path=README%00.txt" } },
+    { "name": "missing-revision", "http": { "method": "GET", "path": "/api/v1/files/revision?projectPath=.&path=missing.txt" } },
+    { "name": "text", "http": { "method": "GET", "path": "/api/v1/files/text?projectPath=.&path=README.txt" } },
+    { "name": "revision", "http": { "method": "GET", "path": "/api/v1/files/revision?projectPath=.&path=README.txt" } },
+    { "name": "content-untyped", "http": { "method": "GET", "path": "/api/v1/files/content?projectPath=.&path=nested/untyped.fixture-unknown" } },
+    { "name": "content-js", "http": { "method": "GET", "path": "/api/v1/files/content?projectPath=.&path=nested/sample.JS" } },
+    { "name": "content-dotfile", "http": { "method": "GET", "path": "/api/v1/files/content?projectPath=.&path=nested/.json" } },
+    { "name": "content-path-outside-root", "http": { "method": "GET", "path": "/api/v1/files/content?projectPath=nested&path=../README.txt" } },
+    { "name": "read-without-authority", "http": { "method": "GET", "path": "/api/v1/files/text?projectPath=.&path=README.txt", "auth": "none" } },
+    { "name": "reject-body-target", "http": { "method": "PUT", "path": "/api/v1/files/text?projectPath=.&path=README.txt", "json": { "projectPath": ".", "content": "not saved", "expectedRevision": "{{text.body.revision}}", "conflictResolution": "reject" } } },
+    { "name": "reject-stale-save", "http": { "method": "PUT", "path": "/api/v1/files/text?projectPath=.&path=README.txt", "json": { "content": "not saved", "expectedRevision": "v1:stale", "conflictResolution": "reject" } } },
+    { "name": "save", "http": { "method": "PUT", "path": "/api/v1/files/text?projectPath=.&path=README.txt", "json": { "content": "updated \u96ea\n", "expectedRevision": "{{text.body.revision}}", "conflictResolution": "reject" } } },
+    { "name": "text-after-save", "http": { "method": "GET", "path": "/api/v1/files/text?projectPath=.&path=README.txt" } },
+    { "name": "reject-body-parent", "http": { "method": "POST", "path": "/api/v1/files/directories?path={{projectDir}}", "json": { "name": "created", "parentPath": "." } } },
+    { "name": "reject-reserved-name", "http": { "method": "POST", "path": "/api/v1/files/directories?path={{projectDir}}", "json": { "name": ".." } } },
+    { "name": "create-directory", "http": { "method": "POST", "path": "/api/v1/files/directories?path={{projectDir}}", "json": { "name": "created" } } },
+    { "name": "reject-duplicate-directory", "http": { "method": "POST", "path": "/api/v1/files/directories?path={{projectDir}}", "json": { "name": "created" } } }
+  ]
+}

@@ -1,5 +1,6 @@
 ARG NODE_IMAGE=node:24-bookworm-slim
-ARG BUN_IMAGE=oven/bun:1.4.2
+ARG BUN_IMAGE=oven/bun:1.4.3
+ARG RUST_IMAGE=rust:1.99.1-slim-bookworm
 
 FROM ${BUN_IMAGE} AS bun
 
@@ -22,53 +23,88 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     apt-get install -y --no-install-recommends gh && \
     rm -rf /var/lib/apt/lists/*
 
+FROM base AS build
+
 COPY --from=bun /usr/local/bin/bun /usr/local/bin/bun
 RUN ln -s /usr/local/bin/bun /usr/local/bin/bunx
-
-FROM base AS build
 
 WORKDIR /app
 
 COPY package.json bun.lock bunfig.toml ./
 COPY patches/ patches/
-COPY common/package.json common/
-COPY server/package.json server/
+COPY contract/package.json contract/
 COPY web/package.json web/
-COPY cli/package.json cli/
 COPY native/package.json native/
-COPY server-agents/interface/package.json server-agents/interface/
-COPY server-agents/common/package.json server-agents/common/
-COPY server-agents/amp/package.json server-agents/amp/
-COPY server-agents/antigravity/package.json server-agents/antigravity/
-COPY server-agents/claude/package.json server-agents/claude/
-COPY server-agents/codex/package.json server-agents/codex/
-COPY server-agents/cursor/package.json server-agents/cursor/
-COPY server-agents/direct-anthropic-compatible/package.json server-agents/direct-anthropic-compatible/
-COPY server-agents/direct-openai-compatible/package.json server-agents/direct-openai-compatible/
-COPY server-agents/direct-openai-responses-compatible/package.json server-agents/direct-openai-responses-compatible/
-COPY server-agents/factory/package.json server-agents/factory/
-COPY server-agents/opencode/package.json server-agents/opencode/
-COPY server-agents/pi/package.json server-agents/pi/
-COPY server-agents/shell/package.json server-agents/shell/
+COPY parity/package.json parity/
 
 RUN bun install --frozen-lockfile --filter '!garcon-native'
 
-COPY common/ common/
-COPY cli/ cli/
-COPY server/ server/
-COPY server-agents/ server-agents/
+COPY contract/ contract/
 COPY scripts/ scripts/
 COPY web/ web/
 
-RUN bun run build
+RUN bun run build && test -s garcon-web.tar
+
+FROM --platform=$BUILDPLATFORM ${RUST_IMAGE} AS rust-build
+
+ARG BUILDARCH
+ARG TARGETARCH
+
+RUN set -eu; \
+    packages=build-essential; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      if [ "${BUILDARCH}/${TARGETARCH}" != amd64/arm64 ]; then \
+        echo "Unsupported Rust cross build from ${BUILDARCH} to ${TARGETARCH}" >&2; \
+        exit 1; \
+      fi; \
+      packages="${packages} gcc-aarch64-linux-gnu libc6-dev-arm64-cross"; \
+      rustup target add aarch64-unknown-linux-gnu; \
+    fi; \
+    apt-get update && apt-get install -y --no-install-recommends ${packages} && \
+    rm -rf /var/lib/apt/lists/*
+
+WORKDIR /app
+COPY Cargo.toml Cargo.lock rust-toolchain.toml clippy.toml THIRD_PARTY_NOTICES.txt ./
+COPY crates/ crates/
+ARG CARGO_BUILD_JOBS
+RUN set -eu; \
+    if [ -z "${CARGO_BUILD_JOBS:-}" ]; then unset CARGO_BUILD_JOBS; fi; \
+    if [ "${TARGETARCH}" != "${BUILDARCH}" ]; then \
+      export CARGO_BUILD_TARGET=aarch64-unknown-linux-gnu \
+        CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER=aarch64-linux-gnu-gcc \
+        CC_aarch64_unknown_linux_gnu=aarch64-linux-gnu-gcc \
+        AR_aarch64_unknown_linux_gnu=aarch64-linux-gnu-ar; \
+    fi; \
+    cargo build --locked --profile dist --bin garcon-controller --bin garcon-executor --bin garcon-cli; \
+    bin=target/${CARGO_BUILD_TARGET:+$CARGO_BUILD_TARGET/}dist; \
+    mkdir -p dist/rust/bin; \
+    install "$bin/garcon-controller" "$bin/garcon-executor" "$bin/garcon-cli" dist/rust/bin/; \
+    rm -rf target
 
 FROM base AS runtime
 
+ARG TARGETARCH
 ARG GARCON_UID=1000
 ARG GARCON_GID=1000
 ARG OPENCODE_VERSION=1.19.6
-ARG CODEX_VERSION=0.171.0
+ARG CODEX_VERSION=0.177.1
 ARG PI_VERSION=1.6.0
+
+RUN set -eu; \
+    case "${TARGETARCH}" in \
+      amd64) fx_arch=x86_64; sha=20bd61ac3d0558344d540f114d05088fc9f9f4cfeacfed394e785c9ac5af684a ;; \
+      arm64) fx_arch=aarch64; sha=cbe0e41a57e031d841f333a83ca18acc3dd0a33943ecbe91a428420a6adb72c8 ;; \
+      *) echo "Unsupported fx architecture: ${TARGETARCH}" >&2; exit 1 ;; \
+    esac; \
+    stage="$(mktemp -d)"; \
+    cd "$stage"; \
+    curl -fsSL "https://github.com/vercel-labs/fx/releases/download/v0.0.20/fx-linux-${fx_arch}.tar.gz" -o fx.tar.gz; \
+    printf '%s  fx.tar.gz\n' "$sha" | sha256sum -c -; \
+    tar xzf fx.tar.gz fx LICENSE THIRD_PARTY_NOTICES.md; \
+    install -m 0755 fx /usr/local/bin/fx; \
+    install -Dm 0644 LICENSE /usr/local/share/doc/fx/LICENSE; \
+    install -m 0644 THIRD_PARTY_NOTICES.md /usr/local/share/doc/fx/; \
+    cd /; rm -r "$stage"
 
 RUN npm install -g "opencode-ai@${OPENCODE_VERSION}" \
       "@earendil-works/pi-coding-agent@${PI_VERSION}" && npm cache clean --force
@@ -110,7 +146,6 @@ RUN curl -fsSL https://ampcode.com/install.sh | bash
 RUN curl -fsSL https://app.factory.ai/cli | sh
 RUN curl -fsSL https://antigravity.google/cli/install.sh | bash
 
-# Version checks can create native state. Leaves persistent volumes clean and owned by garcon.
 RUN codex --version && pi --version && \
     rm -rf \
       "${HOME}/.agents" \
@@ -120,6 +155,7 @@ RUN codex --version && pi --version && \
       "${HOME}/.config" \
       "${HOME}/.cursor" \
       "${HOME}/.factory" \
+      "${HOME}/.fx" \
       "${HOME}/.garcon" \
       "${HOME}/.gemini" \
       "${HOME}/.local/share/amp" \
@@ -137,6 +173,7 @@ RUN codex --version && pi --version && \
       "${HOME}/.config/opencode" \
       "${HOME}/.cursor" \
       "${HOME}/.factory" \
+      "${HOME}/.fx" \
       "${HOME}/.garcon" \
       "${HOME}/.gemini" \
       "${HOME}/.local/share/amp" \
@@ -149,14 +186,8 @@ RUN codex --version && pi --version && \
 USER root
 WORKDIR /app
 
-COPY --from=build /app/package.json /app/bun.lock /app/bunfig.toml ./
-COPY --from=build /app/node_modules/ node_modules/
-COPY --from=build /app/server/ server/
-COPY --from=build /app/common/ common/
-COPY --from=build /app/server-agents/ server-agents/
-COPY --from=build /app/web/build/ web/build/
-COPY --from=build /app/cli/ cli/
-COPY --chmod=755 docker/garcon-cli /usr/local/bin/garcon-cli
+COPY --from=build --chmod=0644 /app/garcon-web.tar /usr/local/bin/garcon-web.tar
+COPY --from=rust-build /app/dist/rust/bin/ /usr/local/bin/
 
 RUN printf '%s\n' 'export PATH="$HOME/.local/bin:$PATH"' > /etc/profile.d/garcon-path.sh
 
@@ -173,5 +204,5 @@ ENV SHELL=/bin/bash
 EXPOSE 8080
 
 USER garcon
-RUN garcon-cli --help > /dev/null
-CMD ["bun", "server/main.ts"]
+RUN garcon-cli --help > /dev/null && garcon-controller --licenses > /dev/null && garcon-executor --licenses > /dev/null
+CMD ["garcon-controller"]

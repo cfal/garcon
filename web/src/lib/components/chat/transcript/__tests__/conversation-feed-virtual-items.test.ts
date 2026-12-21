@@ -3,6 +3,7 @@ import {
 	BashToolUseMessage,
 	CommandOutputMessage,
 	CommandResultMessage,
+	GarconScriptToolUseMessage,
 	GlobToolUseMessage,
 	ToolResultMessage,
 	TranscriptNoticeMessage,
@@ -16,6 +17,7 @@ import {
 	appendConversationVirtualTranscriptTail,
 	buildConversationVirtualFeedModel,
 	estimateConversationFeedItemSize,
+	resolveConversationVirtualTarget,
 	type ConversationEarlierBoundaryMode,
 } from '../conversation-feed-virtual-items.js';
 
@@ -51,24 +53,42 @@ function build(
 		expandedToolMemberIds?: ReadonlySet<string>;
 		protectedVirtualKeys?: readonly string[];
 		pendingPermissions?: PendingPermissionRequest[];
+		scriptApprovalId?: string;
+		rowAliases?: ReadonlyMap<string, string>;
+		domAnchorAliases?: ReadonlyMap<string, string>;
 	} = {},
 ) {
 	return buildConversationVirtualFeedModel({
 		showRefreshError: false,
 		earlierBoundary: options.earlierBoundary ?? 'hidden',
 		showLaterBoundary: false,
-		reserveComposerCapSpace: false,
 		transcriptViewId: 'view-1',
 		surfaceIdentity: 'chat-1:generation-1',
 		combineToolUseMessages: options.combineToolUseMessages ?? false,
 		expandedToolMemberIds: options.expandedToolMemberIds ?? new Set(),
 		protectedVirtualKeys: options.protectedVirtualKeys ?? [],
 		transcriptItems,
+		rowAliases: options.rowAliases,
+		domAnchorAliases: options.domAnchorAliases,
 		pendingPermissions: options.pendingPermissions ?? [],
+		scriptApprovalId: options.scriptApprovalId,
 	});
 }
 
 describe('conversation virtual feed model', () => {
+	it('places a script approval before the end spacer without assigning it a transcript row', () => {
+		const first = userItem(1);
+		const model = build([first], { scriptApprovalId: 'script-request-one' });
+		const approval = model.items.at(-2);
+		expect(approval).toMatchObject({ kind: 'script-approval', approvalId: 'script-request-one' });
+		expect(model.items.at(-1)?.kind).toBe('viewport-end-spacer');
+		expect(model.indexByRowId.size).toBe(1);
+		const appended = appendConversationVirtualTranscriptTail(model, 'chat-1:generation-1', [userItem(2)]);
+		expect(appended?.items.at(-2)).toBe(approval);
+		expect(build([first], { scriptApprovalId: 'script-request-two' }).items.at(-2)?.key)
+			.not.toBe(approval?.key);
+	});
+
 	it('builds and expands a tool run larger than the engine argument limit', () => {
 		const items = Array.from({ length: 150_000 }, (_, i) => bashItem(i + 1));
 		const grouped = build(items, { combineToolUseMessages: true });
@@ -86,7 +106,7 @@ describe('conversation virtual feed model', () => {
 		const rendered = buildConversationFeedRenderModel(rows).items;
 		const model = build(rendered);
 		expect(model.indexByRowId.get('generation-1:2')).not.toBe(model.indexByRowId.get('generation-1:1'));
-		expect(model.targetByDomAnchorId.get('generation-1:2')?.innerRowId).toBe('generation-1:2');
+		expect(resolveConversationVirtualTarget(model, { kind: 'dom-anchor', id: 'generation-1:2' })?.innerRowId).toBe('generation-1:2');
 	});
 
 	it('rebuilds output when a result arrives without more stdout', () => {
@@ -116,12 +136,14 @@ describe('conversation virtual feed model', () => {
 		expect(model.items).toHaveLength(3);
 		expect(model.indexByRowId.get('generation-1:1')).toBe(1);
 		expect(model.indexByRowId.get('generation-1:2')).toBe(1);
-		expect(model.targetByDomAnchorId.get('tool-input-reused')).toEqual({
+		expect(resolveConversationVirtualTarget(model, { kind: 'dom-anchor', id: 'tool-input-reused' })).toEqual({
 			index: 1,
 			innerRowId: group.anchorId,
+			collapsedMemberRowId: 'generation-1:2',
 		});
-		expect(model.memberRowIdByDomAnchorId.get('tool-input-reused')).toBe('generation-1:2');
-		expect(model.representativeRowIdByKey.get(group.key)).toBe('generation-1:1');
+		expect(resolveConversationVirtualTarget(model, { kind: 'presentation-row', id: 'generation-1:2' })).toEqual({
+			index: 1, innerRowId: group.anchorId,
+		});
 		expect(estimateConversationFeedItemSize(group)).toBe(36);
 	});
 
@@ -175,11 +197,88 @@ describe('conversation virtual feed model', () => {
 			'transcript',
 		]);
 		expect(expanded.indexByRowId.get('generation-1:2')).toBe(3);
-		expect(expanded.collapsedGroupByMemberRowId.size).toBe(0);
+		expect(resolveConversationVirtualTarget(expanded, { kind: 'dom-anchor', id: 'tool-input-tool-2' })).toEqual({
+			index: 3, innerRowId: 'generation-1:2',
+		});
 	});
 
-	it('keeps anchored permission UI between tool runs', () => {
-		const permission: PendingPermissionRequest = {
+	it('resolves hidden paired script rows and DOM anchors to the owning command group', () => {
+		const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const scriptItem = (index: number): ConversationFeedRenderItem => ({
+			kind: 'message',
+			id: `generation-1:${index}`,
+			message: new GarconScriptToolUseMessage('2026-08-03T00:00:00.000Z', toolId, { code: 'return 1' }, 'ordinary'),
+			index,
+			ordinal: index,
+		});
+		const rowAliases = new Map([
+			['generation-1:5', 'generation-1:4'],
+			['generation-1:7', 'generation-1:4'],
+		]);
+		const domAnchorAliases = new Map([['tool-result-generation-1:5', 'generation-1:4']]);
+		const collapsed = build([scriptItem(4), scriptItem(6)], {
+			combineToolUseMessages: true,
+			rowAliases,
+			domAnchorAliases,
+		});
+		expect(resolveConversationVirtualTarget(collapsed, { kind: 'row', id: 'generation-1:5' })).toEqual({
+			index: 1, innerRowId: 'generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(collapsed, { kind: 'row', id: 'generation-1:7' })).toEqual({
+			index: 1, innerRowId: 'generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(collapsed, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toEqual({
+			index: 1, innerRowId: 'tool-group:generation-1:4', collapsedMemberRowId: 'generation-1:4',
+		});
+		const expanded = build([scriptItem(4), scriptItem(6)], {
+			combineToolUseMessages: true,
+			expandedToolMemberIds: new Set(['generation-1:4']),
+			rowAliases,
+			domAnchorAliases,
+		});
+		expect(resolveConversationVirtualTarget(expanded, { kind: 'row', id: 'generation-1:5' })).toEqual({
+			index: 2, innerRowId: 'generation-1:4',
+		});
+		expect(resolveConversationVirtualTarget(expanded, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toEqual({
+			index: 2, innerRowId: 'generation-1:4',
+		});
+	});
+
+	it('honors explicit hide for paired script reveal aliases', () => {
+		const toolId = 'garcon-script:3502b645-222b-49d2-ac39-1c91f9fb1174';
+		const other: ConversationFeedRenderItem = {
+			kind: 'message',
+			id: 'generation-1:4',
+			message: new UserMessage('2026-08-03T00:00:00.000Z', 'synthetic'),
+			index: 4,
+			ordinal: 4,
+		};
+		const model = build([other], {
+			rowAliases: new Map([['generation-1:5', 'generation-1:8']]),
+			domAnchorAliases: new Map([['tool-result-generation-1:5', 'generation-1:8']]),
+		});
+		expect(resolveConversationVirtualTarget(model, { kind: 'row', id: 'generation-1:5' })).toBeUndefined();
+		expect(resolveConversationVirtualTarget(model, {
+			kind: 'dom-anchor', id: 'tool-result-generation-1:5',
+		})).toBeUndefined();
+		const hiddenScript = build([{
+			kind: 'message',
+			id: 'generation-1:9',
+			message: new GarconScriptToolUseMessage('2026-08-03T00:00:00.000Z', toolId, { code: 'return 1' }, 'ordinary'),
+			index: 9,
+			ordinal: 9,
+		}], {
+			rowAliases: new Map([['generation-1:10', 'generation-1:8']]),
+			domAnchorAliases: new Map([['tool-result-generation-1:10', 'generation-1:8']]),
+		});
+		expect(resolveConversationVirtualTarget(hiddenScript, { kind: 'row', id: 'generation-1:10' })).toBeUndefined();
+	});
+
+	it('keeps anchored permission UI between tool runs', () => {		const permission: PendingPermissionRequest = {
 			chatId: 'chat-1',
 			permissionOccurrenceId: 'permission-1',
 			requestedTool: new BashToolUseMessage('', 'tool-2', 'pwd'),
@@ -202,15 +301,30 @@ describe('conversation virtual feed model', () => {
 			'Duplicate conversation feed key',
 		);
 	});
+	it('keeps the last DOM alias in presentation order without retargeting a durable row or an older snapshot', () => {
+		const alias = 'tool-input-reused';
+		const surface = 'chat-1:generation-1';
+		const first = build([bashItem(1, 'reused')]);
+		const collision = appendConversationVirtualTranscriptTail(first, surface, [{ ...userItem(2), id: alias }])!;
+		const reused = appendConversationVirtualTranscriptTail(collision, surface, [bashItem(3, 'reused')])!;
+		const target = { kind: 'dom-anchor' as const, id: alias };
+		expect(resolveConversationVirtualTarget(first, target)).toEqual({ index: 1, innerRowId: 'generation-1:1' });
+		expect(resolveConversationVirtualTarget(collision, target)).toEqual({ index: 2, innerRowId: alias });
+		expect(resolveConversationVirtualTarget(reused, target)).toEqual({ index: 3, innerRowId: 'generation-1:3' });
+		expect(resolveConversationVirtualTarget(reused, { kind: 'row', id: alias }))
+			.toEqual({ index: 2, innerRowId: alias });
+		expect(resolveConversationVirtualTarget(first, { kind: 'row', id: alias })).toBeUndefined();
+	});
+
 	it('builds stable key, row, and target indexes for 20,000 rows', () => {
 		const model = build(Array.from({ length: 20_000 }, (_, index) => userItem(index + 1)));
 
 		expect(model.items).toHaveLength(20_002);
 		expect(model.indexByKey.size).toBe(20_002);
 		expect(model.indexByRowId.size).toBe(20_000);
-		expect(model.targetByDomAnchorId.size).toBe(20_000);
+		expect(model.rowIdByToolAnchorId.size).toBe(0);
 		expect(model.indexByRowId.get('generation-1:20000')).toBe(20_000);
-		expect(model.targetByDomAnchorId.get('generation-1:20000')).toEqual({
+		expect(resolveConversationVirtualTarget(model, { kind: 'dom-anchor', id: 'generation-1:20000' })).toEqual({
 			index: 20_000,
 			innerRowId: 'generation-1:20000',
 		});
@@ -223,7 +337,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-2:generation-1',
 			combineToolUseMessages: false,
@@ -264,7 +377,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -274,7 +386,7 @@ describe('conversation virtual feed model', () => {
 			pendingPermissions: [],
 		});
 
-		expect(model.targetByDomAnchorId.get(`tool-result-${resultRowId}`)).toEqual({
+		expect(resolveConversationVirtualTarget(model, { kind: 'dom-anchor', id: `tool-result-${resultRowId}` })).toEqual({
 			index: 2,
 			innerRowId: resultRowId,
 		});
@@ -301,7 +413,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'visible',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -407,7 +518,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: true,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -432,7 +542,7 @@ describe('conversation virtual feed model', () => {
 		]);
 		expect(model.items[2]).toMatchObject({ leadingSpacing: true, spacingAfter: 'responsive-feed' });
 		expect(model.items[3]).toMatchObject({ leadingSpacing: false, spacingAfter: 'none' });
-		expect(estimateConversationFeedItemSize(model.items.at(-1))).toBe(56);
+		expect(estimateConversationFeedItemSize(model.items.at(-1))).toBe(16);
 	});
 
 	it('gives permission occurrences distinct virtual identities', () => {
@@ -451,7 +561,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: false,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -479,7 +588,6 @@ describe('conversation virtual feed model', () => {
 			showRefreshError: false,
 			earlierBoundary: 'hidden',
 			showLaterBoundary: true,
-			reserveComposerCapSpace: false,
 			transcriptViewId: 'view-1',
 			surfaceIdentity: 'chat-1:generation-1',
 			combineToolUseMessages: false,
@@ -509,9 +617,9 @@ describe('conversation virtual feed model', () => {
 		expect(appended?.items[2]).toMatchObject({ spacingAfter: 'transcript' });
 		expect(appended?.indexByKey).not.toBe(model.indexByKey);
 		expect(appended?.indexByRowId).not.toBe(model.indexByRowId);
-		expect(appended?.targetByDomAnchorId).not.toBe(model.targetByDomAnchorId);
+		expect(appended?.rowIdByToolAnchorId).toBe(model.rowIdByToolAnchorId);
 		expect(model.indexByRowId.has('generation-1:2')).toBe(false);
-		expect(model.targetByDomAnchorId.has('generation-1:2')).toBe(false);
+		expect(resolveConversationVirtualTarget(model, { kind: 'dom-anchor', id: 'generation-1:2' })).toBeUndefined();
 		expect(model.indexByKey.get(priorEndKey)).toBe(priorEndIndex);
 		expect(appended?.indexByKey.get(priorEndKey)).toBe(priorEndIndex + 1);
 		expect(appended?.indexByRowId.get('generation-1:2')).toBe(2);

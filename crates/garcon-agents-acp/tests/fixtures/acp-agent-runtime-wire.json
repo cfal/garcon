@@ -1,0 +1,46 @@
+{
+  "session": {
+    "agentSessionId": "native-1",
+    "nativePath": "!synthetic:native-1"
+  },
+  "replies": [
+    {
+      "event": "rows",
+      "rows": [
+        {
+          "timestamp": "1970-01-01T00:00:00.000Z",
+          "content": "first:1",
+          "type": "assistant-message"
+        }
+      ]
+    },
+    {
+      "event": "run-ended",
+      "runId": "first",
+      "outcome": "finished",
+      "finalResponse": {
+        "type": "text",
+        "text": "first:1"
+      }
+    },
+    {
+      "event": "rows",
+      "rows": [
+        {
+          "timestamp": "1970-01-01T00:00:00.000Z",
+          "content": "second:2",
+          "type": "assistant-message"
+        }
+      ]
+    },
+    {
+      "event": "run-ended",
+      "runId": "second",
+      "outcome": "finished",
+      "finalResponse": {
+        "type": "text",
+        "text": "second:2"
+      }
+    }
+  ]
+}

@@ -1,6 +1,3 @@
-// Regression coverage for chat switches over retained Git targets: listings,
-// active tab, and the review document must stay coherent with the applied
-// target, including when two chat identities share one physical repository.
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { GitWorkbenchSurfaceController } from '$lib/git/workbench/git-workbench-surface.svelte.js';
 import { GitCompareSurfaceController } from '$lib/git/review/git-compare-surface.svelte.js';
@@ -298,24 +295,20 @@ describe('workbench surface chat-switch repro', () => {
 		await controller.target.activate();
 		await settle();
 
-		// In chat A, point the workbench at chat B's repo.
 		await controller.target.selectTarget(candidate('/project-b', { isCurrent: false }));
 		await settle();
 		expect(controller.workbench.projectPath).toBe('/project-b');
 
-		// Visit chat B; same physical repo path, different chat identity.
 		controller.setProjectState(resolvingProject('chat-b', '/project-b'));
 		controller.setProjectState(availableProject('chat-b', '/project-b'));
 		await controller.target.activate();
 		await settle();
 		expect(controller.workbench.projectPath).toBe('/project-b');
-		// Work in B on the staged tab with an open comment composer.
 		controller.workbench.setActiveTab('staged');
 		await settle();
 		controller.workbench.drafts.openCommentComposer('project-b.ts', 'after', 1);
 		expect(controller.workbench.drafts.commentComposer.open).toBe(true);
 
-		// Return to chat A (remembered target is /project-b as well).
 		controller.setProjectState(resolvingProject('chat-a', '/project-a'));
 		controller.setProjectState(availableProject('chat-a', '/project-a'));
 		await controller.target.activate();
@@ -323,13 +316,9 @@ describe('workbench surface chat-switch repro', () => {
 
 		expect(controller.target.appliedIdentity).toBe(controller.target.identity);
 		expect(controller.workbench.projectPath).toBe('/project-b');
-		// The loaded review document must correspond to the active tab: the last
-		// snapshot request's tab must equal the current activeTab.
 		const lastSnapshotCall = api.getGitWorkbenchSnapshot.mock.calls.at(-1);
 		expect(lastSnapshotCall?.[1]).toBe(controller.workbench.files.activeTab);
-		// Explicit targets retain their own composer independently of chat selection.
 		expect(controller.workbench.drafts.commentComposer.open).toBe(true);
-		// Comment composer must be functional: open it and confirm the state sticks.
 		controller.workbench.drafts.openCommentComposer('project-b.ts', 'after', 1);
 		expect(controller.workbench.drafts.commentComposer.open).toBe(true);
 	});

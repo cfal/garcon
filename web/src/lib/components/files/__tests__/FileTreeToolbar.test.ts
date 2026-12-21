@@ -10,6 +10,10 @@ import FileTreeToolbar from '../FileTreeToolbar.svelte';
 
 vi.mock('$lib/api/files', () => ({ getTree: vi.fn() }));
 
+function animationFrame(): Promise<void> {
+	return new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+}
+
 function readyStore(): FileTreeStore {
 	const store = new FileTreeStore();
 	store.navigation = {
@@ -69,6 +73,7 @@ async function renderMeasuredToolbar(initialWidth = 200) {
 	async function setWidth(width: number): Promise<void> {
 		availableWidth = width;
 		ResizeObserverHarness.emit(root, availableWidth);
+		await animationFrame();
 		await tick();
 	}
 

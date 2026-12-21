@@ -54,6 +54,38 @@ configuration mutations are blocked until controller restart. The candidate
 remains on disk and enumerable for reference accounting; it is not authorization.
 Unchanged executors and Local remain available.
 
+## Noise Test Vectors
+
+`crates/garcon-link/src/noise_ws/tests/vectors.rs` replays two fixtures from
+`crates/garcon-link/src/noise_ws/tests/fixtures/` against the NNpsk0 handshake
+and transport records:
+
+- `cacophony.json` is the public-domain `Noise_NNpsk0_25519_AESGCM_SHA256`
+  vector of the independent Haskell implementation,
+  [cacophony.txt lines 8716 to 8750](https://github.com/centromere/cacophony/blob/8ee9d41e34a1a596cfa3ab12aa4069ff87dc1247/vectors/cacophony.txt#L8716-L8750).
+- `flynn-noise.json` holds 20 transcripts recorded from the Go interop program,
+  `interop/main.go`, of `@cfal/noise-ws` 0.1.0
+  ([cfal/n at 6cf4a4b2ab25d300316a21c23cbcef1bb3558556](https://github.com/cfal/n/tree/6cf4a4b2ab25d300316a21c23cbcef1bb3558556)),
+  which runs `github.com/flynn/noise` v1.1.0 at commit
+  `4d9f71cd4ba1fe81415efac312664ccc4bc79b46`. The cases follow the package's
+  `scripts/test-interop.ts`: random keys and prologues, empty and
+  maximum-length handshake payloads and transport records, and two long
+  transcripts whose counters cross 255 and 256 in both directions. Every input
+  comes from a SHA-256 stream with fixed labels, so recording is deterministic,
+  and the fixture keeps each payload's size and each ciphertext's SHA-256
+  digest.
+
+To regenerate `flynn-noise.json`, build the reference program with Go and run
+the recording script with Bun from the repository root; the script writes the
+fixture beside itself:
+
+```sh
+git clone https://github.com/cfal/n "$HOME/tmp/noise-ws"
+git -C "$HOME/tmp/noise-ws" checkout 6cf4a4b2ab25d300316a21c23cbcef1bb3558556
+(cd "$HOME/tmp/noise-ws/interop" && GOMAXPROCS=1 go build -p 1 -o "$HOME/tmp/noise-ws-reference" .)
+bun crates/garcon-link/src/noise_ws/tests/fixtures/record_flynn_noise.ts "$HOME/tmp/noise-ws-reference"
+```
+
 ## Lanes And Authority
 
 The primary session ID is the connection generation. Both application proofs
@@ -63,10 +95,12 @@ primary. Possession of the same secret alone cannot attach an old bulk socket
 to a replacement primary.
 
 Primary carries launches, Stop/abort, permissions, credentials, producer and
-terminal frames, small file identity/revision calls, and `git.getQuickSummary`.
-Bulk carries every other Git/GitHub method, file bodies, directory lists and
-directory creation, the complete history reader sequence, usage reports, and
-large-capable reverse CLI operations.
+terminal frames, browser tab events, controls and input, small file
+identity/revision calls, and `git.getQuickSummary`. Bulk carries every other
+Git/GitHub method, file bodies, directory lists and directory creation, the
+complete history reader sequence, usage reports, browser watches with their
+`browser-frame` notifications and browser automation (whose screenshots can
+be several MiB), and large-capable reverse CLI operations.
 The exhaustive routing policy is checked before dispatch on both peers. There
 is no size-triggered fallback to primary. Primary CLI context, turn receipts,
 Stop, and permission decisions have a 64 KiB encoded request/reply cap, as does
@@ -97,6 +131,12 @@ Local has `bulk: null`. Connecting/reconnecting bulk does not change executor
 capabilities or primary availability. Files buffers, Git drafts, and selected
 targets remain intact; bulk errors do not disable Stop or fall back to Local.
 
+### Provider proxy policy
+
+For a new native execution process the worker reads `agentProxy.resolve` with an empty request on the current primary lane. This session-scoped reverse read uses the authenticated executor and bound integration ID. Managed Local uses the same path. OpenCode also checks before reusing an idle shared server. A missing override returns Inherit. Failed reads prevent launch and cannot fall back to another executor or lane.
+
+Custom endpoints carry the profile's proxy policy with the revisioned endpoint selection, independent of the native setting. Test and Fetch Models carry the validated draft policy. Inherit is evaluated on the receiving worker. Neither the parent environment nor the controller's proxy map crosses the link. See [provider proxies](../providers.md#provider-proxies).
+
 ## Ordering And Bounds
 
 Each authenticated socket owns one session. `MessageSession` is a bounded send
@@ -106,9 +146,14 @@ four messages for typed primary bulk-lifecycle controls. Refused lifecycle and
 producer/terminal offers do not close primary; the bounded lifecycle outbox
 retries on capacity progress. This is admission reservation, not packet preemption.
 Producer frames are admitted only while
-it holds under 4 MiB and 512 messages, and terminal output only while the
-socket is writable and it holds under 2 MiB and 256 messages, so neither can
-crowd out RPC replies. Successful socket writes leave the queue immediately.
+it holds under 4 MiB and 512 messages, and terminal output and browser frames
+only while the socket is writable and it holds under 2 MiB and 256 messages,
+so neither can crowd out RPC replies. A terminal message split into delivery
+parts, such as an attachment's replay, is admitted whole or not at all: its
+first part needs a writable socket, every part must fit those bounds, and the
+rest drain in order behind it. A refused browser frame is not queued; the
+worker offers the tab's newest frame again later ([browser tabs](./browser.md)).
+Successful socket writes leave the queue immediately.
 The transport has no receipts, replay buffers, or resumption handshakes, and
 any connection loss retires the session. Producer notifications, launch
 outcomes, and journaled RPC replies resume across sessions one layer up; see
@@ -194,19 +239,23 @@ Replacing the socket for the same executor does not stop it.
 Producer notifications resume at the application layer, in the manner of
 XEP-0198 stream management applied to one message kind rather than to transport
 frames. The worker's process-level `ProducerRelay` outlives sessions. It numbers
-each binding's notifications from 1 and retains every frame until the
-controller acknowledges receiving it with a fire-and-forget `producer-ack`,
-batched every 250 ms. Like VS Code's persistent protocol, it keeps one ordered
+each binding's notifications from 1 and retains frames until the controller
+acknowledges the contiguous settled sequence with a fire-and-forget
+`producer-ack`, batched every 250 ms. A frame settles when its commit has
+been registered for publication, it is a proved no-op, or its loss has
+been recorded as a gap. Receiving or admitting a packet alone does not
+settle it, and an unknown result cannot advance the acknowledgement.
+Like VS Code's persistent protocol, the relay keeps one ordered
 retransmit queue per binding and resends everything unacknowledged, ahead of
 newer output, after a reconnect. VS Code's socket buffers without limit; the
 session queue here is bounded, so the relay offers frames in publication order
 across bindings and keeps any the session refuses, offering them again as the
 queue drains. A replay of any size therefore streams through one session, and a
 slow link backs output up in the relay instead of retiring the session.
-Retention is bounded at 32 MiB across bindings and chats on the executor.
+The executor targets 32 MiB of retention across bindings and chats.
 Under pressure the relay drops the oldest row batches from the largest backlog,
-whether or not they were already sent; it never drops session, permission, or
-run facts. A lost session suspends its bindings instead of
+whether or not they were already sent. Non-droppable facts, the pinned replay
+tail and the newest frame can leave it above the target. A lost session suspends its bindings instead of
 detaching them, for a 3 h grace in which native publication continues and
 pending permissions stay pending; VS Code Remote uses the same grace. A
 controller resumes every binding it still holds while installing a session,
@@ -218,7 +267,7 @@ running chats, as `reconnecting`. Active runs stay active. Calls made meanwhile
 wait for the replacement session; see Calls Across Reconnects. A permission
 answer waits at most 20 seconds, even if a caller requests a longer timeout;
 shorter caller timeouts are preserved. Both peers use the shared reconnect grace
-in `server/remote/transport/limits.ts`. The browser gets a reply, and one that could
+in `crates/garcon-link/src/limits.rs`. The browser gets a reply, and one that could
 not be sent stays actionable. Admitting a new turn still requires a ready
 executor, and queued turns wait for it. A turn admitted before the loss
 continues its setup on the replacement session. A setup step that is safe to
@@ -229,12 +278,13 @@ and shutdown cancel a held turn. A new chat's start holds its chat's lock
 through setup, so Stop and deletion wait behind it until it gives up at its
 interactive deadline; see Calls Across Reconnects. Stop is recorded and
 delivered once the executor is ready again. While installing a replacement
-session, the controller calls `producers.resume` with each binding's last
-received sequence number. The
-worker then resends the newer retained frames, paced like live output, so the
-tail of a large replay follows the reply. The controller ignores numbers it
-already has, so each notification reaches the ledger sink once. A skipped
-number means dropped output and records one notice on the active run: "Some
+session, the controller calls `producers.resume` with each binding's
+contiguous settled sequence in `acknowledgedSeq`. The worker then resends
+the newer retained frames, paced like live output; replay can begin before
+the resume reply, and the tail of a large replay follows it. The controller
+deduplicates both admitted and settled sequence numbers across a reconnect
+to the same worker. A skipped range that the controller does not already hold
+means dropped output. It records one notice on the active run: "Some
 agent output could not be delivered from the executor. Reload from native
 history after this turn finishes to recover it."
 
@@ -246,9 +296,19 @@ outcome, leaves its run's state unknown. It is logged, the run fails with
 which stops the native turn. A resume report the controller cannot read fails
 its binding the same way. None of these retire the session: that would
 interrupt every binding the session carries, and a failure that recurs on
-replayed events would retire each replacement session in turn. A controller
-consumer that throws on an event is logged, and the other consumers still
-receive it.
+replayed events would retire each replacement session in turn. Each binding
+has one controller consumer. Its admission budget is separate from CLI chat
+rows and charges the raw packet plus 768 bytes per frame for queue overhead.
+It allows 32 MiB per chat and 64 MiB per workspace, two worker retention
+targets. This does not guarantee admission for a replay above the soft
+target, data the worker evicted while the controller still held it, or more
+than two simultaneous full targets.
+An overload closes only that binding, requests its close on the worker and
+records the existing lost-session outcome after the admitted prefix. It does
+not acknowledge the refused frame. A closed-ingress refusal retires admission
+without reporting overload or sending a duplicate close; the admitted prefix
+can still settle and be acknowledged on its session. Closing the underlying
+lease or replacing the binding invalidates outstanding admissions.
 
 A start, resume, or compaction whose reply was lost with its session leaves its
 run active instead of failing the turn, and a launch the worker is running when
@@ -261,7 +321,7 @@ publishes its outcome on the binding instead: its handle, or its own failure,
 since losing the session does not cancel it. A nested call the loss cuts off,
 such as a credential read from the controller, fails the launch with its own
 error. A launch cancelled before it started reports the dispatch failure below.
-Once the replay reaches that sequence number, the controller settles every
+Once settlement reaches that sequence number, the controller settles every
 launch whose reply it had lost when it requested the resume: a run the worker is
 executing keeps a reachable handle, so Stop reaches it, and a Stop pressed
 during the gap aborts it. A launch the worker never received is sent again once
@@ -398,7 +458,7 @@ resuming it, so its native turn stops; a restarted worker never receives it.
 
 Interactive operations that hold a chat's lock or its queue-control lock wait
 for a reconnecting executor for at most 20 seconds
-(`INTERACTIVE_EXECUTOR_WAIT_MS` in `server/common/interactive-deadline.ts`).
+(`INTERACTIVE_EXECUTOR_WAIT_MS` in `crates/garcon-base/src/interactive_deadline.rs`).
 Browsers give each request 30 seconds, so the server answers first, and a Stop
 or deletion queued behind the lock still completes. The operation's deadline
 starts when it asks for the lock, so operations queued behind a long wait give
@@ -441,7 +501,7 @@ RPC errors validate their domain and error code before entering application
 code. Unknown domains and unknown provider error codes retire the malformed
 session rather than introducing values outside the typed error contract.
 
-- `session` calls belong to their session: history readers, terminal
+- `session` calls belong to their session: script steps, history readers, terminal
   attachments, binding and resuming producer bindings, forks, path-update
   preparations, lifecycle, CLI, and credentials. Losing the session cancels the
   handler and leaves the caller with an uncertain outcome. Cleanup of a resource
@@ -452,6 +512,45 @@ session rather than introducing values outside the typed error contract.
 - `journaled` calls are all others, including Files, Git, projects, catalogs,
   permission answers, abort, steering, single queries, usage reads, and validation. They
   keep running on the worker, and their replies survive the loss.
+
+The required `executorServices.scriptEvaluation` boolean reports a successful
+[evaluator](../cli.md#python-evaluator) probe for this executor generation.
+For the probe and each step, the executor starts a fresh confined child
+using its own executable with `--script-worker`. The private stdio exchange
+stays on the executor.
+Missing info is unavailable. Require a current session, healthy Bulk and
+separate permission checks. Each pass checks the worker identity again.
+
+`script.step` is a Bulk-only session call, including on managed Local. It
+does not use an integration ID or the private CLI. The request and reply each
+carry a strict version 2 script DTO as bounded JSON text (512 KiB before
+outer RPC escaping). The text preserves signed 64-bit integers across the
+executor link's JavaScript-compatible envelope. The worker returns a typed
+call proposal, a terminal result, a batch of staged signal items, or a
+diagnostic. It cannot choose the origin or perform the proposed host call.
+
+Protocol revision 115 carries selected [script preamble](../garcon-script-preambles.md)
+libraries in evaluation requests and supports the delegation calls and
+receipts. The controller supplies the selected code for evaluation passes
+and owns host authorization. The same Bulk route applies in both dial
+directions. Selection does not grant executor CLI access.
+
+Protocol revision 116 changes the [interactive call signatures](../garcon-script-reference.md)
+accepted in script source and selected preamble libraries. The controller
+and executor must agree on keyword argument binding. The version 2 step
+envelope, typed proposals, replies and emit-only calls are unchanged.
+
+One lazily started worker thread per executor runs steps, with at most eight
+queued in addition to the running step. A step uses a fresh isolated process and prior
+answers, never a saved continuation. The step deadline is at most ten seconds
+including controller acquisition, wire and worker waits. Cancellation,
+deadline expiry, lane loss and shutdown interrupt evaluation and reap the
+child. The caller supplies the worker instance it captured. The client rejects
+a mismatch before request encoding or Bulk acquisition. A reply is valid
+only for that worker and the Primary and Bulk sessions used to send it.
+The controller rejects replies with an unexpected profile, call index, state
+field or data size. No sent step is retried or
+reconciled on a replacement session, and there is no Primary or Local fallback.
 
 Every request carries a per-session sequence number, and the worker records the
 highest it received from each recent lane session, so it can prove that a request
@@ -492,6 +591,38 @@ lane session, with at most 64 distinct primary installation method/integration
 pairs exempted; setup never bypasses byte budgets. A restarted worker, an expired grace,
 or a disposed executor leaves parked calls with an unknown outcome.
 
+## Web Preview Sockets
+
+The controller pairs each web client's primary `/ws` with at most one
+on-demand `/ws/browser-preview`. Forward both base-prefixed upgrades and
+offered subprotocols through reverse proxies without logging headers.
+Watch, unwatch, input, resize and results, errors and tab events stay on
+`/ws`. The preview socket carries only binary JPEG messages downstream and
+JSON frame acknowledgements upstream. It has no compression, topic
+subscriptions or primary fallback. File and image downloads use HTTP.
+Page-driven metadata on executor primary coalesces under pressure without
+retiring the session or displacing reliable control changes.
+
+The web app sends `browser-preview-ticket-request` on primary and matches
+`browser-preview-ticket` by request ID and primary generation. Each primary
+owns one random single-use ticket valid for ten seconds. Issuing a ticket
+invalidates the prior ticket, pending upgrade and child. At eight requests
+in a second, `browser-preview-ticket-refused` returns `retryAfterMs` and
+preserves the current child. Offer `garcon-v1`, the usual browser
+authentication and `garcon-browser-preview.<ticket>`. Only `garcon-v1`
+is selected. Never put tickets in URLs, logs or storage.
+The controller authenticates independently, checks exact unexpired parent
+claims (both Local if auth is disabled), consumes the ticket and rechecks the
+parent generation after upgrade. A shared login does not identify a parent.
+Logout, revocation, expiry, shutdown and parent retirement fence child delivery
+and cancel pending pairing. Child loss alone never retires primary.
+
+Pending and live children share a separate `max_ws_clients` quota; allow
+headroom for both sockets under the listener and proxy connection ceilings.
+Each child has a 2 MiB output budget including framing and a 4 KiB ACK limit.
+A fair drain and [per-watch credit](./browser.md) bound delivery; the two TCP
+streams isolate flow control but still share the controller event loop.
+
 ## Shutdown And Browser Isolation
 
 Shutdown rejects new HTTP and browser-WebSocket admissions with
@@ -501,7 +632,9 @@ Browser payload and outbound-buffer limits are enforced independently of Noise
 on the shared listener. The listener's native frame ceiling is the larger of
 the configured browser limit and Noise's 65,535-byte frame limit.
 
-Implementation: `server/remote/transport/{websocket-link,bulk-connection,rpc-connection,session-socket,message-session,rpc,rpc-journal}.ts`,
-`server/remote/server/producer-relay.ts`,
-`server/remote/client/{executor-client,remote-agent-integration}.ts`,
-`server/controller/ws/{server-sockets,primary-delivery}.ts`, and `server/controller/server.ts`.
+Implementation: [transport and RPC](../../crates/garcon-link/src),
+[producer relay](../../crates/garcon-executor/src/producer_relay.rs),
+[remote client](../../crates/garcon-remote-client/src/remote_client),
+[browser socket registry](../../crates/garcon-http/src/ws/server_sockets.rs),
+[primary delivery](../../crates/garcon-http/src/ws/primary_delivery.rs), and
+[controller composition](../../crates/garcon-controller/src/server.rs).

@@ -1,15 +1,15 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
-import { discoverRuntime } from '../../../cli/discovery.js';
-import { GarconClient } from '../../../cli/garcon-client.js';
-import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../common/preambles.js';
-import type { PreambleSelectionPreviewResponse } from '../../../common/chat-preamble-selection-contracts.js';
-import { normalizeExpandSnippetResponse, type ExpandSnippetResponse, type SnippetExpansionContext } from '../../../common/snippets.js';
+import { cliConfigDir, spawnFixtureCli, setExecutorCliPolicy } from '../../support/cli-fixture.js';
+import type { AgentRunCommandRequest, AgentTurnCommandResponse } from '../../../contract/chat-command-contracts.js';
+import type { PreamblesMutationResponse, PreamblesSnapshot } from '../../../contract/preambles.js';
+import type { PreambleSelectionPreviewResponse } from '../../../contract/chat-preamble-selection-contracts.js';
+import { normalizeExpandSnippetResponse, type ExpandSnippetResponse, type SnippetExpansionContext } from '../../../contract/snippets.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { initializeFixtureRepository } from '../../support/git-fixture.js';
 import { cliEnvironment } from '../../support/cli-environment.js';
+import { invokeCliProbe } from '../../support/ipc-cli-probe.js';
 
 test('exact project paths survive validation, prompt context, folder changes and forwarded handoff', async () => {
   await withIntegrationFixture('exact-project-paths', async fixture => {
@@ -64,13 +64,13 @@ test('exact project paths survive validation, prompt context, folder changes and
     expect(await client.updateProjectPath({ chatId, projectPath: destination })).toMatchObject({ projectPath: destination });
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(destination);
 
-    if (executorId !== 'local') await client.patch(`/api/v1/executors/${executorId}`, { allowControllerCli: true });
+    if (executorId !== 'local') await setExecutorCliPolicy(client, executorId, { mode: 'full' });
     const runtime = executorId === 'local' ? 'controller' : 'executor';
-    const cli = new GarconClient(await discoverRuntime({ configDir: fixture.executionDirs.config, runtime }));
+    const configDir = cliConfigDir(fixture, runtime);
     const before = await client.getChatSnapshot(chatId);
     if (before.transcript.availability !== 'available') throw new Error('Expected a materialized transcript');
     const agent = fixture.directAgents.anthropic;
-    const moved = await cli.runChat({
+    const handoff: AgentRunCommandRequest = {
       chatId, transcriptViewId: before.transcript.transcriptViewId,
       clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), command: 'Synthetic handoff request',
       handoff: {
@@ -81,15 +81,15 @@ test('exact project paths survive validation, prompt context, folder changes and
           modelProtocol: agent.provider.protocol, permissionMode: 'default', thinkingMode: 'none', agentSettings: agent.agentSettings,
         },
       },
-    });
+    };
+    const moved = await invokeCliProbe<AgentTurnCommandResponse>(configDir, runtime, 'handoff', handoff);
     await client.waitForTurnTerminal(chatId, moved.turnId);
     expect((await client.getChatSnapshot(chatId)).chat.projectPath).toBe(project);
-    const child = Bun.spawn([process.execPath, fileURLToPath(new URL('../../../cli/main.ts', import.meta.url)),
-      'resume', chatId, 'Synthetic CLI continuation'], {
+    const child = spawnFixtureCli(fixture, ['resume', chatId, 'Synthetic CLI continuation'], {
       cwd: project,
-      env: cliEnvironment({ GARCON_CONFIG_DIR: fixture.executionDirs.config, GARCON_RUNTIME: runtime }),
+      env: cliEnvironment(),
       stdout: 'pipe', stderr: 'pipe',
-    });
+    }, runtime);
     const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
     expect({ exitCode, stderr }).toEqual({ exitCode: 0, stderr: '' });
     expect(stdout).toContain('Synthetic CLI continuation');

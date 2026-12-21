@@ -2,7 +2,7 @@ import { describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { Page } from 'puppeteer-core';
-import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../../common/workspace-layout.js';
+import type { PersistedWorkspaceLayoutNode, PersistedWorkspaceLayoutV2 } from '../../../contract/workspace-layout.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
@@ -312,7 +312,6 @@ describe('Lightpanda Git comparison', () => {
       await fixture.page.waitForSelector(
         `[data-workspace-window-id="${compareWindowId}"] [data-window-tab-measure-id="singleton:git-compare"]`,
       );
-      // Restored inactive tabs mount their panels only when selected.
       expect(await fixture.page.$('[data-workspace-surface-id="singleton:git-compare"]')).toBeNull();
       await app.selectWorkspaceWindowSurfaceById('singleton:git-compare', compareWindowId);
       await waitForComparisonMarkers(

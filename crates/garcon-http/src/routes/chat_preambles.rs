@@ -1,0 +1,247 @@
+#[cfg(test)]
+mod tests;
+
+use std::{error::Error, rc::Rc};
+
+use garcon_base::http_body::{MalformedJsonError, fetch_header_value, parse_request_json};
+use garcon_contract::{
+    chat_id::ChatId,
+    chat_preamble_selection_contracts::{
+        CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES, PreambleSelectionCommandType,
+        PreambleSelectionPreviewRequest, PreambleSelectionPreviewResponse,
+        UpdateChatPreambleSelectionRequest, UpdateChatPreambleSelectionResponse,
+    },
+    error_codes::ErrorCode,
+    preambles::ChatPreambleSelection,
+};
+use garcon_execution::chat_selection_service::{
+    ChatPreambleSelectionService, preamble_selection_partial,
+};
+use garcon_interface::domain_error::DomainError;
+use garcon_js::{OptionalNullable, string_to_number};
+use garcon_ledger::store::TranscriptReadSignal;
+use garcon_stores::preambles::{
+    matching::NewChatPreambleContext,
+    project_path_service::{ProjectInspector, resolve_project_path},
+    selection::{default_ordered_preamble_ids, project_preamble_selection},
+    store::PreambleStore,
+};
+use http::{
+    HeaderValue, Method, StatusCode,
+    header::{CACHE_CONTROL, CONTENT_LENGTH},
+};
+use http_body_util::BodyExt;
+use serde_json::Value;
+
+use crate::{
+    compose_routes::RouteMap,
+    http_route_types::{Route, RouteResult},
+    json_route::json_response,
+    listener::HttpRequest,
+    route_error::{RouteError, body_read_refusal},
+};
+
+use super::executor_target::query_value;
+
+pub fn create_chat_preamble_routes(
+    service: &Rc<ChatPreambleSelectionService>,
+    preambles: Rc<PreambleStore>,
+    inspect: Rc<dyn ProjectInspector>,
+) -> RouteMap<Route> {
+    let get = {
+        let service = service.clone();
+        Route::new(Default::default(), move |request, url, _| {
+            let service = service.clone();
+            async move {
+                let response: RouteResult = async {
+                    let id = query_value(&url, "chatId")
+                        .filter(|id| !id.is_empty())
+                        .ok_or_else(|| {
+                            DomainError::new_validation("chatId query parameter is required")
+                        })?;
+                    let id = ChatId::parse_str(&id).map_err(validation)?;
+                    let target = service
+                        .target(
+                            &id,
+                            TranscriptReadSignal::new(request.body().cancellation()),
+                        )
+                        .await?;
+                    Ok(json_response(StatusCode::OK, &target)?)
+                }
+                .await;
+                no_store(response)
+            }
+        })
+    };
+    let put = {
+        let service = service.clone();
+        Route::new(Default::default(), move |request, _, context| {
+            let service = service.clone();
+            async move {
+                let result: RouteResult = async {
+                    let input =
+                        UpdateChatPreambleSelectionRequest::decode(&limited_json(request).await?)
+                            .map_err(validation)?;
+                    let mutation = input.clone();
+                    let outcome = context
+                        .workspace_write(async move { service.update(mutation).await })
+                        .await?;
+                    Ok(json_response(
+                        StatusCode::OK,
+                        &UpdateChatPreambleSelectionResponse {
+                            success: true,
+                            command_type: PreambleSelectionCommandType::ChatPreamblesUpdate,
+                            client_request_id: input.client_request_id,
+                            client_message_id: input.client_message_id,
+                            chat_id: input.chat_id.to_string(),
+                            transcript_view_id: input.transcript_view_id,
+                            status: outcome.status,
+                            mutation_revision: outcome.mutation_revision,
+                            notice_ordinal: outcome.notice_ordinal,
+                            selection: outcome.selection,
+                            projection: outcome.projection,
+                        },
+                    )?)
+                }
+                .await;
+                update_reply(result)
+            }
+        })
+        .workspace_mutation()
+    };
+    let preview = Route::new(Default::default(), move |request, _, _| {
+        let (inspect, preambles) = (inspect.clone(), preambles.clone());
+        async move {
+            let result: RouteResult = async {
+                let input = PreambleSelectionPreviewRequest::decode(&limited_json(request).await?)
+                    .map_err(validation)?;
+                let canonical_project_path = resolve_project_path(
+                    inspect.as_ref(),
+                    input.project_path,
+                    input.executor_id.clone(),
+                )
+                .await?;
+                let catalog = preambles.snapshot();
+                let executor_id = input.executor_id.as_deref();
+                let ordered_preamble_ids = input.ordered_preamble_ids.unwrap_or_else(|| {
+                    default_ordered_preamble_ids(
+                        &catalog,
+                        &NewChatPreambleContext {
+                            canonical_project_path: &canonical_project_path,
+                            executor_id,
+                            agent_id: input.agent_id.as_str(),
+                            tags: &input.tags,
+                        },
+                    )
+                });
+                let selection = ChatPreambleSelection {
+                    revision: 0,
+                    ordered_preamble_ids,
+                };
+                let projection = project_preamble_selection(
+                    &selection,
+                    &catalog,
+                    &canonical_project_path,
+                    executor_id,
+                );
+                Ok(json_response(
+                    StatusCode::OK,
+                    &PreambleSelectionPreviewResponse {
+                        success: true,
+                        canonical_project_path,
+                        executor_id: executor_id
+                            .map(|id| OptionalNullable::some(id.to_owned()))
+                            .unwrap_or(OptionalNullable::ABSENT),
+                        ordered_preamble_ids: selection.ordered_preamble_ids,
+                        projection,
+                    },
+                )?)
+            }
+            .await;
+            no_store(result)
+        }
+    });
+    RouteMap::from([
+        (
+            "/api/v1/chats/preambles".into(),
+            [(Method::GET, get), (Method::PUT, put)].into(),
+        ),
+        (
+            "/api/v1/preambles/selection-preview".into(),
+            [(Method::POST, preview)].into(),
+        ),
+    ])
+}
+
+fn body_too_large() -> DomainError {
+    DomainError::new(
+        ErrorCode::VALIDATION_FAILED,
+        format!("Request body exceeds {CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES} bytes"),
+        413,
+        false,
+    )
+}
+
+async fn limited_json(mut request: HttpRequest) -> Result<Value, Box<dyn Error>> {
+    let declared = fetch_header_value(request.headers(), &CONTENT_LENGTH)
+        .map_or(0.0, |length| string_to_number(&length));
+    if declared.is_finite() && declared > CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES as f64 {
+        return Err(body_too_large().into());
+    }
+    let mut bytes = Vec::new();
+    while let Some(frame) = request.body_mut().frame().await {
+        let frame = frame.map_err(|error| -> Box<dyn Error> { error })?;
+        if let Ok(chunk) = frame.into_data() {
+            if bytes.len() + chunk.len() > CHAT_PREAMBLE_SELECTION_BODY_MAX_BYTES {
+                return Err(body_too_large().into());
+            }
+            bytes.extend_from_slice(&chunk);
+        }
+    }
+    let text = std::str::from_utf8(&bytes).map_err(|_| MalformedJsonError::Syntax)?;
+    let text = text.strip_prefix('\u{feff}').unwrap_or(text);
+    if text.is_empty() {
+        return Ok(Value::Object(Default::default()));
+    }
+    Ok(parse_request_json(text)?)
+}
+
+fn validation(error: impl std::fmt::Display) -> DomainError {
+    DomainError::new_validation(error.to_string())
+}
+
+fn update_reply(result: RouteResult) -> RouteResult {
+    if let Err(error) = &result
+        && let Some(partial) = preamble_selection_partial(error.as_ref())
+    {
+        return no_store(Ok(json_response(StatusCode::SERVICE_UNAVAILABLE, partial)?));
+    }
+    no_store(result)
+}
+
+fn no_store(result: RouteResult) -> RouteResult {
+    let mut response = match result {
+        Ok(response) => response,
+        Err(error) => route_failure(error)?,
+    };
+    response
+        .headers_mut()
+        .insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    Ok(response)
+}
+
+fn route_failure(error: Box<dyn Error>) -> RouteResult {
+    if let Some(refusal) = body_read_refusal(error.as_ref()) {
+        return Ok(refusal);
+    }
+    if let Some(partial) = preamble_selection_partial(error.as_ref()) {
+        return RouteError::envelope(
+            StatusCode::SERVICE_UNAVAILABLE,
+            partial.error_code.as_str(),
+            partial.message.as_str(),
+            false,
+        )
+        .into_response();
+    }
+    RouteError::reported(error).into_response()
+}

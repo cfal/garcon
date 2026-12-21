@@ -6,6 +6,17 @@ const read = path => readFileSync(new URL(path, import.meta.url), 'utf8');
 const config = JSON.parse(read('../src-tauri/tauri.conf.json'));
 const workflow = Bun.YAML.parse(read('../../.github/workflows/native-app.yml'));
 
+test('Linux desktop CI lints the native host after building launcher assets', () => {
+  const { steps } = workflow.jobs.desktop;
+  const launcher = steps.findIndex(step => step.name === 'Build launcher and icons');
+  expect(launcher).toBeGreaterThanOrEqual(0);
+  expect(steps[launcher + 1]).toMatchObject({
+    if: "runner.os == 'Linux'",
+    'working-directory': '.',
+    run: 'cargo clippy --locked --manifest-path native/src-tauri/Cargo.toml --all-targets -- -D warnings',
+  });
+});
+
 test('Apple HTTP allowance is limited to WebView content', async () => {
   const window = new Window();
   try {
@@ -58,7 +69,7 @@ test('desktop chrome keeps controls without custom recovery hotkeys or a reload 
   const host = read('../src-tauri/src/host.rs');
   expect(host).not.toContain('CmdOrCtrl');
   expect(host).not.toContain('acknowledged');
-  expect(host).toContain('pub async fn connect_server(');
+  expect(host).toMatch(/^#\[tauri::command\]\r?\n(?:pub(?:\([^)]*\))? )?async fn connect_server\(/m);
   expect(host).toContain('.focused(cfg!(target_os = "linux"))');
   expect(chrome).toContain('window.as_ref().set_focus()');
 });
@@ -72,7 +83,7 @@ test('CI builds all five platform families without distribution secrets', () => 
   expect(workflow.permissions).toEqual({ contents: 'read' });
   expect(workflow.env.CARGO_BUILD_JOBS).toBe(1);
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
-    expect(trigger.paths).toContain('common/ws-auth.ts');
+    expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
   }
   const android = workflow.jobs.android.steps.find(step => step.name === 'Build Android APK');

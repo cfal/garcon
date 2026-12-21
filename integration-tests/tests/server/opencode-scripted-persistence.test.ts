@@ -33,10 +33,6 @@ import {
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
 
-// Persistence and lifecycle against the real binary: the fixture-owned SQLite database is the
-// only native state, so graceful and crash restarts resume the same provider session, a
-// crashed Garcon's supervised provider exits before replacement, a missing native session
-// fails visibly, forks isolate, and settled transcripts index for provider-neutral search.
 let environment: ScriptedOpenCodeTestEnvironment | undefined;
 
 const describeOnLinux = process.platform === 'linux' ? describe : describe.skip;
@@ -195,8 +191,6 @@ describeOnLinux('scripted OpenCode persistence', () => {
       expect(crashedSupervisors).toHaveLength(1);
 
       await fixture.crashAndRestartGarcon({
-        // The replacement must not start until the crashed parent's provider is gone; two
-        // OpenCode servers never share the fixture DB.
         beforeStart: () => waitForSupervisorExit(crashedSupervisors),
       });
 
@@ -272,8 +266,6 @@ describeOnLinux('scripted OpenCode persistence', () => {
         afterIndex: resumeCursor,
         timeoutMs: LIVE_TURN_TIMEOUT_MS,
       });
-      // The failure is visible, no replacement provider session was created, and the fake
-      // model was never called.
       expect(readOpenCodeSessionCount(databasePath)).toBe(0);
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(1);
       testEnvironment.model.assertSettled();
@@ -315,10 +307,7 @@ describeOnLinux('scripted OpenCode persistence', () => {
         sourceChatId,
         chatId: forkChatId,
         command: marker('FORK_FORK_PROMPT'),
-        permissionMode: 'bypassPermissions',
-        thinkingMode: 'none',
-        agentSettings: { ownerId: 'opencode', schemaVersion: 1, values: {} },
-        model: undefined,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await waitForVisibleResponse({
         fixture,
@@ -360,9 +349,6 @@ describeOnLinux('scripted OpenCode persistence', () => {
     }, withScriptedOpenCode());
   }, 120_000);
 
-  // The forked native session inherits nothing from the source session upstream, so
-  // Garcon applies the chat's ruleset at fork time. Without it the forked turn's bash
-  // tool call would stall behind a native permission request despite bypass mode.
   test('carries the chat permission mode into the forked native session', async () => {
     const testEnvironment = requireEnvironment();
     const sourceReply = marker('FORKPERM_SOURCE_REPLY');
@@ -398,10 +384,7 @@ describeOnLinux('scripted OpenCode persistence', () => {
         sourceChatId,
         chatId: forkChatId,
         command: marker('FORKPERM_FORK_PROMPT'),
-        permissionMode: 'bypassPermissions',
-        thinkingMode: 'none',
-        agentSettings: { ownerId: 'opencode', schemaVersion: 1, values: {} },
-        model: undefined,
+        expectedSource: await fixture.client.captureForkSource(sourceChatId),
       });
       await waitForVisibleResponse({
         fixture,
@@ -459,13 +442,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function marker(label: string): string {

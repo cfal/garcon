@@ -1,153 +1,199 @@
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/svelte';
-import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
+import { afterEach, beforeEach, expect, it, onTestFinished, vi } from 'vitest';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte';
+import {
+	defaultSidebarDisplayPreferences,
+	pickSidebarDisplayPreferences,
+} from '$lib/sidebar/display/sidebar-display-options';
 import SidebarDisplayDialogHost from './SidebarDisplayDialogHost.svelte';
 
 beforeEach(() => localStorage.clear());
 afterEach(cleanup);
 
-it('previews drafts without writes and discards Cancel', async () => {
+function createSettings() {
 	const settings = createLocalSettingsStore();
-	settings.set('sidebarNestDelegatedChats', false);
+	onTestFinished(() => settings.destroy());
+	return settings;
+}
+
+function setup() {
+	const settings = createSettings();
 	const apply = vi.spyOn(settings, 'setSidebarDisplay');
 	render(SidebarDisplayDialogHost, { settings });
-	expect(document.querySelector('[data-sidebar-tree-guides]')).toBeNull();
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+	return { settings, apply };
+}
+
+function button(name: string) {
+	return screen.getByRole('button', { name });
+}
+
+function toggle(name: string) {
+	return screen.getByRole('switch', { name });
+}
+
+function select(name: string, value: string) {
+	return fireEvent.change(screen.getByRole('combobox', { name }), { target: { value } });
+}
+
+function summary() {
+	return document.querySelector('[data-sidebar-display-preview] > span.sr-only')?.textContent;
+}
+
+it('previews nested drafts without writes and discards Cancel', async () => {
+	const { settings, apply } = setup();
+	expect(screen.getByRole('dialog', { name: 'Configure sidebar' })).toBeTruthy();
 	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(2);
-	expect(settings.sidebarNestDelegatedChats).toBe(false);
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
+	expect(summary()).toContain('Failed build (Unread, Chat error), delegate of Verify release');
+	await fireEvent.click(button('Grouping'));
+	await select('Add grouping', 'project');
+	await select('Add grouping', 'executor');
 	await fireEvent.click(screen.getByRole('radio', { name: 'Detailed' }));
+	await fireEvent.click(screen.getByRole('radio', { name: 'Right' }));
 	const preview = document.querySelector('[data-sidebar-display-preview]')!;
-	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(4);
-	expect(preview.querySelectorAll('[data-sidebar-project-header]')).toHaveLength(3);
+	expect(preview.querySelectorAll('[data-typography-chat-list]')).toHaveLength(5);
+	expect(preview.querySelectorAll('[data-sidebar-project-header]').length).toBeGreaterThan(1);
+	expect(preview.querySelector('[data-sidebar-executor-header]')).toBeTruthy();
 	expect(preview.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(0);
 	expect(preview.querySelectorAll('[data-sidebar-delegation-arrow]')).toHaveLength(2);
 	expect(preview.querySelector('[inert]')).toBeTruthy();
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Executor' }));
-	expect(
-		[...preview.querySelectorAll('[data-sidebar-executor-header]')].map((header) =>
-			header.getAttribute('title'),
-		),
-	).toEqual(['Local', 'Remote']);
-	expect(settings.sidebarChatItemLayout).toBe('single-line');
 	expect(apply).not.toHaveBeenCalled();
-	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-	expect(apply).not.toHaveBeenCalled();
+	await fireEvent.click(button('Cancel'));
 	expect(screen.queryByRole('dialog')).toBeNull();
-	expect(settings.sidebarNestDelegatedChats).toBe(false);
-	settings.destroy();
+	expect(pickSidebarDisplayPreferences(settings)).toEqual(defaultSidebarDisplayPreferences());
 });
 
-it('retains moved-field focus, applies nesting with display fields, and preserves sort mode', async () => {
-	const settings = createLocalSettingsStore();
-	settings.set('sidebarNestDelegatedChats', false);
+it('orders only active groups, keeps keyboard focus and preserves dependent choices', async () => {
+	const { settings, apply } = setup();
 	settings.set('sidebarSortMode', 'manual');
-	const apply = vi.spyOn(settings, 'setSidebarDisplay');
-	render(SidebarDisplayDialogHost, { settings });
-	const up = screen.getByRole('button', { name: 'Move Project path up' });
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Nest delegated chats' }));
+	await fireEvent.click(button('Grouping'));
+	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
+	expect(screen.queryByRole('switch', { name: 'Combine nested paths' })).toBeNull();
+	await select('Add grouping', 'activity');
+	expect(screen.queryByRole('option', { name: 'Activity' })).toBeNull();
+	expect(screen.queryByRole('button', { name: 'Move Activity up' })).toBeNull();
+	await select('Inactivity duration', '2-weeks');
+	await select('Add grouping', 'project');
+	await fireEvent.click(toggle('Combine nested paths'));
+	const up = button('Move Project path up');
 	up.focus();
 	await fireEvent.click(up);
 	expect(
 		document.activeElement?.closest('[data-grouping-field]')?.getAttribute('data-grouping-field'),
 	).toBe('project');
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Project path' }));
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Combine nested paths' }));
-	await fireEvent.click(screen.getByRole('radio', { name: 'Compact' }));
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Activity' }));
-	expect(screen.getAllByRole('option')).toHaveLength(9);
-	await fireEvent.change(screen.getByRole('combobox'), { target: { value: '2-weeks' } });
-	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
+	expect(button('Grouping').textContent).toContain('Project path → Activity');
+	await fireEvent.click(button('Remove Activity grouping'));
+	expect(screen.queryByRole('combobox', { name: 'Inactivity duration' })).toBeNull();
+	await select('Add grouping', 'activity');
+	expect(screen.getByRole('combobox', { name: 'Inactivity duration' })).toHaveProperty(
+		'value',
+		'2-weeks',
+	);
+	await fireEvent.click(button('Delegated chats'));
+	expect(button('Grouping').getAttribute('aria-expanded')).toBe('false');
+	await fireEvent.click(button('Apply'));
 	expect(apply).toHaveBeenCalledOnce();
-	expect(settings.sidebarGroupingFields[0]).toEqual({ field: 'project', enabled: true });
-	expect(settings.sidebarChatItemLayout).toBe('compact');
-	expect(settings.sidebarInactivityDuration).toBe('2-weeks');
+	expect(settings.sidebarGroupingFields.filter((f) => f.enabled).map((f) => f.field)).toEqual([
+		'project',
+		'activity',
+	]);
 	expect(settings.sidebarGroupNestedProjectPaths).toBe(true);
-	expect(settings.sidebarNestDelegatedChats).toBe(true);
 	expect(settings.sidebarSortMode).toBe('manual');
-	settings.destroy();
 });
 
-it('resets only the draft and keeps inactive options disabled', async () => {
-	const settings = createLocalSettingsStore();
-	settings.set('sidebarSeparateArchivedBranches', true);
-	settings.set('sidebarChatItemLayout', 'detailed');
-	settings.toggle('sidebarNestDelegatedChats');
-	render(SidebarDisplayDialogHost, { settings });
-	await fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
-	expect(settings.sidebarChatItemLayout).toBe('detailed');
-	expect(settings.sidebarNestDelegatedChats).toBe(false);
-	expect(settings.sidebarSeparateArchivedBranches).toBe(true);
-	expect(screen.getByRole('checkbox', { name: 'Separate archived branches' })).toHaveProperty(
-		'checked',
-		false,
-	);
-	expect(screen.getByRole('checkbox', { name: 'Nest delegated chats' })).toHaveProperty(
-		'checked',
-		true,
-	);
-	expect(screen.getByRole('radio', { name: 'Single-line' })).toHaveProperty('checked', true);
-	expect(screen.getByRole('checkbox', { name: 'Combine nested paths' })).toHaveProperty(
-		'disabled',
-		true,
-	);
-	expect(screen.getByRole('combobox')).toHaveProperty('disabled', true);
-	expect(within(screen.getByRole('dialog')).queryByRole('radio', { name: 'Manual' })).toBeNull();
-	await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
-	expect(settings.sidebarChatItemLayout).toBe('detailed');
-	settings.destroy();
-});
-
-it('previews archive separation and retains its draft while nesting is disabled', async () => {
-	const settings = createLocalSettingsStore();
-	render(SidebarDisplayDialogHost, { settings });
-	const separate = screen.getByRole('checkbox', { name: 'Separate archived branches' });
-	const nesting = screen.getByRole('checkbox', { name: 'Nest delegated chats' });
-	expect(separate).toHaveProperty('disabled', false);
-	await fireEvent.click(separate);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(1);
-	expect(settings.sidebarSeparateArchivedBranches).toBe(false);
-	await fireEvent.click(nesting);
-	expect(separate).toHaveProperty('disabled', true);
-	expect(separate).toHaveProperty('checked', true);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(0);
-	await fireEvent.click(nesting);
-	expect(separate).toHaveProperty('checked', true);
-	expect(document.querySelectorAll('[data-sidebar-tree-guides]')).toHaveLength(1);
-	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-	expect(settings.sidebarSeparateArchivedBranches).toBe(true);
-	const restored = createLocalSettingsStore();
-	expect(restored.sidebarSeparateArchivedBranches).toBe(true);
-	restored.destroy();
-	settings.destroy();
-});
-
-it('discards archive separation on Cancel', async () => {
-	const settings = createLocalSettingsStore();
-	render(SidebarDisplayDialogHost, { settings });
-	await fireEvent.click(screen.getByRole('checkbox', { name: 'Separate archived branches' }));
-	await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-	expect(settings.sidebarSeparateArchivedBranches).toBe(false);
-	settings.destroy();
-});
-
-it('applies nested, ungrouped defaults after Reset', async () => {
-	const settings = createLocalSettingsStore();
-	settings.set('collapseDelegatedChatsByDefault', false);
-	settings.set('sidebarNestDelegatedChats', false);
-	settings.set('sidebarGroupingFields', [{ field: 'project', enabled: true }]);
-	render(SidebarDisplayDialogHost, { settings });
-	await fireEvent.click(screen.getByRole('button', { name: 'Reset to defaults' }));
+it('previews each idle filter and shows the collapse default only for unfiltered trees', async () => {
+	const { settings } = setup();
+	await fireEvent.click(button('Delegated chats'));
+	const collapse = 'Collapse delegated chat trees by default';
+	expect(screen.queryByRole('switch', { name: collapse })).toBeNull();
+	expect(summary()).toContain('Showing 5 of 6 sample chats');
+	expect(summary()).not.toContain('Investigate failing tests');
+	await select('Show idle chats', 'never');
+	expect(summary()).not.toContain('Failed build');
+	await select('Show idle chats', 'unread');
+	expect(summary()).toContain('Investigate failing tests');
+	await select('Show idle chats', 'all');
+	await fireEvent.click(toggle(collapse));
+	expect(summary()).not.toContain('Failed build');
+	await select('Show idle chats', 'unread-errors');
+	expect(summary()).toContain('Failed build');
+	await select('Show idle chats', 'unread');
+	expect(summary()).toContain('Investigate failing tests');
+	await select('Show idle chats', 'all');
+	expect(toggle(collapse).getAttribute('aria-checked')).toBe('true');
+	await fireEvent.click(toggle('Separate archived branches'));
+	expect(summary()).not.toContain('Previous release audit');
+	await fireEvent.click(toggle('Nest delegated chats'));
+	expect(screen.queryByRole('combobox', { name: 'Show idle chats' })).toBeNull();
+	expect(summary()).toContain('Showing 6 of 6 sample chats');
+	await fireEvent.click(toggle('Nest delegated chats'));
+	expect(toggle('Separate archived branches').getAttribute('aria-checked')).toBe('false');
 	expect(settings.collapseDelegatedChatsByDefault).toBe(false);
-	expect(settings.sidebarNestDelegatedChats).toBe(false);
-	expect(settings.sidebarGroupingFields.find((field) => field.field === 'project')?.enabled).toBe(
-		true,
+	await fireEvent.click(button('Apply'));
+	const restored = createSettings();
+	expect(restored.sidebarSeparateArchivedBranches).toBe(false);
+	expect(restored.sidebarHideIdleDelegatedChats).toBe(false);
+	expect(restored.sidebarIdleDelegateVisibility).toBe('unread');
+	expect(restored.collapseDelegatedChatsByDefault).toBe(true);
+});
+
+it.each(['Escape', 'Apply'])('resets the draft only until Apply (%s)', async (action) => {
+	const settings = createSettings();
+	settings.set('chatListDock', 'right');
+	settings.set('chatListAutohide', true);
+	settings.set('fullscreenCoversSidebar', false);
+	settings.set('collapseDelegatedChatsByDefault', true);
+	settings.set('sidebarChatItemLayout', 'detailed');
+	const original = pickSidebarDisplayPreferences(settings);
+	render(SidebarDisplayDialogHost, { settings });
+	await fireEvent.click(button('Reset'));
+	expect(screen.getByRole('radio', { name: 'Left' })).toHaveProperty('checked', true);
+	expect(pickSidebarDisplayPreferences(settings)).toEqual(original);
+	if (action === 'Apply') await fireEvent.click(button(action));
+	else await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+	expect(pickSidebarDisplayPreferences(settings)).toEqual(
+		action === 'Apply' ? defaultSidebarDisplayPreferences() : original,
 	);
-	await fireEvent.click(screen.getByRole('button', { name: 'Apply' }));
-	expect(settings.sidebarNestDelegatedChats).toBe(true);
-	expect(settings.sidebarGroupingFields.filter((field) => field.enabled)).toEqual([]);
-	const restored = createLocalSettingsStore();
-	expect(restored.collapseDelegatedChatsByDefault).toBe(false);
-	restored.destroy();
-	settings.destroy();
+});
+
+it('excludes desktop options from mobile display and reset', async () => {
+	const settings = createSettings();
+	settings.set('chatListDock', 'right');
+	settings.set('chatListAutohide', true);
+	settings.set('fullscreenCoversSidebar', false);
+	render(SidebarDisplayDialogHost, { settings, isMobile: true });
+	expect(screen.queryByRole('group', { name: 'Position' })).toBeNull();
+	expect(screen.queryByRole('switch', { name: 'Auto-hide chat sidebar' })).toBeNull();
+	await fireEvent.click(button('Reset'));
+	await fireEvent.click(button('Apply'));
+	expect(settings.chatListDock).toBe('right');
+	expect(settings.chatListAutohide).toBe(true);
+	expect(settings.fullscreenCoversSidebar).toBe(false);
+});
+
+it('lets non-hover devices disable an existing auto-hide preference', async () => {
+	vi.stubGlobal(
+		'matchMedia',
+		(media: string) =>
+			({
+				media,
+				matches: false,
+				addEventListener: () => undefined,
+				removeEventListener: () => undefined,
+			}) satisfies Pick<
+				MediaQueryList,
+				'media' | 'matches' | 'addEventListener' | 'removeEventListener'
+			>,
+	);
+	onTestFinished(() => {
+		vi.unstubAllGlobals();
+	});
+	const settings = createSettings();
+	settings.set('chatListAutohide', true);
+	render(SidebarDisplayDialogHost, { settings });
+	const auto = toggle('Auto-hide chat sidebar');
+	expect(auto.hasAttribute('disabled')).toBe(false);
+	await fireEvent.click(auto);
+	expect(auto.hasAttribute('disabled')).toBe(true);
+	await fireEvent.click(button('Apply'));
+	expect(settings.chatListAutohide).toBe(false);
 });

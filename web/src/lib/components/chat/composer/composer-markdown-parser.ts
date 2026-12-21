@@ -9,7 +9,6 @@ import {
 	MAX_COMPOSER_MARKDOWN_NODES,
 } from './composer-markdown-limits.js';
 
-// The Markdown parser lifts a lone image out of its paragraph, but draft images are inline.
 const IMAGE_BLOCK_PARENTS = new Set(['doc', 'blockquote', 'listItem', 'taskItem']);
 
 export interface ComposerMarkdownRequest {
@@ -21,10 +20,6 @@ export interface ComposerMarkdownDocument {
 	document: JSONContent;
 	selection?: number;
 	selectionMarks?: JSONContent['marks'];
-	/**
-	 * Exact source of each top-level node with the whitespace that follows it; null where a node
-	 * cannot be traced to its own source.
-	 */
 	sources: (string | null)[];
 }
 
@@ -33,6 +28,22 @@ export interface ComposerMarkdownPasteRequest {
 	originalCount: number;
 	marker: string;
 	text: string;
+}
+
+function equalJson(left: unknown, right: unknown): boolean {
+	if (left === right) return true;
+	if (Array.isArray(left) || Array.isArray(right)) {
+		return Array.isArray(left) && Array.isArray(right)
+			&& left.length === right.length
+			&& left.every((value, index) => equalJson(value, right[index]));
+	}
+	if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+	const leftRecord = left as Record<string, unknown>;
+	const rightRecord = right as Record<string, unknown>;
+	for (const key of Object.keys(leftRecord)) {
+		if (!equalJson(leftRecord[key], rightRecord[key])) return false;
+	}
+	return Object.keys(rightRecord).every(key => rightRecord[key] === undefined || Object.hasOwn(leftRecord, key));
 }
 
 export function serializeComposerMarkdownPaste({
@@ -64,11 +75,17 @@ function wrapBlockImages(node: JSONContent): JSONContent {
 	};
 }
 
-// Parses each top-level token on its own so every node maps to the source that produced it.
-// `ended` reports that the source stops where its last node does, with nothing left after it.
-function parseBlocks(source: string): (ComposerMarkdownDocument & { ended: boolean }) | null {
+function parseTokenNodes(raw: string): JSONContent[] {
+	return (wrapBlockImages(composerMarkdownCodec.parse(raw)).content ?? []).filter(
+		(node) => node.type !== 'paragraph' || Boolean(node.content?.length),
+	);
+}
+
+function parseBlocks(
+	source: string,
+	tokenNodes: (raw: string) => JSONContent[],
+): (ComposerMarkdownDocument & { ended: boolean }) | null {
 	const tokens = composerMarkdownCodec.lex(source);
-	// Reference definitions have no editable node and would disappear when their block changes.
 	if (Object.keys(tokens.links).length > 0) return null;
 	const content: JSONContent[] = [];
 	const sources: (string | null)[] = [];
@@ -77,13 +94,7 @@ function parseBlocks(source: string): (ComposerMarkdownDocument & { ended: boole
 	let ended = false;
 	for (const token of tokens) {
 		lexed += token.raw;
-		const nodes =
-			token.type === 'space'
-				? []
-				: (wrapBlockImages(composerMarkdownCodec.parse(token.raw)).content ?? []).filter(
-						// Blank lines stay in the source instead of becoming empty paragraphs.
-						(node) => node.type !== 'paragraph' || Boolean(node.content?.length),
-					);
+		const nodes = token.type === 'space' ? [] : tokenNodes(token.raw);
 		if (nodes.length === 0) {
 			const last = sources.length - 1;
 			if (last < 0) leading += token.raw;
@@ -98,7 +109,6 @@ function parseBlocks(source: string): (ComposerMarkdownDocument & { ended: boole
 		}
 		leading = '';
 	}
-	// Tokens that do not add up to the draft cannot be used to write it back.
 	const traceable = lexed === source.replace(/\r\n?/g, '\n');
 	if (content.length === 0) {
 		content.push({ type: 'paragraph' });
@@ -111,7 +121,6 @@ function parseBlocks(source: string): (ComposerMarkdownDocument & { ended: boole
 	};
 }
 
-// Locates the end of the last line of text in the document.
 function trailingSelection(document: JSONContent): number | undefined {
 	let position = (document.content ?? []).reduce((size, child) => size + jsonNodeSize(child), 0);
 	let node = document.content?.at(-1);
@@ -130,15 +139,17 @@ interface CaretPlacement {
 	marks: JSONContent['marks'];
 }
 
-// Maps a source caret through Markdown delimiters by inserting marker text there and reading
-// back where it lands. Returns null when the marker changes the document's structure.
 function placeCaret(
 	source: string,
 	caret: number,
 	document: JSONContent,
 	marker: string,
+	originalTokens: ReadonlyMap<string, JSONContent[]>,
 ): CaretPlacement | null {
-	const marked = parseBlocks(source.slice(0, caret) + marker + source.slice(caret))?.document;
+	const marked = parseBlocks(
+		source.slice(0, caret) + marker + source.slice(caret),
+		(raw) => originalTokens.get(raw) ?? parseTokenNodes(raw),
+	)?.document;
 	if (!marked) return null;
 	let placement: CaretPlacement | null = null;
 	const strip = (node: JSONContent, position: number): JSONContent => {
@@ -162,8 +173,7 @@ function placeCaret(
 			.filter((child) => child.text !== '');
 		return { ...node, content };
 	};
-	const same = JSON.stringify(strip(marked, 0)) === JSON.stringify(document);
-	return same ? placement : null;
+	return equalJson(strip(marked, 0), document) ? placement : null;
 }
 
 export function parseComposerMarkdown({
@@ -171,7 +181,12 @@ export function parseComposerMarkdown({
 	caret,
 }: ComposerMarkdownRequest): ComposerMarkdownDocument | null {
 	if (!isComposerMarkdownSized(source)) return null;
-	const blocks = parseBlocks(source);
+	const originalTokens = new Map<string, JSONContent[]>();
+	const blocks = parseBlocks(source, (raw) => {
+		const nodes = parseTokenNodes(raw);
+		if (caret !== undefined) originalTokens.set(raw, nodes);
+		return nodes;
+	});
 	if (!blocks) return null;
 	const { ended, ...parsed } = blocks;
 	const pending = [parsed.document];
@@ -184,16 +199,13 @@ export function parseComposerMarkdown({
 		parsed.selectionMarks = [];
 		let marker = 'garconComposerCaret';
 		while (source.includes(marker)) marker += 'X';
-		// Word characters after a closing `_` keep it from closing, so punctuation leads a second try.
 		const placement =
-			placeCaret(source, caret, parsed.document, marker) ??
-			placeCaret(source, caret, parsed.document, '\u2e31' + marker);
+			placeCaret(source, caret, parsed.document, marker, originalTokens) ??
+			placeCaret(source, caret, parsed.document, '\u2e31' + marker, originalTokens);
 		if (placement) {
 			parsed.selection = placement.selection;
 			parsed.selectionMarks = placement.marks;
 		} else {
-			// No marker survives after a table row's closing pipe, so a table that ends the
-			// draft takes the caret in its last cell.
 			const complete =
 				caret === source.length &&
 				ended &&

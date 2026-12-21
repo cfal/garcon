@@ -4,14 +4,14 @@ import type { BrowserContext, Locator, Page } from 'playwright';
 import type {
   AddChatRowResponse,
   ChatRowTargetResponse,
-} from '../../../common/chat-row-contracts.js';
-import type { UserMessagePresentation } from '../../../common/chat-types.js';
+} from '../../../contract/chat-row-contracts.js';
+import type { UserMessagePresentation } from '../../../contract/chat-types.js';
 import type {
   CliBodyDisclosure,
   CliPresentation,
   CliRowFormat,
-} from '../../../common/cli-presentation.js';
-import { TranscriptLedgerStore } from '../../../server/controller/ledger/store.js';
+} from '../../../contract/cli-presentation.js';
+import { LedgerFixture } from '../../support/ledger-fixture.js';
 import {
   authenticateChromiumContext,
   withChromiumFixture,
@@ -54,7 +54,6 @@ async function installSocketTracker(context: BrowserContext): Promise<void> {
           try {
             tracker.frames.push(JSON.parse(String(event.data)));
           } catch {
-            // Product code owns malformed-message handling.
           }
         });
         return socket;
@@ -68,7 +67,6 @@ async function allowDirectChats(context: BrowserContext): Promise<void> {
     const settings = JSON.parse(globalThis.localStorage.getItem('pref_local_settings') ?? '{}');
     globalThis.localStorage.setItem(
       'pref_local_settings',
-      // The sidebar-preview assertions need the detailed chat-item layout.
       JSON.stringify({ ...settings, allowDirectChats: true, sidebarChatItemLayout: 'detailed' }),
     );
   });
@@ -767,7 +765,7 @@ describe('Chromium transcript chat rows', () => {
         await fixture.integration.crashAndRestartGarcon({
           reusePort: true,
           beforeStart: async () => {
-            const store = new TranscriptLedgerStore(
+            const store = new LedgerFixture(
               join(fixture.integration.dirs.workspace, 'transcript-ledgers'),
             );
             try {
@@ -775,60 +773,31 @@ describe('Chromium transcript chat rows', () => {
               if (current?.viewId !== target.transcriptViewId) {
                 throw new Error('The restart fixture opened an unexpected transcript view.');
               }
-              const noticeResult = store.appendChatRow(targetChatId, {
-                viewId: current.viewId,
-                at: '2026-08-18T12:00:00.000Z',
-                message: 'browser replay notice',
-                detail: {
-                  type: 'cli-row',
-                  clientMessageId: 'browser-replay-notice-message',
-                  presentation: { style: 'notice' },
-                  format: 'plain',
-                  disclosure: 'expanded',
-                  title: 'Replay deployment',
-                },
-              });
-              const errorResult = store.appendChatRow(targetChatId, {
-                viewId: current.viewId,
-                at: '2026-08-18T12:00:01.000Z',
-                message: 'browser replay error',
-                detail: {
-                  type: 'cli-row',
-                  clientMessageId: 'browser-replay-error-message',
-                  presentation: { style: 'error' },
-                  format: 'plain',
-                  disclosure: 'expanded',
-                  title: 'Replay release validation',
-                },
-              });
-              replayRows.notice = {
-                success: true,
-                commandType: 'chat-row-add',
-                clientRequestId: 'browser-replay-notice-request',
-                clientMessageId: noticeResult.row.detail.clientMessageId,
-                chatId: targetChatId,
-                transcriptViewId: noticeResult.row.viewId,
-                ordinal: noticeResult.row.ordinal,
-                presentation: noticeResult.row.detail.presentation,
-                format: noticeResult.row.detail.format,
-                disclosure: noticeResult.row.detail.disclosure,
-                status: 'appended',
-                timestamp: noticeResult.row.at,
+              const appendReplayRow = (style: 'notice' | 'error', timestamp: string, title: string): AddChatRowResponse => {
+                const detail = {
+                  type: 'cli-row', clientMessageId: `browser-replay-${style}-message`,
+                  presentation: { style }, format: 'plain', disclosure: 'expanded', title,
+                } as const;
+                const ordinal = store.append(targetChatId, current.viewId, [
+                  { kind: 'notice', at: timestamp, message: `browser replay ${style}`, detail },
+                ]);
+                return {
+                  success: true,
+                  commandType: 'chat-row-add',
+                  clientRequestId: `browser-replay-${style}-request`,
+                  clientMessageId: detail.clientMessageId,
+                  chatId: targetChatId,
+                  transcriptViewId: current.viewId,
+                  ordinal,
+                  presentation: detail.presentation,
+                  format: detail.format,
+                  disclosure: detail.disclosure,
+                  status: 'appended',
+                  timestamp,
+                };
               };
-              replayRows.error = {
-                success: true,
-                commandType: 'chat-row-add',
-                clientRequestId: 'browser-replay-error-request',
-                clientMessageId: errorResult.row.detail.clientMessageId,
-                chatId: targetChatId,
-                transcriptViewId: errorResult.row.viewId,
-                ordinal: errorResult.row.ordinal,
-                presentation: errorResult.row.detail.presentation,
-                format: errorResult.row.detail.format,
-                disclosure: errorResult.row.detail.disclosure,
-                status: 'appended',
-                timestamp: errorResult.row.at,
-              };
+              replayRows.notice = appendReplayRow('notice', '2026-08-18T12:00:00.000Z', 'Replay deployment');
+              replayRows.error = appendReplayRow('error', '2026-08-18T12:00:01.000Z', 'Replay release validation');
             } finally {
               store.close();
             }

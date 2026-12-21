@@ -1,3 +1,4 @@
+import { isPermissionReviewCancelled } from './permission-review.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { PermissionMode } from '$lib/types/chat';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
@@ -25,7 +26,7 @@ export interface ConversationPermissionServiceOptions {
 		| 'sessions'
 		| 'chatState'
 		| 'agentState'
-		| 'lifecycleForChat'
+		| 'trackTurnReply'
 		| 'conversationUi'
 		| 'appShell'
 		| 'canSubmitToExecutor'
@@ -34,10 +35,9 @@ export interface ConversationPermissionServiceOptions {
 	readonly acceptedInputs: AcceptedInputSubmissionService;
 	readonly queue: ConversationQueueController;
 	executionSelectionForChat(chatId: string): ConversationExecutionSelection | null;
+	showsActiveAgentSettings(chatId: string): boolean;
 }
 
-// Owns what happens after the user answers a permission prompt, including the plan-approval
-// choices that resume the turn with a different permission mode.
 export class ConversationPermissionService {
 	readonly #pendingDecisions = new Set<string>();
 
@@ -66,8 +66,6 @@ export class ConversationPermissionService {
 		);
 	}
 
-	// The prompt stays answerable until the server accepts the decision, so an answer the
-	// executor never received can be given again.
 	#sendDecision(
 		chatId: string,
 		permissionOccurrenceId: string,
@@ -141,7 +139,6 @@ export class ConversationPermissionService {
 		const permissionControl = deps.conversationUi
 			.pendingPermissionsFor(chatId)
 			.find((request) => request.permissionOccurrenceId === permissionOccurrenceId)?.control;
-		// A denial is a permission decision, so its prompt stays until the server accepts it.
 		if (choice !== 'deny') this.#forgetPendingPermission(chatId, permissionOccurrenceId);
 
 		const path = chat.projectPath;
@@ -149,9 +146,18 @@ export class ConversationPermissionService {
 		const buildApprovalMessage = () =>
 			`User has approved your plan. You can now start coding. Start with updating your todo list if applicable\n\n## Approved Plan:\n${plan}`;
 
-		const resumeWithApproval = (mode: PermissionMode) => {
+		const finishPlan = (mode: PermissionMode) => {
 			deps.conversationUi.finishPlanModeForChat(chatId);
-			if (deps.sessions.selectedChatId === chatId) deps.agentState.permissionMode = mode;
+			if (
+				deps.sessions.selectedChatId === chatId &&
+				this.options.showsActiveAgentSettings(chatId)
+			) {
+				deps.agentState.permissionMode = mode;
+			}
+		};
+
+		const resumeWithApproval = (mode: PermissionMode) => {
+			finishPlan(mode);
 			if (!path) return;
 			const selection = this.options.executionSelectionForChat(chatId);
 			if (!selection) {
@@ -163,25 +169,30 @@ export class ConversationPermissionService {
 				return;
 			}
 
-			const submission = this.options.acceptedInputs.run({
-				chatId,
-				transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
-				command: buildApprovalMessage(),
-				permissionMode: mode,
-				thinkingMode: selection.thinkingMode,
-				agentSettings: selection.agentSettings,
-				model: selection.model,
-				apiProviderId: selection.apiProviderId,
-				modelEndpointId: selection.modelEndpointId,
-				modelProtocol: selection.modelProtocol,
-			});
+			const submission = this.options.acceptedInputs.run(
+				{
+					chatId,
+					transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
+					command: buildApprovalMessage(),
+					permissionMode: mode,
+					thinkingMode: selection.thinkingMode,
+					agentSettings: selection.agentSettings,
+					model: selection.model,
+					apiProviderId: selection.apiProviderId,
+					modelEndpointId: selection.modelEndpointId,
+					modelProtocol: selection.modelProtocol,
+				},
+				'planExit',
+			);
+			const pendingReply = deps.trackTurnReply(chatId);
 			void submission
 				.submit()
-				.then(() => {
+				.then((response) => {
 					if (!deps.sessions.byId[chatId]) return;
-					deps.lifecycleForChat(chatId).beginTurn(chatId);
+					pendingReply.apply(response);
 				})
 				.catch(async (error) => {
+					if (isPermissionReviewCancelled(error)) return;
 					if (isExecutionControlAdmissionConflict(error)) {
 						await this.options.queue.settleControlRefresh(
 							this.options.queue.startControlRefresh(chatId),
@@ -195,16 +206,14 @@ export class ConversationPermissionService {
 							? m.chat_notice_delivery_outcome_unconfirmed()
 							: m.chat_notice_failed_resume_plan({ detail: errorDetail(error) }),
 					);
-				});
+				})
+				.finally(pendingReply.dispose);
 		};
 
 		switch (choice) {
 			case 'bypass-new': {
 				const restoreMode = deps.conversationUi.previousPermissionModeFor(chatId) || 'default';
-				deps.conversationUi.finishPlanModeForChat(chatId);
-				if (deps.sessions.selectedChatId === chatId) {
-					deps.agentState.permissionMode = restoreMode;
-				}
+				finishPlan(restoreMode);
 
 				const planMessage = `Implement the following plan:\n\n${plan}`;
 				deps.appShell.openNewChatDialog({ prefill: planMessage });

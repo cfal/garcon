@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
-import type { TranscriptMessage } from '../../../common/chat-view.js';
-import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../common/ws-events.js';
+import type { TranscriptMessage } from '../../../contract/chat-view.js';
+import type { ChatMessagesMessage, ChatSessionStoppedMessage } from '../../../contract/ws-events.js';
 import {
   assistantContents,
   messagesOfType,
@@ -12,6 +12,7 @@ import {
   type ChatCompletionsFault,
   type HeldChatCompletionsTurn,
 } from '../../support/fake-chat-completions-model.js';
+import type { ChatMessagesPage } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -20,6 +21,7 @@ import {
 import {
   LIVE_TURN_TIMEOUT_MS,
   reloadFromNativeHistory,
+  waitForInterruptedTurn,
   waitForVisibleResponse,
 } from '../../support/live-agent.js';
 import {
@@ -33,6 +35,7 @@ import {
   type OpenCodeSessionRows,
   type ScriptedOpenCodeTestEnvironment,
 } from '../../support/scripted-opencode.js';
+import { probeTranscriptLedger, transcriptLedgerPath } from '../../support/transcript-ledger-probe.js';
 
 const AUTOCONTINUE_TEXT =
   'Continue if you have next steps, or stop and ask for clarification if you are unsure how to proceed.';
@@ -104,6 +107,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(messagesOfType(live.messages, 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto' }),
       ]);
+      expectLiveCompactionBoundary(fixture, eventCursor, live, answer);
       expectCompactionInternalsHidden(live.messages, [summary]);
       expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-finished');
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(3);
@@ -142,7 +146,6 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     });
   }, 120_000);
 
-  // https://github.com/anomalyco/opencode/blob/f4e363c8295fa90a03dddc451882fffe8fbce357/packages/llm/src/provider-error.ts#L21-L25
   test.each(['Request body too large', 'multimodal data size is too large'])(
     'classifies a plain HTTP 400 "%s" as overflow and continues through compaction',
     async (message) => {
@@ -212,6 +215,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       expect(messagesOfType(transcript.messages, 'compaction')).toEqual([
         expect.objectContaining({ trigger: 'auto' }),
       ]);
+      expectLiveCompactionBoundary(fixture, secondCursor, transcript, secondAnswer);
       expectCompactionInternalsHidden(transcript.messages, [overflow, summary]);
       expectTurnTerminalCount(
         fixture,
@@ -245,12 +249,15 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     await exerciseInterruptedCompaction('continuation');
   }, 180_000);
 
-  test('an uncompactable session fails visibly on its owning operation', async () => {
+  test('[TLV5-L07.09-OPENCODE-SCRIPTED-01] [TLV5-L11.03-OPENCODE-SCRIPTED-02] an uncompactable session fails visibly on its owning operation while a peer is held', async () => {
     const testEnvironment = requireEnvironment();
     const prompt = marker('UNCOMPACTABLE_PROMPT');
     const overflow = marker('UNCOMPACTABLE_OVERFLOW');
     const summaryOverflow = marker('UNCOMPACTABLE_SUMMARY_OVERFLOW');
+    const peerPrompt = marker('UNCOMPACTABLE_PEER_PROMPT');
+    const peerReply = marker('UNCOMPACTABLE_PEER_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
+    const heldPeer = testEnvironment.model.scriptHeldTurn([chatCompletionsText(peerReply)]);
     testEnvironment.model.scriptFault({
       kind: 'http-error',
       status: 400,
@@ -265,44 +272,87 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
     });
 
     await withIntegrationFixture('opencode-scripted-uncompactable', async (fixture) => {
-      const chatId = fixture.newChatId();
-      const eventCursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(scriptedOpenCodeStartRequest({
-        chatId,
-        projectPath: fixture.dirs.project,
-        command: prompt,
-      }));
-      const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, {
-        afterIndex: eventCursor,
-        timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      });
-      expect(terminal).toMatchObject({
-        type: 'agent-run-failed',
-        chatId,
-        turnId: turn.turnId,
-      });
-      await fixture.client.waitForProcessing(chatId, false, {
-        afterIndex: eventCursor,
-        timeoutMs: LIVE_TURN_TIMEOUT_MS,
-      });
+      const { client } = fixture;
+      const peerId = fixture.newChatId();
+      const peerCursor = client.markEvents();
+      const peerLedger = transcriptLedgerPath(fixture.dirs.workspace, peerId);
+      try {
+        const peer = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId: peerId, projectPath: fixture.dirs.project, command: peerPrompt,
+        }));
+        const peerRequest = await heldPeer.requested;
+        expect(peerRequest.lastUserText).toBe(peerPrompt);
+        const peerNative = await openCodeNativeSession(fixture, peerId);
+        expect(peerRequest.sessionIdHeader).toBe(peerNative.agentSessionId);
+        const peerBefore = probeTranscriptLedger(peerLedger);
+        expect(peerBefore.some(({ kind }) => kind === 'run-ended')).toBe(false);
 
-      const transcript = await fixture.client.getMessages(chatId);
-      expect(transcript.messages.map((entry) => entry.message.type)).toEqual([
-        'user-message',
-        'error',
-      ]);
-      expect(userContents(transcript.messages)).toEqual([prompt]);
-      expect(messagesOfType(transcript.messages, 'error')).toEqual([
-        expect.objectContaining({
+        const chatId = fixture.newChatId();
+        const eventCursor = client.markEvents();
+        const turn = await client.startChat(scriptedOpenCodeStartRequest({
+          chatId, projectPath: fixture.dirs.project, command: prompt,
+        }));
+        const terminal = await client.waitForTurnTerminal(chatId, turn.turnId, {
+          afterIndex: eventCursor,
+          timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+        expect(terminal).toMatchObject({ type: 'agent-run-failed', chatId, turnId: turn.turnId });
+        await client.waitForProcessing(chatId, false, {
+          afterIndex: eventCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS,
+        });
+
+        const transcript = await client.getMessages(chatId);
+        expect(transcript.messages.map(({ message }) => message.type)).toEqual(['user-message', 'error']);
+        expect(userContents(transcript.messages)).toEqual([prompt]);
+        const error = transcript.messages[1]!;
+        expect(error.message).toMatchObject({
           content: expect.stringContaining(
             'Session too large to compact - context exceeds model limit even after stripping media',
           ),
-        }),
-      ]);
-      expectCompactionInternalsHidden(transcript.messages, [overflow, summaryOverflow]);
-      expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-failed');
-      expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(2);
-      testEnvironment.model.assertSettled();
+        });
+        const live = client.eventsSince(eventCursor);
+        const terminalIndex = live.indexOf(terminal);
+        expect(terminalIndex).toBeGreaterThanOrEqual(0);
+        const liveError = live.slice(0, terminalIndex)
+          .flatMap(event => {
+            if (event.type !== 'chat-messages' || event.chatId !== chatId) return [];
+            expect(event.transcriptViewId).toBe(transcript.transcriptViewId);
+            return event.messages.filter(({ message }) => message.type === 'error');
+          });
+        expect(liveError).toEqual([error]);
+        const failed = probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId));
+        expect(failed.filter(({ kind }) => kind === 'provider-row')).toEqual([
+          expect.objectContaining({ ordinal: error.ordinal, value: expect.objectContaining({ type: 'error' }) }),
+        ]);
+        expect(failed.filter(({ kind }) => kind === 'run-ended')).toEqual([
+          expect.objectContaining({
+            ordinal: error.ordinal + 1,
+            value: expect.objectContaining({ outcome: 'failed', origin: 'provider' }),
+          }),
+        ]);
+        expectCompactionInternalsHidden(transcript.messages, [overflow, summaryOverflow]);
+        expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-failed');
+        expect(probeTranscriptLedger(peerLedger)).toEqual(peerBefore);
+
+        const failedNative = await openCodeNativeSession(fixture, chatId);
+        expect(failedNative.agentSessionId).not.toBe(peerNative.agentSessionId);
+        expect(await readExecutionSupervisorStates(fixture)).toHaveLength(1);
+        expect(readOpenCodeSessionRows(failedNative).parts.some(({ data }) =>
+          data.type === 'compaction' && data.auto === true)).toBe(true);
+        expect(testEnvironment.model.requestsSince(requestCursor).map(({ sessionIdHeader }) => sessionIdHeader))
+          .toEqual([peerNative.agentSessionId, failedNative.agentSessionId, failedNative.agentSessionId]);
+        heldPeer.release();
+        await waitForVisibleResponse({ fixture, chatId: peerId, turnId: peer.turnId, marker: peerReply, afterIndex: peerCursor });
+        const peerAfter = probeTranscriptLedger(peerLedger);
+        expect(peerAfter.slice(0, peerBefore.length)).toEqual(peerBefore);
+        expect(peerAfter.slice(peerBefore.length)).toEqual([
+          expect.objectContaining({ kind: 'provider-row', value: expect.objectContaining({ content: peerReply }) }),
+          expect.objectContaining({ kind: 'run-ended', value: expect.objectContaining({ outcome: 'finished' }) }),
+        ]);
+        testEnvironment.model.assertSettled();
+      } finally {
+        heldPeer.release();
+      }
     }, withScriptedOpenCode());
   }, 120_000);
 
@@ -443,9 +493,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode V1 automatic compaction 
       const boundaries = messagesOfType(transcript.messages, 'compaction');
       expect(boundaries).toHaveLength(1);
       expect(boundaries[0]).toMatchObject({ trigger: 'manual' });
-      // The fault surfaces only as the provider retry notice, not as content.
       expect(JSON.stringify(transcript.messages)).not.toContain(summary);
-      // The summarize loop consumed the fault then completed from the retry.
       expect(testEnvironment.model.requestsSince(requestCursor)).toHaveLength(3);
       testEnvironment.model.assertSettled();
 
@@ -555,6 +603,7 @@ async function exerciseFirstTurnOverflow(
     expect(messagesOfType(transcript.messages, 'compaction')).toEqual([
       expect.objectContaining({ trigger: 'auto', summary: '' }),
     ]);
+    expectLiveCompactionBoundary(fixture, eventCursor, transcript, answer);
     expect(messagesOfType(transcript.messages, 'error')).toEqual([]);
     expectCompactionInternalsHidden(transcript.messages, [fault.message, summary]);
     expectTurnTerminalCount(fixture, eventCursor, chatId, turn.turnId, 'agent-run-finished');
@@ -598,7 +647,7 @@ async function exerciseInterruptedCompaction(
     try {
       const chatId = fixture.newChatId();
       const eventCursor = fixture.client.markEvents();
-      await fixture.client.startChat(scriptedOpenCodeStartRequest({
+      const started = await fixture.client.startChat(scriptedOpenCodeStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: prompt,
@@ -615,7 +664,6 @@ async function exerciseInterruptedCompaction(
       ))).toBe(phase === 'continuation');
 
       if (phase === 'continuation') {
-        // Native progress and Stop do not acknowledge in-flight provider publication.
         await fixture.client.waitForEvent(
           (event): event is ChatMessagesMessage =>
             event.type === 'chat-messages'
@@ -628,7 +676,7 @@ async function exerciseInterruptedCompaction(
         );
       }
 
-      await stopChat(fixture, chatId);
+      await stopChat(fixture, chatId, started.turnId);
       const stopped = await fixture.client.getMessages(chatId);
       expect(userContents(stopped.messages)).toEqual([prompt]);
       expect(assistantContents(stopped.messages)).toEqual([]);
@@ -641,7 +689,6 @@ async function exerciseInterruptedCompaction(
       expectCompactionInternalsHidden(stopped.messages, [overflow, summary, stoppedAnswer]);
       await reloadFromNativeHistory(fixture, chatId);
       const reloaded = await fixture.client.getMessages(chatId);
-      // Automatic boundaries are live-only and intentionally absent after native Reload.
       expect(messagesOfType(reloaded.messages, 'compaction')).toEqual([]);
       expectCompactionInternalsHidden(reloaded.messages, [overflow, summary, stoppedAnswer]);
 
@@ -681,7 +728,7 @@ async function exerciseInterruptedCompaction(
   }, withScriptedOpenCode());
 }
 
-async function stopChat(fixture: IntegrationFixture, chatId: string): Promise<void> {
+async function stopChat(fixture: IntegrationFixture, chatId: string, turnId: string | undefined): Promise<void> {
   const stopCursor = fixture.client.markEvents();
   const stopped = await fixture.client.stopChat({
     clientRequestId: crypto.randomUUID(),
@@ -700,6 +747,7 @@ async function stopChat(fixture: IntegrationFixture, chatId: string): Promise<vo
     'OpenCode compaction stop confirmation',
     { afterIndex: stopCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
   );
+  await waitForInterruptedTurn(fixture.client, chatId, turnId, stopCursor);
 }
 
 function assertNoReplayMarkerChain(rows: OpenCodeSessionRows, trigger: 'threshold' | 'overflow'): void {
@@ -744,6 +792,24 @@ function expectCompactionInternalsHidden(
   }
 }
 
+function expectLiveCompactionBoundary(
+  fixture: IntegrationFixture,
+  eventCursor: number,
+  page: ChatMessagesPage,
+  continuedAnswer: string,
+): void {
+  const belongsToContinuation = ({ message }: TranscriptMessage) => message.type === 'compaction'
+    || (message.type === 'assistant-message' && message.content === continuedAnswer);
+  const live = fixture.client.eventsSince(eventCursor).flatMap((event) => {
+    if (event.type !== 'chat-messages' || event.chatId !== page.chatId) return [];
+    const rows = event.messages.filter(belongsToContinuation);
+    if (rows.length > 0) expect(event.transcriptViewId).toBe(page.transcriptViewId);
+    return rows;
+  });
+  expect(live.map(({ message }) => message.type)).toEqual(['compaction', 'assistant-message']);
+  expect(live).toEqual(page.messages.filter(belongsToContinuation));
+}
+
 function expectTurnTerminalCount(
   fixture: IntegrationFixture,
   eventCursor: number,
@@ -784,13 +850,7 @@ function requireEnvironment(): ScriptedOpenCodeTestEnvironment {
 }
 
 function withScriptedOpenCode(): IntegrationFixtureOptions {
-  const testEnvironment = requireEnvironment();
-  return {
-    resolveServerEnvironment: testEnvironment.resolveServerEnvironment,
-    prepareWorkspace: testEnvironment.prepareWorkspace,
-    afterGarconStop: testEnvironment.afterGarconStop,
-    extraDiagnostics: testEnvironment.extraDiagnostics,
-  };
+  return requireEnvironment();
 }
 
 function marker(label: string): string {

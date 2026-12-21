@@ -1,3 +1,4 @@
+import type { HandoffPermissionReviews } from './handoff-permission-review.js';
 import {
 	createQueuedInput,
 	forkRunChat,
@@ -67,13 +68,32 @@ export class AcceptedInputSubmissionService {
 	constructor(
 		private readonly transport: AcceptedInputTransport = defaultTransport,
 		private readonly createId: () => string = createClientCommandId,
+		private readonly reviews?: HandoffPermissionReviews,
 	) {}
 
 	start(input: InputFactory<Omit<StartChatParams, 'clientRequestId' | 'clientMessageId'>>) {
 		return this.#messageSubmission(input, (request) => this.transport.start(request));
 	}
 
-	run(input: Omit<AgentRunCommandRequest, 'clientRequestId' | 'clientMessageId'>) {
+	run(
+		input: Omit<AgentRunCommandRequest, 'clientRequestId' | 'clientMessageId'>,
+		intent?: 'planExit',
+	) {
+		const reviews = this.reviews;
+		if (reviews && (input.handoff || intent)) {
+			const request = {
+				...input,
+				clientRequestId: this.createId(),
+				clientMessageId: this.createId(),
+			};
+			return this.#reviewedSubmission(request, () =>
+				reviews.review(
+					request,
+					(next) => submitIdempotentCommand(() => this.transport.run(next)),
+					intent === 'planExit',
+				),
+			);
+		}
 		return this.#messageSubmission(input, (request) => this.transport.run(request));
 	}
 
@@ -88,9 +108,8 @@ export class AcceptedInputSubmissionService {
 			clientRequestId,
 			clientMessageId,
 			submit: () => submitIdempotentCommand(() => this.transport.fork(request)),
-			submitWithHandoffFork: () => submitIdempotentCommand(
-				() => this.transport.fork(handoffRequest),
-			),
+			submitWithHandoffFork: () =>
+				submitIdempotentCommand(() => this.transport.fork(handoffRequest)),
 		};
 	}
 
@@ -99,6 +118,19 @@ export class AcceptedInputSubmissionService {
 	}
 
 	enqueue(input: Omit<QueueEntryCreateCommandRequest, 'clientRequestId' | 'clientMessageId'>) {
+		const reviews = this.reviews;
+		if (reviews && input.handoff) {
+			const request = {
+				...input,
+				clientRequestId: this.createId(),
+				clientMessageId: this.createId(),
+			};
+			return this.#reviewedSubmission(request, () =>
+				reviews.review(request, (next) =>
+					submitIdempotentCommand(() => this.transport.enqueue(next)),
+				),
+			);
+		}
 		return this.#messageSubmission(input, (request) => this.transport.enqueue(request));
 	}
 
@@ -106,11 +138,17 @@ export class AcceptedInputSubmissionService {
 		return this.#messageSubmission(input, (request) => this.transport.steer(request));
 	}
 
-	steerQueuedEntry(
-		input: Omit<QueueEntrySteerCommandRequest, 'clientRequestId'>,
-	) {
+	steerQueuedEntry(input: Omit<QueueEntrySteerCommandRequest, 'clientRequestId'>) {
 		const request = { ...input, clientRequestId: this.createId() };
 		return this.#prepared(request, () => this.transport.steerQueuedEntry(request));
+	}
+
+	#reviewedSubmission<R>(
+		{ clientRequestId, clientMessageId }: { clientRequestId: string; clientMessageId: string },
+		submit: () => Promise<R>,
+	) {
+		let result: Promise<R> | undefined;
+		return { clientRequestId, clientMessageId, submit: () => (result ??= submit()) };
 	}
 
 	#messageSubmission<T extends object, R>(
@@ -119,18 +157,19 @@ export class AcceptedInputSubmissionService {
 	): PreparedAcceptedInput<R> & { clientMessageId: string } {
 		const clientRequestId = this.createId();
 		const clientMessageId = this.createId();
-		let request: T & { clientRequestId: string; clientMessageId: string } | undefined;
+		let request: (T & { clientRequestId: string; clientMessageId: string }) | undefined;
 		return {
 			clientRequestId,
 			clientMessageId,
-			submit: () => submitIdempotentCommand(() => {
-				request ??= {
-					...(typeof input === 'function' ? input() : input),
-					clientRequestId,
-					clientMessageId,
-				};
-				return submit(request);
-			}),
+			submit: () =>
+				submitIdempotentCommand(() => {
+					request ??= {
+						...(typeof input === 'function' ? input() : input),
+						clientRequestId,
+						clientMessageId,
+					};
+					return submit(request);
+				}),
 		};
 	}
 

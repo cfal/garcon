@@ -7,8 +7,6 @@ import {
 } from '$lib/utils/local-persistence.js';
 import type { UsageMetric } from './usage-report.js';
 
-// The executor selection is deliberately not persisted: it is an executor reference,
-// and the surface falls back to Local on every load.
 export interface UsagePreferences {
 	readonly windowDays: UsageWindowDays;
 	readonly metric: UsageMetric;

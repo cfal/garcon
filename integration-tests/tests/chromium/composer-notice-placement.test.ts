@@ -3,7 +3,7 @@ import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { expect as browserExpect } from 'playwright/test';
 import type { Locator } from 'playwright';
-import { tcpLinkProxy } from '../../../server/remote/__tests__/tcp-link-proxy.js';
+import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
 import { waitForExecutorReconnect } from '../../support/executor-link.js';
@@ -14,8 +14,6 @@ async function expectNoticeAboveCap(notice: Locator, cap: Locator, composer: Loc
   await browserExpect(notice).toBeVisible();
   await browserExpect(cap).toBeVisible();
   await browserExpect.poll(async () => {
-    // Layout changes remount the notice, so a box can be briefly absent; a thrown error would end
-    // the poll where a missing measurement retries it.
     const noticeBox = await notice.boundingBox();
     const capBox = await cap.boundingBox();
     const composerBox = await composer.boundingBox();
@@ -35,7 +33,7 @@ async function expectNoticeAboveCap(notice: Locator, cap: Locator, composer: Loc
   });
 }
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test(`notices stay above the joined status cap and composer (${executionBackend})`, async () => {
     let proxy: Awaited<ReturnType<typeof tcpLinkProxy>> | undefined;
     try {
@@ -68,7 +66,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         const editor = composer.locator('textarea');
         const notice = page.locator('[data-composer-availability-notice]');
         const owner = page.locator('[data-conversation-panel-composer-anchor="true"]');
-        const cap = owner.locator('[data-conversation-panel-status-anchor] > div > div');
+        const cap = owner.locator('[data-composer-status-bar]');
         const draft = 'Synthetic retained notice draft';
         await editor.fill(draft);
         await editor.evaluate(element => element.setAttribute('data-retained-editor', 'true'));
@@ -102,7 +100,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           await withTimeout(held.received, 10_000, () => 'Held notice layout turn did not start');
           await client.pauseQueue(chatId);
           await client.enqueueNew(chatId, 'Synthetic queued layout input');
-          const status = owner.locator('[data-slot="chat-processing-status"]');
+          const status = owner.locator('[data-composer-status-bar="processing"]');
           phase('catalog error and queue above processing cap');
           for (const width of [1440, 390]) {
             await page.setViewportSize({ width, height: 900 });
@@ -110,6 +108,8 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
             const queued = page.getByText('Synthetic queued layout input', { exact: true });
             await browserExpect(queued).toBeVisible();
             const queuedBox = (await queued.boundingBox())!;
+            const viewport = (await owner.locator('[data-chat-scroll-viewport]').boundingBox())!;
+            expect(viewport.y + viewport.height).toBeLessThanOrEqual(queuedBox.y + 1);
             const noticeBox = (await notice.boundingBox())!;
             expect(queuedBox.y + queuedBox.height).toBeLessThan(noticeBox.y);
             await page.screenshot({ path: join(artifacts, `composer-notice-processing-${executionBackend}-${width}.png`) });
@@ -167,22 +167,18 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
           held.releaseEcho();
         }
 
-        phase('notice stays close to the composer when the idle composer status bar is disabled');
+        phase('notice stays close to the composer with no tray actions');
         await page.evaluate(() => {
           const settings = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
-          localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitProjects: false }));
+          localStorage.setItem('pref_local_settings', JSON.stringify({ ...settings, composerStatusBarGitBranch: false, composerStatusBarCommit: false, composerStatusBarProjectPath: false }));
         });
         await page.reload();
         await browserExpect(notice).toBeVisible();
-        await browserExpect(cap).toHaveCount(0);
+        await browserExpect(cap).toBeVisible();
+        await browserExpect(cap.getByRole('button')).toHaveCount(0);
         for (const width of [1440, 390]) {
           await page.setViewportSize({ width, height: 900 });
-          await browserExpect.poll(async () => {
-            const noticeBox = await notice.boundingBox();
-            const composerBox = await composer.boundingBox();
-            if (!noticeBox || !composerBox) return null;
-            return composerBox.y - (noticeBox.y + noticeBox.height);
-          }).toBeCloseTo(8, 0);
+          await expectNoticeAboveCap(notice, cap, composer);
         }
         assertNoBrowserErrors();
       }, undefined, { executionBackend, projectRoots: 'separate',

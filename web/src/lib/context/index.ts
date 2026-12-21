@@ -1,6 +1,3 @@
-// Typed context factories for dependency injection across the component tree.
-// Replaces string-keyed getContext/setContext with compile-time-safe accessors.
-
 import { createContext } from 'svelte';
 import type { ApiProvidersStore } from '$lib/api-providers/api-providers-store.svelte.js';
 import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
@@ -20,6 +17,7 @@ import type { AgentState } from '$lib/chat/conversation/agent-state.svelte.js';
 import type { ConversationLifecyclePort } from '$lib/chat/conversation/conversation-lifecycle-registry.svelte.js';
 import type { ConversationPanelRegistry } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import type { ConversationUiPort } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
+import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import type { ReadReceiptOutboxStore } from '$lib/chat/sessions/read-receipt-outbox.svelte.js';
 import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte';
@@ -39,6 +37,7 @@ import type { WorkspaceLayoutReader } from '$lib/workspace/surface-types';
 import type { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte';
 import type { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte';
 import type { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
+import type { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
 import type { TransientLayerRegistry } from '$lib/workspace/transient-layers.svelte';
 import type { SurfaceFrameRegistry } from '$lib/workspace/surface-frame-registry';
@@ -59,7 +58,6 @@ export interface ThemeRuntime {
 	readonly profile: ThemeProfile;
 }
 
-// Root-level contexts (set in +layout.svelte)
 export const [getAuth, setAuth] = createContext<AuthStore>();
 export const [getTicketSourceNavigation, setTicketSourceNavigation] =
 	createContext<TicketSourceNavigationController>();
@@ -70,6 +68,7 @@ export const [getWs, setWs] = createContext<WsConnection>();
 export const [getChatProcessingReconciler, setChatProcessingReconciler] =
 	createContext<ChatProcessingPresentationRegistry>();
 export const [getFileSessions, setFileSessions] = createContext<FileSessionRegistry>();
+export const [getWorkflowWorkspace, setWorkflowWorkspace] = createContext<WorkflowWorkspace>();
 export const [getReadReceiptOutbox, setReadReceiptOutbox] = createContext<ReadReceiptOutboxStore>();
 export const [getModelCatalog, setModelCatalog] = createContext<ModelCatalogStore>();
 export const [getExecutors, setExecutors, hasExecutors] = createContext<ExecutorsStore>();
@@ -93,6 +92,7 @@ export const [getWorkspaceLayout, setWorkspaceLayout] = createContext<WorkspaceL
 export const [getWorkspaceContext, setWorkspaceContext] = createContext<WorkspaceContextStore>();
 export const [getProjectResolution, setProjectResolution] = createContext<ProjectResolutionStore>();
 export const [getTerminalRegistry, setTerminalRegistry] = createContext<TerminalRegistry>();
+export const [getBrowserTabs, setBrowserTabs] = createContext<BrowserTabRegistry>();
 export const [getWorkspaceCoordinator, setWorkspaceCoordinator] =
 	createContext<WorkspaceCoordinator>();
 export const [getWorkspaceWindowDnd, setWorkspaceWindowDnd] =
@@ -133,7 +133,6 @@ export const [getGitViewLauncher, setGitViewLauncher] = createContext<GitViewLau
 export const [getSingletonSurfaces, setSingletonSurfaces] =
 	createContext<SingletonSurfaceRegistry>();
 
-// Workspace Chat actions supplied by the root layout.
 export interface WorkspaceChatActions {
 	requestDelete: (chat: ChatSessionRecord) => void;
 	requestRename: (chat: ChatSessionRecord) => void;
@@ -141,6 +140,7 @@ export interface WorkspaceChatActions {
 	requestShare: (chat: ChatSessionRecord) => void;
 	requestProjectPath: (chat: ChatSessionRecord) => void;
 	requestParent: (chat: ChatSessionRecord) => void;
+	toggleArchive: (chat: ChatSessionRecord) => void;
 	configurePreambles: (chat: ChatSessionRecord, transcriptViewId: string) => void;
 	fork: (chat: ChatSessionRecord) => void;
 	reload: (chat: ChatSessionRecord) => void;
@@ -150,7 +150,6 @@ export const [getLocalSettings, setLocalSettings] = createContext<LocalSettingsS
 export const [getThemeRuntime, setThemeRuntime] = createContext<ThemeRuntime>();
 export const [getRemoteSettings, setRemoteSettings] = createContext<RemoteSettingsStore>();
 
-// Chat-level contexts (set in ConversationWorkspace.svelte)
 export const [getComposerState, setComposerState] = createContext<ComposerState>();
 export const [getChatDrafts, setChatDrafts] = createContext<ChatDraftStore>();
 export const [getNewChatPromptDrafts, setNewChatPromptDrafts] =

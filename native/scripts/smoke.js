@@ -4,7 +4,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import { GARCON_WS_PROTOCOL, webSocketProtocolsForAuth } from '../../common/ws-auth.ts';
+import { GARCON_WS_PROTOCOL, webSocketProtocolsForAuth } from '../../contract/ws-auth.ts';
 import { prepareWorkflows, checkWorkflows } from './workflows-smoke.js';
 
 const root = resolve(import.meta.dir, '..');
@@ -165,16 +165,23 @@ async function managedReload(page, oldHandle) {
 
 async function assertHotkeysReachPage(remote) {
   const opened = await evaluate('return window.chooserOpenCount');
-  await remote.run(`window.nativeKeys = [];
-    document.addEventListener('keydown', event => {
-      if (event.ctrlKey && ['r', 's', 'q'].includes(event.key.toLowerCase())) {
+  const focused = await remote.run(`window.nativeKeys = [];
+    const input = document.createElement('textarea');
+    input.id = 'shortcut-input';
+    document.body.append(input);
+    input.focus();
+    input.addEventListener('keydown', event => {
+      if (event.ctrlKey && event.key.length === 1 && !event.defaultPrevented && !event.isComposing) {
         event.preventDefault();
-        window.nativeKeys.push([event.key.toLowerCase(), event.shiftKey]);
+        window.nativeKeys.push((event.shiftKey ? 'ctrl+shift+' : 'ctrl+') + event.key.toLowerCase());
       }
-    });`);
-  for (const key of ['ctrl+r', 'ctrl+shift+s', 'ctrl+q']) await nativeRemoteKey(key);
-  await until(async () => (await remote.run('return window.nativeKeys.length')) === 3, 'former native hotkeys reach the page');
-  assert.deepEqual(await remote.run('return window.nativeKeys'), [['r', false], ['s', true], ['q', false]]);
+    });
+    return document.activeElement === input;`);
+  assert.equal(focused, true, 'shortcut input receives focus');
+  const keys = ['ctrl+r', 'ctrl+shift+s', 'ctrl+q', 'ctrl+shift+p', 'ctrl+shift+n', 'ctrl+shift+j', 'ctrl+shift+l'];
+  for (const key of keys) await nativeRemoteKey(key);
+  await until(async () => (await remote.run('return window.nativeKeys.length')) >= keys.length, 'workspace hotkeys reach the page');
+  assert.deepEqual(await remote.run('document.getElementById("shortcut-input").remove(); return window.nativeKeys'), keys);
   assert.equal(await evaluate('return window.chooserOpenCount'), opened, 'keys do not open the native chooser');
 }
 
@@ -216,7 +223,6 @@ async function setTitlebarHidden(page, hidden) {
 }
 
 async function nativeRemoteKey(key) {
-  // Exercises WebView keyboard handling with OS input, not synthesized DOM events.
   await focusNativeRemote();
   await nativeKey(key);
 }
@@ -773,7 +779,6 @@ try {
   throw error;
 } finally {
   try { await closeApp(); } catch (error) { console.error('WebDriver cleanup failed:', error); } finally {
-    // WebKit can retain the application after a failed WebDriver session creation.
     try { process.kill(-driver.pid, 'SIGTERM'); } catch (error) { if (error.code !== 'ESRCH') throw error; }
     await driver.exited;
     await Bun.write(resolve(artifacts, 'driver.log'), (await stdout) + (await stderr));

@@ -27,8 +27,6 @@
 
 	const executors = getExecutors();
 	const titleId = $derived(`usage-title-${presentation.replace(/[^a-zA-Z0-9_-]/g, '-')}`);
-	// A failed read for a new executor or window must not leave the previous selection's
-	// numbers on screen under it.
 	const shownSummary = $derived(controller.stale && controller.error ? null : controller.summary);
 	const report = $derived(shownSummary ? controller.report : null);
 	const dimmed = $derived(controller.stale || (controller.loading && report !== null));
@@ -44,8 +42,6 @@
 			.filter((agent) => agent.status === 'missing')
 			.map((agent) => agentLabelFor(agent.agentId)) ?? [],
 	);
-	// A selected executor that is no longer listed stays selected and visible, so the
-	// surface never silently reports another executor's usage.
 	const showExecutorSelector = $derived(
 		executors.hasRemoteExecutors || controller.executorId !== LOCAL_EXECUTOR_ID,
 	);
@@ -71,7 +67,6 @@
 		}
 		return options;
 	});
-	// An empty window with a failed read is unknown usage, not zero usage.
 	const readFailed = $derived(report?.issues.some((issue) => issue.status === 'failed') ?? false);
 </script>
 

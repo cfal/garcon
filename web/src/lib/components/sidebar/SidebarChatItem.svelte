@@ -1,5 +1,4 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
 	import * as m from '$lib/paraglide/messages.js';
 	import { cn } from '$lib/utils/cn';
 	import { Button } from '$lib/components/ui/button';
@@ -22,12 +21,10 @@
 		type SidebarDisplayOptions,
 	} from '../../sidebar/display/sidebar-display-options';
 	import SidebarChatMenu from './SidebarChatMenu.svelte';
-	import { sidebarChatInset } from '../../sidebar/display/sidebar-virtual-chat-list';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { WORKSPACE_DRAG_MIME } from '$lib/workspace/window-dnd.svelte.js';
-	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import { chatActivityTimeMs } from '$shared/chat-order-sort';
 
 	interface SidebarChatItemProps {
@@ -45,11 +42,8 @@
 		isMultiSelectMode?: boolean;
 		isMultiSelected?: boolean;
 		displayOptions?: SidebarDisplayOptions;
-		/** Nesting level beneath executor and project headers. */
-		depth?: number;
-		/** True when an executor header already names this chat's executor. */
+		contentInset: number;
 		executorGrouped?: boolean;
-		/** True when an Archived section header already marks this chat as archived. */
 		inArchivedSection?: boolean;
 		enableNativeDrag?: boolean;
 		enableRecenterOnRequest?: boolean;
@@ -71,7 +65,6 @@
 		moveBoundaryLabels?: { first: string; last: string };
 		onMoveToTop?: () => void;
 		onMoveToBottom?: () => void;
-		onSortChatOrder?: (sortKey: ChatOrderSortKey) => void;
 		onOpenInNewWindow?: (chatId: string, edge?: WorkspaceWindowEdge) => void;
 		newWindowEdges: WorkspaceSplitAdmissions;
 	}
@@ -91,7 +84,7 @@
 		isMultiSelectMode = false,
 		isMultiSelected = false,
 		displayOptions = DEFAULT_SIDEBAR_DISPLAY_OPTIONS,
-		depth = 0,
+		contentInset,
 		executorGrouped = false,
 		inArchivedSection = false,
 		enableNativeDrag = true,
@@ -114,7 +107,6 @@
 		moveBoundaryLabels,
 		onMoveToTop,
 		onMoveToBottom,
-		onSortChatOrder,
 		onOpenInNewWindow,
 		newWindowEdges,
 	}: SidebarChatItemProps = $props();
@@ -122,15 +114,16 @@
 	let isProcessing = $derived(session.isProcessing);
 	let chatName = $derived(session.title || m.sidebar_chats_new_chat());
 	const branchDescriptionId = $props.id();
-	const branchActivity = $derived(branch && branch.activity > chatActivityTimeMs(session)
-		? m.sidebar_branch_activity({ time: new Date(branch.activity).toLocaleString() })
-		: undefined);
+	const branchActivity = $derived(
+		branch && branch.activity > chatActivityTimeMs(session)
+			? m.sidebar_branch_activity({ time: new Date(branch.activity).toLocaleString() })
+			: undefined,
+	);
 	let isSelected = $derived(selectedChatId === session.id);
 	let agentId = $derived(session.agentId || 'claude');
 	let canNativeDrag = $derived(enableNativeDrag && !isMultiSelectMode);
 	let isSingleLineLayout = $derived(displayOptions.chatItemLayout === 'single-line');
 	let showDelegationArrow = $derived(delegationDepth > 0 && !isSingleLineLayout);
-	let contentInset = $derived(sidebarChatInset(depth));
 	let hasAdditionalLines = $derived(
 		!isSingleLineLayout || (displayOptions.showProjectPath && Boolean(session.projectPath?.trim())),
 	);
@@ -140,7 +133,6 @@
 			onMultiSelectToggle?.(session.id, e.shiftKey);
 			return;
 		}
-		// Ctrl/Cmd+Click enters multi-select mode with this chat.
 		if ((e.metaKey || e.ctrlKey) && onEnterMultiSelect) {
 			onEnterMultiSelect(session.id);
 			return;
@@ -162,32 +154,36 @@
 
 	let menuOpen = $state(false);
 
-	// When set, the menu anchor is at cursor position instead of the 3-dots button.
 	let rightClickPos = $state<{ x: number; y: number } | null>(null);
 	let isAtCursor = $derived(rightClickPos !== null);
 
-	// Resets cursor anchor when the menu closes so the 3-dots button reappears.
-	$effect(() => {
-		if (!menuOpen) rightClickPos = null;
+	let retainMenuContent = $state(false);
+	let menuTrigger = $state<HTMLButtonElement | null>(null);
+	let menuFocusReturnTarget: HTMLButtonElement | null = null;
+	const menuTriggerClass = 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sidebar-border/70 bg-background text-muted-foreground transition-colors hover:bg-background hover:text-foreground';
+
+	$effect.pre(() => {
+		if (isMobile || isMultiSelectMode) retainMenuContent = false;
+		else if (menuOpen) retainMenuContent = true;
 	});
 
-	// Positions the dropdown anchor at the cursor for desktop right-click.
 	function handleRightClick(e: MouseEvent) {
 		if (isMultiSelectMode) return;
 		e.preventDefault();
 		if (!itemEl) return;
 		const rect = itemEl.getBoundingClientRect();
+		menuFocusReturnTarget = null;
 		rightClickPos = { x: e.clientX - rect.left, y: e.clientY - rect.top };
 		menuOpen = true;
 	}
 
-	// Anchors the dropdown next to the mobile 3-dot button so it opens beside the trigger.
 	function handleMobileMenuClick(e: MouseEvent) {
 		e.stopPropagation();
 		if (!itemEl) return;
 		const target = e.currentTarget as HTMLElement;
 		const itemRect = itemEl.getBoundingClientRect();
 		const btnRect = target.getBoundingClientRect();
+		menuFocusReturnTarget = null;
 		rightClickPos = {
 			x: btnRect.left - itemRect.left,
 			y: btnRect.bottom - itemRect.top,
@@ -226,9 +222,6 @@
 
 	let itemEl: HTMLDivElement | undefined = $state();
 
-	// Scrolls the bits-ui scroll area viewport so this item is visible.
-	// Uses manual scrollTop arithmetic because scrollIntoView does not
-	// reliably target the bits-ui viewport in a dual-overflow layout.
 	function scrollIntoViewport(el: HTMLElement) {
 		const viewport = el.closest('[data-scroll-area-viewport]');
 		if (!(viewport instanceof HTMLElement)) return;
@@ -242,22 +235,19 @@
 		}
 	}
 
-	// Scroll-to-selected on explicit chat navigation requests.
-	onMount(() =>
-		appShell.onSidebarRecenterRequested(() => {
-			if (!enableRecenterOnRequest) return;
+	$effect(() => {
+		if (!enableRecenterOnRequest) return;
+		return appShell.onSidebarRecenterRequested(() => {
 			if (!isSelected || !itemEl) return;
 			requestAnimationFrame(() => {
 				if (itemEl) scrollIntoViewport(itemEl);
 			});
-		}),
-	);
+		});
+	});
 </script>
 
 {#snippet stateBadge()}
 	<SidebarBranchBadge {branch} {contextOnly} />
-	<!-- Virtualized section headers may be unmounted, so rows keep their archived
-	     state for assistive technology. -->
 	{#if !isMultiSelectMode && isArchived && !isPinned && inArchivedSection}
 		<span class="sr-only" data-slot="sidebar-chat-state-status">
 			{m.sidebar_chat_archived_status()}
@@ -333,8 +323,6 @@
 				{#if showDelegationArrow}<SidebarDelegationArrow depth={delegationDepth} />{/if}
 			{/snippet}
 		</ChatSummary>
-		<!-- The executor header names the executor visually; the row keeps it in its
-		     accessible name. -->
 		{#if executorGrouped && executorLabel}
 			<span class="sr-only" data-slot="sidebar-chat-executor-status">{executorLabel}</span>
 		{/if}
@@ -415,7 +403,6 @@
 		</div>
 	{/if}
 
-	<!-- Mounts the mobile dropdown anchor only after the overflow button is tapped. -->
 	{#if !isMultiSelectMode && (!isMobile || isAtCursor)}
 		<div
 			class={cn(
@@ -423,17 +410,24 @@
 				!isAtCursor &&
 					'sidebar-item-menu-anchor right-1 hidden md:block opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100',
 				!isAtCursor && hasAdditionalLines && 'top-1',
-				// Centered so equal space sits above and below the hover trigger.
 				!isAtCursor && !hasAdditionalLines && 'top-1/2 -translate-y-1/2',
 			)}
 			style={isAtCursor ? `left:${rightClickPos!.x}px;top:${rightClickPos!.y}px` : ''}
 		>
-			<DropdownMenu bind:open={menuOpen}>
+			<DropdownMenu
+				bind:open={menuOpen}
+				onOpenChange={(open) => {
+					if (open) menuFocusReturnTarget = !isMobile && !isAtCursor ? menuTrigger : null;
+					else rightClickPos = null;
+				}}
+				onOpenChangeComplete={(open) => {
+					if (!open && !menuOpen) retainMenuContent = false;
+				}}
+			>
 				<DropdownMenuTrigger
+					bind:ref={menuTrigger}
 					data-sidebar-touch-drag-ignore
-					class={isAtCursor
-						? 'block w-px h-px opacity-0 pointer-events-none'
-						: 'inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md border border-sidebar-border/70 bg-background text-muted-foreground transition-colors hover:bg-background hover:text-foreground'}
+					class={isAtCursor ? 'block w-px h-px opacity-0 pointer-events-none' : menuTriggerClass}
 					aria-label={m.sidebar_chat_more_actions()}
 					tabindex={isAtCursor ? -1 : 0}
 				>
@@ -441,36 +435,40 @@
 						<EllipsisVertical class="h-3.5 w-3.5" />
 					{/if}
 				</DropdownMenuTrigger>
-				<DropdownMenuContent align={isAtCursor ? 'start' : 'end'}>
-					<SidebarChatMenu
-						delegatedChatsCollapsed={branch?.isCollapsed}
-						{onToggleDelegatedChats}
-						{session}
-						{isPinned}
-						{isArchived}
-						{canFork}
-						{canForkNow}
-						{onEnterMultiSelect}
-						{onMoveUp}
-						{onMoveDown}
-						{moveBoundaryLabels}
-						{onMoveToTop}
-						{onMoveToBottom}
-						{onSortChatOrder}
-						{onOpenInNewWindow}
-						{newWindowEdges}
-						{hasChatPlacement}
-						{onTogglePinned}
-						{onToggleArchive}
-						{isArchiveMutationPending}
-						onRename={requestRename}
-						onDetails={requestDetails}
-						onShare={() => onShareChat(session)}
-						onManageTags={onManageTags ? () => onManageTags(session) : undefined}
-						onFork={() => onForkChat(session.id)}
-						onDelete={requestDelete}
-					/>
-				</DropdownMenuContent>
+				{#if isMobile || menuOpen || retainMenuContent}
+					<DropdownMenuContent
+						align={isAtCursor ? 'start' : 'end'}
+						getFocusReturnTarget={() => menuFocusReturnTarget}
+					>
+						<SidebarChatMenu
+							delegatedChatsCollapsed={branch?.isCollapsed}
+							{onToggleDelegatedChats}
+							{session}
+							{isPinned}
+							{isArchived}
+							{canFork}
+							{canForkNow}
+							{onEnterMultiSelect}
+							{onMoveUp}
+							{onMoveDown}
+							{moveBoundaryLabels}
+							{onMoveToTop}
+							{onMoveToBottom}
+							{onOpenInNewWindow}
+							{newWindowEdges}
+							{hasChatPlacement}
+							{onTogglePinned}
+							{onToggleArchive}
+							{isArchiveMutationPending}
+							onRename={requestRename}
+							onDetails={requestDetails}
+							onShare={() => onShareChat(session)}
+							onManageTags={onManageTags ? () => onManageTags(session) : undefined}
+							onFork={() => onForkChat(session.id)}
+							onDelete={requestDelete}
+						/>
+					</DropdownMenuContent>
+				{/if}
 			</DropdownMenu>
 		</div>
 	{/if}

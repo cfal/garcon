@@ -12,8 +12,6 @@ function processStartTime(pid: number): string | null {
   }
 }
 
-// Chromium creates a separate process group. An inherited, per-run nonce also
-// identifies descendants that were reparented before the runner could observe them.
 export class OwnedBrowserProcesses {
   readonly environment = { [OWNER]: crypto.randomUUID() };
 
@@ -27,7 +25,7 @@ export class OwnedBrowserProcesses {
       try {
         const environment = readFileSync(`/proc/${pid}/environ`, 'utf8').split('\0');
         if (environment.includes(`${OWNER}=${this.environment[OWNER]}`)) members.push({ pid, started });
-      } catch { /* Processes may exit between the two reads. */ }
+      } catch { }
     }
     return members;
   }

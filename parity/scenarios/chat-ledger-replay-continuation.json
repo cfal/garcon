@@ -1,0 +1,22 @@
+{
+  "name": "chat-ledger-replay-continuation",
+  "description": "Two bounded pages consume the original WebSocket cursor and watermark without picking up a later append; separate catch-up reads the new row after restart.",
+  "server": {
+    "transcriptFixture": "replay-pages",
+    "files": {
+      "workspace/workspace-version.json": "{\"version\":10}",
+      "workspace/api-provider-assignments.json": "{\"version\":1,\"revision\":0,\"assignments\":{}}",
+      "workspace/project-settings.json": "{\"features\":{\"transcriptSearch\":{\"enabled\":false}}}",
+      "workspace/chats.json": "{\"version\":6,\"sessions\":{\"1000000000000001\":{\"agentId\":\"direct-openai-compatible\",\"agentOwnershipEpoch\":\"fixture-epoch\",\"agentSettingsById\":{},\"projectPath\":\"/srv/seeded-project\",\"carryOverSegments\":[],\"nativeSeedReceipt\":null,\"carryOverMigrationQuarantine\":null,\"parentChatId\":null,\"lineage\":null}}}"
+    }
+  },
+  "steps": [
+    {"name":"pin","http":{"method":"GET","path":"/api/v1/chats/messages?chatId=1000000000000001&limit=1"}},
+    {"name":"first-replay-page","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"first-replay-page","chatId":"1000000000000001","transcriptViewId":"{{pin.body.transcriptViewId}}","afterOrdinal":0,"throughOrdinal":"{{pin.body.lastOrdinal}}"}],"frames":1}},
+    {"name":"append-after-first-page","http":{"method":"POST","path":"/api/v1/chats/rows","json":{"chatId":"1000000000000001","transcriptViewId":"{{pin.body.transcriptViewId}}","clientRequestId":"new-notice","clientMessageId":"new-notice","presentation":{"style":"notice"},"format":"plain","disclosure":"expanded","content":"Synthetic equal reply."}}},
+    {"name":"continue-before-restart","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"continue-before-restart","chatId":"1000000000000001","transcriptViewId":"{{pin.body.transcriptViewId}}","afterOrdinal":"{{first-replay-page.frames[0].nextAfterOrdinal}}","throughOrdinal":"{{first-replay-page.frames[0].throughOrdinal}}"}],"frames":1}},
+    {"name":"restart-after-append","restart":true},
+    {"name":"continue-after-restart","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"continue-after-restart","chatId":"1000000000000001","transcriptViewId":"{{pin.body.transcriptViewId}}","afterOrdinal":"{{first-replay-page.frames[0].nextAfterOrdinal}}","throughOrdinal":"{{first-replay-page.frames[0].throughOrdinal}}"}],"frames":1}},
+    {"name":"catch-up-after-restart","ws":{"path":"/ws","send":[{"type":"chat-subscribe","clientRequestId":"catch-up-after-restart","chatId":"1000000000000001","transcriptViewId":"{{pin.body.transcriptViewId}}","afterOrdinal":"{{first-replay-page.frames[0].throughOrdinal}}","throughOrdinal":"{{append-after-first-page.body.ordinal}}"}],"frames":1}}
+  ]
+}

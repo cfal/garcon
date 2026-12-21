@@ -1,4 +1,4 @@
-import type { ChatMessagesMessage } from '../../common/ws-events.js';
+import type { ChatMessagesMessage } from '../../contract/ws-events.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
 export async function createSidebarDelegationFixture(fixture: IntegrationFixture) {

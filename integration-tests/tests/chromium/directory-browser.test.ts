@@ -3,10 +3,9 @@ import { expect as browserExpect } from 'playwright/test';
 import { mkdir, readdir, stat } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { descriptorPathsDirectory } from '../../../server/runtime/files/directory-creation.js';
+import { descriptorPathsDirectory } from '../../support/filesystem-fixture.js';
 
-for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote-executor-dials'] as const) {
-  // Creating needs executors that name open descriptors by path; elsewhere the picker hides the controls.
+for (const executionBackend of ['local', 'remote-controller-dials', 'remote-executor-dials'] as const) {
   test.skipIf(descriptorPathsDirectory() === null)(`directory browser selects and creates directories on the owning executor (${executionBackend})`, async () => {
     await withChromiumFixture(`directory-browser-${executionBackend}`, async ({ page, context, integration, browserErrors, failedResponses }, phase) => {
       const root = integration.executionDirs.project;
@@ -21,7 +20,7 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         await page.goto(integration.garcon.baseUrl);
         await page.getByRole('button', { name: 'New Chat', exact: true }).first().click();
         await browserExpect(input).toBeVisible();
-        if (executionBackend === 'in-process') return;
+        if (executionBackend === 'local') return;
         await page.getByRole('dialog').locator('[data-executor-picker]').click();
         await page.getByRole('menuitemradio', { name: 'Integration worker', exact: true }).click();
       };
@@ -93,7 +92,6 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
       await browserExpect(input).toHaveValue(touchCreated);
       expect(await readdir(join(root, 'alpha'))).not.toContain('ghost');
 
-      // The touch field opens the sheet on focus, so the stale path is written without focusing it.
       const stalePath = join(root, 'alpha', 'ghost', 'deeper');
       await input.evaluate((element, value) => {
         (element as HTMLInputElement).value = value;
@@ -153,9 +151,8 @@ for (const executionBackend of ['in-process', 'remote-controller-dials', 'remote
         `${executorId} ${join(root, 'alpha')} {"name":"desktop created"}`,
       ]);
       expect((await readdir(join(root, 'alpha'))).sort()).toEqual(['desktop created', 'nested', 'notes', 'touch created']);
-      if (executionBackend !== 'in-process') expect(await readdir(integration.dirs.project)).toEqual([]);
+      if (executionBackend !== 'local') expect(await readdir(integration.dirs.project)).toEqual([]);
       expect((await integration.client.listChats()).sessions).toEqual([]);
-      // Listing the stale path and its missing parent are the only requests expected to fail.
       expect(failedResponses.map((response) => {
         const [status, method, url] = response.split(' ');
         return `${status} ${method} ${new URL(url!).pathname} ${new URL(url!).searchParams.get('path')}`;

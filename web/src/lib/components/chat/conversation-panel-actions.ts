@@ -16,6 +16,8 @@ export class StaleConversationSurfaceError extends Error {
 }
 
 export interface ConversationPanelActions {
+	freshSessionAction?(chatId: string): (() => void) | undefined;
+	selectDelegate(surfaceId: ChatViewSurfaceId, sourceChatId: string, targetChatId: string): void;
 	isDirectAdmissionPending(chatId: string): boolean;
 	choiceStatus(key: string): ResponseChoiceStatus | undefined;
 	reload(surfaceId: ChatViewSurfaceId, chatId: string): void;

@@ -1,4 +1,6 @@
 import type { Page } from 'puppeteer-core';
+import { clickInlineComposerButton } from './composer-actions.js';
+import { openModelSelector, selectModelOption } from './executor-ui.js';
 import type { RecordedAnthropicRequest } from './fake-anthropic-server.js';
 import type { RecordedCompletionRequest, RequestMatcher } from './fake-openai-server.js';
 import type { IntegrationFixture } from './integration-fixture.js';
@@ -54,8 +56,6 @@ export class SpaDriver {
 
   async #openUrl(url: string): Promise<void> {
     const response = await this.#page.goto(url, {
-      // Lightpanda 0.3.5 executes the document but does not consistently report
-      // DOMContentLoaded over CDP. The rendered control is the readiness boundary.
       waitUntil: [],
     });
     if (!response?.ok()) throw new Error(`SPA navigation failed with status ${response?.status()}`);
@@ -105,11 +105,8 @@ export class SpaDriver {
   }): Promise<void> {
     const directProviderSelected = await this.#page.evaluate(
       ({ selectedAgentLabel, modelLabel }) => {
-        const dialog = document.querySelector('[role="dialog"]');
-        return [...(dialog?.querySelectorAll('button') ?? [])].some((element) => {
-          const name = element.getAttribute('aria-label') || element.textContent?.trim() || '';
-          return name.includes(selectedAgentLabel) && name.includes(modelLabel);
-        });
+        const details = document.querySelector('[role="dialog"] [data-slot="model-selector-trigger"]')?.getAttribute('title');
+        return details?.includes(selectedAgentLabel) && details.includes(modelLabel);
       },
       {
         selectedAgentLabel: input.selectedAgentLabel,
@@ -118,11 +115,14 @@ export class SpaDriver {
     );
     if (directProviderSelected) return;
 
-    await this.#clickNewChatModelSelector();
-    await this.waitForButton(input.optionAgentLabel, { timeout: 30_000 });
-    await this.clickButton(input.optionAgentLabel);
-    await this.waitForButton(input.modelLabel, { timeout: 30_000 });
-    await this.clickButton(input.modelLabel);
+    await this.openAgentModels(input.optionAgentLabel, { timeout: 30_000 });
+    await selectModelOption(this.#page, input.modelLabel);
+  }
+
+  async openAgentModels(label: string, options: { scope?: string; timeout?: number } = {}): Promise<void> {
+    await openModelSelector(this.#page, options.scope);
+    await this.waitForButton(label, { timeout: options.timeout });
+    await this.clickButton(label);
   }
 
   async #startDirectChat<TRequest>(input: {
@@ -181,32 +181,6 @@ export class SpaDriver {
       { timeout: 20_000 },
     );
     return request;
-  }
-
-  async #clickNewChatModelSelector(): Promise<void> {
-    await this.#page.waitForFunction(
-      () => {
-        const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-        const button = dialog
-          ? [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((element) =>
-              (element.getAttribute('aria-label') ?? '').includes(' / '),
-            )
-          : null;
-        return button !== null && button !== undefined && !button.disabled;
-      },
-      { timeout: 20_000 },
-    );
-    await this.#page.evaluate(() => {
-      const dialog = document.querySelector<HTMLElement>('[role="dialog"]');
-      const button = dialog
-        ? [...dialog.querySelectorAll<HTMLButtonElement>('button')].find((element) =>
-            (element.getAttribute('aria-label') ?? '').includes(' / '),
-          )
-        : null;
-      if (!button) throw new Error('Missing new chat model selector.');
-      if (button.disabled) throw new Error('New chat model selector is disabled.');
-      button.click();
-    });
   }
 
   async openChatSearch(): Promise<void> {
@@ -269,7 +243,7 @@ export class SpaDriver {
         const snapshot = JSON.parse(window.localStorage.getItem('pref_local_settings') ?? '{}') as {
           sidebarSortMode?: string;
         };
-        return snapshot.sidebarSortMode === 'recent';
+        return (snapshot.sidebarSortMode ?? 'recent') === 'recent';
       } catch {
         return false;
       }
@@ -280,37 +254,21 @@ export class SpaDriver {
     const isActive = await this.recentActivitySortActive();
     if (isActive !== enabled) {
       await this.clickButton('More actions');
-      await this.#page.waitForFunction(
-        (expected) =>
-          [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].some(
-            (element) =>
-              (element.getAttribute('aria-label') || element.textContent?.trim()) ===
-              (expected ? 'Recent activity' : 'Manual'),
-          ),
-        { timeout: 20_000 },
-        enabled,
-      );
-      await this.#page.evaluate(
-        (expected) => {
-          const item = [...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')].find(
-            (element) =>
-              (element.getAttribute('aria-label') || element.textContent?.trim()) ===
-              (expected ? 'Recent activity' : 'Manual'),
-          );
-          if (!item) {
-            throw new Error(`Missing ${expected ? 'Recent activity' : 'Manual'} sort menu item.`);
-          }
-          item.click();
-        },
-        enabled,
-      );
+      await this.#page.waitForSelector('[role="menuitemcheckbox"]', { timeout: 20_000 });
+      await this.#page.evaluate(() => {
+        const toggle = [...document.querySelectorAll<HTMLElement>('[role="menuitemcheckbox"]')].find(
+          (item) => item.textContent?.trim() === 'Sort by activity',
+        );
+        if (!toggle) throw new Error('Missing Sort by activity menu item.');
+        toggle.click();
+      });
     }
     await this.#page.waitForFunction(
       (expected) => {
         try {
           const raw = window.localStorage.getItem('pref_local_settings') ?? '{}';
           const snapshot = JSON.parse(raw) as { sidebarSortMode?: string };
-          return snapshot.sidebarSortMode === (expected ? 'recent' : 'manual');
+          return (snapshot.sidebarSortMode ?? 'recent') === (expected ? 'recent' : 'manual');
         } catch {
           return false;
         }
@@ -488,8 +446,6 @@ export class SpaDriver {
         },
       );
     } catch (error) {
-      // Lightpanda may collect the CDP evaluation promise when a click replaces
-      // the document. The next positive product milestone still verifies it.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -820,7 +776,6 @@ export class SpaDriver {
   async setViewport(width: number, height: number): Promise<void> {
     const workspaceMounted =
       (await this.#page.$('[role="region"][aria-label="Workspace"]')) !== null;
-    // Resizes only; changing Puppeteer device emulation can reload and erase ephemeral focus.
     await this.#page.setViewport({ width, height });
     await this.#page.waitForFunction(
       (expected) => matchMedia('(max-width: 768px)').matches === expected,
@@ -848,8 +803,6 @@ export class SpaDriver {
         if (trigger.getAttribute('aria-expanded') !== 'true') trigger.click();
       }, targetWindowId);
     } catch (error) {
-      // Lightpanda can collect the CDP promise while the click mounts the menu.
-      // Each caller's next menu step still verifies that the menu opened.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -881,7 +834,6 @@ export class SpaDriver {
         },
       );
     } catch (error) {
-      // Lightpanda can collect the CDP promise when activation unmounts the menu.
       if (
         intent !== 'activate' ||
         !(error instanceof Error) ||
@@ -890,6 +842,15 @@ export class SpaDriver {
         throw error;
       }
     }
+  }
+
+  async refinePrompt(within: string): Promise<void> {
+    const toolbar = `${within} [data-composer-toolbar]`;
+    const selector = `${toolbar} button[data-composer-control="refine"][aria-label="Refine prompt"]:enabled`;
+    if (await clickInlineComposerButton(this.#page, selector)) return;
+    await this.#page.$eval(`${toolbar} [data-composer-overflow="prompt"]:not([hidden])`, element => (element as HTMLElement).click());
+    await this.waitForMenuItemEnabled('Refine prompt');
+    await this.clickMenuItem('Refine prompt');
   }
 
   async clickResponsiveAction(
@@ -985,8 +946,6 @@ export class SpaDriver {
         item.click();
       }, name);
     } catch (error) {
-      // Lightpanda can collect the CDP promise when the click unmounts the menu.
-      // Each caller's next product milestone still verifies that the click took effect.
       if (!(error instanceof Error) || !error.message.includes('Promise was collected'))
         throw error;
     }
@@ -1128,7 +1087,6 @@ export class SpaDriver {
   }
 
   async waitForChatScrollRequest(timeout = 20_000): Promise<void> {
-    // Lightpanda proves that navigation reaches the viewport; Chromium owns landing geometry.
     await this.#page.waitForFunction(
       () => {
         const feed = document.querySelector<HTMLElement>('[data-chat-scroll-viewport]');
@@ -1374,8 +1332,6 @@ export class SpaDriver {
     );
   }
 
-  // Counts user rows rather than any leaf, so a reply quoting the prompt back cannot be
-  // mistaken for a second delivery.
   async waitForExactUserMessageCount(text: string, count: number, timeout = 20_000): Promise<void> {
     await this.#page.waitForFunction(
       (expected, expectedCount) => {

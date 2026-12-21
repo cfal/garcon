@@ -1,143 +1,182 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import { getRemoteSettings } from '$lib/context';
+	import { Button } from '$lib/components/ui/button';
 	import { Switch } from '$lib/components/ui/switch';
-	import type { AgentCommandsFeatureSettings } from '$shared/settings';
+	import type { WorkspaceScriptPolicySnapshot } from '$shared/script-permissions';
+	import type { AgentCommandSettingKey } from '$shared/settings';
 	import * as m from '$lib/paraglide/messages.js';
+	import AgentCommandCategories from './AgentCommandCategories.svelte';
 
-	const GARCON_SKILLS_URL = 'https://github.com/cfal/garcon-skills';
+	let {
+		snapshot,
+		disabled = false,
+		onFeature,
+		onEnabled,
+	}: {
+		snapshot: WorkspaceScriptPolicySnapshot;
+		disabled?: boolean;
+		onFeature: (
+			base: WorkspaceScriptPolicySnapshot,
+			key: AgentCommandSettingKey,
+			enabled: boolean,
+		) => Promise<void>;
+		onEnabled: (base: WorkspaceScriptPolicySnapshot, enabled: boolean) => Promise<void>;
+	} = $props();
+
+	const id = $props.id();
 	const remoteSettings = getRemoteSettings();
-	let pendingSetting = $state<{
-		key: keyof AgentCommandsFeatureSettings;
-		enabled: boolean;
-	} | null>(null);
+	let pendingWrite = $state(false);
 	let saveError = $state<string | null>(null);
-	let commands = $derived.by(() => {
-		const persisted = remoteSettings.snapshot?.features.agentCommands;
-		if (!persisted || !pendingSetting) return persisted;
-		return { ...persisted, [pendingSetting.key]: pendingSetting.enabled };
-	});
-	let isSaving = $derived(pendingSetting !== null);
+	let confirmingFirstApply = $state(false);
+	let scriptSwitch = $state<HTMLButtonElement | null>(null);
+	let confirmButton = $state<HTMLButtonElement | null>(null);
+	let destroyed = false;
 
-	async function setCommandSetting(
-		key: keyof AgentCommandsFeatureSettings,
-		enabled: boolean,
-	): Promise<void> {
-		if (isSaving || commands?.[key] === enabled) return;
-		pendingSetting = { key, enabled };
+	$effect(() => () => {
+		destroyed = true;
+	});
+
+	const commands = $derived(remoteSettings.snapshot?.features.agentCommands);
+	const masterEnabled = $derived(commands?.enabled ?? snapshot.masterEnabled);
+	const locked = $derived(disabled || pendingWrite);
+	const showFirstApply = $derived(
+		confirmingFirstApply && !snapshot.scriptsEnabled && !snapshot.scriptPolicyConfigured,
+	);
+
+	function errorMessage(cause: unknown): string {
+		return cause instanceof Error ? cause.message : m.settings_save_failed();
+	}
+
+	function currentFeature(key: AgentCommandSettingKey): boolean {
+		if (key === 'enabled') return masterEnabled;
+		return commands?.[key] ?? true;
+	}
+
+	async function changeFeature(key: AgentCommandSettingKey, enabled: boolean): Promise<void> {
+		if (locked || currentFeature(key) === enabled) return;
+		const base = snapshot;
+		pendingWrite = true;
 		saveError = null;
 		try {
-			await remoteSettings.update({
-				features: { agentCommands: { [key]: enabled } },
-			});
-		} catch (error) {
-			saveError = error instanceof Error ? error.message : m.settings_save_failed();
+			await onFeature(base, key, enabled);
+		} catch (cause) {
+			if (!destroyed) saveError = errorMessage(cause);
 		} finally {
-			pendingSetting = null;
+			if (!destroyed) pendingWrite = false;
 		}
+	}
+
+	async function applyScriptsEnabled(enabled: boolean): Promise<boolean> {
+		const base = snapshot;
+		pendingWrite = true;
+		saveError = null;
+		try {
+			await onEnabled(base, enabled);
+			return true;
+		} catch (cause) {
+			if (!destroyed) saveError = errorMessage(cause);
+			return false;
+		} finally {
+			if (!destroyed) pendingWrite = false;
+		}
+	}
+
+	async function changeScriptsEnabled(enabled: boolean): Promise<void> {
+		if (locked || snapshot.scriptsEnabled === enabled) return;
+		saveError = null;
+		if (enabled && !snapshot.scriptPolicyConfigured) {
+			confirmingFirstApply = true;
+			await tick();
+			confirmButton?.focus();
+			return;
+		}
+		confirmingFirstApply = false;
+		await applyScriptsEnabled(enabled);
+	}
+
+	async function confirmFirstApply(): Promise<void> {
+		if (locked) return;
+		if (await applyScriptsEnabled(true)) confirmingFirstApply = false;
+	}
+
+	async function cancelFirstApply(): Promise<void> {
+		confirmingFirstApply = false;
+		saveError = null;
+		await tick();
+		scriptSwitch?.focus();
 	}
 </script>
 
-<div class="border border-border bg-muted/50 rounded-lg px-4 py-3 space-y-3">
-	<div class="flex items-center justify-between gap-4">
-		<div class="min-w-0">
-			<label for="agent-commands-enabled" class="text-sm font-medium text-foreground">
-				{m.settings_enable_agent_commands()}
+<div class="min-w-0 space-y-3">
+	<p id={`${id}-purpose`} class="text-xs text-muted-foreground">
+		{m.settings_permissions_master_purpose()}
+	</p>
+	<div class="flex min-w-0 flex-col gap-3 sm:flex-row sm:items-center sm:gap-6">
+		<div class="flex min-w-0 flex-1 items-center justify-between gap-3">
+			<label for={`${id}-enabled`} class="min-w-0 text-sm font-medium text-foreground">
+				{m.settings_permissions_master_enabled()}
 			</label>
-			<div class="mt-0.5 text-xs text-muted-foreground">
-				{m.settings_agent_commands_description()} <a
-					href={GARCON_SKILLS_URL}
-					target="_blank"
-					rel="noreferrer noopener"
-					class="underline hover:text-foreground"
-				>
-					{m.settings_agent_commands_docs_link()}
-				</a>
-			</div>
+			<Switch
+				id={`${id}-enabled`}
+				bind:checked={() => masterEnabled, (checked) => void changeFeature('enabled', checked)}
+				disabled={locked}
+				data-permission-master
+			/>
 		</div>
-		<Switch
-			id="agent-commands-enabled"
-			checked={commands?.enabled ?? true}
-			disabled={isSaving}
-			onCheckedChange={(checked) => void setCommandSetting('enabled', checked)}
-		/>
+		<div class="flex min-w-0 flex-1 items-center justify-between gap-3">
+			<label for={`${id}-scripts`} class="min-w-0 text-sm font-medium text-foreground">
+				{m.settings_permissions_master_script_enabled()}
+			</label>
+			<Switch
+				bind:ref={scriptSwitch}
+				id={`${id}-scripts`}
+				bind:checked={
+					() => snapshot.scriptsEnabled, (checked) => void changeScriptsEnabled(checked)
+				}
+				disabled={locked}
+				aria-describedby={`${id}-purpose`}
+			/>
+		</div>
 	</div>
-
-	{#if commands?.enabled !== false}
-		<div class="space-y-2 border-t border-border pt-3">
-			<div class="flex items-center justify-between gap-4">
-				<label for="chat-id-discovery-enabled" class="text-sm text-foreground">
-					{m.settings_enable_chat_id_discovery()}
-				</label>
-				<Switch
-					id="chat-id-discovery-enabled"
-					checked={commands?.chatIdDiscovery ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('chatIdDiscovery', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<label for="send-message-enabled" class="text-sm text-foreground">
-					{m.settings_enable_send_message()}
-				</label>
-				<Switch
-					id="send-message-enabled"
-					checked={commands?.sendMessage ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('sendMessage', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="start-agent-enabled" class="text-sm text-foreground">{m.settings_enable_start_agent()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_start_agent_description()}</p>
-				</div>
-				<Switch
-					id="start-agent-enabled"
-					checked={commands?.startAgent ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('startAgent', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="resume-agent-enabled" class="text-sm text-foreground">{m.settings_enable_resume_agent()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_resume_agent_description()}</p>
-				</div>
-				<Switch
-					id="resume-agent-enabled"
-					checked={commands?.resumeAgent ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('resumeAgent', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="schedule-enabled" class="text-sm text-foreground">{m.settings_enable_schedule()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_schedule_description()}</p>
-				</div>
-				<Switch
-					id="schedule-enabled"
-					checked={commands?.schedule ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('schedule', checked)}
-				/>
-			</div>
-			<div class="flex items-center justify-between gap-4">
-				<div>
-					<label for="tickets-enabled" class="text-sm text-foreground">{m.settings_enable_tickets()}</label>
-					<p class="text-xs text-muted-foreground">{m.settings_tickets_description()}</p>
-				</div>
-				<Switch
-					id="tickets-enabled"
-					checked={commands?.tickets ?? true}
-					disabled={isSaving}
-					onCheckedChange={(checked) => void setCommandSetting('tickets', checked)}
-				/>
+	{#if showFirstApply}
+		<div
+			class="min-w-0 space-y-2 rounded-md border border-status-warning-border bg-status-warning/20 p-3"
+		>
+			<p id={`${id}-first-apply-warning`} class="text-xs">
+				{m.settings_permissions_master_first_apply_warning()}
+			</p>
+			<div class="flex flex-wrap justify-end gap-2">
+				<Button
+					type="button"
+					variant="outline"
+					class="min-h-11 sm:min-h-9"
+					disabled={locked}
+					onclick={() => void cancelFirstApply()}
+				>
+					{m.common_cancel()}
+				</Button>
+				<Button
+					bind:ref={confirmButton}
+					type="button"
+					class="min-h-11 sm:min-h-9"
+					disabled={locked}
+					aria-describedby={`${id}-first-apply-warning`}
+					onclick={() => void confirmFirstApply()}
+				>
+					{locked ? m.common_saving() : m.settings_permissions_master_confirm_enable()}
+				</Button>
 			</div>
 		</div>
 	{/if}
-
+	{#if commands && masterEnabled && !snapshot.scriptPolicyConfigured}
+		<AgentCommandCategories
+			{commands}
+			disabled={locked}
+			onToggle={(key, enabled) => void changeFeature(key, enabled)}
+		/>
+	{/if}
 	{#if saveError}
-		<div class="text-xs text-destructive" role="alert">{saveError}</div>
+		<p role="alert" class="wrap-anywhere text-sm text-destructive">{saveError}</p>
 	{/if}
 </div>

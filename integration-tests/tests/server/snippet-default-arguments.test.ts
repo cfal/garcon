@@ -6,7 +6,8 @@ import type {
   Snippet,
   SnippetsMutationResponse,
   SnippetsSnapshot,
-} from '../../../common/snippets.js';
+} from '../../../contract/snippets.js';
+import { seedCurrentWorkspace } from '../../support/current-workspace.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -147,6 +148,7 @@ describe('snippet default arguments', () => {
       },
       {
         prepareControllerWorkspace: async ({ workspace }) => {
+          await seedCurrentWorkspace(workspace);
           await writeFile(
             join(workspace, 'snippets.json'),
             JSON.stringify({

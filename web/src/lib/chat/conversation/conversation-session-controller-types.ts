@@ -3,6 +3,7 @@ import type {
 	ChatLoadMessagesOptions,
 } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import type { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
+import type { LocalNoticeSource } from '$lib/chat/transcript/local-notice.js';
 import type { QueuedSteerReceipt } from '$lib/chat/transcript/optimistic-user-input.js';
 import type { ChatExecutionControlState } from '$shared/chat-execution-control';
 import type { ComposerState } from '$lib/chat/composer/composer.svelte.js';
@@ -16,6 +17,7 @@ import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.j
 import type { ProjectTarget } from '$shared/project-resolution';
 import type { ConversationExecutionSelection } from './conversation-execution-selection.js';
 import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte.js';
+import type { PendingTurnReply } from './conversation-turn-replies.js';
 
 type SessionTranscriptState = Pick<
 	ActiveTranscriptPort,
@@ -35,7 +37,11 @@ type SessionTranscriptState = Pick<
 	| 'clearResendExclusions'
 > & {
 	transcriptCache: Pick<ChatTranscriptCache, 'readAppliedCursor'>;
-	acceptQueuedSteer(chatId: string, receipt: QueuedSteerReceipt, control: ChatExecutionControlState | null): void;
+	acceptQueuedSteer(
+		chatId: string,
+		receipt: QueuedSteerReceipt,
+		control: ChatExecutionControlState | null,
+	): void;
 	anchorUnconfirmedSteer(chatId: string, clientMessageId: string): void;
 	hasMountedPresentation(chatId: string): boolean;
 	getCursorForChat(chatId: string): ReturnType<ActiveTranscriptPort['getCursor']>;
@@ -45,6 +51,7 @@ type SessionTranscriptState = Pick<
 		chatId: string,
 		noticeType: Parameters<ActiveTranscriptPort['appendLocalNotice']>[0],
 		content: string,
+		source?: LocalNoticeSource,
 	): void;
 	clearLocalNoticesForChat(chatId: string, throughRevision?: number): void;
 	noticeRevisionForChat(chatId: string): number;
@@ -107,6 +114,7 @@ type SessionLifecycleState = Pick<
 
 type SessionConversationUiState = Pick<
 	ConversationUiPort,
+	| 'pendingAgentHandoffs'
 	| 'pendingPermissionRequests'
 	| 'previousPermissionMode'
 	| 'activateTransientFeed'
@@ -131,10 +139,14 @@ export interface SessionControllerDeps {
 	agentState: SessionAgentState;
 	lifecycle: SessionLifecycleState;
 	lifecycleForChat(chatId: string): SessionLifecycleState;
+	trackTurnReply(chatId: string): PendingTurnReply;
 	conversationUi: SessionConversationUiState;
 	startupCoordinator: SessionStartupCoordinator;
 	modelCatalog: Pick<
 		ModelCatalogStore,
+		| 'isValidated'
+		| 'apiProviderCatalog'
+		| 'syncWithServer'
 		| 'getModelForSelection'
 		| 'isLocalModel'
 		| 'selectionFor'

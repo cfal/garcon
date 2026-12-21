@@ -1,13 +1,17 @@
-import { webSocketProtocolsForAuth } from '../../common/ws-auth.js';
+import { effectiveExecutorId } from '../../contract/executors.js';
+import { webSocketProtocolsForAuth } from '../../contract/ws-auth.js';
 import {
   type AgentCatalog,
   type AgentId,
-} from '../../common/agents.js';
-import type { AgentSettingsEnvelope } from '../../common/agent-integration.js';
-import { isRecord } from '../../common/json.js';
-import type { TerminalStreamClientMessage } from '../../common/terminal.js';
-import { parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../common/ws-protocol.js';
-import type { ApiProtocol, ApiProviderCatalogEntry } from '../../common/api-providers.js';
+} from '../../contract/agents.js';
+import type { AgentSettingsEnvelope } from '../../contract/agent-integration.js';
+import { isRecord } from '../../contract/json.js';
+import { isErrorCode, type ErrorCode } from '../../contract/error-codes.js';
+import type { BrowserStreamClientMessage } from '../../contract/browser.js';
+import type { TerminalStreamClientMessage } from '../../contract/terminal.js';
+import { type BrowserPreviewReply, type BrowserPreviewRequest, parsePrimaryWsServerMessage as parseServerWsMessage, type PrimaryWsServerMessage as ServerWsMessage } from '../../contract/ws-protocol.js';
+import type { ApiProtocol, ApiProviderCatalogEntry } from '../../contract/api-providers.js';
+import { parsePermissionReview, type PermissionConfirmation } from '../../contract/permission-review.js';
 import type {
   AgentInterruptAndSendCommandRequest,
   AgentInterruptAndSendResponse,
@@ -19,6 +23,7 @@ import type {
   ForkChatCommandRequest,
   ForkChatResponse,
   ForkRunCommandRequest,
+  ForkSourceExpectation,
   ForkRunCommandResponse,
   PermissionDecisionCommandRequest,
   QueueEntryCommandResponse,
@@ -38,24 +43,24 @@ import type {
   ProjectPathPatchResponse,
   StartChatCommandRequest,
   StartChatCommandResponse,
-} from '../../common/chat-command-contracts.js';
+} from '../../contract/chat-command-contracts.js';
 import type {
   ChatListResponse,
   MarkChatsReadEntry,
   MarkChatsReadRequest,
   MarkChatsReadResponse,
-} from '../../common/chat-list.js';
+} from '../../contract/chat-list.js';
 import type {
   ChatSearchRequest,
   ChatSearchResponse,
   TranscriptSearchPhase,
   TranscriptSearchStatusResponse,
-} from '../../common/chat-search.js';
+} from '../../contract/chat-search.js';
 import {
   parseChatSnapshotResponse,
   type ChatSnapshotResponse,
-} from '../../common/chat-snapshot.js';
-import type { TransientFeedRow } from '../../common/chat-transient-feed.js';
+} from '../../contract/chat-snapshot.js';
+import type { TransientFeedRow } from '../../contract/chat-transient-feed.js';
 import {
   parseReorderChatResponse,
   parseSortChatOrderResponse,
@@ -63,37 +68,38 @@ import {
   type ReorderChatResponse,
   type SortChatOrderRequest,
   type SortChatOrderResponse,
-} from '../../common/chat-order-contracts.js';
+} from '../../contract/chat-order-contracts.js';
 import type {
   GenerateChatTitleRequest,
   GenerateChatTitleResponse,
-} from '../../common/chat-title-contracts.js';
+} from '../../contract/chat-title-contracts.js';
 import type {
   RefinePromptRequest,
   RefinePromptResponse,
-} from '../../common/prompt-refinement.js';
+} from '../../contract/prompt-refinement.js';
 import {
   normalizeScheduledPromptsSnapshot,
   normalizeCreateScheduledPromptResponse,
   type CreateScheduledPromptRequest,
   type CreateScheduledPromptResponse,
   type ScheduledPromptsSnapshot,
-} from '../../common/scheduled-prompts.js';
+} from '../../contract/scheduled-prompts.js';
 import {
   parseChatExecutionControlState,
 	type ChatExecutionControlState,
-} from '../../common/chat-execution-control.js';
+} from '../../contract/chat-execution-control.js';
 import {
   parseResendCandidates,
   parseTranscriptMessages,
   type ResendCandidate,
   type TranscriptMessage,
   type TranscriptReadPurpose,
-} from '../../common/chat-view.js';
-import type {
-  RemoteSettingsSnapshot,
-  UpdateRemoteSettingsInput,
-} from '../../common/settings.js';
+} from '../../contract/chat-view.js';
+import {
+  normalizeRemoteSettingsSnapshot,
+  type RemoteSettingsSnapshot,
+  type UpdateRemoteSettingsInput,
+} from '../../contract/settings.js';
 import {
   ChatTransientFeedMutationMessage,
   type AgentRunFailedMessage,
@@ -105,22 +111,28 @@ import {
   type ClientRequestErrorMessage,
   type ReconnectStateMessage,
   type WsPongMessage,
-} from '../../common/ws-events.js';
+} from '../../contract/ws-events.js';
 import {
   ChatReloadRequest,
   ChatSubscribeRequest,
   ReconnectStateQueryRequest,
   WsPingRequest,
   type ClientWsMessage,
-} from '../../common/ws-requests.js';
+} from '../../contract/ws-requests.js';
 import { Deferred, withTimeout } from './deferred.js';
+import { STARTUP_PREFERENCES_EXCEPTIONS, type StartupPreferencesException } from './startup-preferences-inventory.js';
+import {
+  matchesStartupSelection, StartupPreferencesObserver, StartupPreferencesRevisions, startupSelection, type SettingsPublication,
+} from './startup-preferences-observer.js';
 import { INTEGRATION_ANTHROPIC_API_KEY } from './anthropic-test-contract.js';
 import { INTEGRATION_OPENAI_API_KEY } from './openai-test-contract.js';
+import { WsProtocolOrderVerifier } from './ws-protocol-order-verifier.js';
 
 export interface HttpExchange {
   method: string;
   path: string;
   status: number;
+  errorCode?: ErrorCode;
   requestBody?: unknown;
   responseBody?: unknown;
 }
@@ -210,17 +222,21 @@ export interface GarconTestClientOptions {
   executorId?: string;
   authToken?: string | null;
   createWebSocket?: (url: string, protocols: string[]) => GarconWebSocket;
+  beforeConnect?: (client: GarconTestClient) => Promise<void>;
+  startupPreferences?: StartupPreferencesRevisions;
   redactSensitiveDiagnostics?: boolean;
   requestTimeoutMs?: number;
 }
+
+export type RequestTimeoutOptions = Pick<GarconTestClientOptions, 'requestTimeoutMs'>;
+type RequestTraceOptions = { trace?: 'omit' };
 
 export type CommittedUserInputMessage = ChatMessagesMessage;
 
 const WEB_SOCKET_OPEN = 1;
 const WEB_SOCKET_CLOSED = 3;
-// Fails a hung request before the lanes' 30 s test timeout, which would otherwise end the test
-// without naming the request or writing fixture diagnostics.
 const REQUEST_TIMEOUT_MS = 20_000;
+const BROWSER_PAGE_LOAD_TIMEOUT_MS = 45_000;
 const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
   'agentid',
   'code',
@@ -234,12 +250,15 @@ const SAFE_DIAGNOSTIC_STRING_KEYS = new Set([
   'type',
 ]);
 
-// A typed deferred or degraded history response; tests assert on the state
-// instead of a transport failure.
 export class UnavailableChatHistoryError extends Error {
   constructor(
     readonly chatId: string,
-    readonly historyState: { kind: 'deferred' | 'degraded'; errorCode?: string; retryable?: boolean },
+    readonly historyState: {
+      kind: 'deferred' | 'degraded';
+      errorCode?: string;
+      retryable?: boolean;
+      message?: string;
+    },
   ) {
     super(`Chat ${chatId} history is ${historyState.kind}`);
     this.name = 'UnavailableChatHistoryError';
@@ -255,6 +274,35 @@ export class GarconApiError extends Error {
   ) {
     super(`${method} ${path} returned ${status}: ${JSON.stringify(body)}`);
     this.name = 'GarconApiError';
+  }
+}
+
+export function httpFailureIdentity(status: number, body: unknown): {
+  status: number;
+  errorCode?: ErrorCode;
+} | undefined {
+  if (!Number.isInteger(status) || status < 300 || status > 599) return;
+  const code = isRecord(body) && body.success === false && body.errorCode;
+  return isErrorCode(code) ? { status, errorCode: code } : { status };
+}
+
+export function isDefiniteStartRefusal(error: unknown): boolean {
+  return error instanceof GarconApiError && error.path === '/api/v1/chats/start'
+    && [400, 401, 403, 404, 409, 413, 422, 429].includes(error.status);
+}
+
+export async function acceptPermissionReview<T>(
+  send: (permissionConfirmation: PermissionConfirmation | undefined) => Promise<T>,
+): Promise<T> {
+  try {
+    return await send(undefined);
+  } catch (error) {
+    const review = error instanceof GarconApiError && error.status === 409 && isRecord(error.body)
+      && error.body.errorCode === 'PERMISSION_REVIEW_REQUIRED'
+      ? parsePermissionReview(error.body.permissionReview)
+      : null;
+    if (!review) throw error;
+    return send(review.confirmation);
   }
 }
 
@@ -324,18 +372,25 @@ async function responseBody(response: Response): Promise<unknown> {
   }
 }
 
+type PreviewTicketReply = Exclude<BrowserPreviewReply, { type: 'browser-preview-retired' }>;
+
 export class GarconTestClient {
   readonly executorId: string;
   readonly #baseUrl: string;
   readonly #authToken: string | null;
   readonly #createWebSocket: (url: string, protocols: string[]) => GarconWebSocket;
   readonly #redactSensitiveDiagnostics: boolean;
-  readonly #requestTimeoutMs: number;
+  readonly #requestTimeoutMs: number | undefined;
+  readonly #startupRevisions: StartupPreferencesRevisions | undefined;
   readonly #exchanges: HttpExchange[] = [];
   readonly #eventRecords: EventRecord[] = [];
   readonly #waiters = new Set<EventWaiter>();
-  readonly #receiveTasks = new Set<Promise<void>>();
+  #receiveTail = Promise.resolve();
   #socket: GarconWebSocket | null = null;
+  #closingSocket: GarconWebSocket | null = null;
+  #socketGeneration = 0;
+  #startupPreferences: StartupPreferencesObserver | undefined;
+  readonly #tickets = new Map<string, Deferred<PreviewTicketReply>>();
   #protocolError: Error | null = null;
 
   private constructor(baseUrl: string, options: GarconTestClientOptions) {
@@ -344,12 +399,13 @@ export class GarconTestClient {
     this.#authToken = options.authToken ?? null;
     this.#createWebSocket = options.createWebSocket ?? ((url, protocols) => new WebSocket(url, protocols));
     this.#redactSensitiveDiagnostics = options.redactSensitiveDiagnostics === true;
-    this.#requestTimeoutMs = options.requestTimeoutMs ?? REQUEST_TIMEOUT_MS;
+    this.#requestTimeoutMs = options.requestTimeoutMs;
+    this.#startupRevisions = options.startupPreferences;
   }
 
   static async connect(baseUrl: string, options: GarconTestClientOptions = {}): Promise<GarconTestClient> {
     const client = new GarconTestClient(baseUrl, options);
-    await client.reconnect();
+    await client.#connectSocket(options.beforeConnect);
     return client;
   }
 
@@ -357,17 +413,24 @@ export class GarconTestClient {
     return this.#baseUrl;
   }
 
-  fetch(path: string, init: RequestInit = {}): Promise<Response> {
+  fetch(path: string, init: RequestInit = {}, options: RequestTimeoutOptions = {}): Promise<Response> {
     if (!path.startsWith('/') || path.startsWith('//')) throw new Error('Fixture requests require an app-relative path');
+    const base = new URL(this.#baseUrl);
     const url = new URL(this.#baseUrl + path);
-    if (url.origin !== new URL(this.#baseUrl).origin) throw new Error('Fixture requests must stay on the controller origin');
+    if (url.origin !== base.origin) throw new Error('Fixture requests must stay on the controller origin');
     const headers = new Headers(init.headers);
     if (this.#authToken && !headers.has('Authorization')) headers.set('Authorization', `Bearer ${this.#authToken}`);
-    const timeout = AbortSignal.timeout(this.#requestTimeoutMs);
+    const basePath = base.pathname.replace(/\/$/, '');
+    const method = (init.method ?? 'GET').toUpperCase();
+    const pageLoad = method === 'POST'
+      && (url.pathname === `${basePath}/api/v1/browser/tabs` || url.pathname === `${basePath}/api/v1/browser/tabs/navigate`);
+    const timeoutMs = options.requestTimeoutMs ?? this.#requestTimeoutMs
+      ?? (pageLoad ? BROWSER_PAGE_LOAD_TIMEOUT_MS : REQUEST_TIMEOUT_MS);
+    const timeout = AbortSignal.timeout(timeoutMs);
     const signal = init.signal ? AbortSignal.any([init.signal, timeout]) : timeout;
-    return fetch(url, { ...init, headers, signal }).catch((error: unknown) => {
+    return fetch(url, { ...init, method, headers, signal }).catch((error: unknown) => {
       if (!timeout.aborted || init.signal?.aborted) throw error;
-      throw new Error(`${init.method ?? 'GET'} ${url.pathname} did not respond within ${this.#requestTimeoutMs} ms`, { cause: error });
+      throw new Error(`${method} ${url.pathname} did not respond within ${timeoutMs} ms`, { cause: error });
     });
   }
 
@@ -401,18 +464,30 @@ export class GarconTestClient {
   }
 
   async reconnect(): Promise<void> {
+    await this.#connectSocket();
+  }
+
+  async #connectSocket(beforeConnect?: GarconTestClientOptions['beforeConnect']): Promise<void> {
     await this.#waitForReceives();
     this.assertProtocolHealthy();
     if (this.#socket && this.#socket.readyState === WEB_SOCKET_OPEN) return;
+    const startup = this.prepareSocketClose();
+    if (startup) await startup;
     const wsUrl = this.#baseUrl.replace(/^http/, 'ws') + '/ws';
+    if (beforeConnect) await beforeConnect(this);
     const socket = this.#createWebSocket(wsUrl, webSocketProtocolsForAuth(this.#authToken));
+    const order = new WsProtocolOrderVerifier(process.env.GARCON_TEST_CONTROLLER === 'original' ? 'original' : 'rust');
     this.#socket = socket;
+    this.#closingSocket = null;
+    this.#socketGeneration++;
+    this.#startupPreferences = undefined;
     const opened = new Deferred<void>();
     socket.addEventListener('open', () => opened.resolve());
     socket.addEventListener('error', () => opened.reject(new Error(`WebSocket failed to connect: ${wsUrl}`)));
     socket.addEventListener('message', (event) => {
       if (this.#socket !== socket) return;
-      this.#scheduleReceive((event as MessageEvent).data);
+      const data = (event as MessageEvent).data as string | ArrayBuffer | Blob;
+      this.#receiveTail = this.#receiveTail.then(() => this.#receiveMessage(socket, order, data));
     });
     await withTimeout(opened.promise, 10_000, () => `Timed out connecting WebSocket: ${wsUrl}`);
   }
@@ -420,24 +495,43 @@ export class GarconTestClient {
   async disconnect(): Promise<void> {
     const socket = this.#socket;
     if (!socket) return;
-    if (socket.readyState === WEB_SOCKET_CLOSED) {
-      if (this.#socket === socket) this.#socket = null;
-      return;
+    try {
+      const startup = this.prepareSocketClose();
+      if (startup) await startup;
+    } finally {
+      if (socket.readyState !== WEB_SOCKET_CLOSED) {
+        const closed = new Deferred<void>();
+        socket.addEventListener('close', () => closed.resolve(), { once: true });
+        socket.close(1000, 'integration reconnect');
+        await withTimeout(closed.promise, 5_000, () => 'Timed out closing integration WebSocket');
+      }
+      if (this.#socket === socket) {
+        this.#socket = null;
+        this.#closingSocket = null;
+        this.#startupPreferences = undefined;
+      }
     }
-    const closed = new Deferred<void>();
-    socket.addEventListener('close', () => closed.resolve(), { once: true });
-    socket.close(1000, 'integration reconnect');
-    await withTimeout(closed.promise, 5_000, () => 'Timed out closing integration WebSocket');
-    if (this.#socket === socket) this.#socket = null;
+  }
+
+  prepareSocketClose(): Promise<void> | undefined {
+    this.#closingSocket = this.#socket;
+    return this.#startupPreferences?.prepareClose();
+  }
+
+  async waitForStartupPreferences(_boundary?: StartupPreferencesException<'early'>): Promise<void> {
+    await this.#startupPreferences?.drain();
   }
 
   async close(): Promise<void> {
-    await this.disconnect();
-    await this.#waitForReceives();
-    const error = new Error('Garcon test client closed');
-    for (const waiter of this.#waiters) waiter.reject(error);
-    this.#waiters.clear();
-    this.assertProtocolHealthy();
+    try {
+      await this.disconnect();
+    } finally {
+      await this.#waitForReceives();
+      const error = new Error('Garcon test client closed');
+      for (const waiter of this.#waiters) waiter.reject(error);
+      this.#waiters.clear();
+      this.assertProtocolHealthy();
+    }
   }
 
   assertProtocolHealthy(): void {
@@ -590,14 +684,90 @@ export class GarconTestClient {
     return this.put('/api/v1/app/settings', patch);
   }
 
-  startChat(request: StartChatCommandRequest): Promise<StartChatCommandResponse> {
-    return this.post<StartChatCommandResponse>('/api/v1/chats/start', {
+  #sendStart(request: StartChatCommandRequest): Promise<StartChatCommandResponse> {
+    return this.post('/api/v1/chats/start', {
       ...(this.executorId === 'local' ? {} : { executorId: this.executorId }), ...request,
     });
   }
 
-  startDirectChat(input: DirectStartInput): Promise<StartChatCommandResponse> {
-    return this.startChat(this.directStartRequest(input));
+  startChat(request: StartChatCommandRequest, exception?: StartupPreferencesException<'raw' | 'verified-refusal'>): Promise<StartChatCommandResponse> {
+    const entry = exception ? STARTUP_PREFERENCES_EXCEPTIONS[exception] : undefined;
+    if (!this.#startupRevisions || request.origin !== 'interactive' || entry?.kind === 'raw') return this.#sendStart(request);
+    return this.#observeInteractiveStart(request, async () => {
+      const accepted = await this.#sendStart(request);
+      return { accepted, value: accepted };
+    }, entry?.kind === 'verified-refusal' ? entry.status : undefined);
+  }
+
+  startDirectChat(input: DirectStartInput, exception?: StartupPreferencesException<'raw' | 'verified-refusal'>): Promise<StartChatCommandResponse> {
+    return this.startChat(this.directStartRequest(input), exception);
+  }
+
+  observeInteractiveStart<T>(
+    request: StartChatCommandRequest,
+    send: () => Promise<{ accepted: StartChatCommandResponse | null; value: T }>,
+  ): Promise<T> {
+    return this.#observeInteractiveStart(request, send);
+  }
+
+  async #observeInteractiveStart<T>(
+    request: StartChatCommandRequest,
+    send: () => Promise<{ accepted: StartChatCommandResponse | null; value: T }>,
+    expectedRefusalStatus?: number,
+  ): Promise<T> {
+    if (request.origin !== 'interactive' || !this.#startupRevisions) return (await send()).value;
+    const observer = this.#startupObserver(this.#startupRevisions);
+    const result = await observer.observe(`start request ${request.clientRequestId}`, 1, send, ({ accepted }) => {
+      if (!accepted || accepted.status === 'duplicate') return null;
+      const selection = startupSelection(request, this.executorId, accepted);
+      return {
+        count: 1,
+        detail: { turnId: accepted.turnId, selection },
+        matches: ([snapshot]) => matchesStartupSelection(snapshot!, selection),
+      };
+    }, async (error, before) => {
+      if (isDefiniteStartRefusal(error)) return true;
+      if (expectedRefusalStatus === undefined || !(error instanceof GarconApiError) || error.status !== expectedRefusalStatus) return false;
+      const after = await withTimeout(this.#startupSettings(), 2_000, () => 'Settings refusal check timed out').catch(() => null);
+      return after?.version === before.version;
+    });
+    return result.value;
+  }
+
+  observeStartupPreferencesBatch<T>(
+    exception: StartupPreferencesException<'batch'>,
+    run: (start: (request: StartChatCommandRequest) => Promise<StartChatCommandResponse>) => Promise<T>,
+    publication: SettingsPublication,
+  ): Promise<T> {
+    const send = () => run(request => this.#sendStart(request));
+    if (!this.#startupRevisions) return send();
+    const observer = this.#startupObserver(this.#startupRevisions);
+    return observer.observe(exception, publication.count, send, () => publication, () => false);
+  }
+
+  async #startupSettings(): Promise<RemoteSettingsSnapshot> {
+    const value = await this.request<unknown>('GET', '/api/v1/app/settings');
+    const snapshot = normalizeRemoteSettingsSnapshot(value);
+    if (!snapshot) throw new Error('Cannot read startup preferences baseline: invalid settings snapshot');
+    return snapshot;
+  }
+
+  #startupObserver(revisions: StartupPreferencesRevisions): StartupPreferencesObserver {
+    const socket = this.#socket;
+    if (socket?.readyState !== WEB_SOCKET_OPEN || this.#closingSocket === socket) {
+      throw new Error('Interactive start requires an open observing socket');
+    }
+    if (this.#startupPreferences) return this.#startupPreferences;
+    const observer = this.#startupPreferences = new StartupPreferencesObserver(
+      this.#socketGeneration,
+      () => this.#startupSettings(),
+      value => JSON.stringify(redact(value, this.#redactSensitiveDiagnostics)),
+      revisions,
+    );
+    socket.addEventListener('close', () => {
+      void this.#waitForReceives().then(() => observer.closed());
+    }, { once: true });
+    return observer;
   }
 
   directStartRequest(input: DirectStartInput): StartChatCommandRequest {
@@ -648,22 +818,28 @@ export class GarconTestClient {
       clientMessageId: input.clientMessageId ?? crypto.randomUUID(),
       chatId: input.chatId,
       command: input.content,
-      handoff: {
-        expectedAgentOwnershipEpoch,
-        target: {
-          ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
-          ...(input.projectPath === undefined ? {} : { projectPath: input.projectPath }),
-          agentId: input.agent.agentId,
-          model: input.agent.provider.model,
-          apiProviderId: input.agent.provider.providerId,
-          modelEndpointId: input.agent.provider.endpointId,
-          modelProtocol: input.agent.provider.protocol,
-          permissionMode: 'default',
-          thinkingMode: 'none',
-          agentSettings: input.agent.agentSettings,
-        },
-      },
+      handoff: this.directHandoffRequest({ ...input, expectedAgentOwnershipEpoch }),
     });
+  }
+
+  directHandoffRequest(
+    input: Pick<DirectHandoffInput, 'agent' | 'executorId' | 'projectPath'> & { expectedAgentOwnershipEpoch: string },
+  ): NonNullable<AgentRunCommandRequest['handoff']> {
+    return {
+      expectedAgentOwnershipEpoch: input.expectedAgentOwnershipEpoch,
+      target: {
+        ...(input.executorId === undefined ? {} : { executorId: input.executorId }),
+        ...(input.projectPath === undefined ? {} : { projectPath: input.projectPath }),
+        agentId: input.agent.agentId,
+        model: input.agent.provider.model,
+        apiProviderId: input.agent.provider.providerId,
+        modelEndpointId: input.agent.provider.endpointId,
+        modelProtocol: input.agent.provider.protocol,
+        permissionMode: 'default',
+        thinkingMode: 'none',
+        agentSettings: input.agent.agentSettings,
+      },
+    };
   }
 
   directRunRequest(input: DirectRunInput): Omit<AgentRunCommandRequest, 'transcriptViewId'> {
@@ -686,7 +862,30 @@ export class GarconTestClient {
     return this.post<ForkChatResponse>('/api/v1/chats/fork', request);
   }
 
-  forkRunChat(request: ForkRunCommandRequest): Promise<ForkRunCommandResponse> {
+  async captureForkSource(chatId: string): Promise<ForkSourceExpectation> {
+    const { chat, transcript } = await this.getChatSnapshot(chatId);
+    const executorId = effectiveExecutorId(chat.executorId);
+    if (chat.id !== chatId || executorId !== this.executorId || transcript.availability !== 'available') {
+      throw new Error('Fork source is unavailable on the selected executor');
+    }
+    let providerRevision: number | null = null;
+    if (chat.apiProviderId) {
+      const { apiProviders } = await this.listAgentCatalog();
+      const provider = apiProviders.find(entry => entry.id === chat.apiProviderId);
+      if (!provider) throw new Error('Fork source provider is unavailable');
+      providerRevision = provider.revision;
+    }
+    return {
+      agentId: chat.agentId, agentOwnershipEpoch: chat.agentOwnershipEpoch,
+      transcriptViewId: transcript.transcriptViewId, executorId, projectPath: chat.projectPath,
+      permissionMode: chat.permissionMode, model: chat.model ?? '', apiProviderId: chat.apiProviderId,
+      modelEndpointId: chat.modelEndpointId, modelProtocol: chat.modelProtocol, providerRevision,
+    };
+  }
+
+  forkRunChat(request: Pick<ForkRunCommandRequest,
+    'sourceChatId' | 'chatId' | 'command' | 'clientRequestId' | 'clientMessageId' | 'images' | 'allowHandoffFork'
+  > & { expectedSource: ForkSourceExpectation }): Promise<ForkRunCommandResponse> {
     return this.post<ForkRunCommandResponse>('/api/v1/chats/fork-run', request);
   }
 
@@ -735,7 +934,9 @@ export class GarconTestClient {
     };
   }
 
-  async updateProjectPath(request: Pick<ProjectPathPatchRequest, 'chatId' | 'projectPath'>): Promise<ProjectPathPatchResponse> {
+  async updateProjectPath(
+    request: Pick<ProjectPathPatchRequest, 'chatId' | 'projectPath' | 'permissionConfirmation'>,
+  ): Promise<ProjectPathPatchResponse> {
     const { chat } = await this.getChatSnapshot(request.chatId);
     return this.patch<ProjectPathPatchResponse>('/api/v1/chats/project-path', {
       ...request,
@@ -775,17 +976,29 @@ export class GarconTestClient {
 
   async waitForSearchPhase(
     phases: readonly TranscriptSearchPhase[],
-    options: { timeoutMs: number },
+    options: { timeoutMs: number; matches?: (status: TranscriptSearchStatusResponse) => boolean } & RequestTraceOptions,
+  ): Promise<TranscriptSearchStatusResponse> {
+    return this.waitForSearchStatus(
+      (status) => phases.includes(status.phase) && (options.matches?.(status) ?? true),
+      `search phase ${JSON.stringify(phases)}`,
+      options,
+    );
+  }
+
+  async waitForSearchStatus(
+    matches: (status: TranscriptSearchStatusResponse) => boolean,
+    description: string,
+    options: { timeoutMs: number } & RequestTraceOptions,
   ): Promise<TranscriptSearchStatusResponse> {
     const deadline = Date.now() + options.timeoutMs;
     let last: TranscriptSearchStatusResponse | null = null;
     while (Date.now() < deadline) {
-      last = await this.get<TranscriptSearchStatusResponse>('/api/v1/chats/search/status');
-      if (phases.includes(last.phase)) return last;
+      last = await this.request<TranscriptSearchStatusResponse>('GET', '/api/v1/chats/search/status');
+      if (matches(last)) return last;
       await Bun.sleep(250);
     }
     throw new Error(
-      `Search phase ${JSON.stringify(phases)} not reached. Last: ${JSON.stringify(last)}`,
+      `Timed out waiting for ${description} to match. Last: ${JSON.stringify(last)}`,
     );
   }
 
@@ -950,7 +1163,7 @@ export class GarconTestClient {
     };
   }
 
-  async ping(): Promise<WsPongMessage> {
+  async ping(_options?: RequestTraceOptions): Promise<WsPongMessage> {
     const clientRequestId = crypto.randomUUID();
     const sentAt = Date.now();
     const afterIndex = this.markEvents();
@@ -1173,8 +1386,8 @@ export class GarconTestClient {
     return this.request<T>('GET', path);
   }
 
-  post<T>(path: string, body: unknown): Promise<T> {
-    return this.request<T>('POST', path, body);
+  post<T>(path: string, body: unknown, options?: RequestTimeoutOptions): Promise<T> {
+    return this.request<T>('POST', path, body, options);
   }
 
   put<T>(path: string, body: unknown): Promise<T> {
@@ -1197,8 +1410,8 @@ export class GarconTestClient {
     })), this.#redactSensitiveDiagnostics), null, 2);
   }
 
-  private async request<T>(method: string, path: string, body?: unknown): Promise<T> {
-    const { response, parsed } = await this.requestRaw(method, path, body);
+  private async request<T>(method: string, path: string, body?: unknown, options?: RequestTimeoutOptions): Promise<T> {
+    const { response, parsed } = await this.requestRaw(method, path, body, options);
     if (!response.ok) throw new GarconApiError(response.status, parsed, method, path);
     return parsed as T;
   }
@@ -1207,23 +1420,56 @@ export class GarconTestClient {
     method: string,
     path: string,
     body?: unknown,
+    options?: RequestTimeoutOptions,
   ): Promise<{ response: Response; parsed: unknown }> {
     const response = await this.fetch(path, {
       method,
       headers: body === undefined ? undefined : { 'content-type': 'application/json' },
       body: body === undefined ? undefined : JSON.stringify(body),
-    });
+    }, options);
     const parsed = await responseBody(response);
     this.#exchanges.push({
       method,
       path,
       status: response.status,
-      ...(body === undefined
-        ? {}
-        : { requestBody: redact(body, this.#redactSensitiveDiagnostics) }),
-      responseBody: redact(parsed, this.#redactSensitiveDiagnostics),
+      ...(this.#redactSensitiveDiagnostics
+        ? httpFailureIdentity(response.status, parsed)
+        : {
+          ...(body === undefined ? {} : { requestBody: redact(body) }),
+          responseBody: redact(parsed),
+        }),
     });
     return { response, parsed };
+  }
+
+  async previewTicket(): Promise<string> {
+    const reply = await this.requestPreviewTicket();
+    if (reply.type === 'browser-preview-ticket-refused') throw new Error(`Preview ticket refused for ${reply.retryAfterMs}ms`);
+    return reply.ticket;
+  }
+
+  async requestPreviewTicket(): Promise<PreviewTicketReply> {
+    if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Primary not connected');
+    const requestId = crypto.randomUUID();
+    const reply = new Deferred<PreviewTicketReply>();
+    this.#tickets.set(requestId, reply);
+    try {
+      this.#socket.send(JSON.stringify({ type: 'browser-preview-ticket-request', requestId } satisfies BrowserPreviewRequest));
+      return await withTimeout(reply.promise, 5000, () => 'Missing preview ticket');
+    } finally {
+      this.#tickets.delete(requestId);
+    }
+  }
+
+  openBrowserPreview(ticket: string, port?: string): WebSocket {
+    const url = new URL(this.#baseUrl.replace(/^http/, 'ws') + '/ws/browser-preview');
+    if (port) url.port = port;
+    return new WebSocket(url.href, [...webSocketProtocolsForAuth(this.#authToken), `garcon-browser-preview.${ticket}`]);
+  }
+
+  sendBrowser(message: BrowserStreamClientMessage): void {
+    if (!this.#socket || this.#socket.readyState !== WEB_SOCKET_OPEN) throw new Error('Garcon WebSocket is not connected');
+    this.#socket.send(JSON.stringify(message));
   }
 
   sendTerminal(message: TerminalStreamClientMessage): void {
@@ -1238,18 +1484,15 @@ export class GarconTestClient {
     this.#socket.send(JSON.stringify(message));
   }
 
-  #scheduleReceive(data: string | ArrayBuffer | Blob): void {
-    const task = this.#receiveMessage(data).finally(() => this.#receiveTasks.delete(task));
-    this.#receiveTasks.add(task);
-  }
-
   async #waitForReceives(): Promise<void> {
-    while (this.#receiveTasks.size > 0) {
-      await Promise.all([...this.#receiveTasks]);
-    }
+    let tail: Promise<void>;
+    do {
+      tail = this.#receiveTail;
+      await tail;
+    } while (tail !== this.#receiveTail);
   }
 
-  async #receiveMessage(data: string | ArrayBuffer | Blob): Promise<void> {
+  async #receiveMessage(socket: GarconWebSocket, order: WsProtocolOrderVerifier, data: string | ArrayBuffer | Blob): Promise<void> {
     try {
       const text = typeof data === 'string'
         ? data
@@ -1258,10 +1501,20 @@ export class GarconTestClient {
           : await data.text();
       const raw = JSON.parse(text) as unknown;
       if (!isRecord(raw)) throw new Error(`WebSocket payload is not an object: ${text}`);
+      if (raw.type === 'browser-frame') throw new Error('Browser frame on primary');
       const parsed = parseServerWsMessage(raw);
+      if (raw.type === 'browser-preview-ticket' || raw.type === 'browser-preview-ticket-refused') {
+        if (parsed?.type !== raw.type) throw new Error('Malformed preview ticket');
+        if (this.#socket === socket) this.#tickets.get(parsed.requestId)?.resolve(parsed);
+        return;
+      }
       if (!parsed) throw new Error(`Unknown or malformed WebSocket payload: ${text}`);
+      if (this.#socket === socket) {
+        if (parsed.type === 'settings-changed') this.#startupPreferences?.receive(parsed.settings);
+      }
       const index = this.#eventRecords.length;
       this.#eventRecords.push({ raw, parsed, receivedAt: Date.now() });
+      order.receive(parsed);
       for (const waiter of this.#waiters) {
         if (index >= waiter.afterIndex && waiter.predicate(parsed)) waiter.resolve(parsed);
       }

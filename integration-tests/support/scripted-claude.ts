@@ -1,7 +1,3 @@
-// Runs the real pinned Claude Code CLI with its model swapped for a script. ANTHROPIC_BASE_URL
-// points the CLI at FakeClaudeModel, so CLI behavior stays real while every model choice is
-// deterministic and no credential is required.
-
 import { constants } from 'node:fs';
 import { access } from 'node:fs/promises';
 import { FakeClaudeModel } from './fake-claude-model.js';

@@ -1,6 +1,3 @@
-// Chat-specific types for the Svelte frontend. Re-exports shared message
-// types from the canonical definitions in $shared/chat-types.
-
 export type {
 	PermissionMode,
 	ThinkingMode,

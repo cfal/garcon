@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { isRecord } from '../../../common/json.js';
+import { isRecord } from '../../../contract/json.js';
 import {
   assistantContents,
   messagesOfType,
@@ -11,16 +11,16 @@ import {
   codexExecCommandCall,
   type CodexScriptedFault,
 } from '../../support/fake-codex-model.js';
+import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForVisibleResponse } from '../../support/live-agent.js';
+import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 import { liveCodexRunRequest, liveCodexStartRequest } from '../../support/live-codex.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
 } from '../../support/scripted-codex.js';
 
-// The real pinned Codex binary runs the whole turn -- spawn, tool execution, rollout
-// persistence, app-server protocol -- while the model behind it is a deterministic script.
 describe('Codex against a scripted model', () => {
   let environment: ScriptedCodexTestEnvironment | undefined;
 
@@ -178,7 +178,7 @@ describe('Codex against a scripted model', () => {
     await withIntegrationFixture('codex-scripted-held-model', async (fixture) => {
       const chatId = fixture.newChatId();
       const cursor = fixture.client.markEvents();
-      const turn = await fixture.client.startChat(liveCodexStartRequest({
+      const turn = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: 'Wait for the held scripted response.',
@@ -212,13 +212,13 @@ describe('Codex against a scripted model', () => {
     const continuedPrompt = `Continue ${crypto.randomUUID()}.`;
     const continuedReply = `SCRIPTED_CONTINUED_${crypto.randomUUID().replaceAll('-', '')}`;
     const commandMarker = `COMMAND_${crypto.randomUUID().replaceAll('-', '')}`;
-    const commandCallId = `call_${crypto.randomUUID().replaceAll('-', '')}`;
+    const commandCallId = 'call_partial_view_command';
     testEnvironment.model.scriptTurn([codexAssistantMessage(initialReply)]);
 
     await withIntegrationFixture('codex-scripted-page-revalidation', async (fixture) => {
       const chatId = fixture.newChatId();
       const initialCursor = fixture.client.markEvents();
-      const initial = await fixture.client.startChat(liveCodexStartRequest({
+      const initial = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
         chatId,
         projectPath: fixture.dirs.project,
         command: 'Create persisted history for a continuation.',
@@ -240,11 +240,13 @@ describe('Codex against a scripted model', () => {
       ]);
       const held = testEnvironment.model.scriptHeldTurn([codexAssistantMessage(continuedReply)]);
       const continuedCursor = fixture.client.markEvents();
-      const continued = await fixture.client.runChat(liveCodexRunRequest({
+      const continuedRequest = liveCodexRunRequest({
         chatId,
         command: continuedPrompt,
         permissionMode: 'bypassPermissions',
-      }));
+      });
+      const continued = await acceptPermissionReview((permissionConfirmation) =>
+        fixture.client.runChat({ ...continuedRequest, permissionConfirmation }));
       const heldRequest = await held.requested;
       try {
         expect(heldRequest.functionCallOutputs).toHaveLength(1);
@@ -296,7 +298,7 @@ describe('Codex against a scripted model', () => {
       await withIntegrationFixture('codex-scripted-callback-failure', async (fixture) => {
         const chatId = fixture.newChatId();
         const cursor = fixture.client.markEvents();
-        const turn = await fixture.client.startChat(liveCodexStartRequest({
+        const turn = await startAndObserveStartupPreferences(fixture.client, liveCodexStartRequest({
           chatId, projectPath: fixture.dirs.project, command: 'Synthetic failing request.',
         }));
         const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });
@@ -311,6 +313,29 @@ describe('Codex against a scripted model', () => {
     } finally {
       await failing.dispose();
     }
+  }, 120_000);
+
+  test('reloads a paginated thread after a terminal project spend limit', async () => {
+    if (!environment) throw new Error('Scripted Codex environment was not initialized.');
+    const testEnvironment = environment;
+    const prompt = 'Synthetic spend limit request.';
+    const first = testEnvironment.model.requests().length;
+    testEnvironment.model.scriptFault({
+      kind: 'stream-error', code: 'project_spend_limit_exceeded', message: 'Synthetic project limit.',
+    });
+    await withIntegrationFixture('codex-scripted-spend-limit', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const cursor = fixture.client.markEvents();
+      const turn = await fixture.client.startChat(liveCodexStartRequest({
+        chatId, projectPath: fixture.dirs.project, command: prompt,
+      }));
+      const terminal = await fixture.client.waitForTurnTerminal(chatId, turn.turnId, { afterIndex: cursor });
+      expect(terminal).toMatchObject({ type: 'agent-run-failed', error: expect.stringContaining('spend limit') });
+      await fixture.client.reloadChat(chatId);
+      expect(userContents((await fixture.client.getMessages(chatId)).messages)).toContain(prompt);
+      expect(testEnvironment.model.requests().slice(first)).toHaveLength(1);
+      testEnvironment.model.assertSettled();
+    }, testEnvironment);
   }, 120_000);
 
   for (const fault of [

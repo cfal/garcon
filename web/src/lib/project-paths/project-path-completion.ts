@@ -1,4 +1,5 @@
 import { browseDirectory } from '$lib/api/files.js';
+import { dropTrailingHighSurrogate } from '$lib/utils/text-truncation.js';
 import { splitTypedDirectoryPath } from './directory-location.js';
 
 interface ProjectPathCompletionTarget {
@@ -64,7 +65,6 @@ export class ProjectPathCompletionController {
 				this.target.showBrowser = true;
 			}
 		} catch {
-			// Completion is best-effort; explicit path validation reports errors.
 		}
 	}
 }
@@ -74,5 +74,5 @@ function longestCommonPrefix(strings: string[]): string {
 	for (const value of strings.slice(1)) {
 		while (!value.startsWith(prefix)) prefix = prefix.slice(0, -1);
 	}
-	return prefix;
+	return dropTrailingHighSurrogate(prefix);
 }

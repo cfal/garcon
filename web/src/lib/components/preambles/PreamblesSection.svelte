@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { untrack } from 'svelte';
 	import { ApiError } from '$lib/api/client.js';
 	import { Button } from '$lib/components/ui/button';
 	import { getPreambles } from '$lib/context';
@@ -24,64 +25,98 @@
 		active: boolean;
 	}
 
+	type PreambleFormTarget =
+		| { kind: 'closed' }
+		| { kind: 'create' }
+		| { kind: 'edit'; preamble: Preamble; revision: number };
+
 	let { active }: Props = $props();
 	const preambles = getPreambles();
 	let query = $state('');
-	let formOpen = $state(false);
-	let editingPreamble = $state<Preamble | null>(null);
-	let editingRevision = $state<number | null>(null);
-	let removePreamble = $state<Preamble | null>(null);
+	let form = $state<PreambleFormTarget>({ kind: 'closed' });
+	let removeTarget = $state<{ preamble: Preamble; revision: number } | null>(null);
 	let removing = $state(false);
 	let removeError = $state<string | null>(null);
 	let catalogMutationBusy = $state(false);
 	let editConflict = $state(false);
 	let operationError = $state<string | null>(null);
+	let operationLocked = $derived(catalogMutationBusy || preambles.isRefreshing);
 	let normalizedQuery = $derived(query.trim());
 	let visiblePreambles = $derived(filterPreambles(preambles.preambles, query));
 	let formIsStale = $derived(
-		editingPreamble !== null &&
-			editingRevision !== null &&
+		form.kind === 'edit' &&
 			(editConflict ||
-				(preambles.snapshot !== null && preambles.snapshot.revision !== editingRevision)),
+				(preambles.snapshot !== null && preambles.snapshot.revision !== form.revision)),
 	);
 
 	$effect(() => {
 		if (!active) return;
-		void preambles.ensureLoaded().catch(() => {});
+		untrack(() => void preambles.loadInBackground());
 	});
 
 	function openCreate(): void {
-		if (catalogMutationBusy || preambles.isRefreshing) return;
-		editingPreamble = null;
-		editingRevision = null;
+		if (operationLocked) return;
+		form = { kind: 'create' };
 		editConflict = false;
 		operationError = null;
-		formOpen = true;
 	}
 
 	function openEdit(preamble: Preamble): void {
-		if (catalogMutationBusy || preambles.isRefreshing) return;
-		editingPreamble = preamble;
-		editingRevision = preambles.snapshot?.revision ?? null;
+		const revision = preambles.snapshot?.revision;
+		if (operationLocked || revision === undefined) return;
+		form = { kind: 'edit', preamble, revision };
 		editConflict = false;
 		operationError = null;
-		formOpen = true;
+	}
+
+	function closeForm(): void {
+		form = { kind: 'closed' };
+		editConflict = false;
+	}
+
+	function openRemove(preamble: Preamble): void {
+		const revision = preambles.snapshot?.revision;
+		if (operationLocked || revision === undefined) return;
+		operationError = null;
+		removeError = null;
+		removeTarget = { preamble, revision };
+	}
+
+	function closeRemove(): void {
+		removeTarget = null;
+		removeError = null;
+	}
+
+	function reportAlreadyRemoved(title: string): void {
+		closeRemove();
+		operationError = m.preambles_already_removed({ title });
 	}
 
 	async function save(definition: PreambleDefinitionInput): Promise<void> {
+		if (form.kind === 'edit' && formIsStale) {
+			editConflict = true;
+			throw new Error(m.preambles_edit_stale());
+		}
+		if (operationLocked) {
+			throw new Error(m.preambles_changed_before_write());
+		}
 		catalogMutationBusy = true;
 		try {
-			if (editingPreamble) {
-				if (editingRevision === null) throw new Error(m.preambles_edit_stale());
-				await preambles.update(editingPreamble.id, definition, editingRevision);
-			} else await preambles.create(definition);
+			if (form.kind === 'edit') {
+				await preambles.update(form.preamble.id, definition, form.revision);
+			} else if (form.kind === 'create') {
+				await preambles.create(definition);
+			}
 		} catch (error) {
-			if (
-				editingPreamble &&
-				error instanceof ApiError &&
-				error.errorCode === PREAMBLE_ERROR_CODES.revisionConflict
-			) {
-				editConflict = true;
+			if (form.kind === 'edit' && error instanceof ApiError) {
+				if (error.errorCode === PREAMBLE_ERROR_CODES.revisionConflict) {
+					editConflict = true;
+				} else if (error.errorCode === PREAMBLE_ERROR_CODES.notFound) {
+					editConflict = true;
+					throw new Error(m.preambles_already_removed({ title: form.preamble.title }), {
+						cause: error,
+					});
+				}
 			}
 			throw error;
 		} finally {
@@ -90,14 +125,34 @@
 	}
 
 	async function confirmRemove(): Promise<void> {
-		if (!removePreamble || catalogMutationBusy) return;
+		if (!removeTarget || operationLocked) return;
+		const target = removeTarget;
 		catalogMutationBusy = true;
 		removing = true;
 		removeError = null;
 		try {
-			await preambles.remove(removePreamble.id);
-			removePreamble = null;
+			await preambles.remove(target.preamble.id, target.revision);
+			closeRemove();
 		} catch (error) {
+			if (error instanceof ApiError && error.errorCode === PREAMBLE_ERROR_CODES.notFound) {
+				reportAlreadyRemoved(target.preamble.title);
+				return;
+			}
+			if (
+				removeTarget &&
+				error instanceof ApiError &&
+				error.errorCode === PREAMBLE_ERROR_CODES.revisionConflict &&
+				preambles.snapshot !== null
+			) {
+				const refreshed = preambles.snapshot.preambles.find(
+					(entry) => entry.id === target.preamble.id,
+				);
+				if (!refreshed) {
+					reportAlreadyRemoved(target.preamble.title);
+					return;
+				}
+				removeTarget = { preamble: refreshed, revision: preambles.snapshot.revision };
+			}
 			removeError = error instanceof Error ? error.message : m.preambles_remove_error();
 		} finally {
 			removing = false;
@@ -106,7 +161,7 @@
 	}
 
 	async function move(preamble: Preamble, direction: 'up' | 'down'): Promise<void> {
-		if (catalogMutationBusy || normalizedQuery) return;
+		if (operationLocked || normalizedQuery) return;
 		catalogMutationBusy = true;
 		operationError = null;
 		try {
@@ -119,7 +174,7 @@
 	}
 
 	async function setEnabled(preamble: Preamble, enabled: boolean): Promise<void> {
-		if (catalogMutationBusy || preamble.enabled === enabled) return;
+		if (operationLocked || preamble.enabled === enabled) return;
 		const revision = preambles.snapshot?.revision;
 		if (revision === undefined) return;
 		catalogMutationBusy = true;
@@ -134,6 +189,7 @@
 						? { snippetShortName: preamble.snippetShortName }
 						: {}),
 					content: preamble.content,
+					...(preamble.script ? { script: preamble.script } : {}),
 					scope: preamble.scope,
 					agentIds: preamble.agentIds,
 					tagFilter: preamble.tagFilter,
@@ -149,7 +205,8 @@
 
 	async function refresh(): Promise<void> {
 		if (catalogMutationBusy) return;
-		await preambles.refresh();
+		operationError = null;
+		await preambles.refreshInBackground();
 	}
 </script>
 
@@ -157,7 +214,7 @@
 	<div class="flex flex-wrap items-center justify-between gap-2">
 		<Button
 			onclick={openCreate}
-			disabled={!preambles.hasLoaded || catalogMutationBusy || preambles.isRefreshing}
+			disabled={!preambles.hasLoaded || operationLocked}
 		>
 			<Plus class="mr-2 h-4 w-4" />
 			{m.preambles_add()}
@@ -166,8 +223,8 @@
 			<Button
 				variant="ghost"
 				size="icon-sm"
-				onclick={() => void refresh().catch(() => {})}
-				disabled={preambles.isRefreshing || catalogMutationBusy}
+				onclick={() => void refresh()}
+				disabled={operationLocked}
 				title={m.preambles_refresh()}
 				aria-label={m.preambles_refresh()}
 			>
@@ -232,7 +289,7 @@
 			<p class="max-w-md text-sm text-muted-foreground">
 				{preambles.error ?? m.preambles_load_error()}
 			</p>
-			<Button variant="secondary" onclick={() => void preambles.ensureLoaded().catch(() => {})}>
+			<Button variant="secondary" onclick={() => void preambles.loadInBackground()}>
 				{m.preambles_retry()}
 			</Button>
 		</div>
@@ -250,20 +307,16 @@
 		</div>
 	{:else}
 		<div class="space-y-2">
-			{#each visiblePreambles as preamble (preamble.id)}
-				{@const catalogIndex = preambles.preambles.findIndex((item) => item.id === preamble.id)}
+			{#each visiblePreambles as preamble, index (preamble.id)}
 				<svelte:boundary>
 					<PreambleRow
 						{preamble}
-						index={catalogIndex}
+						{index}
 						total={preambles.preambles.length}
-						disabled={catalogMutationBusy || preambles.isRefreshing}
+						disabled={operationLocked}
 						reorderDisabled={Boolean(normalizedQuery)}
 						onEdit={() => openEdit(preamble)}
-						onRemove={() => {
-							removeError = null;
-							removePreamble = preamble;
-						}}
+						onRemove={() => openRemove(preamble)}
 						onMoveUp={() => void move(preamble, 'up')}
 						onMoveDown={() => void move(preamble, 'down')}
 						onEnabledChange={(enabled) => void setEnabled(preamble, enabled)}
@@ -279,18 +332,24 @@
 	{/if}
 </div>
 
-<PreambleFormDialog
-	open={formOpen}
-	preamble={editingPreamble}
-	isStale={formIsStale}
-	onSave={save}
-	onClose={() => (formOpen = false)}
-/>
-<PreambleRemoveDialog
-	open={removePreamble !== null}
-	preamble={removePreamble}
-	{removing}
-	error={removeError}
-	onConfirm={() => void confirmRemove()}
-	onClose={() => (removePreamble = null)}
-/>
+{#if form.kind !== 'closed'}
+	<PreambleFormDialog
+		open
+		preamble={form.kind === 'edit' ? form.preamble : null}
+		isStale={formIsStale}
+		disabled={operationLocked}
+		onSave={save}
+		onClose={closeForm}
+	/>
+{/if}
+{#if removeTarget}
+	<PreambleRemoveDialog
+		open
+		preamble={removeTarget.preamble}
+		{removing}
+		disabled={operationLocked}
+		error={removeError}
+		onConfirm={() => void confirmRemove()}
+		onClose={closeRemove}
+	/>
+{/if}

@@ -39,7 +39,6 @@ test('compiles every message without network access or a plugin cache', async ()
 
     const translations = JSON.parse(await fs.readFile(path.join(directory, 'messages/en.json'), 'utf8'));
     const messages = await import(pathToFileURL(path.join(directory, 'src/lib/paraglide/messages.js')).href);
-    // A plugin that failed to load compiles nothing, so every key must be present.
     const missing = Object.keys(translations).filter((key) => !key.startsWith('$') && typeof messages[key] !== 'function');
     expect(missing).toEqual([]);
     expect(messages.common_close({}, { locale: 'en' })).toBe(translations.common_close);

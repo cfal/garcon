@@ -108,7 +108,6 @@ export class ConversationClearController {
 			if (snapshot.transcript.transcriptViewId === request.transcriptViewId) return;
 			await this.#recoverViewReplacement(request);
 		} catch {
-			// A failed read cannot establish whether the mutation committed.
 		}
 	}
 }

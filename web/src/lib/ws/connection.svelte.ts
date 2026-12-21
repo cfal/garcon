@@ -1,7 +1,3 @@
-// Manages a single WebSocket connection with automatic reconnection,
-// a shared message log, and cooperative log trimming across multiple
-// drain consumers.
-
 import { getAuthToken } from '$lib/api/client';
 import { appPath } from '$lib/deployment/paths';
 import { isBrowserDataCurrent } from '$lib/utils/browser-data-lifetime';
@@ -10,7 +6,7 @@ import {
 	AUTH_REVOKED_CLOSE_CODE,
 	AUTH_UNAVAILABLE_CLOSE_CODE,
 } from '$shared/ws-auth';
-import type { PrimaryWsClientMessage } from '$shared/ws-protocol';
+import { isBrowserPreviewControlType, type PrimaryWsClientMessage } from '$shared/ws-protocol';
 import { createRandomId } from '$lib/utils/random-id';
 import { reconnectDelayMs } from './reconnect-policy';
 import { WsRequestError } from './ws-request-error';
@@ -18,11 +14,12 @@ import {
 	parseServerWsMessage,
 	WsPongMessage,
 	type ChatProcessingSnapshotResult,
+	type EventKey,
+	type ServerWsMessage,
 } from '$shared/ws-events';
 
 const HEARTBEAT_INTERVAL_MS = 15_000;
 const HEARTBEAT_TIMEOUT_MS = 6_000;
-// Resume checks bound the wait on sockets silently lost during mobile suspension.
 const RESUME_PROBE_TIMEOUT_MS = 1_500;
 const HEARTBEAT_JITTER_MS = 1_500;
 const CONNECTION_STABILITY_MS = 10_000;
@@ -30,6 +27,8 @@ const CONNECT_ATTEMPT_DEDUPE_MS = 2_000;
 const CONNECT_ATTEMPT_TIMEOUT_MS = 10_000;
 const RESUME_CONNECT_TIMEOUT_MS = 3_000;
 const FAST_RECOVERY_TIMEOUTS = 2;
+const MAX_MESSAGE_LOG_LENGTH = 2048;
+const MESSAGE_LOG_TRIM_BATCH = 512;
 
 export interface WsMessage {
 	data: Record<string, unknown>;
@@ -50,6 +49,7 @@ export type WsConnectionIssue =
 	| 'connect-timeout'
 	| 'connect-threw'
 	| 'missing-auth'
+	| 'workspace-inactive'
 	| 'manual-disconnect';
 
 export interface WsConnectionStatus {
@@ -62,7 +62,6 @@ export interface WsConnectionStatus {
 	lastDisconnectedAt: number | null;
 }
 
-/** Cursor reference registered by each drain consumer. */
 export interface DrainCursor {
 	current: number;
 }
@@ -72,9 +71,7 @@ export type ChatProcessingSnapshotSource =
 
 export interface WsMessageContext {
 	readonly processingSnapshotSource?: ChatProcessingSnapshotSource;
-	/** Monotonic request start retained locally, not echoed from the wire. */
 	readonly requestStartedAt?: number;
-	/** Monotonic socket-attempt start, retained even when open or message events are delayed. */
 	readonly connectionStartedAt?: number;
 }
 
@@ -83,6 +80,14 @@ export type WsMessageConsumer = (
 	context: WsMessageContext,
 ) => boolean;
 export type WsConnectionListener = (connected: boolean) => void;
+type MessageOf<T extends EventKey> = Extract<ServerWsMessage, { type: T }>;
+type MessageListener = (message: ServerWsMessage) => void;
+
+function isMessageType<T extends EventKey>(message: ServerWsMessage, type: T): message is MessageOf<T> {
+	return message.type === type;
+}
+
+export type WsPushEvents = Pick<WsConnection, 'onMessageType'>;
 
 export interface PrimaryWsConnectionPort {
 	readonly isConnected: boolean;
@@ -91,10 +96,18 @@ export interface PrimaryWsConnectionPort {
 	onConnectionChange(listener: WsConnectionListener): () => void;
 }
 
+export interface BrowserPreviewParent {
+	isCurrent(): boolean;
+	probeHeartbeat(): void;
+	open(ticket: string): WebSocket;
+}
+
+export interface PairedConnectionPort extends PrimaryWsConnectionPort {
+	readonly browserPreviewParent: BrowserPreviewParent | null;
+}
+
 export interface WsRequestProgress {
-	/** Frame type that reports progress for the request's clientRequestId. */
 	readonly type: string;
-	/** Fails the request once neither progress nor a response arrives for this long. */
 	readonly idleTimeoutMs: number;
 	readonly onProgress: (data: Record<string, unknown>) => void;
 }
@@ -125,10 +138,6 @@ const INITIAL_CONNECTION_STATUS: WsConnectionStatus = {
 
 function buildWebSocketUrl(): string {
 	const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-	// We append a timestamp to the URL to bust the browser cache.
-	// This is specifically required for mobile Safari, which can otherwise aggressively
-	// cache the 101 Switching Protocols response and refuse to establish a new WebSocket
-	// connection if the tab was suspended or encountered a momentary connection drop.
 	const params = new URLSearchParams({ v: String(Date.now()) });
 	return `${protocol}//${window.location.host}${appPath('/ws')}?${params.toString()}`;
 }
@@ -138,6 +147,10 @@ function generateRequestId() {
 }
 
 export class WsConnection {
+	#browserPreviewParent: BrowserPreviewParent | null = null;
+	get browserPreviewParent(): BrowserPreviewParent | null {
+		return this.#browserPreviewParent;
+	}
 	#ws: WebSocket | null = null;
 	#activeSocket: WebSocket | null = null;
 	#messageLog: WsMessage[] = [];
@@ -147,12 +160,13 @@ export class WsConnection {
 
 	#cursors = new Set<DrainCursor>();
 	#trimOffset = 0;
+	#warnedLogOverflow = false;
 	#reconnectTimeout: ReturnType<typeof setTimeout> | null = null;
 	#connectTimeout: ReturnType<typeof setTimeout> | null = null;
 	#stabilityTimeout: ReturnType<typeof setTimeout> | null = null;
 	#reconnectAttempts = 0;
 	#destroyed = false;
-	#authPaused = false;
+	#pauseReason: 'missing-auth' | 'workspace-inactive' | null = null;
 	#pendingResumeReason: 'visibility-visible' | 'browser-online' | null = null;
 	#recoveryTimeouts: number | null = null;
 	onAuthFailure: ((token: string | null, code: number) => void) | null = null;
@@ -173,6 +187,7 @@ export class WsConnection {
 	#lastInboundAt: number | null = null;
 	#connectStartedAt: number | null = null;
 	#messageConsumers = new Set<WsMessageConsumer>();
+	#messageListeners = new Map<string, Set<MessageListener>>();
 	#connectionListeners = new Set<WsConnectionListener>();
 	#authDisabled = false;
 	#hasEverConnected = false;
@@ -202,7 +217,7 @@ export class WsConnection {
 				this.#resumeConnection('browser-online');
 			};
 			this.#offlineHandler = () => {
-				if (!this.#destroyed) {
+				if (!this.#destroyed && this.#pauseReason !== 'workspace-inactive') {
 					this.#forceReconnect('browser-offline', { reconnectNow: false });
 				}
 			};
@@ -215,7 +230,7 @@ export class WsConnection {
 
 	connect(token: string | null, authDisabled = false): void {
 		if (this.#destroyed || !isBrowserDataCurrent()) return;
-		this.#authPaused = false;
+		this.#pauseReason = null;
 		this.#authDisabled = authDisabled;
 
 		if (!token && !authDisabled) {
@@ -235,7 +250,6 @@ export class WsConnection {
 			return;
 		}
 
-		// Closes any existing socket before opening a new one.
 		this.#closeExisting({ rejectPending: true });
 
 		const reason = this.#pendingResumeReason ?? this.#nextConnectReason;
@@ -261,9 +275,24 @@ export class WsConnection {
 				const now = Date.now();
 				this.#lastInboundAt = now;
 				this.#connectStartedAt = null;
-				this.#setConnected(true);
 				this.#hasEverConnected = true;
 				this.#ws = websocket;
+				const isCurrent = () =>
+					this.#ws === websocket &&
+					websocket.readyState === WebSocket.OPEN &&
+					isBrowserDataCurrent();
+				this.#browserPreviewParent = {
+					isCurrent,
+					probeHeartbeat: () => {
+						if (isCurrent()) void this.#sendHeartbeat();
+					},
+					open: (ticket) =>
+						new WebSocket(`${wsUrl.split('?')[0]}/browser-preview`, [
+							...webSocketProtocolsForAuth(token),
+							`garcon-browser-preview.${ticket}`,
+						]),
+				};
+				this.#setConnected(true);
 				this.#setConnectionStatus({
 					phase: 'connected',
 					reason: null,
@@ -281,9 +310,11 @@ export class WsConnection {
 				this.#lastInboundAt = Date.now();
 				try {
 					const data = JSON.parse(event.data as string) as Record<string, unknown>;
+					if (isBrowserPreviewControlType(data.type)) {
+						this.#consumeMessage(data, { connectionStartedAt });
+						return;
+					}
 
-					// Applies synchronous consumers before resolving correlated requests.
-					// Correlated responses are never dispatched to the event router.
 					const rid = data.clientRequestId as string | undefined;
 					if (rid && this.#pendingRequests.has(rid)) {
 						const pending = this.#pendingRequests.get(rid)!;
@@ -314,7 +345,16 @@ export class WsConnection {
 					if (this.#consumeMessage(data, { connectionStartedAt })) return;
 
 					this.#messageLog.push({ data, timestamp: Date.now() });
+					if (this.#messageLog.length > MAX_MESSAGE_LOG_LENGTH) {
+						this.#messageLog.splice(0, MESSAGE_LOG_TRIM_BATCH);
+						this.#trimOffset += MESSAGE_LOG_TRIM_BATCH;
+						if (!this.#warnedLogOverflow) {
+							this.#warnedLogOverflow = true;
+							console.warn('WebSocket message buffer exceeded its limit; dropped oldest frames');
+						}
+					}
 					this.messageVersion++;
+					this.#publishMessage(data);
 				} catch (error) {
 					console.error('Error parsing WebSocket message:', error);
 				}
@@ -322,8 +362,6 @@ export class WsConnection {
 
 			websocket.onclose = (event) => {
 				if (!this.#isCurrentSocket(websocket)) return;
-				// An opaque upgrade failure needs an auth probe; an established socket
-				// lost during suspension can authenticate directly on its next upgrade.
 				if (
 					!this.#authDisabled &&
 					this.onAuthFailure &&
@@ -331,7 +369,7 @@ export class WsConnection {
 						event.code === AUTH_UNAVAILABLE_CLOSE_CODE ||
 						(event.code === 1006 && this.#ws !== websocket))
 				) {
-					this.pauseForAuth();
+					this.pause('missing-auth');
 					this.onAuthFailure(token, event.code);
 					return;
 				}
@@ -376,20 +414,20 @@ export class WsConnection {
 		}
 	}
 
-	pauseForAuth(): void {
-		this.#authPaused = true;
+	pause(reason: 'missing-auth' | 'workspace-inactive'): void {
+		this.#pauseReason = reason;
 		this.#closeExisting({ rejectPending: true });
-		this.#rejectAllWaiters('Authentication is unavailable');
-		this.#setConnectionStatus({ phase: 'idle', reason: 'missing-auth', nextRetryAt: null });
+		this.#rejectAllWaiters(reason === 'missing-auth' ? 'Authentication is unavailable' : 'Workspace is inactive');
+		this.#setConnectionStatus({ phase: 'idle', reason, nextRetryAt: null });
 	}
 
 	resumeForAuth(token: string | null, authDisabled = false): void {
-		if (this.#authPaused) this.connect(token, authDisabled);
+		if (this.#pauseReason === 'missing-auth') this.connect(token, authDisabled);
 	}
 
 	retryAfterAuthProbe(): void {
-		if (!this.#authPaused || this.#destroyed) return;
-		this.#authPaused = false;
+		if (this.#pauseReason !== 'missing-auth' || this.#destroyed) return;
+		this.#pauseReason = null;
 		if (this.#pendingResumeReason && document.visibilityState !== 'hidden') {
 			this.#connectNow(this.#pendingResumeReason);
 			return;
@@ -413,6 +451,7 @@ export class WsConnection {
 		this.#rejectAllPending();
 		this.#closeExisting({ rejectPending: false });
 		this.#messageConsumers.clear();
+		this.#messageListeners.clear();
 		this.#connectionListeners.clear();
 		this.#trimOffset += this.#messageLog.length;
 		this.#messageLog.length = 0;
@@ -442,6 +481,7 @@ export class WsConnection {
 	}
 
 	#setConnected(connected: boolean): void {
+		if (!connected) this.#browserPreviewParent = null;
 		if (this.isConnected === connected) return;
 		this.isConnected = connected;
 		for (const listener of [...this.#connectionListeners]) {
@@ -485,8 +525,6 @@ export class WsConnection {
 		this.#scheduleReconnect(reason, episodeId);
 	}
 
-	/** Returns a promise that resolves when the WebSocket is connected.
-	 *  Resolves immediately if already connected. Rejects on timeout or destroy. */
 	waitForConnection(timeoutMs = 10_000): Promise<void> {
 		if (this.isConnected) return Promise.resolve();
 		if (this.#destroyed) return Promise.reject(new Error('WebSocket destroyed'));
@@ -502,9 +540,8 @@ export class WsConnection {
 		});
 	}
 
-	/** Sends a JSON-serializable message. Returns true if sent. */
 	sendMessage(msg: unknown): boolean {
-		if (this.#authPaused || !isBrowserDataCurrent()) return false;
+		if (this.#pauseReason || !isBrowserDataCurrent()) return false;
 		const socket = this.#ws;
 		if (socket && socket.readyState === WebSocket.OPEN) {
 			socket.send(JSON.stringify(msg));
@@ -519,20 +556,30 @@ export class WsConnection {
 		return () => this.#messageConsumers.delete(consumer);
 	}
 
+	onMessageType<T extends EventKey>(type: T, listener: (message: MessageOf<T>) => void): () => void {
+		const dispatch: MessageListener = (message) => {
+			if (isMessageType(message, type)) listener(message);
+		};
+		const listeners = this.#messageListeners.get(type) ?? new Set<MessageListener>();
+		this.#messageListeners.set(type, listeners);
+		listeners.add(dispatch);
+		return () => {
+			listeners.delete(dispatch);
+			if (!listeners.size && this.#messageListeners.get(type) === listeners) {
+				this.#messageListeners.delete(type);
+			}
+		};
+	}
+
 	onConnectionChange(listener: WsConnectionListener): () => void {
 		this.#connectionListeners.add(listener);
 		return () => this.#connectionListeners.delete(listener);
 	}
 
-	/** Sends a request and returns a Promise resolved by a matching clientRequestId response. */
 	sendRequest<T = Record<string, unknown>>(msg: object, timeoutMs = 10_000): Promise<T> {
 		return this.#sendRequest<T>(msg, timeoutMs, {}, null).response;
 	}
 
-	/**
-	 * Sends a long-running request whose liveness comes from correlated progress
-	 * frames instead of a fixed deadline.
-	 */
 	sendProgressRequest<T = Record<string, unknown>>(
 		msg: object,
 		progress: WsRequestProgress,
@@ -598,7 +645,6 @@ export class WsConnection {
 		return parsed.processing;
 	}
 
-	/** Registers a drain cursor for cooperative trimming. Returns a cleanup function. */
 	registerCursor(cursor: DrainCursor): () => void {
 		this.#cursors.add(cursor);
 		return () => {
@@ -690,6 +736,21 @@ export class WsConnection {
 		return false;
 	}
 
+	#publishMessage(data: Record<string, unknown>): void {
+		if (typeof data.type !== 'string') return;
+		const listeners = this.#messageListeners.get(data.type);
+		if (!listeners?.size) return;
+		const message = parseServerWsMessage(data);
+		if (!message) return;
+		for (const listener of [...listeners]) {
+			try {
+				listener(message);
+			} catch (error) {
+				console.error('WebSocket message listener failed:', error);
+			}
+		}
+	}
+
 	#scheduleHeartbeat(delayMs: number): void {
 		this.#clearHeartbeatTimer();
 		if (this.#destroyed || !this.isConnected) return;
@@ -699,8 +760,6 @@ export class WsConnection {
 		}, delayMs);
 	}
 
-	// One missed pong can be a briefly busy server; only a second consecutive
-	// miss, with nothing else received meanwhile, treats the socket as dead.
 	async #sendHeartbeat(retryingMissedPong = false): Promise<void> {
 		if (this.#heartbeatInFlight || !this.isConnected || this.#destroyed) return;
 		const generation = this.#heartbeatGeneration;
@@ -731,7 +790,6 @@ export class WsConnection {
 		const generation = this.#heartbeatGeneration;
 		this.#visibilityProbeInFlight = true;
 		try {
-			// A visibility repair must not reuse an older scheduled heartbeat snapshot.
 			await this.#requestProcessingSnapshot('visibility', RESUME_PROBE_TIMEOUT_MS);
 			if (generation !== this.#heartbeatGeneration) return;
 			this.#visibilityProbeInFlight = false;
@@ -752,11 +810,10 @@ export class WsConnection {
 	}
 
 	#resumeConnection(reason: 'visibility-visible' | 'browser-online'): void {
-		if (this.#destroyed || document.visibilityState === 'hidden') return;
-		// A foreground or network restoration starts a fresh retry budget.
+		if (this.#destroyed || this.#pauseReason === 'workspace-inactive' || document.visibilityState === 'hidden') return;
 		this.#reconnectAttempts = 0;
 		this.#setConnectionStatus({ reconnectAttempt: 0 });
-		if (this.#authPaused) {
+		if (this.#pauseReason === 'missing-auth') {
 			this.#recoveryTimeouts ??= 0;
 			this.#pendingResumeReason = reason;
 			return;
@@ -787,7 +844,7 @@ export class WsConnection {
 	}
 
 	#connectNow(reason: WsConnectionIssue): void {
-		if (this.#destroyed || this.#authPaused) return;
+		if (this.#destroyed || this.#pauseReason) return;
 		if (
 			this.#activeSocket?.readyState === WebSocket.CONNECTING &&
 			this.#connectStartedAt !== null &&
@@ -810,7 +867,7 @@ export class WsConnection {
 		reason: WsConnectionIssue = 'socket-close',
 		episodeId = this.#currentEpisodeId,
 	): void {
-		if (this.#destroyed || this.#authPaused) return;
+		if (this.#destroyed || this.#pauseReason) return;
 		this.#clearReconnectTimeout();
 		if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
 			const currentPhase = this.connectionStatus.phase;
@@ -860,12 +917,10 @@ export class WsConnection {
 
 	#scheduleConnectTimeout(socket: WebSocket): void {
 		this.#clearConnectTimeout();
-		// Fast recovery has a bounded budget so a slow but working handshake can finish.
 		const timeoutMs =
 			this.#recoveryTimeouts !== null && this.#recoveryTimeouts < FAST_RECOVERY_TIMEOUTS
 				? RESUME_CONNECT_TIMEOUT_MS
 				: CONNECT_ATTEMPT_TIMEOUT_MS;
-		// Overlapping resume signals shorten the deadline without extending the attempt.
 		const remainingMs = Math.max(0, timeoutMs - (Date.now() - this.#connectStartedAt!));
 		this.#connectTimeout = setTimeout(() => {
 			this.#connectTimeout = null;

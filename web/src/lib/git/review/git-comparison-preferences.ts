@@ -159,7 +159,6 @@ export class LocalGitComparisonPreferences implements GitComparisonPreferences {
 		try {
 			this.persistence.write(JSON.stringify(persistedRecord));
 		} catch {
-			// Comparison loading remains available when browser storage is unavailable.
 		}
 	}
 }

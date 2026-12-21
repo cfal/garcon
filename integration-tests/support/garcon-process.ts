@@ -1,14 +1,20 @@
 import { mkdir } from 'node:fs/promises';
+import { createConnection } from 'node:net';
 import { join } from 'node:path';
 import { BoundedLog } from './bounded-log.js';
 import { Deferred, withTimeout } from './deferred.js';
 import { fixtureAuthToken, prepareFixtureAuth } from './fixture-auth.js';
+import { linuxUptimeTicks } from './fixture-strays.js';
+import { managedLocalWorkers } from './process-probes.js';
+import { recordSuiteLaunch } from './suite-launch-evidence.js';
+import { requireRustTestBinary } from './rust-test-binary.js';
 
 const SERVER_READY_PATTERN = /Started at (http:\/\/[^\s]+)/;
 const LOG_CAPACITY = 2_000;
 
 export interface GarconProcessOptions {
   repoRoot: string;
+  controllerBinary?: string;
   configDir: string;
   workspaceDir: string;
   workspaceName?: string;
@@ -19,9 +25,42 @@ export interface GarconProcessOptions {
   redactEnvironmentValues?: boolean;
   authentication?: 'existing';
   port?: number;
+  probeListener?: boolean;
+  onListenerReady?: (baseUrl: string) => void;
+  requestShutdown?: () => Promise<void>;
+  launchPrefix?: readonly string[];
+  onLogLine?: (line: string) => void;
 }
 
 type GarconChild = Bun.Subprocess<'ignore', 'pipe', 'pipe'>;
+export type FixtureStop = 'windows-ipc-forced';
+export interface ProcessLogLine {
+  text: string;
+  receivedAt: number;
+}
+
+export class ProcessLog {
+  readonly #recent = new BoundedLog<ProcessLogLine>(LOG_CAPACITY);
+  readonly #browserPhases = new BoundedLog<ProcessLogLine>(128);
+
+  push(line: ProcessLogLine): void {
+    this.#recent.push(line);
+    if (/^\[stdout\] \[browser-(controller|worker)\] phase=/.test(line.text)) this.#browserPhases.push(line);
+  }
+
+  values(): readonly ProcessLogLine[] {
+    const recent = this.#recent.values();
+    const phases = this.#browserPhases.values();
+    if (!phases.length) return recent;
+    const included = new Set(recent);
+    return [...phases.filter(line => !included.has(line)), ...recent];
+  }
+}
+
+export function formatProcessLogs(lines: readonly ProcessLogLine[]): string[] {
+  return lines.map(({ text, receivedAt }) => `[recv ${new Date(receivedAt).toISOString()}] ${text}`);
+}
+
 const SENSITIVE_ENVIRONMENT_NAME =
   /(?:api[_-]?key|auth[_-]?token|credential|password|secret|token)/i;
 
@@ -61,49 +100,125 @@ export async function pumpLines(
   stream: ReadableStream<Uint8Array>,
   channel: 'stdout' | 'stderr',
   onText: (text: string) => void,
-  onLine: (line: string) => void,
+  onLine: (line: string, receivedAt: number) => void,
 ): Promise<void> {
   const reader = stream.getReader();
   const decoder = new TextDecoder();
   let pending = '';
+  let receivedAt = 0;
   try {
     while (true) {
       const { done, value } = await reader.read();
       if (done) break;
+      receivedAt = Date.now();
       const text = decoder.decode(value, { stream: true });
       onText(text);
       pending += text;
       let newline = pending.indexOf('\n');
       while (newline >= 0) {
         const line = pending.slice(0, newline).replace(/\r$/, '');
-        onLine(`[${channel}] ${line}`);
+        onLine(`[${channel}] ${line}`, receivedAt);
         pending = pending.slice(newline + 1);
         newline = pending.indexOf('\n');
       }
     }
     pending += decoder.decode();
-    if (pending) onLine(`[${channel}] ${pending.replace(/\r$/, '')}`);
+    if (pending) onLine(`[${channel}] ${pending.replace(/\r$/, '')}`, receivedAt);
   } finally {
     reader.releaseLock();
   }
 }
 
+export async function forceWindowsIpcTeardown(
+  child: GarconChild, role: 'controller' | 'executor', configDir: string, expectExit: () => void,
+): Promise<void> {
+  try {
+    await verifyWindowsIpcTeardown(child, role, configDir, expectExit);
+  } finally {
+    if (child.exitCode === null && child.signalCode === null) {
+      expectExit();
+      child.kill();
+      await withTimeout(child.exited, 10_000, () => `Windows ${role} remained after emergency fixture cleanup`);
+    }
+  }
+}
+
+async function verifyWindowsIpcTeardown(
+  child: GarconChild, role: 'controller' | 'executor', configDir: string, expectExit: () => void,
+): Promise<void> {
+  const probe = process.env.GARCON_TEST_RUST_CLI_PROBE;
+  if (!probe) throw new Error('Windows IPC forced teardown requires GARCON_TEST_RUST_CLI_PROBE');
+  if (child.exitCode !== null || child.signalCode !== null) {
+    throw new Error(`${role} PID ${child.pid} exited before Windows IPC forced teardown`);
+  }
+  const watcher = Bun.spawn([probe, 'windows-forced-teardown', String(child.pid), configDir, role], {
+    stdin: 'pipe', stdout: 'pipe', stderr: 'pipe',
+  });
+  const ready = new Deferred<void>();
+  let verified = false;
+  const output = pumpLines(watcher.stdout, 'stdout', () => {}, line => {
+    const event = JSON.parse(line.slice('[stdout] '.length));
+    if (event.pid !== child.pid || (event.phase !== 'ready' && event.phase !== 'released')) {
+      throw new Error(`Unexpected Windows IPC teardown observation: ${line}`);
+    }
+    if (event.phase === 'ready') ready.resolve(undefined);
+    else verified = event.descendantsRemaining === 0 && typeof event.oldGeneration === 'string'
+      && typeof event.newGeneration === 'string' && event.oldGeneration !== event.newGeneration;
+    console.log(`Windows ${role} IPC forced teardown ${JSON.stringify(event)}`);
+  });
+  const settled = Promise.all([watcher.exited, new Response(watcher.stderr).text(), output]).then(([status, stderr]) => {
+    if (status !== 0 || !verified) throw new Error(`Windows ${role} IPC forced teardown could not verify exit and rebind (${status}): ${stderr}`);
+  });
+  try {
+    await withTimeout(Promise.race([ready.promise, settled.then(() => {
+      throw new Error(`Windows ${role} IPC teardown watcher finished before observing the live process`);
+    })]), 10_000, () => `Windows ${role} IPC teardown watcher did not observe the live process`);
+    if (child.exitCode !== null || child.signalCode !== null) {
+      throw new Error(`${role} PID ${child.pid} exited before Windows IPC termination was requested`);
+    }
+    expectExit();
+    watcher.stdin.write('terminate\n');
+    watcher.stdin.end();
+    const exited = child.exited.then(status => console.log(`Windows ${role} IPC forced teardown PID ${child.pid} exited with status ${status}`));
+    await withTimeout(Promise.all([exited, settled]), 20_000, () => `Windows ${role} IPC forced teardown timed out`);
+  } finally {
+    if (watcher.exitCode === null && watcher.signalCode === null) watcher.kill();
+    await withTimeout(watcher.exited, 10_000, () => `Windows ${role} IPC teardown watcher did not exit`);
+  }
+}
+
+export function controllerLaunch(repoRoot: string, binary = process.env.GARCON_TEST_RUST_CONTROLLER_BINARY) {
+  const controller = process.env.GARCON_TEST_CONTROLLER ?? 'rust';
+  if (controller !== 'rust') throw new Error(`Unknown controller: ${controller}`);
+  return {
+    controller,
+    command: [requireRustTestBinary(repoRoot, binary, 'garcon-controller')],
+  };
+}
+
 export class GarconProcess {
   readonly #child: GarconChild;
-  readonly #logs = new BoundedLog<string>(LOG_CAPACITY);
+  readonly #logs = new ProcessLog();
   readonly #stdoutPump: Promise<void>;
   readonly #stderrPump: Promise<void>;
   #baseUrl = '';
+  #startedAt = 0;
+  #listenerTiming: { spawnedAt: number; probedAt: number } | undefined;
   #authToken: string | null = null;
   #credentials: { username: string; password: string } | null = null;
   #expectedExit = false;
   #unexpectedExit: string | null = null;
   #exitCode: number | null = null;
+  #crashedAtTicks: number | null = null;
+  #localWorkerPids: readonly number[] = [];
 
   private constructor(
     child: GarconChild,
-    ready: Deferred<string>,
+    ready: Deferred<{ baseUrl: string; startedAt: number }>,
     redactedEnvironment: Record<string, string>,
+    private readonly configDir: string,
+    private readonly requestShutdown: (() => Promise<void>) | undefined,
+    onLogLine?: (line: string) => void,
   ) {
     this.#child = child;
     let readinessText = '';
@@ -113,11 +228,13 @@ export class GarconProcess {
       if (match) {
         const clientUrl = new URL(match[1]);
         clientUrl.hostname = '127.0.0.1';
-        ready.resolve(clientUrl.href.replace(/\/$/, ''));
+        ready.resolve({ baseUrl: clientUrl.href.replace(/\/$/, ''), startedAt: performance.now() });
       }
     };
-    const captureLine = (line: string) => {
-      this.#logs.push(redactSensitiveEnvironmentText(line, redactedEnvironment));
+    const captureLine = (line: string, receivedAt: number) => {
+      const safeLine = redactSensitiveEnvironmentText(line, redactedEnvironment);
+      this.#logs.push({ text: safeLine, receivedAt });
+      onLogLine?.(safeLine);
     };
     this.#stdoutPump = pumpLines(child.stdout, 'stdout', inspectText, captureLine);
     this.#stderrPump = pumpLines(child.stderr, 'stderr', inspectText, captureLine);
@@ -131,21 +248,23 @@ export class GarconProcess {
   }
 
   static async start(options: GarconProcessOptions): Promise<GarconProcess> {
-    const ready = new Deferred<string>();
+    const ready = new Deferred<{ baseUrl: string; startedAt: number }>();
+    const launch = controllerLaunch(options.repoRoot, options.controllerBinary);
     const environment = isolatedEnvironment(options.homeDir, options.environment);
     await mkdir(environment.TMPDIR, { recursive: true });
     const credentials = options.authentication === 'existing' ? null : await prepareFixtureAuth(options.configDir);
     const workspaceArguments = options.workspaceName
       ? ['--workspace', options.workspaceName]
       : ['--workspace-dir', options.workspaceDir];
+    const spawnedAt = performance.now();
     const child = Bun.spawn({
       cmd: [
-        process.execPath,
-        'server/main.ts',
+        ...(options.launchPrefix ?? []),
+        ...launch.command,
         '--port',
         String(options.port ?? 0),
         '--bind-address',
-        '0.0.0.0',
+        '127.0.0.1',
         '--config-dir',
         options.configDir,
         ...workspaceArguments,
@@ -162,16 +281,36 @@ export class GarconProcess {
       child,
       ready,
       options.redactEnvironmentValues ? options.environment ?? {} : {},
+      options.configDir,
+      options.requestShutdown,
+      options.onLogLine,
     );
 
     try {
-      instance.#baseUrl = await withTimeout(
+      await recordSuiteLaunch('controller', launch.controller);
+      const started = await withTimeout(
         ready.promise,
         options.startupTimeoutMs ?? 20_000,
         () => `Timed out waiting for Garcon startup.\n${instance.describeLogs()}`,
       );
+      instance.#baseUrl = started.baseUrl;
+      instance.#startedAt = started.startedAt;
+      if (options.probeListener) {
+        const { hostname, port } = new URL(started.baseUrl);
+        const socket = createConnection({ host: hostname, port: Number(port) || 80 });
+        try {
+          await withTimeout(new Promise<void>((resolve, reject) => {
+            socket.once('connect', resolve);
+            socket.once('error', reject);
+          }), options.startupTimeoutMs ?? 20_000, () => 'Timed out probing the Garcon listener.');
+          instance.#listenerTiming = { spawnedAt, probedAt: performance.now() };
+        } finally {
+          socket.destroy();
+        }
+      }
       if (credentials) instance.#authToken = await fixtureAuthToken(instance.#baseUrl, credentials);
       instance.#credentials = credentials;
+      if (process.platform === 'linux') instance.#localWorkerPids = await managedLocalWorkers(child.pid);
       return instance;
     } catch (error) {
       await instance.#terminateAfterStartupFailure();
@@ -181,6 +320,14 @@ export class GarconProcess {
 
   get baseUrl(): string {
     return this.#baseUrl;
+  }
+
+  get startedAt(): number {
+    return this.#startedAt;
+  }
+
+  get listenerTiming() {
+    return this.#listenerTiming;
   }
 
   get authToken(): string | null {
@@ -193,20 +340,48 @@ export class GarconProcess {
     return this.#exitCode === null ? this.#child.pid : null;
   }
 
+  get localWorkerPids(): readonly number[] {
+    return this.#localWorkerPids;
+  }
+
+  get localWorkerPid(): number {
+    if (process.platform !== 'linux') throw new Error('Managed Local worker PIDs are only found through /proc on Linux');
+    const [pid, ...others] = this.#localWorkerPids;
+    if (pid === undefined || others.length > 0) {
+      throw new Error(`Expected one managed Local worker, found ${this.#localWorkerPids.length}`);
+    }
+    return pid;
+  }
+
   get logs(): readonly string[] {
-    return this.#logs.values();
+    return this.#logs.values().map(({ text }) => text);
+  }
+
+  get diagnosticLogs(): readonly string[] {
+    return formatProcessLogs(this.#logs.values());
+  }
+
+  get crashedAtTicks(): number | null {
+    return this.#crashedAtTicks;
   }
 
   get isRunning(): boolean {
     return this.#exitCode === null;
   }
 
-  async stop(): Promise<void> {
+  async stop(mode?: FixtureStop): Promise<void> {
+    if (mode === 'windows-ipc-forced') {
+      this.assertNoUnexpectedExit();
+      await forceWindowsIpcTeardown(this.#child, 'controller', this.configDir, () => { this.#expectedExit = true; });
+      await withTimeout(this.#finishPumps(), 5_000, () => 'Windows controller log pipes remained open after forced teardown');
+      return;
+    }
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
-    this.#child.kill('SIGTERM');
     let exitCode: number;
     try {
+      if (this.requestShutdown) await this.requestShutdown();
+      else this.#child.kill('SIGTERM');
       exitCode = await withTimeout(
         this.#child.exited,
         15_000,
@@ -231,6 +406,7 @@ export class GarconProcess {
   async crash(): Promise<void> {
     if (this.#exitCode !== null) return;
     this.#expectedExit = true;
+    this.#crashedAtTicks = linuxUptimeTicks();
     this.#child.kill('SIGKILL');
     await withTimeout(
       this.#child.exited,
@@ -247,7 +423,7 @@ export class GarconProcess {
   }
 
   describeLogs(): string {
-    const logs = this.logs;
+    const logs = this.diagnosticLogs;
     return logs.length > 0 ? logs.join('\n') : '(no Garcon logs captured)';
   }
 

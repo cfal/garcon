@@ -1,0 +1,63 @@
+{"id":"errorMessage#0","fn":"errorMessage","args":[{"$":"error","name":"Error","message":"native failure","properties":{}}],"result":"native failure","origin":"test"}
+{"id":"errorMessage#1","fn":"errorMessage","args":[{"message":"structured failure"}],"result":"structured failure","origin":"test"}
+{"id":"errorMessage#2","fn":"errorMessage","args":[{"code":"FAILED"},"Operation failed."],"result":"Operation failed.","origin":"test"}
+{"id":"errorMessage#3","fn":"errorMessage","args":[{"message":""}],"result":"","origin":"trap:empty@$.args[0].message"}
+{"id":"errorMessage#4","fn":"errorMessage","args":[{"code":""},"Operation failed."],"result":"Operation failed.","origin":"trap:empty@$.args[0].code"}
+{"id":"errorMessage#5","fn":"errorMessage","args":[{"code":"FAILED"},""],"result":"","origin":"trap:empty@$.args[1]"}
+{"id":"errorMessage#6","fn":"errorMessage","args":[{"message":"Ünïcödé"}],"result":"Ünïcödé","origin":"trap:accented@$.args[0].message"}
+{"id":"errorMessage#7","fn":"errorMessage","args":[{"code":"Ünïcödé"},"Operation failed."],"result":"Operation failed.","origin":"trap:accented@$.args[0].code"}
+{"id":"errorMessage#8","fn":"errorMessage","args":[{"code":"FAILED"},"Ünïcödé"],"result":"Ünïcödé","origin":"trap:accented@$.args[1]"}
+{"id":"errorMessage#9","fn":"errorMessage","args":[{"message":"日本語雪"}],"result":"日本語雪","origin":"trap:cjk@$.args[0].message"}
+{"id":"errorMessage#10","fn":"errorMessage","args":[{"code":"日本語雪"},"Operation failed."],"result":"Operation failed.","origin":"trap:cjk@$.args[0].code"}
+{"id":"errorMessage#11","fn":"errorMessage","args":[{"code":"FAILED"},"日本語雪"],"result":"日本語雪","origin":"trap:cjk@$.args[1]"}
+{"id":"errorMessage#12","fn":"errorMessage","args":[{"message":"😀"}],"result":"😀","origin":"trap:astral@$.args[0].message"}
+{"id":"errorMessage#13","fn":"errorMessage","args":[{"code":"😀"},"Operation failed."],"result":"Operation failed.","origin":"trap:astral@$.args[0].code"}
+{"id":"errorMessage#14","fn":"errorMessage","args":[{"code":"FAILED"},"😀"],"result":"😀","origin":"trap:astral@$.args[1]"}
+{"id":"errorMessage#15","fn":"errorMessage","args":[{"message":"é"}],"result":"é","origin":"trap:combining@$.args[0].message"}
+{"id":"errorMessage#16","fn":"errorMessage","args":[{"code":"é"},"Operation failed."],"result":"Operation failed.","origin":"trap:combining@$.args[0].code"}
+{"id":"errorMessage#17","fn":"errorMessage","args":[{"code":"FAILED"},"é"],"result":"é","origin":"trap:combining@$.args[1]"}
+{"id":"errorMessage#18","fn":"errorMessage","args":[{"message":"ı"}],"result":"ı","origin":"trap:dotless-i@$.args[0].message"}
+{"id":"errorMessage#19","fn":"errorMessage","args":[{"code":"ı"},"Operation failed."],"result":"Operation failed.","origin":"trap:dotless-i@$.args[0].code"}
+{"id":"errorMessage#20","fn":"errorMessage","args":[{"code":"FAILED"},"ı"],"result":"ı","origin":"trap:dotless-i@$.args[1]"}
+{"id":"errorMessage#21","fn":"errorMessage","args":[{"message":"K"}],"result":"K","origin":"trap:kelvin@$.args[0].message"}
+{"id":"errorMessage#22","fn":"errorMessage","args":[{"code":"K"},"Operation failed."],"result":"Operation failed.","origin":"trap:kelvin@$.args[0].code"}
+{"id":"errorMessage#23","fn":"errorMessage","args":[{"code":"FAILED"},"K"],"result":"K","origin":"trap:kelvin@$.args[1]"}
+{"id":"errorMessage#24","fn":"errorMessage","args":[{"message":" "}],"result":" ","origin":"trap:nbsp@$.args[0].message"}
+{"id":"errorMessage#25","fn":"errorMessage","args":[{"code":" "},"Operation failed."],"result":"Operation failed.","origin":"trap:nbsp@$.args[0].code"}
+{"id":"errorMessage#26","fn":"errorMessage","args":[{"code":"FAILED"}," "],"result":" ","origin":"trap:nbsp@$.args[1]"}
+{"id":"errorMessage#27","fn":"errorMessage","args":[{"message":{"$":"repeat","value":[["x",10000]]}}],"result":{"$":"repeat","value":[["x",10000]]},"origin":"trap:long@$.args[0].message"}
+{"id":"errorMessage#28","fn":"errorMessage","args":[{"code":{"$":"repeat","value":[["x",10000]]}},"Operation failed."],"result":"Operation failed.","origin":"trap:long@$.args[0].code"}
+{"id":"errorMessage#29","fn":"errorMessage","args":[{"code":"FAILED"},{"$":"repeat","value":[["x",10000]]}],"result":{"$":"repeat","value":[["x",10000]]},"origin":"trap:long@$.args[1]"}
+{"id":"errorMessage#30","fn":"errorMessage","args":[{"message":"__proto__"}],"result":"__proto__","origin":"trap:object-proto@$.args[0].message"}
+{"id":"errorMessage#31","fn":"errorMessage","args":[{"code":"__proto__"},"Operation failed."],"result":"Operation failed.","origin":"trap:object-proto@$.args[0].code"}
+{"id":"errorMessage#32","fn":"errorMessage","args":[{"code":"FAILED"},"__proto__"],"result":"__proto__","origin":"trap:object-proto@$.args[1]"}
+{"id":"errorMessage#33","fn":"errorMessage","args":[{"message":"constructor"}],"result":"constructor","origin":"trap:object-constructor@$.args[0].message"}
+{"id":"errorMessage#34","fn":"errorMessage","args":[{"code":"constructor"},"Operation failed."],"result":"Operation failed.","origin":"trap:object-constructor@$.args[0].code"}
+{"id":"errorMessage#35","fn":"errorMessage","args":[{"code":"FAILED"},"constructor"],"result":"constructor","origin":"trap:object-constructor@$.args[1]"}
+{"id":"errorMessage#36","fn":"errorMessage","args":[{"message":"toString"}],"result":"toString","origin":"trap:object-to-string@$.args[0].message"}
+{"id":"errorMessage#37","fn":"errorMessage","args":[{"code":"toString"},"Operation failed."],"result":"Operation failed.","origin":"trap:object-to-string@$.args[0].code"}
+{"id":"errorMessage#38","fn":"errorMessage","args":[{"code":"FAILED"},"toString"],"result":"toString","origin":"trap:object-to-string@$.args[1]"}
+{"id":"errorMessage#39","fn":"errorMessage","args":[{"message":"hasOwnProperty"}],"result":"hasOwnProperty","origin":"trap:object-own-property@$.args[0].message"}
+{"id":"errorMessage#40","fn":"errorMessage","args":[{"code":"hasOwnProperty"},"Operation failed."],"result":"Operation failed.","origin":"trap:object-own-property@$.args[0].code"}
+{"id":"errorMessage#41","fn":"errorMessage","args":[{"code":"FAILED"},"hasOwnProperty"],"result":"hasOwnProperty","origin":"trap:object-own-property@$.args[1]"}
+{"id":"errorMessage#42","fn":"errorMessage","args":[{"message":"sÜnïcödétructured failure"}],"result":"sÜnïcödétructured failure","origin":"trap:accented+after-first@$.args[0].message"}
+{"id":"errorMessage#43","fn":"errorMessage","args":[{"message":"structured failureÜnïcödé"}],"result":"structured failureÜnïcödé","origin":"trap:accented+append@$.args[0].message"}
+{"id":"errorMessage#44","fn":"errorMessage","args":[{"code":"FÜnïcödéAILED"},"Operation failed."],"result":"Operation failed.","origin":"trap:accented+after-first@$.args[0].code"}
+{"id":"errorMessage#45","fn":"errorMessage","args":[{"code":"FAILEDÜnïcödé"},"Operation failed."],"result":"Operation failed.","origin":"trap:accented+append@$.args[0].code"}
+{"id":"errorMessage#46","fn":"errorMessage","args":[{"code":"FAILED"},"OÜnïcödéperation failed."],"result":"OÜnïcödéperation failed.","origin":"trap:accented+after-first@$.args[1]"}
+{"id":"errorMessage#47","fn":"errorMessage","args":[{"code":"FAILED"},"Operation failed.Ünïcödé"],"result":"Operation failed.Ünïcödé","origin":"trap:accented+append@$.args[1]"}
+{"id":"errorMessage#48","fn":"errorMessage","args":[{"message":"s日本語雪tructured failure"}],"result":"s日本語雪tructured failure","origin":"trap:cjk+after-first@$.args[0].message"}
+{"id":"errorMessage#49","fn":"errorMessage","args":[{"message":"structured failure日本語雪"}],"result":"structured failure日本語雪","origin":"trap:cjk+append@$.args[0].message"}
+{"id":"errorMessage#50","fn":"errorMessage","args":[{"code":"F日本語雪AILED"},"Operation failed."],"result":"Operation failed.","origin":"trap:cjk+after-first@$.args[0].code"}
+{"id":"errorMessage#51","fn":"errorMessage","args":[{"code":"FAILED日本語雪"},"Operation failed."],"result":"Operation failed.","origin":"trap:cjk+append@$.args[0].code"}
+{"id":"errorMessage#52","fn":"errorMessage","args":[{"code":"FAILED"},"O日本語雪peration failed."],"result":"O日本語雪peration failed.","origin":"trap:cjk+after-first@$.args[1]"}
+{"id":"errorMessage#53","fn":"errorMessage","args":[{"code":"FAILED"},"Operation failed.日本語雪"],"result":"Operation failed.日本語雪","origin":"trap:cjk+append@$.args[1]"}
+{"id":"errorMessage#54","fn":"errorMessage","args":[{"message":"s😀tructured failure"}],"result":"s😀tructured failure","origin":"trap:astral+after-first@$.args[0].message"}
+{"id":"errorMessage#55","fn":"errorMessage","args":[{"message":"structured failure😀"}],"result":"structured failure😀","origin":"trap:astral+append@$.args[0].message"}
+{"id":"errorMessage#56","fn":"errorMessage","args":[{"code":"F😀AILED"},"Operation failed."],"result":"Operation failed.","origin":"trap:astral+after-first@$.args[0].code"}
+{"id":"errorMessage#57","fn":"errorMessage","args":[{"code":"FAILED😀"},"Operation failed."],"result":"Operation failed.","origin":"trap:astral+append@$.args[0].code"}
+{"id":"errorMessage#58","fn":"errorMessage","args":[{"code":"FAILED"},"O😀peration failed."],"result":"O😀peration failed.","origin":"trap:astral+after-first@$.args[1]"}
+{"id":"errorMessage#59","fn":"errorMessage","args":[{"code":"FAILED"},"Operation failed.😀"],"result":"Operation failed.😀","origin":"trap:astral+append@$.args[1]"}
+{"id":"errorMessage#60","fn":"errorMessage","args":[{"message":"sétructured failure"}],"result":"sétructured failure","origin":"trap:combining+after-first@$.args[0].message"}
+{"id":"errorMessage#61","fn":"errorMessage","args":[{"message":"structured failureé"}],"result":"structured failureé","origin":"trap:combining+append@$.args[0].message"}
+{"id":"errorMessage#62","fn":"errorMessage","args":[{"code":"FéAILED"},"Operation failed."],"result":"Operation failed.","origin":"trap:combining+after-first@$.args[0].code"}

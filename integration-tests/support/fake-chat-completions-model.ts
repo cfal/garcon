@@ -1,8 +1,3 @@
-// Scripted stand-in for the model behind real chat-completions agents. Pi and OpenCode keep
-// their native process, tool, and persistence behavior while every model choice remains
-// deterministic. This is the Chat Completions sibling of FakeClaudeModel/FakeCodexModel;
-// FakeOpenAiServer remains the plan-based strict double for the direct-* Garcon agents.
-
 export interface ChatCompletionsUsage {
   readonly prompt_tokens: number;
   readonly completion_tokens: number;
@@ -38,15 +33,20 @@ export type ChatCompletionsFault =
       readonly code?: string;
       readonly retryAfterMs?: number;
     }
-  // Clean close before the [DONE] sentinel; some SDKs accept this as a complete response.
   | { readonly kind: 'stream-error'; readonly message: string }
-  | { readonly kind: 'stream-stall' }
-  // A provider error frame mid-stream, as OpenAI emits for overloaded models.
+  | { readonly kind: 'stream-stall'; readonly text?: string }
   | { readonly kind: 'stream-error-frame'; readonly message: string };
 
 export interface HeldChatCompletionsTurn {
   readonly requested: Promise<RecordedChatCompletionsRequest>;
   release(): void;
+}
+
+interface SplitChatCompletionsTurn {
+  readonly kind: 'split-turn';
+  readonly leading: ChatCompletionsBlock[];
+  readonly trailing: ChatCompletionsBlock[];
+  readonly until: Promise<void>;
 }
 
 export interface RecordedChatCompletionsRequest {
@@ -59,6 +59,7 @@ export interface RecordedChatCompletionsRequest {
   readonly toolResults: ReadonlyArray<{ toolCallId: string; content: string }>;
   readonly receivedAt: number;
   abortedAt: number | null;
+  responseStartedAt: number | null;
 }
 
 export function chatCompletionsText(
@@ -117,8 +118,6 @@ function toolResults(
   return results;
 }
 
-// Validates the conversation contract Pi owes the model; deliberately lenient about extra
-// fields -- the CLI's request shape is its own business (same posture as FakeClaudeModel).
 function validateRequest(body: unknown): string[] {
   const issues: string[] = [];
   if (!isRecord(body)) return ['Chat completions request body was not an object'];
@@ -162,6 +161,7 @@ function chunk(model: string, requestId: number, choice: Record<string, unknown>
 function turnChunks(
   blocks: ChatCompletionsBlock[],
   request: RecordedChatCompletionsRequest,
+  afterBlock?: (blockIndex: number, nextChunk: number) => void,
 ): Chunk[] {
   const model = String(request.body.model ?? 'scripted');
   const chunks: Chunk[] = [chunk(model, request.id, {
@@ -170,13 +170,14 @@ function turnChunks(
     finish_reason: null,
   })];
   let toolIndex = 0;
-  for (const block of blocks) {
+  for (const [blockIndex, block] of blocks.entries()) {
     if (block.kind === 'text') {
       chunks.push(chunk(model, request.id, {
         index: 0,
         delta: { content: block.text },
         finish_reason: null,
       }));
+      afterBlock?.(blockIndex, chunks.length);
       continue;
     }
     chunks.push(chunk(model, request.id, {
@@ -202,6 +203,7 @@ function turnChunks(
       }));
     }
     toolIndex += 1;
+    afterBlock?.(blockIndex, chunks.length);
   }
   const finishReason = blocks.some((block) => block.kind === 'tool_use') ? 'tool_calls' : 'stop';
   const usage = blocks.findLast((block) => block.usage !== undefined)?.usage ?? {
@@ -218,17 +220,26 @@ function turnChunks(
   return chunks;
 }
 
-function sseResponse(chunks: Chunk[], options: { truncated?: boolean } = {}): Response {
+function sseResponse(chunks: Chunk[], options: {
+  truncated?: boolean;
+  hold?: { beforeChunk: number; until: Promise<void> };
+} = {}): Response {
   const encoder = new TextEncoder();
+  let cancelled = false;
   return new Response(new ReadableStream<Uint8Array>({
-    start(controller) {
+    async start(controller) {
       const emitted = options.truncated ? chunks.slice(0, 1) : chunks;
-      for (const payload of emitted) {
+      for (const [index, payload] of emitted.entries()) {
+        if (index === options.hold?.beforeChunk) {
+          await options.hold.until;
+          if (cancelled) return;
+        }
         controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
       }
       if (!options.truncated) controller.enqueue(encoder.encode('data: [DONE]\n\n'));
       controller.close();
     },
+    cancel() { cancelled = true; },
   }), {
     status: 200,
     headers: {
@@ -238,7 +249,6 @@ function sseResponse(chunks: Chunk[], options: { truncated?: boolean } = {}): Re
   });
 }
 
-// Emits the leading chunks, then a provider error frame, then closes without [DONE].
 function sseErrorFrameResponse(chunks: Chunk[], message: string): Response {
   const encoder = new TextEncoder();
   return new Response(new ReadableStream<Uint8Array>({
@@ -264,7 +274,10 @@ function stalledSseResponse(chunks: Chunk[], signal: AbortSignal): Response {
   let onAbort: () => void;
   return new Response(new ReadableStream<Uint8Array>({
     start(controller) {
-      controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(chunks[0])}\n\n`));
+      const encoder = new TextEncoder();
+      for (const payload of chunks) {
+        controller.enqueue(encoder.encode(`data: ${JSON.stringify(payload)}\n\n`));
+      }
       onAbort = () => controller.close();
       if (signal.aborted) onAbort();
       else signal.addEventListener('abort', onAbort, { once: true });
@@ -279,7 +292,7 @@ function stalledSseResponse(chunks: Chunk[], signal: AbortSignal): Response {
 
 export class FakeChatCompletionsModel {
   readonly #server: Bun.Server<undefined>;
-  readonly #turns: Array<ChatCompletionsTurn | ChatCompletionsFault> = [];
+  readonly #turns: Array<ChatCompletionsTurn | ChatCompletionsFault | SplitChatCompletionsTurn> = [];
   readonly #requests: RecordedChatCompletionsRequest[] = [];
   readonly #violations: string[] = [];
   readonly #otherRequests: string[] = [];
@@ -308,6 +321,10 @@ export class FakeChatCompletionsModel {
     this.#turns.push(turn);
   }
 
+  scriptSplitTurn(leading: ChatCompletionsBlock[], trailing: ChatCompletionsBlock[], until: Promise<void>): void {
+    this.#turns.push({ kind: 'split-turn', leading, trailing, until });
+  }
+
   scriptHeldTurn(turn: ChatCompletionsTurn): HeldChatCompletionsTurn {
     let resolveRequested!: (request: RecordedChatCompletionsRequest) => void;
     const requested = new Promise<RecordedChatCompletionsRequest>((resolve) => {
@@ -325,8 +342,6 @@ export class FakeChatCompletionsModel {
       releaseGate();
     };
     this.#pendingReleases.add(release);
-    // Holds the response before its first SSE chunk. The CLI enforces request timeouts, so
-    // callers release the turn promptly.
     this.#turns.push(async (request) => {
       resolveRequested(request);
       await gate;
@@ -355,13 +370,10 @@ export class FakeChatCompletionsModel {
     return this.#violations.slice();
   }
 
-  // For tests that provoke violations on purpose (e.g. scripted exhaustion).
   clearProtocolViolations(): void {
     this.#violations.length = 0;
   }
 
-  // Non-completions traffic the CLI generated, kept for inspection rather than failure:
-  // catalog or auxiliary endpoints are the CLI's business, not the conversation contract.
   otherRequests(): readonly string[] {
     return this.#otherRequests.slice();
   }
@@ -428,6 +440,7 @@ export class FakeChatCompletionsModel {
       toolResults: toolResults(record),
       receivedAt: Date.now(),
       abortedAt: null,
+      responseStartedAt: null,
     };
     const observeAbort = () => {
       if (recorded.abortedAt === null) recorded.abortedAt = Date.now();
@@ -437,8 +450,6 @@ export class FakeChatCompletionsModel {
     this.#requests.push(recorded);
     const turn = this.#turns.shift();
     if (!turn) {
-      // Exhaustion is a protocol violation: real clients can retry transient failures, so the
-      // scripted sequence must account for retry traffic; cleanup fails on unexpected requests.
       this.#violations.push(
         `Request ${recorded.id} arrived with no scripted turn (lastUserText: ${JSON.stringify(recorded.lastUserText)})`,
       );
@@ -447,6 +458,14 @@ export class FakeChatCompletionsModel {
       }, { status: 500 });
     }
     if (!Array.isArray(turn) && typeof turn !== 'function') {
+      if (turn.kind === 'split-turn') {
+        let beforeChunk = 1;
+        const chunks = turnChunks([...turn.leading, ...turn.trailing], recorded, (index, nextChunk) => {
+          if (index === turn.leading.length - 1) beforeChunk = nextChunk;
+        });
+        recorded.responseStartedAt = Date.now();
+        return sseResponse(chunks, { hold: { beforeChunk, until: turn.until } });
+      }
       if (turn.kind === 'http-error') {
         return Response.json({
           error: {
@@ -465,11 +484,13 @@ export class FakeChatCompletionsModel {
         return sseErrorFrameResponse(turnChunks([], recorded), turn.message);
       }
       if (turn.kind === 'stream-stall') {
-        return stalledSseResponse(turnChunks([], recorded), request.signal);
+        const blocks = turn.text === undefined ? [] : [chatCompletionsText(turn.text)];
+        return stalledSseResponse(turnChunks(blocks, recorded).slice(0, 1 + blocks.length), request.signal);
       }
       return sseResponse(turnChunks([], recorded), { truncated: true });
     }
     const blocks = await (typeof turn === 'function' ? turn(recorded) : turn);
+    recorded.responseStartedAt = Date.now();
     return sseResponse(turnChunks(blocks, recorded));
   }
 }

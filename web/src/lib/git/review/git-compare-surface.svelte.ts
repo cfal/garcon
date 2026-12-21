@@ -137,7 +137,6 @@ export class GitCompareSurfaceController implements PortableSingletonController 
 
 	closeComparisonDialog(): void {
 		this.comparison.closeDialog();
-		// Keeps an empty cancelled session retryable on the next activation.
 		if (!this.comparison.snapshot) this.#loadedSessionIdentity = null;
 	}
 
@@ -154,7 +153,6 @@ export class GitCompareSurfaceController implements PortableSingletonController 
 	async #activateSelectionSession(): Promise<void> {
 		const generation = ++this.#selectionActivationGeneration;
 		await this.target.activate();
-		// Target callbacks own any load or refresh required by the pending activation.
 		if (generation === this.#selectionActivationGeneration) await this.#activateComparison();
 	}
 
@@ -174,13 +172,9 @@ export class GitCompareSurfaceController implements PortableSingletonController 
 			diffMode: this.deps.reviewDisplay.diffMode,
 			contextLines: this.deps.reviewDisplay.contextLines,
 		});
-		// Marked before the await so a concurrent activation for the same
-		// session does not start a second load.
 		this.#loadedSessionIdentity = identity;
 		const loaded = await this.comparison.compare(identity);
 		if (this.#loadedSessionIdentity !== identity) return;
-		// A failed default load must stay retryable on the next visibility or
-		// activation pass; a superseded session keeps the newer marker.
 		if (!loaded) {
 			this.#loadedSessionIdentity = null;
 			return;

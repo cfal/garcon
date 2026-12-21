@@ -4,33 +4,37 @@ import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-test('Appearance changes the delegation collapse default without overwriting manual choices', async () => {
+test('Sidebar configuration changes the delegation collapse default without overwriting manual choices', async () => {
   await withE2eFixture('sidebar-delegation-collapse', async (fixture) => {
     const { page, integration } = fixture;
     const {
       a: expandedParent, a1: expandedChild, b: otherParent, b1: otherChild,
     } = await createSidebarDelegationFixture(integration);
     const app = new SpaDriver(page, integration);
-    await page.evaluateOnNewDocument(seedLocalSettings, { sidebarGroupingFields: [], sidebarNestDelegatedChats: true });
+    await page.evaluateOnNewDocument(seedLocalSettings, {
+      sidebarGroupingFields: [],
+      sidebarNestDelegatedChats: true,
+      sidebarHideIdleDelegatedChats: false,
+    });
     await app.openChat(expandedParent);
     await fixture.waitForSpaWebSocket();
     const row = (id: string) => `[data-sidebar-virtual-row="${id}"]`;
     const settingLabel = 'Collapse delegated chat trees by default';
     const collapseSwitch = (checked: boolean) =>
       `[role="switch"][aria-label="${settingLabel}"][aria-checked="${checked}"]`;
-    async function openAppearance() {
+    async function openSidebarDisplay() {
       await app.clickButton('More actions');
-      await app.waitForMenuItemEnabled('Settings');
-      await app.clickMenuItem('Settings');
-      await app.waitForDialogButtonEnabled('Appearance');
-      await app.clickButton('Appearance');
+      await app.waitForMenuItemEnabled('Configure sidebar');
+      await app.clickMenuItem('Configure sidebar');
+      await app.waitForDialogButtonEnabled('Delegated chats');
+      await app.clickDialogButton('Delegated chats');
     }
     async function changeDefault(enabled: boolean) {
-      await openAppearance();
+      await openSidebarDisplay();
       await page.waitForSelector(collapseSwitch(!enabled));
       await app.clickDialogButton(settingLabel);
       await page.waitForSelector(collapseSwitch(enabled));
-      await app.clickDialogButton('Close');
+      await app.clickDialogButton('Apply');
     }
     async function chooseBranchAction(id: string, action: string) {
       await app.openSidebarChatActionsById(id);
@@ -40,6 +44,10 @@ test('Appearance changes the delegation collapse default without overwriting man
 
     await page.waitForSelector(row(expandedParent));
     await page.waitForSelector(row(otherParent));
+    await page.waitForSelector(row(expandedChild));
+    await page.waitForSelector(row(otherChild));
+
+    await changeDefault(true);
     await page.waitForSelector(row(expandedChild), { hidden: true });
     await page.waitForSelector(row(otherChild), { hidden: true });
 
@@ -66,7 +74,7 @@ test('Appearance changes the delegation collapse default without overwriting man
     const beforeReloadConnections = await fixture.spaWebSocketConnectionCount();
     await app.openChat(expandedParent);
     await fixture.waitForSpaWebSocket({ afterConnectionCount: beforeReloadConnections });
-    await openAppearance();
+    await openSidebarDisplay();
     await page.waitForSelector(collapseSwitch(false));
     await app.clickDialogButton('Close');
     await page.waitForSelector(row(otherParent));

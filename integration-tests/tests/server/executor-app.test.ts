@@ -2,14 +2,14 @@ import { expect, test } from 'bun:test';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { parseExecutors, type ExecutorConnection } from '../../../common/executors.js';
-import { ExecutorsChangedMessage } from '../../../common/ws-events.js';
+import { parseExecutors, type ExecutorConnection } from '../../../contract/executors.js';
+import { ExecutorsChangedMessage } from '../../../contract/ws-events.js';
 import { ExecutorProcess } from '../../support/execution-backend.js';
 import { withIntegrationFixture, type IntegrationDirectories } from '../../support/integration-fixture.js';
 import type { GarconTestClient } from '../../support/garcon-client.js';
 import { userContents } from '../../support/chat-assertions.js';
-import type { RemoteSettingsSnapshot } from '../../../common/settings.js';
-import type { PreamblesSnapshot } from '../../../common/preambles.js';
+import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import type { PreamblesSnapshot } from '../../../contract/preambles.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
 const repoRoot = fileURLToPath(new URL('../../..', import.meta.url));
@@ -69,7 +69,7 @@ test('executor onboarding is available offline and keeps credentials out of publ
     expect((await executorSnapshots(client))[1]).toMatchObject({ label: 'Renamed', enabled: false });
     await client.delete(`/api/v1/executors/${created.id}`);
     expect(await executorSnapshots(client)).toHaveLength(1);
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 30_000);
 
 test('Local and two public workers coexist and retain chats and settings for deleted executors after restart', async () => {
@@ -184,5 +184,5 @@ test('Local and two public workers coexist and retain chats and settings for del
     } finally {
       for (const worker of workers.reverse()) await worker.stop();
     }
-  }, { executionBackend: 'in-process' });
+  }, { executionBackend: 'local' });
 }, 60_000);

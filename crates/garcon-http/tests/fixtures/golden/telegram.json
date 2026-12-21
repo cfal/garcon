@@ -1,0 +1,637 @@
+{
+  "cases": [
+    {
+      "name": "test-unconfigured",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-empty-body",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-not-string",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "link-unconfigured",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-without-link",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "clear-recipient",
+      "expected": {
+        "status": 200,
+        "body": {
+          "kind": "json",
+          "value": {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {},
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 0
+            },
+            "success": true
+          }
+        }
+      }
+    },
+    {
+      "name": "clear-token",
+      "expected": {
+        "status": 200,
+        "body": {
+          "kind": "json",
+          "value": {
+            "settings": {
+              "executionDefaults": {
+                "byAgent": {},
+                "global": {
+                  "agentSettingsById": {},
+                  "permissionMode": "default",
+                  "thinkingMode": "none"
+                }
+              },
+              "features": {
+                "agentCommands": {
+                  "chatIdDiscovery": true,
+                  "enabled": true,
+                  "resumeAgent": true,
+                  "schedule": true,
+                  "sendMessage": true,
+                  "startAgent": true,
+                  "tickets": true
+                },
+                "transcriptSearch": {
+                  "enabled": false
+                }
+              },
+              "paths": {
+                "browseStartPath": "",
+                "pinnedProjectPaths": [],
+                "recentProjectPaths": []
+              },
+              "pinnedChatIds": [],
+              "projectBasePath": "{{projectDir}}",
+              "recentAgentSettings": [],
+              "telegram": {
+                "botFirstName": null,
+                "botTokenAvailable": false,
+                "botUsername": null,
+                "linkUrl": null,
+                "pendingLink": false,
+                "recipientDisplayName": null,
+                "recipientLinked": false,
+                "recipientUsername": null
+              },
+              "ui": {
+                "notifications": {
+                  "telegram": {
+                    "enabled": false
+                  }
+                }
+              },
+              "uiEffective": {
+                "agentSwitchCompaction": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "contextWindowTokens": 500000,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "chatTitle": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "enabled": false,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "commitMessage": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                },
+                "promptRefinement": {
+                  "agentId": "amp",
+                  "apiProviderId": null,
+                  "executorId": "local",
+                  "model": "medium",
+                  "modelEndpointId": null,
+                  "modelProtocol": null,
+                  "source": "auto",
+                  "thinkingMode": "none"
+                }
+              },
+              "version": 1
+            },
+            "success": true
+          }
+        }
+      }
+    },
+    {
+      "name": "link-after-clear",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-after-clear",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-after-clear",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "recipient-wrong-method",
+      "expected": {
+        "status": 404,
+        "body": {
+          "kind": "text",
+          "value": "Not found"
+        }
+      }
+    },
+    {
+      "name": "link-wrong-method",
+      "expected": {
+        "status": 404,
+        "body": {
+          "kind": "text",
+          "value": "Not found"
+        }
+      }
+    },
+    {
+      "name": "test-unconfigured~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-unconfigured~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-empty-body~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-empty-body~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-blank~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-not-string~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Malformed JSON",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "token-not-string~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "botToken is required",
+            "errorCode": "telegram_bot_token_required",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "link-unconfigured~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "link-unconfigured~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-without-link~malformed-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-without-link~non-ascii-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "link-after-clear~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "link-after-clear~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-after-clear~malformed-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "resolve-after-clear~non-ascii-json",
+      "expected": {
+        "status": 409,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram link expired or changed. Start a new link.",
+            "errorCode": "telegram_link_changed",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-after-clear~malformed-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    },
+    {
+      "name": "test-after-clear~non-ascii-json",
+      "expected": {
+        "status": 400,
+        "body": {
+          "kind": "json",
+          "value": {
+            "error": "Telegram bot token is not configured",
+            "errorCode": "VALIDATION_FAILED",
+            "retryable": false,
+            "success": false
+          }
+        }
+      }
+    }
+  ]
+}

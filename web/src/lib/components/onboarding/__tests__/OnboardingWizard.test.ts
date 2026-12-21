@@ -168,18 +168,19 @@ describe('OnboardingWizard', () => {
 		const { localSettings } = renderWizard();
 		await advanceToThemePage();
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
-		const grouping = screen.getByRole('checkbox', { name: 'Project path' });
-		const projectPath = screen.getByRole('checkbox', { name: 'Show project path' });
-		const dockRight = screen.getByRole('checkbox', { name: 'Dock sidebar on the right' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Grouping' }));
+		const grouping = screen.getByRole('combobox', { name: 'Add grouping' });
+		const projectPath = screen.getByRole('switch', { name: 'Show project path' });
+		const dockRight = screen.getByRole('radio', { name: 'Right' });
 		await fireEvent.click(projectPath);
 		await fireEvent.click(dockRight);
 		expect(localSettings.sidebarShowProjectPath).toBe(true);
 		expect(localSettings.chatListDock).toBe('right');
-		await fireEvent.click(dockRight);
+		await fireEvent.click(screen.getByRole('radio', { name: 'Left' }));
 		expect(localSettings.chatListDock).toBe('left');
 		await fireEvent.click(dockRight);
-		expect((grouping as HTMLInputElement).checked).toBe(false);
-		await fireEvent.click(grouping);
+		expect(localSettings.sidebarGroupingFields.every((field) => !field.enabled)).toBe(true);
+		await fireEvent.change(grouping, { target: { value: 'project' } });
 		expect(localSettings.sidebarGroupingFields.filter((field) => field.enabled)).toEqual([
 			{ field: 'project', enabled: true },
 		]);
@@ -201,9 +202,7 @@ describe('OnboardingWizard', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
 		await fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-		expect(
-			(screen.getByRole('checkbox', { name: 'Project path' }) as HTMLInputElement).checked,
-		).toBe(true);
+		expect(screen.getByRole('button', { name: 'Grouping' }).textContent).toContain('Project path');
 	});
 
 	it('dismisses automatic setup even when closing before making any selection', async () => {
@@ -246,6 +245,12 @@ describe('OnboardingWizard', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
 		const preview = document.querySelector('[data-sidebar-display-preview]');
 		expect(preview).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Delegated chats' }));
+		const idle = screen.getByRole('combobox', { name: 'Show idle chats' });
+		expect(idle).toHaveProperty('value', 'unread-errors');
+		expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(5);
+		await fireEvent.change(idle, { target: { value: 'unread' } });
+		expect(localSettings.sidebarIdleDelegateVisibility).toBe('unread');
 		for (const [layout, label] of [
 			['compact', 'Compact'],
 			['detailed', 'Detailed'],
@@ -253,7 +258,7 @@ describe('OnboardingWizard', () => {
 		] as const) {
 			await fireEvent.click(screen.getByRole('radio', { name: label }));
 			expect(localSettings.sidebarChatItemLayout).toBe(layout);
-			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(4);
+			expect(preview?.querySelectorAll('[data-slot="sidebar-chat-summary"]')).toHaveLength(6);
 			expect(
 				Array.from(preview!.querySelectorAll('[data-slot="sidebar-chat-summary"]')).every(
 					(row) => row.getAttribute('data-layout') === layout,

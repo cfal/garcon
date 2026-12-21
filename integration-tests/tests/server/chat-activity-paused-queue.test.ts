@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { ChatActivityUpdatedMessage } from '../../../common/ws-events.js';
+import { ChatActivityUpdatedMessage } from '../../../contract/ws-events.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 
 test('accepted input clears a failed result while the queue remains paused', async () => {

@@ -1,8 +1,3 @@
-// Handles sidebar-related WebSocket events: chat-title-updated, chat-session-deleted,
-// chat-read-updated-v1, and chat-list-refresh-requested. These events drive
-// sidebar state so the UI stays in sync with server-side mutations
-// without polling.
-
 import type {
 	ChatTitleUpdatedMessage,
 	ChatSessionDeletedWsMessage,

@@ -1,8 +1,9 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import path from 'node:path';
-import type { ChatMessagesMessage } from '../../../common/ws-events.js';
+import type { ChatActivityUpdatedMessage, ChatMessagesMessage } from '../../../contract/ws-events.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
+import { codexLedgerPath, codexRowValue, readCodexLedger } from '../../support/codex-ledger-probe.js';
 import { withTimeout } from '../../support/deferred.js';
 import {
   codexAssistantMessage,
@@ -15,6 +16,7 @@ import {
   reloadUntilNativeContains,
 } from '../../support/live-agent.js';
 import { liveCodexStartRequest } from '../../support/live-codex.js';
+import { createLiveCodexProtocolProbe } from '../../support/live-codex-protocol-probe.js';
 import {
   startScriptedCodexTestEnvironment,
   type ScriptedCodexTestEnvironment,
@@ -70,6 +72,8 @@ describe('scripted Codex strict steering', () => {
         { afterIndex: firstCursor, timeoutMs: LIVE_TURN_TIMEOUT_MS },
       );
 
+      const orderAt = async () => (await fixture.client.listChats()).sessions[0].activity.activeOrderAt;
+      expect(await orderAt()).toBe(first.chat?.activity.activeOrderAt);
       await fixture.client.enqueueNew(chatId, futurePrompt);
       const paused = await fixture.client.pauseQueue(chatId);
       expect(paused.control.queue.entries.map((entry) => entry.content)).toEqual([futurePrompt]);
@@ -82,8 +86,18 @@ describe('scripted Codex strict steering', () => {
         content: steerPrompt,
       };
 
+      const steerCursor = fixture.client.markEvents();
       const steered = await fixture.client.steer(request);
+      const afterSteer = await orderAt();
+      expect(afterSteer).toBeString();
+      await fixture.client.waitForEvent(
+        (event): event is ChatActivityUpdatedMessage => event.type === 'chat-activity-updated' && event.chatId === chatId
+          && event.activeOrderAt === afterSteer,
+        'steer activity matches the refreshed list',
+        { afterIndex: steerCursor },
+      );
       const duplicate = await fixture.client.steer(request);
+      expect(await orderAt()).toBe(afterSteer);
 
       expect(steered.turnId).toBe(firstTurnId);
       expect(duplicate).toMatchObject({ status: 'duplicate', turnId: firstTurnId });
@@ -153,18 +167,21 @@ describe('scripted Codex strict steering', () => {
     const testEnvironment = environment;
     let firstReleasePath = '';
     let secondReleasePath = '';
+    const gates = ['call_first_chat_id_gate', 'call_second_chat_id_gate'] as const;
+    const serverEnvironment = { ...testEnvironment.serverEnvironment };
+    const protocol = createLiveCodexProtocolProbe(serverEnvironment, { chatIdSteerAfterCommandStarts: gates });
     const receivedReply = marker('CHAT_ID_RECEIVED');
     testEnvironment.model.scriptTurn(() => [
       codexAssistantMessage(`<garcon-get-chat-id />${marker('CHAT_ID_REQUEST')}`),
       codexExecCommandCall(
-        'call_first_chat_id_gate',
+        gates[0],
         `while [ ! -f "${firstReleasePath}" ]; do sleep 0.05; done`,
       ),
     ]);
     const firstSteeredHeld = testEnvironment.model.scriptHeldTurn(() => [
       codexAssistantMessage(`<garcon-get-chat-id />${marker('CHAT_ID_SECOND_REQUEST')}`),
       codexExecCommandCall(
-        'call_second_chat_id_gate',
+        gates[1],
         `while [ ! -f "${secondReleasePath}" ]; do sleep 0.05; done`,
       ),
     ]);
@@ -248,10 +265,16 @@ describe('scripted Codex strict steering', () => {
         const reloaded = await fixture.client.getMessages(chatId);
         expect(userContents(reloaded.messages)).toHaveLength(1);
         expect(JSON.stringify(reloaded.messages)).not.toContain('<garcon-chat-id>');
+        expect(reloaded.lastOrdinal).toBe(13);
+        expect(fixture.client.events().findLast(event => event.type === 'chat-reload-progress'
+          && event.chatId === chatId && event.phase === 'saving')).toMatchObject({ rows: 12 });
         testEnvironment.model.assertSettled();
       }, {
-        serverEnvironment: testEnvironment.serverEnvironment,
-        prepareWorkspace: testEnvironment.prepareWorkspace,
+        serverEnvironment,
+        async prepareWorkspace(directories) {
+          await testEnvironment.prepareWorkspace(directories);
+          await protocol.prepareWorkspace(directories);
+        },
       });
     } finally {
       if (firstReleasePath) {
@@ -275,7 +298,6 @@ describe('scripted Codex strict steering', () => {
     const firstReply = marker('BATCH_FIRST_REPLY');
     const steeredReply = marker('BATCH_STEERED_REPLY');
     const requestCursor = testEnvironment.model.markRequests();
-    // Holds HTTP startup so both committed steers precede replacement sampling.
     const held = testEnvironment.model.scriptHeldTurn([codexAssistantMessage(firstReply)]);
     const steeredHeld = testEnvironment.model.scriptHeldTurn([codexAssistantMessage(steeredReply)]);
 
@@ -291,22 +313,33 @@ describe('scripted Codex strict steering', () => {
       if (!first.turnId) throw new Error('Scripted Codex start did not return a turn identity.');
       await held.requested;
 
-      const [firstResult, secondResult] = await Promise.all([
-        fixture.client.steer({
+      const [plainSteer, reviewSteer] = [
+        {
           clientRequestId: crypto.randomUUID(),
           clientMessageId: crypto.randomUUID(),
           chatId,
           content: firstSteer,
-        }),
-        fixture.client.steer({
+        },
+        {
           clientRequestId: crypto.randomUUID(),
           clientMessageId: crypto.randomUUID(),
           chatId,
           content: secondSteer,
-        }),
+        },
+      ] as const;
+      const [plainView, reviewView] = await Promise.all([
+        fixture.client.getMessages(chatId, { limit: 1 }),
+        fixture.client.getMessages(chatId, { limit: 1 }),
       ]);
-      expect(firstResult).toMatchObject({ status: 'accepted', turnId: first.turnId });
-      expect(secondResult).toMatchObject({ status: 'accepted', turnId: first.turnId });
+      expect(plainView.chatId).toBe(chatId);
+      expect(reviewView).toMatchObject({ chatId, transcriptViewId: plainView.transcriptViewId });
+      const [firstResult, secondResult] = await Promise.all([
+        fixture.client.steer({ ...plainSteer, transcriptViewId: plainView.transcriptViewId }),
+        fixture.client.steer({ ...reviewSteer, transcriptViewId: reviewView.transcriptViewId }),
+      ]);
+      for (const [input, result] of [[plainSteer, firstResult], [reviewSteer, secondResult]] as const) {
+        expect(result).toMatchObject({ clientRequestId: input.clientRequestId, chatId, status: 'accepted', turnId: first.turnId });
+      }
 
       held.release();
       await withTimeout(steeredHeld.requested, 10_000,
@@ -322,15 +355,36 @@ describe('scripted Codex strict steering', () => {
       const steeredRequest = requests.at(-1);
       if (!steeredRequest) throw new Error('Codex did not make the batched steering request.');
 
-      const transcript = await fixture.client.getMessages(chatId);
-      const committedSteers = userContents(transcript.messages).slice(1);
-      expect(committedSteers).toHaveLength(2);
-      expect(new Set(committedSteers)).toEqual(new Set([firstSteer, secondSteer]));
+      const ledger = readCodexLedger(codexLedgerPath(fixture.dirs.workspace, chatId));
+      const inputs = [plainSteer, reviewSteer];
+      for (const input of inputs) {
+        const rows = ledger.filter(row => row.clientMessageId === input.clientMessageId);
+        expect(rows, 'each steer message ID is committed once').toHaveLength(1);
+        expect(rows[0]!.kind).toBe('user-input');
+        expect(codexRowValue(rows[0]!)).toMatchObject({
+          clientMessageId: input.clientMessageId, steer: true, message: { type: 'user-message', content: input.content },
+        });
+      }
+      const committedSteers = ledger.flatMap(row => {
+        const input = inputs.find(steer => steer.clientMessageId === row.clientMessageId);
+        return input ? [{ ordinal: row.ordinal, clientMessageId: input.clientMessageId, content: input.content }] : [];
+      });
+      const liveMessages = fixture.client.eventsSince(eventCursor).filter((event): event is ChatMessagesMessage =>
+        event.type === 'chat-messages' && event.chatId === chatId);
+      expect(liveMessages[0]).toMatchObject({ transcriptViewId: plainView.transcriptViewId });
+      const liveInput = liveMessages.flatMap(event => event.messages)
+        .flatMap(({ ordinal, message }) => message.type === 'user-message'
+          ? [{ ordinal, clientMessageId: message.metadata?.clientMessageId, content: message.content }] : []);
+      expect(liveInput[0]?.content).toBe(firstPrompt);
+      expect(liveInput.slice(1), 'origin socket follows committed steer identities and ordinals exactly once')
+        .toEqual(committedSteers);
+      const committedContents = committedSteers.map(row => row.content);
       expect(steeredRequest.userTexts.filter((text) => (
         text === firstSteer || text === secondSteer
-      ))).toEqual(committedSteers);
+      )), 'pinned model input follows the committed steer order exactly once').toEqual(committedContents);
+      const transcript = await fixture.client.getMessages(chatId);
+      expect(userContents(transcript.messages)).toEqual([firstPrompt, ...committedContents]);
       const assistants = assistantContents(transcript.messages);
-      // Buffered output may win the native preemption race without reordering input.
       expect(assistants.filter((content) => content === firstReply).length).toBeLessThanOrEqual(1);
       expect(assistants.filter((content) => content === steeredReply)).toHaveLength(1);
       testEnvironment.model.assertSettled();

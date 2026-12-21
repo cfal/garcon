@@ -1,8 +1,7 @@
-// Pure helper functions for tool display formatting. Extracted from
-// the monolithic tool-renderers module for testability and reuse.
-
 import * as m from '$lib/paraglide/messages.js';
 import type { ToolPayload } from '$lib/chat/tools/tool-display-contract.js';
+import { isEmptyToolResult, plainToolResultTextPart } from '$shared/tool-result-content';
+import { isRecord } from '$shared/json';
 
 interface ReadRangePayload {
 	offset?: unknown;
@@ -12,7 +11,6 @@ interface ReadRangePayload {
 	endLine?: unknown;
 }
 
-/** Coerces a value to a finite number, returning null when not representable. */
 export function asFiniteNumber(value: unknown): number | null {
 	if (typeof value === 'number' && Number.isFinite(value)) return value;
 	if (typeof value === 'string' && value.trim() !== '') {
@@ -22,7 +20,6 @@ export function asFiniteNumber(value: unknown): number | null {
 	return null;
 }
 
-/** Formats a human-readable line range string from Read tool input. */
 export function readRangePresenter(input: ReadRangePayload): string | undefined {
 	const offset = asFiniteNumber(input.offset ?? input.startLine);
 	const limit = asFiniteNumber(input.limit ?? input.numLines);
@@ -49,17 +46,12 @@ export function readRangePresenter(input: ReadRangePayload): string | undefined 
 	return undefined;
 }
 
-/** Formats instruction text from WebFetch tool input. */
 export function webFetchSecondaryPresenter(input: ToolPayload): string | undefined {
 	const prompt = String(input.prompt ?? '').trim();
 	if (!prompt) return undefined;
 	return `${m.chat_tool_web_fetch_instruction()}: ${prompt}`;
 }
 
-/** Extracts a displayable string from normalized tool-result content.
- * Content is always Record<string, any> from normalizeToolResultContent:
- * { raw: string } for plain strings, { items: [...] } for arrays, or
- * arbitrary object keys for structured data. */
 export function extractContentString(content: unknown): string {
 	if (!content || typeof content !== 'object') return '';
 	const rec = content as Record<string, unknown>;
@@ -69,13 +61,63 @@ export function extractContentString(content: unknown): string {
 	return JSON.stringify(rec, null, 2);
 }
 
-/** Derives a short file name from a tool input's filePath field. */
+function formatToolReport(content: unknown, formatBody: (body: ToolPayload) => string): string {
+	if (!isRecord(content)) return '';
+	if (content.toolUseResult == null) return formatBody(content);
+	const { toolUseResult, ...body } = content;
+	const text = isEmptyToolResult(body) ? '' : formatBody(body);
+	const details = JSON.stringify(toolUseResult, null, 2);
+	return text && text !== details ? `${text}\n\n${details}` : details;
+}
+
+function plainResultItems(items: unknown): string {
+	if (!Array.isArray(items)) return '';
+	const parts = items.map(plainToolResultTextPart);
+	if (!parts.every(part => part !== null)) return '';
+	return parts.map(part => part.text).join('\n');
+}
+
+function reportedResultBody(content: ToolPayload): string {
+	const { raw, rawOutput, items } = content;
+	const text = typeof raw === 'string' ? raw : '';
+	if (rawOutput === undefined) {
+		if (text) return text;
+		return plainResultItems(items) || extractContentString(content);
+	}
+	if (rawOutput && typeof rawOutput === 'object' && 'output' in rawOutput && typeof rawOutput.output === 'string') {
+		const { output, ...metadata } = rawOutput;
+		const hasMetadata = Object.keys(metadata).length > 0;
+		if (!text || text === output) {
+			const details = hasMetadata ? JSON.stringify(metadata, null, 2) : '';
+			if (!/\S/.test(output)) return details;
+			return details ? output + '\n\n' + details : output;
+		}
+		if (!hasMetadata) return text;
+	}
+	if (text && typeof rawOutput === 'string') return text;
+	const details = JSON.stringify(rawOutput, null, 2);
+	return text ? text + '\n\n' + details : details;
+}
+
+export function reportedResultProps(result: ToolPayload) {
+	return { content: formatToolReport(result.content, reportedResultBody), format: 'plain' };
+}
+
+function completeReportBody(body: ToolPayload): string {
+	const fields = Object.keys(body);
+	if (fields.length === 0 || (fields.length === 1 && ['raw', 'rawOutput', 'items'].includes(fields[0]))) return reportedResultBody(body);
+	return JSON.stringify(body, null, 2);
+}
+
+export function completeReportProps(result: ToolPayload) {
+	return { content: formatToolReport(result.content, completeReportBody), format: 'plain' };
+}
+
 export function fileTitlePresenter(input: ToolPayload): string {
 	const fp = input.filePath as string | undefined;
 	return fp?.split('/').pop() || fp || 'file';
 }
 
-/** Builds diff content props from old/new string fields. */
 export function diffProps(
 	input: ToolPayload,
 	badge: string,
@@ -89,4 +131,8 @@ export function diffProps(
 		badge,
 		badgeColor,
 	};
+}
+
+export function truncate(value: string, limit: number): string {
+	return value.length > limit ? value.slice(0, limit) + '...' : value;
 }
