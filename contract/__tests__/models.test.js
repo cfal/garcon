@@ -6,10 +6,10 @@ describe('Codex model options', () => {
     ['gpt-6.3-astra', '6.3 Astra'],
     ['gpt-6.2-sol', '6.2 Sol'],
     ['gpt-6.2-astra', '6.2 Astra'],
-  ])('offers %s without changing the default', (value, label) => {
+  ])('offers %s with 6.2 Sol as the default', (value, label) => {
     expect(CODEX_MODELS.OPTIONS.find((model) => model.value === value))
       .toEqual({ value, label, supportsImages: true });
-    expect(CODEX_MODELS.DEFAULT).toBe('gpt-6-sol');
+    expect(CODEX_MODELS.DEFAULT).toBe('gpt-6.2-sol');
   });
 
   it.each(['gpt-6.2-sol', 'endpoint:gpt-6.2-sol'])('recognizes Sol %s', (model) => {

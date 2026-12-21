@@ -91,7 +91,7 @@ pub const CODEX_MODELS: SharedModelOptions = SharedModelOptions {
         model("gpt-5.6-terra", "5.6 Terra", true),
         model("gpt-5.6-luna", "5.6 Luna", true),
     ],
-    default: GPT_6_SOL_MODEL,
+    default: GPT_6_2_SOL_MODEL,
 };
 
 pub const AMP_MODELS: SharedModelOptions = SharedModelOptions {
@@ -194,7 +194,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn offers_codex_models_without_changing_the_default() {
+    fn offers_codex_models_with_sol_6_2_as_the_default() {
         for (value, label) in [
             ("gpt-6.3-astra", "6.3 Astra"),
             ("gpt-6.2-sol", "6.2 Sol"),
@@ -208,7 +208,7 @@ mod tests {
                 Some(&model(value, label, true))
             );
         }
-        assert_eq!(CODEX_MODELS.default, "gpt-6-sol");
+        assert_eq!(CODEX_MODELS.default, "gpt-6.2-sol");
     }
 
     #[test]

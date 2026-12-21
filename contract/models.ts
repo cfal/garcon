@@ -64,7 +64,7 @@ export const CODEX_MODELS = {
     { value: 'gpt-5.6-terra', label: '5.6 Terra', supportsImages: true },
     { value: 'gpt-5.6-luna', label: '5.6 Luna', supportsImages: true },
   ] satisfies SharedModelOption[],
-  DEFAULT: GPT_6_SOL_MODEL,
+  DEFAULT: GPT_6_2_SOL_MODEL,
 };
 
 export const AMP_MODELS = {

@@ -176,7 +176,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -187,7 +187,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -1146,7 +1146,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -1157,7 +1157,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -2248,7 +2248,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -2259,7 +2259,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -2937,7 +2937,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -2948,7 +2948,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -4119,7 +4119,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -4130,7 +4130,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -5401,7 +5401,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -5412,7 +5412,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -6371,7 +6371,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -6382,7 +6382,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -7369,7 +7369,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -7380,7 +7380,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -8401,7 +8401,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -8412,7 +8412,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -9558,7 +9558,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -9569,7 +9569,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -10747,7 +10747,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -10758,7 +10758,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -11716,7 +11716,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -11727,7 +11727,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -12796,7 +12796,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -12807,7 +12807,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -13806,7 +13806,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -13817,7 +13817,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -14954,7 +14954,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -14965,7 +14965,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -17092,7 +17092,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -17103,7 +17103,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -18791,7 +18791,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -18802,7 +18802,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -21059,7 +21059,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -21070,7 +21070,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -22069,7 +22069,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -22080,7 +22080,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -24379,7 +24379,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -24390,7 +24390,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -25423,7 +25423,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -25434,7 +25434,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -26393,7 +26393,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -26404,7 +26404,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -27363,7 +27363,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -27374,7 +27374,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -28333,7 +28333,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -28344,7 +28344,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -29303,7 +29303,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -29314,7 +29314,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -30570,7 +30570,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -30581,7 +30581,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -31580,7 +31580,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -31591,7 +31591,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -32696,7 +32696,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -32707,7 +32707,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -33706,7 +33706,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -33717,7 +33717,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -35017,7 +35017,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -35028,7 +35028,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -36022,7 +36022,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -36033,7 +36033,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -37465,7 +37465,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -37476,7 +37476,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -38475,7 +38475,7 @@
                 {
                   "acceptsApiProviderEndpoints": true,
                   "authLoginSupported": true,
-                  "defaultModel": "gpt-6-sol",
+                  "defaultModel": "gpt-6.2-sol",
                   "defaultSettings": {
                     "ownerId": "codex",
                     "schemaVersion": 1,
@@ -38486,7 +38486,7 @@
                   "executionPolicy": "conversation",
                   "fileAttachmentMimeTypes": "any",
                   "generation": {
-                    "model": "gpt-6-sol",
+                    "model": "gpt-6.2-sol",
                     "priority": 30
                   },
                   "id": "codex",
@@ -39535,7 +39535,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -39546,7 +39546,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",
@@ -40540,7 +40540,7 @@
               {
                 "acceptsApiProviderEndpoints": true,
                 "authLoginSupported": true,
-                "defaultModel": "gpt-6-sol",
+                "defaultModel": "gpt-6.2-sol",
                 "defaultSettings": {
                   "ownerId": "codex",
                   "schemaVersion": 1,
@@ -40551,7 +40551,7 @@
                 "executionPolicy": "conversation",
                 "fileAttachmentMimeTypes": "any",
                 "generation": {
-                  "model": "gpt-6-sol",
+                  "model": "gpt-6.2-sol",
                   "priority": 30
                 },
                 "id": "codex",

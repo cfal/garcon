@@ -80,7 +80,7 @@ async fn codex_defers_environment_errors_to_the_operation_that_needs_the_value()
 }
 
 #[tokio::test]
-async fn defaults_new_and_generated_codex_work_to_gpt_6_sol() {
+async fn defaults_new_and_generated_codex_work_to_gpt_6_2_sol() {
     let root = tempfile::tempdir().unwrap();
     let integration = CodexAgentIntegration.create(conformance_host("codex", root.path()).unwrap());
     let snapshot = integration
@@ -94,11 +94,11 @@ async fn defaults_new_and_generated_codex_work_to_gpt_6_sol() {
         })
         .await
         .unwrap();
-    assert_eq!(snapshot.default_model, "gpt-6-sol");
+    assert_eq!(snapshot.default_model, "gpt-6.2-sol");
     assert_eq!(
         serde_json::to_value(snapshot.generation).unwrap(),
         json!({
-            "priority": 30, "model": "gpt-6-sol",
+            "priority": 30, "model": "gpt-6.2-sol",
         })
     );
     assert!(snapshot.models.into_iter().any(|model| {
