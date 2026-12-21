@@ -5,6 +5,21 @@ use garcon_contract::workflows::{
     WorkflowTurnReceipt as Receipt, WorkflowTurnResult as ResultRecord, WorkflowTurnStatus,
 };
 
+const RESERVE_TURN: &str = "UPDATE workflow_attempts SET turn_reserved=1
+    WHERE run_id=? AND operation_id=? AND number=? AND turn_reserved=0";
+const READ_SETTINGS: &str = "SELECT settings_json,turn_reserved FROM workflow_attempts
+    WHERE run_id=? AND operation_id=? AND number=?";
+const SAVE_SETTINGS: &str = "UPDATE workflow_attempts SET settings_json=?
+    WHERE run_id=? AND operation_id=? AND number=?";
+const CONFIRM_TURN: &str = "UPDATE workflow_attempts SET receipt_json=?,accepted_turn=?
+    WHERE run_id=? AND operation_id=? AND number=? AND turn_reserved=1";
+
+const OWNED_SETTINGS: &str = "SELECT a.settings_json FROM workflow_attempts a
+    JOIN workflow_operations o ON o.run_id=a.run_id AND o.id=a.operation_id
+    WHERE a.chat_id=? AND a.chat_confirmed=1 AND a.settings_json IS NOT NULL
+      AND o.kind IN ('agent','start-agent','shell','fork')
+    ORDER BY a.sequence LIMIT 1";
+
 type Key<'a> = (&'a str, &'a str, u32);
 
 fn key(a: &AttemptRef) -> Key<'_> {
@@ -47,10 +62,7 @@ pub(crate) fn reserve(db: &Connection, a: &AttemptRef) -> FaultResult<()> {
     {
         return Err(limit_reached("The run has no available turn observations."));
     }
-    let changed = db.execute(
-        "UPDATE workflow_attempts SET turn_reserved=1 WHERE operation_id=? AND number=? AND turn_reserved=0",
-        params![a.operation_id, a.number],
-    )?;
+    let changed = db.execute(RESERVE_TURN, key(a))?;
     if changed == 0 {
         return Err(conflict("The attempt already reserved an observation."));
     }
@@ -59,11 +71,10 @@ pub(crate) fn reserve(db: &Connection, a: &AttemptRef) -> FaultResult<()> {
 
 pub(crate) fn settings(db: &Connection, a: &AttemptRef, s: &WorkflowSettings) -> FaultResult<()> {
     claimed(db, a)?;
-    let (prior, reserved):(Option<WorkflowSettings>,bool)=db.query_row(
-        "SELECT settings_json,turn_reserved FROM workflow_attempts WHERE operation_id=? AND number=?",
-        params![a.operation_id,a.number],
-        |r|Ok((optional_json_column(r,0)?,r.get(1)?)),
-    )?;
+    let (prior, reserved): (Option<WorkflowSettings>, bool) =
+        db.query_row(READ_SETTINGS, key(a), |r| {
+            Ok((optional_json_column(r, 0)?, r.get(1)?))
+        })?;
     if let Some(mut captured) = prior {
         if reserved
             || operation_state(db, &a.run_id, &a.operation_id)?.kind
@@ -79,9 +90,10 @@ pub(crate) fn settings(db: &Connection, a: &AttemptRef, s: &WorkflowSettings) ->
         }
     }
     db.execute(
-        "UPDATE workflow_attempts SET settings_json=? WHERE operation_id=? AND number=?",
+        SAVE_SETTINGS,
         params![
             validation::payload("settings", s)?,
+            a.run_id,
             a.operation_id,
             a.number
         ],
@@ -91,14 +103,7 @@ pub(crate) fn settings(db: &Connection, a: &AttemptRef, s: &WorkflowSettings) ->
 
 pub(crate) fn owned(db: &Connection, chat: &str) -> FaultResult<Option<WorkflowSettings>> {
     Ok(db
-        .query_row(
-            "SELECT settings_json FROM workflow_attempts a JOIN workflow_operations o ON
-         o.id=a.operation_id WHERE a.chat_id=? AND a.chat_confirmed=1 AND o.kind IN
-         ('agent','start-agent','shell','fork') AND settings_json IS NOT NULL ORDER BY
-         a.sequence LIMIT 1",
-            [chat],
-            |row| json_column(row, 0),
-        )
+        .query_row(OWNED_SETTINGS, [chat], |row| json_column(row, 0))
         .optional()?)
 }
 
@@ -152,11 +157,11 @@ pub(crate) fn confirm(
         },
     )?;
     if db.execute(
-        "UPDATE workflow_attempts SET receipt_json=?,accepted_turn=? WHERE operation_id=? AND
-         number=? AND turn_reserved=1",
+        CONFIRM_TURN,
         params![
             validation::payload("receipt", r)?,
             r.turn_id,
+            a.run_id,
             a.operation_id,
             a.number
         ],
@@ -304,7 +309,7 @@ pub(crate) fn save(
     }
     let (op, n, executor) = identity(db, r)?;
     if let Some(saved) = read(db, r)?
-        && saved.status() != WorkflowTurnStatus::Unknown
+        && (saved.status() != WorkflowTurnStatus::Unknown || (capture.is_none() && saved == result))
     {
         resolve_observation(db, changes, (run, &op, n), now)?;
         return Ok(saved);
@@ -345,14 +350,19 @@ pub(crate) fn save(
             r.turn_id
         ],
     )?;
-    if result.status() != WorkflowTurnStatus::Unknown {
-        db.execute(
-            "UPDATE execution_state SET settled_turn_bytes=settled_turn_bytes+? WHERE id=?",
-            params![Int(encoded.len() as u64), run],
-        )?;
+    let version = run_state(db, run)?.journal_version;
+    let settled_bytes = if result.status() != WorkflowTurnStatus::Unknown {
         reconcile_observations(db, changes, run, r, now)?;
-    }
+        encoded.len() as u64
+    } else {
+        0
+    };
     resolve_observation(db, changes, (run, &op, n), now)?;
+    db.execute(
+        "UPDATE execution_state SET settled_turn_bytes=settled_turn_bytes+?,
+         journal_version=max(journal_version,?) WHERE id=?",
+        params![Int(settled_bytes), Int(version + 1), run],
+    )?;
     Ok(result)
 }
 
@@ -785,3 +795,6 @@ pub(crate) fn recover_attempt(
 ) -> FaultResult<bool> {
     resolve_observation(db, changes, k, now)
 }
+
+#[cfg(test)]
+mod tests;

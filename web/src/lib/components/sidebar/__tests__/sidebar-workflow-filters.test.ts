@@ -481,37 +481,46 @@ describe('unified sidebar run menu', () => {
 	function renderRun(run: WorkflowSidebarRun, isMobile = false) {
 		const { controls, calls } = makeControls();
 		const error = vi.fn();
-		const props = (next: WorkflowSidebarRun) => ({
+		const props = (next: WorkflowSidebarRun, visible = true) => ({
 			chats: [sidebarChat('ordinary'), sidebarChat('moved', { parentChatId: 'ordinary' })],
-			workflowControls: controls,
-			projection: makeProjection([makeRunRow({ run: next, sortable: sortableRun(next) })]),
+			workflowControls: { ...controls, runs: [next] },
+			projection: makeProjection(
+				visible ? [makeRunRow({ run: next, sortable: sortableRun(next) })] : [],
+			),
 			autoLoadSavedSearches: false,
 			notifications: { error },
 			isMobile,
 		});
 		const view = render(SidebarHost, { props: props(run) });
-		return { error, calls, update: (next: WorkflowSidebarRun) => view.rerender(props(next)) };
+		return {
+			error,
+			calls,
+			update: (next: WorkflowSidebarRun, visible = true) => view.rerender(props(next, visible)),
+		};
 	}
 	async function openAction(name: string) {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name }));
 		return screen.findByRole('button', { name });
 	}
-	it.each(['Pin', 'Unpin'])('leaves %s refresh to the order event without retrying history', async (name) => {
-		const run = makeRun({ status: 'completed', isPinned: name === 'Unpin' });
-		const { calls, error } = renderRun(run);
-		const result = Promise.withResolvers<Awaited<ReturnType<typeof togglePinned>>>();
-		vi.mocked(togglePinned).mockReturnValueOnce(result.promise);
-		const trigger = await screen.findByRole('button', { name: 'Run actions' });
-		await fireEvent.click(trigger);
-		await fireEvent.click(await screen.findByRole('menuitem', { name }));
-		expect(togglePinned).toHaveBeenCalledExactlyOnceWith(run.runId);
-		expect(trigger).toHaveProperty('disabled', true);
-		result.resolve({ success: true, isPinned: !run.isPinned });
-		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
-		expect(calls.retry).not.toHaveBeenCalled();
-		expect(error).not.toHaveBeenCalled();
-	});
+	it.each(['Pin', 'Unpin'])(
+		'leaves %s refresh to the order event without retrying history',
+		async (name) => {
+			const run = makeRun({ status: 'completed', isPinned: name === 'Unpin' });
+			const { calls, error } = renderRun(run);
+			const result = Promise.withResolvers<Awaited<ReturnType<typeof togglePinned>>>();
+			vi.mocked(togglePinned).mockReturnValueOnce(result.promise);
+			const trigger = await screen.findByRole('button', { name: 'Run actions' });
+			await fireEvent.click(trigger);
+			await fireEvent.click(await screen.findByRole('menuitem', { name }));
+			expect(togglePinned).toHaveBeenCalledExactlyOnceWith(run.runId);
+			expect(trigger).toHaveProperty('disabled', true);
+			result.resolve({ success: true, isPinned: !run.isPinned });
+			await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+			expect(calls.retry).not.toHaveBeenCalled();
+			expect(error).not.toHaveBeenCalled();
+		},
+	);
 
 	it('reports a failed pin and refreshes history without replaying the toggle', async () => {
 		const { calls, error } = renderRun(makeRun({ status: 'completed' }));
@@ -560,6 +569,24 @@ describe('unified sidebar run menu', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
 		await screen.findByRole('menuitem', { name: 'Delete run' });
 		expect(screen.queryByRole('menuitem', { name: branchAction })).toBeNull();
+	});
+	it('keeps the reviewed list after the row unmounts and blocks changed ownership', async () => {
+		const run = makeRun({ status: 'completed', ownedChatIds: ['moved'] });
+		const { update } = renderRun(run);
+		const confirm = await openAction(branchAction);
+		await update(run, false);
+		expect(document.querySelector('[data-sidebar-run-menu]')).toBeNull();
+		expect(screen.getByRole('button', { name: branchAction })).toBe(confirm);
+		expect(confirm.hasAttribute('disabled')).toBe(false);
+		await update({ ...run, ownedChatIds: ['replacement'] }, false);
+		expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain(
+			'Chat moved',
+		);
+		expect(confirm.hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(confirm);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(confirm.isConnected).toBe(false));
+		expect(deleteWorkflowRun).not.toHaveBeenCalled();
 	});
 	it('requires a new confirmation when ownership changes and keeps the first list visible', async () => {
 		const run = makeRun({ status: 'completed', ownedChatIds: ['moved'] });
@@ -648,7 +675,7 @@ describe('unified sidebar run menu', () => {
 			render(SidebarHost, {
 				props: {
 					chats: [],
-					workflowControls: controls,
+					workflowControls: { ...controls, runs: [run] },
 					projection: makeProjection([makeRunRow({ run, sortable: sortableRun(run) })]),
 					autoLoadSavedSearches: false,
 				},
@@ -698,7 +725,7 @@ describe('unified sidebar run menu', () => {
 			render(SidebarHost, {
 				props: {
 					chats: [sidebarChat('child')],
-					workflowControls: controls,
+					workflowControls: { ...controls, runs },
 					projection: { rowModel },
 					notifications: { error },
 					autoLoadSavedSearches: false,
@@ -725,7 +752,9 @@ describe('unified sidebar run menu', () => {
 			if (deleteChildChats) {
 				await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
 				const next = await openAction(name);
-				expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain('child');
+				expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain(
+					'child',
+				);
 				expect(deleteWorkflowRun).toHaveBeenCalledOnce();
 				await fireEvent.click(next);
 			} else {

@@ -197,8 +197,8 @@
 
 <Dialog.Root
 	open
-	onOpenChange={(open) => {
-		if (!open && !session.publishing) onclose();
+	requestClose={() => {
+		if (!session.publishing) onclose();
 	}}
 >
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-2xl">

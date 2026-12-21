@@ -42,12 +42,14 @@ const api = vi.hoisted(() => ({
 	validateCalls: [] as WorkflowValidateRequest[],
 	previews: [] as WorkflowPreviewRequest[],
 	starts: [] as WorkflowStartRequest[],
+	listWorkflowRuns: vi.fn(),
 	detailGate: null as Promise<void> | null,
 	startGate: null as Promise<void> | null,
 	validationError: false,
 }));
 
 vi.mock('$lib/api/workflows.js', () => ({
+	listWorkflowRuns: api.listWorkflowRuns,
 	listWorkflowDefinitions: async () => ({ definitions: [] }),
 	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	getWorkflowDefinition: async (id: string, cursor: string | undefined, signal: AbortSignal) => {
@@ -225,7 +227,6 @@ function createWorkspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 		validationDelayMs: 0,
 		persistDelayMs: options.persistDelayMs ?? 0,
@@ -333,8 +334,7 @@ function openSurfaceCoordinator() {
 
 function spyRunNavigation(workspace: WorkflowWorkspace) {
 	const openRun = vi.spyOn(workspace, 'openRun');
-	const showLatestRuns = vi.spyOn(workspace, 'showLatestRuns').mockResolvedValue();
-	return { openRun, showLatestRuns };
+	return { openRun };
 }
 
 async function openSavedLaunchDialog(): Promise<void> {
@@ -379,6 +379,7 @@ beforeEach(() => {
 	api.validateCalls.length = 0;
 	api.previews.length = 0;
 	api.starts.length = 0;
+	api.listWorkflowRuns.mockClear();
 	api.detailGate = null;
 	api.startGate = null;
 	api.validationError = false;
@@ -811,6 +812,7 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 			openRun.mock.invocationCallOrder[0],
 		);
 		expect(openWorkflowSurface).toHaveBeenCalledTimes(1);
+		expect(api.listWorkflowRuns).not.toHaveBeenCalled();
 		expect(openWorkflowSurface.mock.calls[0][0]).toMatchObject({
 			type: 'workflow-run',
 			runId: 'run-synthetic',
@@ -928,28 +930,37 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		workspace.destroy();
 	});
 
-	it('does not report a late surface failure after the editor is hidden', async () => {
-		const { workspace } = createWorkspace();
-		const draft = linkedDraft(workspace);
-		const surface = Promise.withResolvers<boolean>();
-		const openWorkflowSurface = vi.fn(() => surface.promise);
-		const coordinator = {
-			closeSurface: async () => true,
-			openWorkflowSurface,
-		} as unknown as WorkspaceCoordinator;
-		const error = vi.fn();
-		const notifications = { error } as unknown as NotificationsStore;
-		const { openRun } = spyRunNavigation(workspace);
-		const rendered = renderToolbar(workspace, draft, { coordinator, notifications });
-		await waitFor(() => expect(draft.canSave).toBe(true));
-		await startSavedLaunch();
-		await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
-		await rendered.rerender({ workflows: workspace, session: draft, visible: false });
-		surface.reject(new Error('Synthetic open failure'));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(error).not.toHaveBeenCalled();
-		workspace.destroy();
-	});
+	it.each([true, false])(
+		'reports a late surface failure only to the launching owner (same owner %s)',
+		async (sameOwner) => {
+			const { workspace } = createWorkspace();
+			const draft = linkedDraft(workspace);
+			const surface = Promise.withResolvers<boolean>();
+			const openWorkflowSurface = vi.fn(() => surface.promise);
+			const coordinator = {
+				closeSurface: async () => true,
+				openWorkflowSurface,
+			} as unknown as WorkspaceCoordinator;
+			const error = vi.fn();
+			const notifications = { error } as unknown as NotificationsStore;
+			const { openRun } = spyRunNavigation(workspace);
+			const rendered = renderToolbar(workspace, draft, { coordinator, notifications });
+			await waitFor(() => expect(draft.canSave).toBe(true));
+			await startSavedLaunch();
+			await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
+			rendered.unmount();
+			if (!sameOwner) workspace.setOwner('replacement-owner');
+			surface.reject(new Error('Synthetic open failure'));
+			await surface.promise.catch(() => {});
+			if (sameOwner) {
+				expect(error).toHaveBeenCalledTimes(1);
+				expect(error).toHaveBeenCalledWith('Started workflow run-synthetic. Failed to open view.');
+			} else {
+				expect(error).not.toHaveBeenCalled();
+			}
+			workspace.destroy();
+		},
+	);
 });
 
 describe('WorkflowEditorToolbar saved launch preparation', () => {

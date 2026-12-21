@@ -1617,7 +1617,7 @@ fn role_request(has_quota: bool) -> WorkflowSimulateRequest {
         json!([fixture(&[], selected, 1, agent("done"))]),
     );
     scenario.bundle.run_defaults = Some(serde_json::from_value(json!({
-        "agentId":"saved","model":"old","apiProviderId":"old-provider","modelEndpointId":"old-endpoint",
+        "modelSpec":{"kind":"model","executorId":"remote-a","agentId":"saved","model":"old","apiProviderId":"old-provider","modelEndpointId":"old-endpoint","thinkingMode":null},
         "permissionMode":"plan","scriptPermissions":{"mode":"off"},
         "inputDefaults":{"first":{"kind":"model","executorId":"remote-a","agentId":"prefill","model":"prefill","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null}}
     })).unwrap());

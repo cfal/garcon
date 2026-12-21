@@ -1,4 +1,4 @@
-import { sidebarEntries } from '$lib/sidebar/display/sidebar-workflow-rows';
+import { deriveSidebarEntries } from '$lib/sidebar/display/sidebar-order-entries.svelte';
 import { untrack } from 'svelte';
 import {
 	getChatSessions,
@@ -27,28 +27,30 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 	const remoteSettings = getRemoteSettings();
 	const projectCollapse = getSidebarProjectCollapse();
 	const sidebarSearch = getSidebarSearch();
+	const entries = deriveSidebarEntries(() => {
+		const query = sidebarSearch.activeQuery;
+		return [
+			sessions.orderedChats,
+			sidebar.snapshot,
+			query,
+			query.trim() ? new Set(sidebarSearch.filteredChats.map((chat) => chat.id)) : undefined,
+			remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
+		];
+	});
 	const controller = new SidebarOrderController({
 		get input() {
-			const pinnedInsertPosition = remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top';
 			const groupingFields = localSettings.sidebarGroupingFields;
 			const groupByActivity = groupingFields.some(
 				({ field, enabled }) => field === 'activity' && enabled,
 			);
 			const nestDelegatedChats = localSettings.sidebarNestDelegatedChats;
 			const hideIdleDelegatedChats = localSettings.sidebarHideIdleDelegatedChats;
-			const matchingChatIds = sidebarSearch.activeQuery.trim()
-				? new Set(sidebarSearch.filteredChats.map((chat) => chat.id))
-				: undefined;
+			const rows = entries();
 			const keepsSelectedChatListed =
-				!matchingChatIds && hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats });
+				!rows.matchingChatIds &&
+				hidesIdleDelegatedChats({ nestDelegatedChats, hideIdleDelegatedChats });
 			return {
-				...sidebarEntries(
-					sessions.orderedChats,
-					sidebar.snapshot,
-					sidebarSearch.activeQuery,
-					matchingChatIds,
-					pinnedInsertPosition,
-				),
+				...rows,
 				executorOrder: executors.executors.map((executor) => executor.id),
 				groupingFields,
 				nestDelegatedChats,
@@ -61,7 +63,6 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 					: untrack(() => minuteClock.currentTime),
 				inactivityDuration: localSettings.sidebarInactivityDuration,
 				sortMode: localSettings.sidebarSortMode,
-				pinnedInsertPosition,
 				isChatOptimisticallyArchived: (chatId: string) =>
 					sessions.isChatOptimisticallyArchived(chatId),
 				groupNestedProjectPaths: localSettings.sidebarGroupNestedProjectPaths,

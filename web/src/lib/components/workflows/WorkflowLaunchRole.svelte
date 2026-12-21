@@ -7,6 +7,7 @@
 		executorId,
 		value,
 		inherited,
+		ondefaultexecutor,
 		onpending,
 		disabled = false,
 		onchange,
@@ -15,6 +16,7 @@
 		executorId: string;
 		value?: WorkflowModelSpec;
 		inherited?: WorkflowModelSpec;
+		ondefaultexecutor?: (id: string) => void;
 		onpending?: (pending: boolean) => void;
 		disabled?: boolean;
 		onchange: (value: WorkflowModelSpec | undefined) => void;
@@ -24,6 +26,10 @@
 
 	function switchExecutor(id: string) {
 		if (disabled || id === current) return;
+		if (ondefaultexecutor && !chosen) {
+			ondefaultexecutor(id);
+			return;
+		}
 		chosen = id;
 		onpending?.(true);
 		onchange(undefined);

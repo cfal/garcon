@@ -1,4 +1,6 @@
 <script lang="ts">
+	import SidebarRunDialog from './SidebarRunDialog.svelte';
+	import { setRunConfirmation, type Confirmation } from './sidebar-run-confirmation';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import * as m from '$lib/paraglide/messages.js';
@@ -86,6 +88,10 @@
 	let showCombinedEmpty = $derived(
 		workflowControls !== undefined && isFiltered && workflowHasSnapshot,
 	);
+	let pending = $state.raw<Confirmation | null>(null);
+	setRunConfirmation((request) => {
+		if (!pending) pending = request;
+	});
 </script>
 
 {#if showChatsLoading}
@@ -210,4 +216,12 @@
 			{newWindowEdges}
 		/>
 	{/if}
+{/if}
+
+{#if pending && workflowControls}
+	<SidebarRunDialog
+		request={pending}
+		controls={workflowControls}
+		onclose={() => (pending = null)}
+	/>
 {/if}

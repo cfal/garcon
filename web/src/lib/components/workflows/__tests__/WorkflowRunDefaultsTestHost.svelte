@@ -9,9 +9,16 @@
 	import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { nativeCatalogAgent } from '../../../../test/model-catalog';
+	import type { ComponentProps } from 'svelte';
+	import WorkflowFixtureForm from '../WorkflowFixtureForm.svelte';
 	import RunDefaults from '../WorkflowRunDefaults.svelte';
 
-	let { program, defaults, onchange, executorId = 'local' }: { program?: WorkflowProgram; executorId?: string; defaults?: WorkflowRunDefaults; onchange: (value: WorkflowRunDefaults) => void } = $props();
+	let props: {
+		program?: WorkflowProgram;
+		executorId?: string;
+		defaults?: WorkflowRunDefaults;
+		onchange: (value: WorkflowRunDefaults) => void;
+	} | { fixture: ComponentProps<typeof WorkflowFixtureForm> } = $props();
 	const inventory = [localExecutor, remoteExecutor];
 	setExecutorsTestContext(inventory);
 	setAppShell(createAppShellStore());
@@ -31,4 +38,8 @@
 	setModelCatalog(catalog);
 </script>
 
-<RunDefaults {program} {executorId} {defaults} {onchange} />
+{#if 'fixture' in props}
+	<WorkflowFixtureForm {...props.fixture} />
+{:else}
+	<RunDefaults {...props} executorId={props.executorId ?? 'local'} />
+{/if}

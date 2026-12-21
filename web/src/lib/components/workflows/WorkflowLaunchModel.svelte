@@ -7,10 +7,12 @@
 	let {
 		launch,
 		inheritedModel,
+		ondefaultexecutor,
 		onpending,
 	}: {
 		launch: WorkflowLaunchState;
 		inheritedModel?: WorkflowModelSpec;
+		ondefaultexecutor?: (id: string) => void;
 		onpending: (pending: boolean) => void;
 	} = $props();
 </script>
@@ -22,6 +24,7 @@
 		value={launch.modelSpec}
 		inherited={inheritedModel}
 		disabled={launch.starting}
+		{ondefaultexecutor}
 		{onpending}
 		onchange={(selection) => (launch.modelSpec = selection)}
 	/>

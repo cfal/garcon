@@ -20,7 +20,7 @@ use garcon_workflows::Domain;
 use tokio::sync::SemaphorePermit;
 
 use super::{
-    super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target},
+    super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target, static_executors},
     PassEnd, WorkflowDriver,
     attempt::{Prepared, Submission},
     blocked, diagnostic,
@@ -499,7 +499,6 @@ impl WorkflowDriver {
                 Ok(None) => return PassEnd::Done,
                 Err(PrepareError::PlanUnavailable) => {
                     plan_unavailable = true;
-                    break;
                 }
                 Err(PrepareError::InvocationUnavailable(executor)) => {
                     offline.insert(executor);
@@ -549,23 +548,17 @@ impl WorkflowDriver {
         if self.deps.admission.generation() != generation {
             return PassEnd::Again;
         }
-        if plan_unavailable {
-            return self.defer(
-                &run.run_id,
-                run.version,
-                Retry::Plan(run.snapshot.targets.executors.clone()),
-            );
-        }
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
         }
-        if waiting.is_empty() && offline.is_empty() {
+        if !plan_unavailable && waiting.is_empty() && offline.is_empty() {
             PassEnd::Done
         } else {
             self.defer(
                 &run.run_id,
                 run.version,
                 Retry::Targets {
+                    plan: plan_unavailable.then(|| static_executors(&run.snapshot)),
                     scripts: waiting,
                     offline,
                 },
@@ -632,15 +625,8 @@ impl WorkflowDriver {
             )
             .await
             .map_err(|error| {
-                let dynamic_executor = || {
-                    if super::super::preview::deferred(action) {
-                        super::super::launch::invocation_executor(action, &candidate.data)
-                    } else {
-                        None
-                    }
-                };
                 if error.code == garcon_contract::error_codes::ErrorCode::EXECUTOR_UNAVAILABLE {
-                    return dynamic_executor().map_or(
+                    return batch.invocation_executor.take().map_or(
                         PrepareError::PlanUnavailable,
                         PrepareError::InvocationUnavailable,
                     );
@@ -649,12 +635,12 @@ impl WorkflowDriver {
                     == garcon_contract::error_codes::ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
                     && let Some(executor) = script_target(action, &run.snapshot.target)
                         .map(str::to_owned)
-                        .or_else(dynamic_executor)
+                        .or_else(|| batch.invocation_executor.take())
                 {
                     return PrepareError::Unavailable(executor);
                 }
                 if error.code == garcon_contract::error_codes::ErrorCode::VALIDATION_FAILED
-                    && dynamic_executor().is_some()
+                    && batch.invocation_executor.is_some()
                 {
                     return PrepareError::InvocationRefused(error.message);
                 }

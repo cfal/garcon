@@ -9,9 +9,9 @@ import {
 import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
 import type { WorkflowPublishedLink } from '$lib/workflows/drafts/workflow-draft-storage.js';
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
-import * as m from '$lib/paraglide/messages.js';
+import { openLaunchedRun } from './open-launched-run.js';
 
 const MAX_DEFINITION_REVISION_PAGES = 1000;
 
@@ -511,17 +511,9 @@ export class WorkflowEditorLaunchState {
 	#startedRun(run: WorkflowRun, origin: WorkflowLaunchOrigin): void {
 		if (!this.#launchOriginCurrent(origin)) return;
 		this.#launchToken += 1;
-		const attemptToken = this.#launchToken;
-		const { workflows, workspace, notifications } = this.source;
 		this.savedLaunch = null;
 		this.notice = null;
-		workflows.closeLibrary();
-		workflows.openRun(run.runId);
-		void workflows.showLatestRuns();
 		const windowId = origin.presentation === 'mobile' ? undefined : origin.presentation;
-		void workspace.openWorkflowSurface(workflowRunSurface(run.runId), windowId).catch((error) => {
-			if (!this.#editorOriginCurrent(origin) || this.#launchToken !== attemptToken) return;
-			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
-		});
+		void openLaunchedRun(this.source, run.runId, windowId);
 	}
 }

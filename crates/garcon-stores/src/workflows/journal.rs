@@ -766,8 +766,8 @@ pub(crate) fn refuse_launch(
 ) -> FaultResult<()> {
     run_state(db, run_id)?.require_admitting()?;
     let operation = operation_state(db, run_id, operation_id)?;
-    if !operation.kind.launches() || operation.kind == WorkflowOperationKind::ResumeAgent {
-        return Err(invalid("Expected a new managed launch."));
+    if !operation.kind.launches() {
+        return Err(invalid("Expected a managed launch."));
     }
     if let Some(attempt) = claim_attempt(db, run_id, operation_id, &operation, None, now)? {
         settle(
@@ -1993,6 +1993,7 @@ fn can_retry_sql() -> String {
             AND e.archived=0 AND e.status='active')
         AND EXISTS(SELECT 1 FROM workflow_operations o WHERE o.id=workflow_attempts.operation_id
             AND o.status='failed' AND o.attempts=workflow_attempts.number AND o.kind<>'get_turn'
+            AND (o.kind<>'resume_agent' OR workflow_attempts.chat_id IS NOT NULL)
             AND NOT (o.kind='workspace' AND o.action_id='{WORKFLOW_STOP_ACTION_ID}'))
         AND NOT EXISTS(SELECT 1 FROM workflow_signals s WHERE s.producer_operation_id=workflow_attempts.operation_id)
         AND (receipt_json IS NULL OR (json_extract(receipt_json,'$.delivery')='started'

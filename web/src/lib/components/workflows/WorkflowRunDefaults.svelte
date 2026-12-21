@@ -26,6 +26,7 @@
 
 	let catalogExecutor = $state<string | null>(null);
 	const targetId = $derived(catalogExecutor ?? executorId);
+	let resetVersion = $state(0);
 	let draft = $state.raw<WorkflowRunDefaults>({});
 	let values = $state.raw<Record<string, string>>({});
 	const schema = $derived(program?.inputs ?? {});
@@ -84,27 +85,29 @@
 				<Dialog.Description>{m.workflow_defaults_help()}</Dialog.Description>
 			</Dialog.Header>
 			<div class="grid min-w-0 gap-3 text-sm">
-				<WorkflowLaunchRole
-					name={m.workflow_agent_model()}
-					executorId={targetId}
-					value={draft.modelSpec}
-					onchange={(modelSpec) => (draft = { ...draft, modelSpec })}
-				/>
-				<WorkflowProjectField
-					name={m.chat_new_chat_project_path()}
-					executorId={targetId}
-					value={draft.projectSpec}
-					onchange={(project) =>
-						(draft = { ...draft, projectSpec: project.projectPath.trim() ? project : undefined })}
-				/>
-				<WorkflowLaunchInputs
-					{schema}
-					{values}
-					executorId={targetId}
-					disabled={false}
-					invalidField={converted.ok ? undefined : converted.field}
-					onchange={(name, value) => (values = { ...values, [name]: value })}
-				/>
+				{#key resetVersion}
+					<WorkflowLaunchRole
+						name={m.workflow_agent_model()}
+						executorId={targetId}
+						value={draft.modelSpec}
+						onchange={(modelSpec) => (draft = { ...draft, modelSpec })}
+					/>
+					<WorkflowProjectField
+						name={m.chat_new_chat_project_path()}
+						executorId={targetId}
+						value={draft.projectSpec}
+						onchange={(project) =>
+							(draft = { ...draft, projectSpec: project.projectPath.trim() ? project : undefined })}
+					/>
+					<WorkflowLaunchInputs
+						{schema}
+						{values}
+						executorId={targetId}
+						disabled={false}
+						invalidField={converted.ok ? undefined : converted.field}
+						onchange={(name, value) => (values = { ...values, [name]: value })}
+					/>
+				{/key}
 				<label class="grid gap-1">
 					{m.workflow_provider_tools()}
 					<select
@@ -144,6 +147,7 @@
 					onclick={() => {
 						draft = {};
 						values = {};
+						resetVersion++;
 					}}>{m.workflow_defaults_reset()}</button
 				>
 				<button type="button" class="workflow-button" onclick={() => (catalogExecutor = null)}

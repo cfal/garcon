@@ -354,8 +354,19 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 				continue;
 			}
 			const partitions = new Map<string, string[]>();
+			const ungrouped: string[] = [];
 			for (const id of task.ids) {
-				const value = valueFor(field, byId.get(id)!);
+				const entry = byId.get(id)!;
+				if (
+					(field === 'executor' || field === 'project') &&
+					'run' in entry &&
+					entry.executorId === '' &&
+					entry.projectPath === ''
+				) {
+					ungrouped.push(id);
+					continue;
+				}
+				const value = valueFor(field, entry);
 				const ids = partitions.get(value) ?? [];
 				ids.push(id);
 				partitions.set(value, ids);
@@ -416,6 +427,10 @@ export function buildSidebarRowModel(input: SidebarRowModelInput): SidebarRowMod
 						executorGrouped: task.executorGrouped || field === 'executor',
 					});
 				tasks.push({ kind: 'header', row });
+			}
+			if (ungrouped.length) {
+				const value = valueFor(field, byId.get(ungrouped[0])!);
+				tasks.push({ ...task, ids: ungrouped, path: [...task.path, [field, value]] });
 			}
 			continue;
 		}

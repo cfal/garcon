@@ -115,7 +115,7 @@ export class WorkflowLaunchState {
 		};
 	}
 
-	switchExecutor(executorId: string, agents: readonly string[], savedAgentId?: string): void {
+	switchExecutor(executorId: string, agents: readonly string[]): void {
 		if (this.starting || executorId === this.executorId) return;
 		this.#targets.set(this.executorId, this.target);
 		const restored = this.#targets.get(executorId);
@@ -125,7 +125,8 @@ export class WorkflowLaunchState {
 		this.refusal = null;
 		this.executorId = executorId;
 		this.projectPath = restored?.projectPath ?? '';
-		this.agentId = restored?.agentId ?? savedAgentId ?? (agents.includes(this.agentId) ? this.agentId : agents[0] ?? '');
+		this.agentId =
+			restored?.agentId ?? (agents.includes(this.agentId) ? this.agentId : (agents[0] ?? ''));
 	}
 
 	get outcomeUnknown(): boolean {

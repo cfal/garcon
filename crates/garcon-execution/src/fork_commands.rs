@@ -506,6 +506,10 @@ impl ForkCommands {
                 .as_ref()
                 .map(|attempt| attempt.script_profile)
                 .unwrap_or_default(),
+            approved_endpoint: managed
+                .as_ref()
+                .and_then(|attempt| attempt.fence.approved_endpoint())
+                .cloned(),
             managed_script_origin: managed.is_some(),
             cli_authority: authority.clone(),
             ..Default::default()

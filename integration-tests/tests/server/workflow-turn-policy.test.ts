@@ -8,7 +8,7 @@ import { claudeModelInputText, claudeText } from '../../support/fake-claude-mode
 import { prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { saveWorkflowSource, singleFileWorkflowBundle, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const base = '/api/v1/workflows';
 
@@ -109,6 +109,63 @@ workflow(name="Edited destination", run=run)`);
       env.model.assertSettled();
     }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
+    env.dispose();
+  }
+}, 90_000);
+
+test('chat Stop gives an unchecked workflow Shell read an interrupted result', async () => {
+  await withIntegrationFixture('workflow-chat-stop-shell', async fixture => {
+    const { client } = fixture;
+    const source = await saveWorkflowSource(client, singleFileWorkflowBundle(`async def run(wf, inputs):
+    receipt = await wf.run_shell("sleep 60")
+    return await wf.get_turn(receipt, check=False)
+workflow(name="Interrupted command", run=run)`));
+    const { runId } = await startWorkflowWithoutBypass(client, {
+      source, inputs: {}, budget: {},
+      target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
+    });
+    const active = await waitForRunDetail(fixture, runId, d => !!d.trace[0]?.receipt);
+    const { chatId, turnId } = active.trace[0]!.receipt!;
+    await client.waitForCommittedUserInput(chatId, 'sleep 60');
+    expect((await client.stopChat({ chatId, clientRequestId: crypto.randomUUID() })).outcome).toBe('interrupt-requested');
+    const done = await waitForRunDetail(fixture, runId, d => d.run.status === 'completed');
+    expect(done.result).toMatchObject({ kind: 'shell', chat_id: chatId, turn_id: turnId, status: 'interrupted' });
+    expect(done.outstanding.unknownAttempts).toBe(0);
+  }, { projectRoots: 'separate' });
+}, 90_000);
+
+test('Interrupt and Send preserves interruption of the original workflow receipt across a successor', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  const held = env.model.scriptHeldTurn([claudeText('Delayed answer')]);
+  const replacement = env.model.scriptHeldTurn([claudeText('Replacement answer')]);
+  try {
+    await withIntegrationFixture('workflow-interrupt-send', async fixture => {
+      const { client } = fixture;
+      const runId = await runWithBypass(fixture, `async def run(wf, inputs):
+    receipt = await wf.start_chat("Begin review.", permission_mode="bypassPermissions")
+    return await wf.get_turn(receipt, check=False)
+workflow(name="Interrupted review", run=run)`);
+      await withTimeout(held.requested, 20_000, () => 'The original turn never reached the model.');
+      const active = await waitForRunDetail(fixture, runId, d => !!d.trace[0]?.receipt);
+      const { chatId, turnId } = active.trace[0]!.receipt!;
+      await client.enqueueNew(chatId, 'Run a replacement review.');
+      const afterIndex = client.markEvents();
+      expect((await client.interruptAndSend({ chatId, clientRequestId: crypto.randomUUID() })).outcome)
+        .toBe('interrupt-requested');
+      expect(await client.waitForTurnTerminal(chatId, turnId, { afterIndex })).toMatchObject({ outcome: 'interrupted' });
+      held.release();
+      await withTimeout(replacement.requested, 20_000, () => 'The queued turn never reached the model.');
+      const replacementIndex = client.markEvents();
+      replacement.release();
+      expect((await client.waitForTurnTerminal(chatId, undefined, { afterIndex: replacementIndex })).type)
+        .toBe('agent-run-finished');
+      const done = await waitForRunDetail(fixture, runId, d => d.run.status === 'completed');
+      expect(done.result).toMatchObject({ kind: 'chat', chat_id: chatId, turn_id: turnId, status: 'interrupted' });
+      expect(done.outstanding.unknownAttempts).toBe(0);
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    held.release();
+    replacement.release();
     env.dispose();
   }
 }, 90_000);

@@ -1292,6 +1292,7 @@ async fn trace(scenario: &str) -> Value {
                 model_endpoint_id: OptionalNullable::ABSENT,
                 dispatch_deadline: deadline,
                 workflow_input: None,
+                approved_endpoint: None,
                 managed_script_origin: false,
                 script_control_guard: None,
                 script_profile: garcon_contract::script_permissions::ScriptTurnProfile::Unattended,

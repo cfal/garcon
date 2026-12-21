@@ -89,7 +89,6 @@ function workspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 		...overrides,
 	});

@@ -50,6 +50,7 @@ async fn steerable_session(runtime: &PiRpcRuntime) -> Session {
         },
         bound: true,
         stop_requested: false,
+        pending_steer_confirmations: Vec::new(),
         settlement: Settlement::Running,
         completion: Completion::Pending,
         failure_message: None,
@@ -341,6 +342,26 @@ async fn final_output_closes_steering_before_settlement_until_pi_continues() {
                 .push(call);
             runtime.route_event(&session, 0, &tool).unwrap();
             assert!(runtime.capture_steer_target(&id).is_some());
+
+            let mut error = tool.clone();
+            error["message"]["stopReason"] = json!("error");
+            let mut aborted = tool.clone();
+            aborted["message"]["stopReason"] = json!("aborted");
+            let mut empty = output.clone();
+            empty["message"]["content"] = json!([]);
+            for boundary in [
+                error,
+                aborted,
+                empty,
+                json!({"type": "agent_end", "willRetry": false}),
+            ] {
+                runtime.route_event(&session, 0, &boundary).unwrap();
+                assert!(runtime.capture_steer_target(&id).is_none());
+                runtime
+                    .route_event(&session, 0, &json!({"type": "turn_start"}))
+                    .unwrap();
+                assert!(runtime.capture_steer_target(&id).is_some());
+            }
 
             runtime.route_event(&session, 0, &output).unwrap();
             let settled = json!({"type": "agent_settled"});

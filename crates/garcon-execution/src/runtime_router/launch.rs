@@ -213,6 +213,7 @@ impl RegisteredTurnRunner {
             execution_admission: options.execution_admission,
             api_provider_id: options.api_provider_id,
             model_endpoint_id: options.model_endpoint_id,
+            approved_endpoint: options.approved_endpoint,
             managed_script_origin: options.managed_script_origin,
             script_control_guard: options.script_control_guard,
             script_profile: options.script_profile,

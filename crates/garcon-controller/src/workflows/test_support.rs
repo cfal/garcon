@@ -31,6 +31,7 @@ pub(crate) struct FakeLaunchContext {
     pub(crate) permission_mode: RefCell<PermissionMode>,
     pub(crate) provider_revision: RefCell<i64>,
     pub(crate) generation: RefCell<AdmissionGeneration>,
+    pub(crate) ready_remote: Option<String>,
     pub(crate) folders: RefCell<BTreeMap<(String, String), Result<String, String>>>,
     pub(crate) folder_lookups: RefCell<Vec<(String, String)>>,
 }
@@ -42,6 +43,7 @@ impl FakeLaunchContext {
             permission_mode: RefCell::new(PermissionMode::Default),
             provider_revision: RefCell::new(1),
             generation: RefCell::default(),
+            ready_remote: None,
             folders: RefCell::default(),
             folder_lookups: RefCell::default(),
         }
@@ -64,7 +66,7 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     fn executor_ready(&self, executor_id: &str) -> bool {
-        executor_id == "local"
+        executor_id == "local" || self.ready_remote.as_deref() == Some(executor_id)
     }
 
     fn generation(&self) -> AdmissionGeneration {
@@ -134,7 +136,7 @@ impl LaunchContext for FakeLaunchContext {
                 "apiProviders": []
             }}));
         }
-        (executor_id == "local").then(|| {
+        self.executor_ready(executor_id).then(|| {
             json!({"catalog": {
                 "agents": [{
                     "id": agent_id, "executionPolicy": "conversation", "selectionLabel": "Model",

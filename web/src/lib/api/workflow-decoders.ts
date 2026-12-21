@@ -46,7 +46,6 @@ import type {
 	WorkflowRunOutstanding,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
-	WorkflowRunsResponse,
 	WorkflowSchema,
 	WorkflowSettings,
 	WorkflowSimulateResponse,
@@ -344,9 +343,21 @@ function launchTarget(value: unknown, path: string): WorkflowTarget {
 
 export function decodeWorkflowDefaults(value: unknown, path: string): WorkflowBundle['runDefaults'] {
 	if (value === undefined) return undefined;
-	const defaults = settings(value, path);
-	if (defaults.executorId !== undefined || defaults.projectPath !== undefined) throw new WorkflowDecodeError(path);
 	const source = record(value, path);
+	for (const key of Object.keys(source)) {
+		if (
+			![
+				'modelSpec',
+				'projectSpec',
+				'inputDefaults',
+				'permissionMode',
+				'scriptPermissions',
+			].includes(key)
+		) {
+			throw new WorkflowDecodeError(`${path}.${key}`);
+		}
+	}
+	const defaults = settings(source, path);
 	const { inputDefaults } = source;
 	return {
 		...defaults,
@@ -652,12 +663,6 @@ export function decodePreviewResponse(value: unknown): WorkflowPreviewResponse {
 
 export function decodeRunResponse(value: unknown): WorkflowRunResponse {
 	return { run: run(record(value, 'runResponse').run, 'runResponse.run') };
-}
-
-export function decodeRunsResponse(value: unknown): WorkflowRunsResponse {
-	const source = record(value, 'runs');
-	const nextCursor = optional(source.nextCursor, 'runs.nextCursor', text);
-	return { runs: list(source.runs, 'runs.runs', run), ...(nextCursor ? { nextCursor } : {}) };
 }
 
 function runOutstanding(value: unknown, path: string): WorkflowRunOutstanding {

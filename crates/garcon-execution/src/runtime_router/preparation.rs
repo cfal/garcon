@@ -4,9 +4,11 @@ use garcon_contract::{
     agent_execution::{AgentAttachment, AgentEndpointSelection},
     agent_integration::AgentSettingsEnvelope,
     chat_modes::{PermissionMode, ThinkingMode},
+    error_codes::ErrorCode,
     execution_defaults::normalize_supported_thinking_mode,
 };
 use garcon_interface::{
+    domain_error::DomainError,
     execution::{AgentExecutionAdmission, AgentExecutionSubmission},
     integration::AgentIntegration,
 };
@@ -57,6 +59,21 @@ pub(super) fn resolve_execution_selection(
     opts: &RunAgentTurnOptions,
 ) -> ExecutionOperationResult<ResolvedModelSelection> {
     let (previous, selection) = resolve_run_selection(resolver, chat, opts)?;
+    if let Some(expected) = &opts.approved_endpoint
+        && selection
+            .endpoint
+            .as_ref()
+            .and_then(|endpoint| endpoint.credential.as_ref())
+            != Some(expected)
+    {
+        return Err(DomainError::new(
+            ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED,
+            "The approved workflow provider changed before dispatch.",
+            409,
+            false,
+        )
+        .into());
+    }
     if let Some(guard) = &opts.run_dispatch_fence {
         guard.check_launch(chat_id, chat, opts, &previous, &selection)?;
     }

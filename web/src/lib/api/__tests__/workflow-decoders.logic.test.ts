@@ -10,7 +10,6 @@ import {
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeRunsResponse,
 	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
@@ -34,6 +33,14 @@ describe('workflow boundary decoders', () => {
 		const modelSpec = { kind: 'model', executorId: 'remote', agentId: 'agent', model: 'example', thinkingMode: 'high', apiProviderId: null, modelEndpointId: null };
 		const defaults = { modelSpec, projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/repo' }, inputDefaults: { reviewer: modelSpec } };
 		expect(decodeWorkflowDefaults(defaults, 'defaults')).toEqual(defaults);
+		for (const key of ['agentId', 'model', 'thinkingMode', 'apiProviderId', 'modelEndpointId']) {
+			expect(() =>
+				decodeWorkflowDefaults(
+					{ ...defaults, [key]: key === 'thinkingMode' ? 'high' : 'example' },
+					'defaults',
+				),
+			).toThrow(`defaults.${key}`);
+		}
 		for (const patch of [{ executorId: '' }, { model: '' }, { permissionMode: 'plan' }]) {
 			expect(() => decodeWorkflowDefaults({ modelSpec: { ...modelSpec, ...patch } }, 'defaults')).toThrow('defaults.modelSpec');
 		}
@@ -62,25 +69,21 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeDefinitionsResponse({ ...listing, nextCursor: 3 })).toThrow('definitions.nextCursor');
 	});
 
-	it('requires a typed run in a mutation receipt and every page row', () => {
+	it('requires a typed run in a mutation receipt', () => {
 		const run = {
 			runId: 'run-synthetic', origin: { kind: 'manual' }, status: 'completed', name: 'Synthetic run',
 			published: { definitionId: 'synthetic-definition', revision: 2 }, archived: false,
 			bundleDigest: 'sha256:bundle', journalVersion: 4, isDraftTest: false,
 			createdAt: '2026-12-11T00:00:00Z', updatedAt: '2026-12-11T00:00:01Z',
 		} satisfies WorkflowRun;
-		const listing = { runs: [run], nextCursor: '4' };
 		expect(decodeRunResponse({ run })).toEqual({ run });
-		expect(decodeRunsResponse(listing)).toEqual(listing);
 		expect(() => decodeRunResponse({ success: true })).toThrow('runResponse.run');
 		expect(() => decodeRunResponse({ run: { ...run, journalVersion: 2 ** 53 } }))
 			.toThrow('runResponse.run.journalVersion');
 		expect(() => decodeRunResponse({ run: { ...run, published: { definitionId: run.published.definitionId } } }))
 			.toThrow('runResponse.run.published.revision');
-		expect(() => decodeRunsResponse({})).toThrow('runs.runs');
-		expect(() => decodeRunsResponse({ runs: [run, { ...run, origin: undefined }] }))
-			.toThrow('runs.runs[1].origin');
-		expect(() => decodeRunsResponse({ ...listing, nextCursor: [] })).toThrow('runs.nextCursor');
+		expect(() => decodeRunResponse({ run: { ...run, origin: undefined } }))
+			.toThrow('runResponse.run.origin');
 	});
 
 	it('round-trips synthetic control, read and schedule evidence only through the fixture decoder', () => {
@@ -186,7 +189,7 @@ describe('workflow boundary decoders', () => {
 		const response = { bundleDigest: 'sha256:synthetic', bundle: legacy };
 		expect(() => decodeBundleResponse(response)).toThrow('bundle.bundle.semanticsVersion');
 		expect(decodeBundleResponse({ ...response, bundle: pinned }).bundle).toStrictEqual(pinned);
-		const runDefaults = { model: 'synthetic', permissionMode: 'plan', scriptPermissions: { mode: 'off' } };
+		const runDefaults = { permissionMode: 'plan', scriptPermissions: { mode: 'off' } };
 		const configured = { ...pinned, runDefaults };
 		expect(decodeBundleResponse({ ...response, bundle: configured }).bundle).toStrictEqual(configured);
 		expect(() => decodeBundleResponse({ ...response, bundle: { ...pinned, runDefaults: { executorId: 'other' } } }))

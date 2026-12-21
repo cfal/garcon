@@ -65,6 +65,7 @@ use super::{
 mod bounds;
 mod mixed_executors;
 mod program_drift;
+mod project_lookup;
 mod races;
 #[path = "receipt_tests.rs"]
 mod receipt_tests;
@@ -765,7 +766,11 @@ struct Composed {
 #[derive(Default)]
 pub(crate) struct FakeWorkspace {
     managed: std::rc::Weak<FakeManaged>,
+    missing_chat: Cell<bool>,
+    resume_executor: Cell<Option<&'static str>>,
     uncertain_start: Cell<bool>,
+    uncertain_steer: Cell<bool>,
+    resume_inputs: RefCell<Vec<(ManagedTurnKey, String)>>,
     resume_fence: RefCell<Option<Rc<dyn Fn() -> bool>>>,
 
     calls: RefCell<Vec<WorkflowWorkspaceCall>>,
@@ -779,6 +784,9 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         &self,
         chat_id: &ChatId,
     ) -> Option<garcon_chats::registry_contracts::ChatRegistryEntry> {
+        if self.missing_chat.get() {
+            return None;
+        }
         let mut chat = garcon_chats::store::NewChatRegistryEntry::new(
             chat_id.clone(),
             "claude".into(),
@@ -790,6 +798,10 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
             },
         )
         .entry;
+        if let Some(executor) = self.resume_executor.get() {
+            chat.executor_id =
+                garcon_js::optional_nullable::OptionalNullable::some(executor.into());
+        }
         chat.agent_ownership_epoch = "epoch-a".into();
         Some(chat)
     }
@@ -813,6 +825,14 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
                 request.turn_id
             },
         };
+        self.resume_inputs
+            .borrow_mut()
+            .push((turn.clone(), request.prompt));
+        if request.allow_steer && self.uncertain_steer.get() {
+            return Err(ManagedDispatchError::Uncertain(
+                "The executor link closed after steering.".into(),
+            ));
+        }
         let events = self
             .managed
             .upgrade()

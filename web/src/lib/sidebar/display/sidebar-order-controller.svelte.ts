@@ -72,6 +72,8 @@ function definitelyRejected(error: unknown): boolean {
 
 export class SidebarOrderController {
 	#deps: SidebarOrderDeps;
+	#input = $derived.by(() => this.#deps.input);
+	#presentationKey = $derived(presentationKey(this.#input));
 	#pending = $state<SidebarChatReorderRequest | null>(null);
 	#phase = $state<'idle' | 'writing' | 'refreshing' | 'recovery' | 'recovering'>('idle');
 	#drag = $state.raw<Omit<SidebarChatReorderRequest, 'placement'> | null>(null);
@@ -79,7 +81,7 @@ export class SidebarOrderController {
 	#dragPeers = $derived(this.#drag && this.#visibleScopeIds(this.#drag.scopeKey));
 	#disposed = false;
 	projection = $derived.by(() => {
-		const input = this.#deps.input;
+		const input = this.#input;
 		return buildSidebarChatListProjection({ ...input, orders: this.#ordersFor(input) });
 	});
 
@@ -93,7 +95,7 @@ export class SidebarOrderController {
 		return this.#drag?.chatId ?? null;
 	}
 	get dragPresentationChanged(): boolean {
-		return this.#drag !== null && this.#drag.presentationKey !== presentationKey(this.#deps.input);
+		return this.#drag !== null && this.#drag.presentationKey !== this.#presentationKey;
 	}
 	get hasPendingMove(): boolean {
 		return this.#pending !== null;
@@ -108,7 +110,7 @@ export class SidebarOrderController {
 		return this.#phase === 'recovering';
 	}
 	get orders(): SidebarChatOrderMap {
-		return this.#ordersFor(this.#deps.input);
+		return this.#ordersFor(this.#input);
 	}
 	#ordersFor(input: ProjectionInput): SidebarChatOrderMap {
 		const orders = buildSidebarChatOrderMap(input.allChats);
@@ -121,7 +123,7 @@ export class SidebarOrderController {
 
 	begin(list: PersistedChatOrderGroup, chatId: string, scope: { ids: string[] }): void {
 		if (this.#disposed || this.busy || this.#drag || !scope.ids.includes(chatId)) return;
-		const input = this.#deps.input;
+		const input = this.#input;
 		if (input.sortMode !== 'manual') return;
 		const row = this.#chatRow(list, chatId);
 		if (!row?.reorderScopeIds.includes(chatId)) return;
@@ -129,7 +131,7 @@ export class SidebarOrderController {
 			list,
 			chatId,
 			scopeKey: row.reorderScopeKey,
-			presentationKey: presentationKey(input),
+			presentationKey: this.#presentationKey,
 		};
 	}
 
@@ -247,7 +249,7 @@ export class SidebarOrderController {
 	}
 
 	#valid(request: SidebarChatReorderRequest): boolean {
-		if (request.presentationKey !== presentationKey(this.#deps.input)) return false;
+		if (request.presentationKey !== this.#presentationKey) return false;
 		if (!this.#liveScope(request)?.includes(request.placement.referenceChatId)) return false;
 		const ids = this.#dragPeers ?? this.#visibleScopeIds(request.scopeKey);
 		const source = ids.indexOf(request.chatId);

@@ -195,6 +195,9 @@ async function relayInput(home: string, line: string): Promise<void> {
   if (process.env.SCRIPTED_FX_LATE_STEER === '1') {
     await waitForFxProbeMarker(home, 'release-steer');
   }
+  if (process.env.SCRIPTED_FX_DIE_AFTER_STEER === '1') {
+    await appendFile(join(home, 'steer-inputs.jsonl'), `${line}\n`);
+  }
   await forward(line);
   if (process.env.SCRIPTED_FX_QUEUE_PROBE === '1') {
     const probe = queueProbePrompt(parsed);

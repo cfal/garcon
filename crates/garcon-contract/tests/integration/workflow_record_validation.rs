@@ -267,6 +267,23 @@ fn selections_are_executor_qualified_and_retain_explicit_nulls() {
     let defaults = json!({"inputDefaults":inputs,"modelSpec":model,"projectSpec":project});
     let saved: WorkflowRunDefaults = serde_json::from_value(defaults.clone()).unwrap();
     assert_eq!(json!(saved), defaults);
+    for (key, value) in [
+        ("executorId", "remote"),
+        ("agentId", "a"),
+        ("model", "m"),
+        ("apiProviderId", "provider"),
+        ("modelEndpointId", "endpoint"),
+        ("thinkingMode", "high"),
+    ] {
+        let invalid = json!({(key):value});
+        assert!(
+            serde_json::from_value::<WorkflowRunDefaults>(invalid).is_err(),
+            "{key}"
+        );
+    }
+    let mut blank = defaults.clone();
+    blank["modelSpec"]["model"] = json!(" ");
+    assert!(serde_json::from_value::<WorkflowRunDefaults>(blank).is_err());
     check_workflow_record(&fields, &record(inputs.clone()), "inputs").unwrap();
     for (key, bad) in [
         ("executorId", json!(" ")),

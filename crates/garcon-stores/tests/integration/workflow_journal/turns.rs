@@ -189,6 +189,7 @@ fn restart_marks_unobserved_receipt_unknown_until_exact_evidence_arrives() {
             .status(),
         Status::Unknown
     );
+    let version = h.version();
     let failed = result(&r, Status::Failed);
     assert_eq!(
         h.block(
@@ -198,6 +199,7 @@ fn restart_marks_unobserved_receipt_unknown_until_exact_evidence_arrives() {
         .unwrap(),
         failed
     );
+    assert_eq!(h.version(), version + 1);
     assert_eq!(
         h.block(
             h.journal
@@ -206,6 +208,7 @@ fn restart_marks_unobserved_receipt_unknown_until_exact_evidence_arrives() {
         .unwrap(),
         failed
     );
+    assert_eq!(h.version(), version + 1);
     h.close();
 }
 
@@ -1769,12 +1772,25 @@ fn reopen_after_late_admission(kind: WorkflowOperationKind, delivery: Delivery, 
     }
     assert_eq!(replay.events.iter().filter(|event| matches!(&event.event, JournalEventKind::TurnConfirmed {receipt, ..} if receipt == &r)).count(), 1);
     h.block(h.journal.confirm_turn(attempt, r.clone())).unwrap();
-    h.block(
-        h.journal
-            .save_turn(RUN.into(), r.clone(), result(&r, Status::Interrupted), None),
-    )
-    .unwrap();
     assert_eq!(h.block(h.journal.events(RUN.into(), None)).unwrap(), replay);
+    let mut expected = replay;
+    expected.version += 1;
+    let interrupted = result(&r, Status::Interrupted);
+    for _ in 0..2 {
+        assert_eq!(
+            h.block(
+                h.journal
+                    .save_turn(RUN.into(), r.clone(), interrupted.clone(), None)
+            )
+            .unwrap(),
+            interrupted
+        );
+        assert_eq!(
+            h.block(h.journal.events(RUN.into(), None)).unwrap(),
+            expected
+        );
+        assert_eq!(h.version(), expected.version);
+    }
     let detail = h.block(h.journal.run(RUN.into())).unwrap().unwrap();
     assert_eq!(detail.summary.status, status);
     assert_eq!(detail.outstanding.unknown_attempts, 0);

@@ -5,7 +5,7 @@ use crate::{
     workflows::{
         codes::run_status,
         errors::{FaultResult, WorkflowResult, WorkflowStoreError, conflict, invalid, not_found},
-        records::RunReferences,
+        records::{RunReferences, RunSummary},
         runs,
         schema::JOURNAL_SCHEMA,
         sidebar::links::{collect_run_links, unresolved_attempts},
@@ -258,7 +258,7 @@ pub(in crate::workflows) fn project(
     db: &Connection,
     id: &str,
     references: Option<&RunReferences>,
-) -> FaultResult<()> {
+) -> FaultResult<RunSummary> {
     let references = references.map(serde_json::to_string).transpose()?;
     let summary = runs::run_summary(db, id)?;
     let attempts_changed = db.execute("DELETE FROM changed_attempts WHERE run_id=?", [id])? != 0;
@@ -287,7 +287,7 @@ pub(in crate::workflows) fn project(
             ],
         )?;
         if updated != 0 {
-            return Ok(());
+            return Ok(summary);
         }
     }
     let links = collect_run_links(db, &CancellationToken::new(), id)?;
@@ -312,7 +312,8 @@ pub(in crate::workflows) fn project(
         ],
     )?;
     db.execute("DELETE FROM pending_cleanup WHERE id=?", [id])?;
-    index_unknown_attempts(db, id)
+    index_unknown_attempts(db, id)?;
+    Ok(summary)
 }
 
 fn index_unknown_attempts(db: &Connection, id: &str) -> FaultResult<()> {

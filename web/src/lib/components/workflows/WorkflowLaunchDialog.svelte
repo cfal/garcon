@@ -92,7 +92,7 @@
 		if (previousTarget) return previousTarget;
 		const { executorId, projectPath } = defaultProject();
 		const agentId = needsAgent
-			? (defaults?.agentId ?? modelCatalog.forExecutor(executorId).getSelectableAgents()[0] ?? '')
+			? (modelCatalog.forExecutor(executorId).getSelectableAgents()[0] ?? '')
 			: '';
 		return { executorId, projectPath, agentId };
 	}
@@ -146,16 +146,15 @@
 	const executorLabel = $derived(
 		executors.executors.find((entry) => entry.id === launch.executorId)?.label ?? launch.executorId,
 	);
-	let advanced = $state(launch.maxLaunches !== undefined || launch.outcomeUnknown);
+	const agentOnly = $derived(!needsProject && showAgent);
+	let advanced = $state(
+		launch.maxLaunches !== undefined ||
+			launch.outcomeUnknown ||
+			untrack(() => (!!previousTarget || agentOnly) && !launch.targetComplete),
+	);
 	const catalog = $derived(modelCatalog.forExecutor(launch.executorId));
 	$effect(() => {
-		if (
-			!showAgent ||
-			launch.agentId ||
-			launch.starting ||
-			launch.outcomeUnknown
-		)
-			return;
+		if (!showAgent || launch.agentId || launch.starting || launch.outcomeUnknown) return;
 		if (!executors.isReady(launch.executorId)) return;
 		const first = catalog.getSelectableAgents()[0];
 		if (first) launch.agentId = first;
@@ -193,7 +192,7 @@
 			const agents = needsAgent
 				? modelCatalog.forExecutor(target.executorId).getSelectableAgents()
 				: [];
-			launch.switchExecutor(target.executorId, agents, needsAgent ? defaults?.agentId : undefined);
+			launch.switchExecutor(target.executorId, agents);
 			if (target.projectPath) launch.projectPath = target.projectPath;
 			if (needsAgent && !agents.includes(launch.agentId)) advanced = true;
 		} else {
@@ -264,18 +263,23 @@
 					previewCurrent={launch.previewCurrent}
 				/>
 			{/if}
+			{#if (needsProject || showAgent) && !executors.isReady(launch.executorId)}
+				<p role="status">{m.executors_named_unavailable({ label: executorLabel })}</p>
+			{:else if showAgent && launch.agentId && !agentAvailable(launch.target)}
+				<p role="status">{m.chat_new_chat_errors_agent_unavailable()}</p>
+			{/if}
 			<details bind:open={advanced} class="space-y-2 border-t border-border pt-2 text-xs">
 				<summary class="cursor-pointer font-medium">{m.workflow_run_defaults()}</summary>
 				{#if needsProject}
 					{@render targetFields('location')}
-					{#if !executors.isReady(launch.executorId)}
-						<p role="status">{m.executors_named_unavailable({ label: executorLabel })}</p>
-					{/if}
 				{/if}
 				{#if modelSteps.length}
 					<WorkflowLaunchModel
 						{launch}
 						{inheritedModel}
+						ondefaultexecutor={agentOnly
+							? (executorId) => setTarget({ executorId, projectPath: '', agentId: '' })
+							: undefined}
 						onpending={(pending) => (modelPending = pending)}
 					/>
 				{/if}

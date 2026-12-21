@@ -51,7 +51,9 @@ export interface WorkflowSettings extends WorkflowRoute {
   projectPath?: string;
 }
 
-export interface WorkflowRunDefaults extends WorkflowRoute {
+export interface WorkflowRunDefaults {
+  permissionMode?: PermissionMode;
+  scriptPermissions?: ScriptPermissions;
   modelSpec?: WorkflowModelSpec;
   projectSpec?: WorkflowProjectSpec;
   inputDefaults?: JsonObject;

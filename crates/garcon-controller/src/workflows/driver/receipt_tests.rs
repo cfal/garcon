@@ -1,26 +1,263 @@
 use super::*;
 
+const RESUME_EXECUTOR: &str = "00000000-0000-4000-8000-000000000001";
+
+async fn local_only_harness() -> Harness {
+    retained_harness(|_| {
+        Err(DomainError::new(
+            ErrorCode::EXECUTOR_NOT_FOUND,
+            "Executor not found",
+            404,
+            false,
+        ))
+    })
+    .await
+}
+
+async fn retained_harness(check: impl Fn(&str) -> Result<(), DomainError> + 'static) -> Harness {
+    let writes = Rc::new(
+        garcon_remote_client::reference_writes::ExecutorReferenceWrites::new(move |id| {
+            check(id).map_err(Into::into)
+        }),
+    );
+    let dir = tempfile::tempdir().unwrap();
+    let (journal, _) = WorkflowJournal::open(
+        dir.path(),
+        WorkflowJournalOptions {
+            clock: Rc::new(ManualClock::new(START_MS)),
+            retain_executor_references: Some(writes.retention_callback()),
+            retain_provider_references: None,
+            store: WorkflowStoreOptions::default(),
+        },
+    )
+    .await
+    .unwrap();
+    Harness::composed(dir, Rc::new(journal), None).await
+}
+
+#[test]
+fn missing_resume_fails_without_retaining_an_executor_or_retargeting_after_restart() {
+    on_local(async {
+        for method in ["resume_chat_blocking", "resume_chat"] {
+            for (executor, reason) in [
+                (None, "The requested chat no longer exists."),
+                (
+                    Some(RESUME_EXECUTOR),
+                    "The selected executor no longer exists.",
+                ),
+            ] {
+                let harness = local_only_harness().await;
+                harness.workspace.missing_chat.set(executor.is_none());
+                harness.workspace.resume_executor.set(executor);
+                let source = format!(
+                    r#"
+async def run(wf, inputs):
+    await wf.{method}("1700000000000001", "Review.")
+    return await wf.start_chat("Next.")
+
+workflow(name="Missing resume", run=run)
+"#
+                );
+                harness.start(&source, 2).await;
+                harness.driver.wake(RUN);
+                let attempts = harness
+                    .until_attempts("missing resume target refusal", |attempts| {
+                        attempts
+                            .first()
+                            .is_some_and(|a| a.status == AttemptStatus::Failed)
+                    })
+                    .await;
+                assert_eq!(attempts.len(), 1);
+                let refused = &attempts[0];
+                assert_eq!(refused.reason.as_deref(), Some(reason));
+                assert!(refused.reservation.is_none());
+                assert!(refused.receipt.is_none());
+                assert!(!refused.can_retry);
+                assert!(!refused.outstanding_unknown);
+                assert_eq!(harness.run().await.summary.budget.launches_used, 1);
+                assert_eq!(harness.managed.count(), 0);
+                assert!(harness.workspace.resume_inputs.borrow().is_empty());
+
+                let (harness, opened) = harness.restart().await;
+                assert!(opened.recovered.is_empty());
+                harness.driver.recover(&opened).await;
+                assert_eq!(
+                    harness.operations().await[0].status,
+                    WorkflowOperationStatus::Failed
+                );
+                let retry = harness
+                    .journal
+                    .retry(RetryRequest {
+                        receipt: receipt("retry"),
+                        run_id: RUN.into(),
+                        operation_id: refused.operation_id.clone(),
+                        attempt: 1,
+                    })
+                    .await;
+                assert!(
+                    matches!(retry, Err(error) if error.kind == WorkflowStoreErrorKind::Conflict)
+                );
+                let run = harness.run().await;
+                assert_eq!(run.summary.status, RunStatus::Active);
+                assert_eq!(run.summary.budget.launches_used, 1);
+                assert_eq!(harness.attempts().await.len(), 1);
+                assert_eq!(harness.managed.count(), 0);
+                assert!(harness.workspace.resume_inputs.borrow().is_empty());
+                harness.close().await;
+            }
+        }
+    });
+}
+
+#[test]
+fn temporary_executor_contention_rechecks_before_claim_and_resumes_once() {
+    on_local(async {
+        for (method, code) in [
+            ("resume_chat", ErrorCode::EXECUTOR_IN_USE),
+            ("resume_chat_blocking", ErrorCode::EXECUTOR_UNAVAILABLE),
+        ] {
+            let changing = Rc::new(Cell::new(true));
+            let denials = Rc::new(Cell::new(0));
+            let harness = retained_harness({
+                let changing = changing.clone();
+                let denials = denials.clone();
+                move |id| {
+                    assert_eq!(id, RESUME_EXECUTOR);
+                    if changing.get() {
+                        denials.set(denials.get() + 1);
+                        return Err(DomainError::new(code, "Executor changing", 409, true));
+                    }
+                    Ok(())
+                }
+            })
+            .await;
+            harness.workspace.resume_executor.set(Some(RESUME_EXECUTOR));
+            let source = format!(
+                r#"
+async def run(wf, inputs):
+    async def review(branch):
+        await branch.{method}("1700000000000099", "Review.")
+        return "reviewed"
+    async def prepare(branch):
+        return (await branch.start_chat_blocking("Prepare."))["text"]
+    return await wf.parallel({{"a": review, "b": prepare}})
+
+workflow(name="Temporary contention", run=run)
+"#
+            );
+            harness.start(&source, 2).await;
+            harness.driver.wake(RUN);
+            harness.until_dispatched(1).await;
+            until("executor contention", || denials.get() > 0).await;
+            assert!(harness.workspace.resume_inputs.borrow().is_empty());
+            assert_eq!(harness.attempts().await.len(), 1);
+            assert_eq!(harness.run().await.summary.budget.launches_used, 1);
+
+            changing.set(false);
+            until("resume after configuration change", || {
+                !harness.workspace.resume_inputs.borrow().is_empty()
+            })
+            .await;
+            let turn = harness.workspace.resume_inputs.borrow()[0].0.clone();
+            harness.managed.succeed(&turn, "Reviewed.");
+            harness
+                .managed
+                .succeed(&harness.managed.dispatched(0).turn, "Prepared.");
+            let run = harness
+                .until_run("parallel completion", |run| {
+                    run.summary.status == RunStatus::Completed
+                })
+                .await;
+            assert_eq!(run.summary.budget.launches_used, 2);
+            assert_eq!(harness.attempts().await.len(), 2);
+            assert_eq!(harness.managed.count(), 1);
+            assert_eq!(harness.workspace.resume_inputs.borrow().len(), 1);
+            harness.close().await;
+        }
+    });
+}
+
+#[test]
+fn uncertain_executor_retention_does_not_record_a_missing_resume() {
+    on_local(async {
+        for (code, retryable) in [
+            (ErrorCode::EXECUTOR_UNAVAILABLE, false),
+            (ErrorCode::INTERNAL_ERROR, true),
+        ] {
+            let checked = Rc::new(Cell::new(0));
+            let observed = checked.clone();
+            let harness = retained_harness(move |id| {
+                assert_eq!(id, RESUME_EXECUTOR);
+                observed.set(observed.get() + 1);
+                Err(DomainError::new(code, "Executor not found", 503, retryable))
+            })
+            .await;
+            harness.workspace.resume_executor.set(Some(RESUME_EXECUTOR));
+            harness
+                .start(
+                    r#"
+async def run(wf, inputs):
+    return await wf.resume_chat("1700000000000001", "Review.")
+
+workflow(name="Uncertain executor", run=run)
+"#,
+                    1,
+                )
+                .await;
+            harness.driver.wake(RUN);
+            until("retention completed", || {
+                checked.get() > 0 && harness.driver.state.borrow().attempts.is_empty()
+            })
+            .await;
+            assert_eq!(checked.get(), 1);
+            assert!(harness.attempts().await.is_empty());
+            assert_eq!(
+                harness.operations().await[0].status,
+                WorkflowOperationStatus::Pending
+            );
+            assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+            assert!(harness.workspace.resume_inputs.borrow().is_empty());
+            assert_eq!(harness.managed.count(), 0);
+            harness.close().await;
+        }
+    });
+}
+
+#[test]
+fn missing_resume_without_launch_budget_cannot_create_an_attempt() {
+    on_local(async {
+        let harness = local_only_harness().await;
+        harness.workspace.missing_chat.set(true);
+        harness
+            .start(
+                r#"
+async def run(wf, inputs):
+    return await wf.resume_chat("1700000000000001", "Review.")
+
+workflow(name="Limited resume", run=run)
+"#,
+                0,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("limited resume", |ops| {
+                ops.first()
+                    .is_some_and(|op| op.status == WorkflowOperationStatus::BudgetLimited)
+            })
+            .await;
+        assert!(harness.attempts().await.is_empty());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+        assert!(harness.workspace.resume_inputs.borrow().is_empty());
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
+    });
+}
+
 #[test]
 fn waiting_and_instant_reads_replay_their_own_snapshots_on_one_launch() {
     on_local(async {
-        let dir = tempfile::tempdir().unwrap();
-        let (journal, _) = WorkflowJournal::open(
-            dir.path(),
-            WorkflowJournalOptions {
-                clock: Rc::new(ManualClock::new(START_MS)),
-                retain_executor_references: Some(Rc::new(|ids, _| {
-                    if ids.iter().any(|id| id != EXECUTOR) {
-                        return Err("Executor not found".into());
-                    }
-                    Ok(garcon_base::reference_retention::ReferenceLease::new(|| {}))
-                })),
-                retain_provider_references: None,
-                store: WorkflowStoreOptions::default(),
-            },
-        )
-        .await
-        .unwrap();
-        let harness = Harness::composed(dir, Rc::new(journal), None).await;
+        let harness = local_only_harness().await;
         harness.start(r#"
 async def run(wf, inputs):
     receipt = await wf.start_chat("Review.")
@@ -382,7 +619,20 @@ workflow(name="Steer", run=run)
 #[test]
 fn uncertain_resume_stops_only_the_exact_start_proven_after_stop() {
     on_local(async {
-        let harness = Harness::open().await;
+        let changing = Cell::new(true);
+        let harness = retained_harness(move |_| {
+            if changing.replace(false) {
+                return Err(DomainError::new(
+                    ErrorCode::EXECUTOR_IN_USE,
+                    "Executor changing",
+                    409,
+                    true,
+                ));
+            }
+            Ok(())
+        })
+        .await;
+        harness.workspace.resume_executor.set(Some(RESUME_EXECUTOR));
         harness.workspace.uncertain_start.set(true);
         harness
             .start(
@@ -403,6 +653,12 @@ workflow(name="Late start", run=run)
                     .is_some_and(|a| a.status == AttemptStatus::Unknown)
             })
             .await;
+        harness.driver.wake(RUN);
+        until("unknown resume remains idle", || {
+            !harness.driver.state.borrow().passes.contains_key(RUN)
+        })
+        .await;
+        assert_eq!(harness.workspace.resume_inputs.borrow().len(), 1);
         assert!(attempts[0].receipt.is_none());
         let turn = ManagedTurnKey {
             chat_id: ChatId::parse_str("1700000000000001").unwrap(),

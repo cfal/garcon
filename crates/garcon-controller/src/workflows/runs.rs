@@ -51,6 +51,29 @@ use super::{
     },
 };
 
+pub(super) fn publish_metadata(
+    journal: &WorkflowJournal,
+    metadata: Rc<garcon_chats::metadata_store::MetadataIndex>,
+) -> garcon_stores::workflows::service::RevisionSubscription {
+    journal.subscribe_run_summary(Rc::new(move |summary| cache_summary(&metadata, summary)))
+}
+
+fn cache_summary(
+    metadata: &Rc<garcon_chats::metadata_store::MetadataIndex>,
+    summary: &garcon_stores::workflows::records::RunSummary,
+) {
+    metadata.record_workflow(
+        &summary.id,
+        garcon_chats::metadata_store::WorkflowMetadata {
+            updated_at: summary.updated_at.clone(),
+            journal_version: garcon_contract::js_safe_u64::JsSafeU64::saturating_from_u64(
+                summary.journal_version,
+            ),
+            status: run_view(summary).status,
+        },
+    );
+}
+
 pub(crate) struct WorkflowRunService {
     pub(crate) metadata: Option<Rc<garcon_chats::metadata_store::MetadataIndex>>,
     pub(crate) lifecycle: super::lifecycle::Lifecycle,
@@ -568,21 +591,6 @@ impl WorkflowRunService {
         Ok(run_view(&summary))
     }
 
-    fn cache_summary(&self, summary: &garcon_stores::workflows::records::RunSummary) {
-        if let Some(metadata) = &self.metadata {
-            metadata.record_workflow(
-                &summary.id,
-                garcon_chats::metadata_store::WorkflowMetadata {
-                    updated_at: summary.updated_at.clone(),
-                    journal_version: garcon_contract::js_safe_u64::JsSafeU64::saturating_from_u64(
-                        summary.journal_version,
-                    ),
-                    status: run_view(summary).status,
-                },
-            );
-        }
-    }
-
     async fn ensure_registered(
         &self,
         summary: &garcon_stores::workflows::records::RunSummary,
@@ -613,7 +621,9 @@ impl WorkflowRunService {
         } else {
             self.registry.flush().await?;
         }
-        self.cache_summary(summary);
+        if let Some(metadata) = &self.metadata {
+            cache_summary(metadata, summary);
+        }
         self.settings
             .ensure_workflow_order(&id, summary.archived_at.is_some())
             .await?;
@@ -655,7 +665,9 @@ impl WorkflowRunService {
                     if !unmatched.remove(run.id.as_str()) {
                         self.ensure_registered(&run, None).await?;
                     } else {
-                        self.cache_summary(&run);
+                        if let Some(metadata) = &self.metadata {
+                            cache_summary(metadata, &run);
+                        }
                         if run.archived_at.is_some() && !archived.contains(run.id.as_str()) {
                             let registry = self.registry.clone();
                             self.settings
@@ -976,18 +988,6 @@ impl WorkflowRuns for WorkflowRunService {
             .await
             .map_err(store_error)?;
         let mut response = sidebar_view(snapshot)?;
-        if let Some(metadata) = &self.metadata {
-            for run in &response.runs {
-                metadata.record_workflow(
-                    &run.run_id,
-                    garcon_chats::metadata_store::WorkflowMetadata {
-                        updated_at: run.updated_at.clone(),
-                        journal_version: run.journal_version,
-                        status: run.status,
-                    },
-                );
-            }
-        }
         self.decorate_sidebar(&mut response, offset);
         Ok(response)
     }

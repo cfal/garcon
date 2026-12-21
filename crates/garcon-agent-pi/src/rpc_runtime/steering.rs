@@ -85,19 +85,24 @@ impl PiRpcRuntime {
             return Ok(rejection);
         }
 
-        let acknowledged = Rc::new(Cell::new(false));
+        let (confirmation, acknowledged) = oneshot::channel();
         let observer = Box::new({
             let runtime = self.clone();
             let captured = captured.clone();
-            let acknowledged = acknowledged.clone();
             let chat = request.chat_id.clone();
             let id = request.agent_session_id.clone();
             move |_response: &PiRpcResponse| {
-                acknowledged.set(
-                    runtime
-                        .validate_steer_target(&chat, &id, &captured)
-                        .is_none(),
-                );
+                if runtime
+                    .validate_steer_target(&chat, &id, &captured)
+                    .is_none()
+                {
+                    let mut turn = captured.turn.borrow_mut();
+                    if turn.settlement == Settlement::AwaitingSettlement {
+                        turn.pending_steer_confirmations.push(confirmation);
+                    } else {
+                        let _ = confirmation.send(());
+                    }
+                }
                 Ok(())
             }
         });
@@ -143,12 +148,19 @@ impl PiRpcRuntime {
                 return Ok(AgentSteerResult::Failed { outcome, message });
             }
         }
-        if !acknowledged.get() {
-            self.retire_in_background(
-                &captured.session,
-                "steer missed the run",
-                PiRetireOptions::default(),
-            );
+        let confirmation = tokio::time::timeout(
+            std::time::Duration::from_millis(STEER_RESPONSE_TIMEOUT_MS),
+            acknowledged,
+        )
+        .await;
+        if !matches!(confirmation, Ok(Ok(()))) {
+            if confirmation.is_ok() {
+                self.retire_in_background(
+                    &captured.session,
+                    "steer missed the run",
+                    PiRetireOptions::default(),
+                );
+            }
             return Ok(AgentSteerResult::Failed {
                 outcome: AgentSteerFailureOutcome::Unknown,
                 message:

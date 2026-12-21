@@ -31,23 +31,6 @@ impl Bundle {
         let digest = source.digest();
         let mut diagnostics = Vec::new();
         if let Some(defaults) = &source.run_defaults
-            && [
-                &defaults.agent_id,
-                &defaults.model,
-                &defaults.api_provider_id,
-                &defaults.model_endpoint_id,
-            ]
-            .into_iter()
-            .flatten()
-            .any(|value| value.trim().is_empty())
-        {
-            diagnostics.push(error(
-                DiagnosticCode::InvalidDeclaration,
-                "Run defaults must omit unset agent, model, provider and endpoint selections.",
-                None,
-            ));
-        }
-        if let Some(defaults) = &source.run_defaults
             && !crate::declarations::valid_field_names(&defaults.input_defaults)
         {
             diagnostics.push(error(

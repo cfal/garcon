@@ -1110,6 +1110,12 @@
                 "type": "index"
               },
               {
+                "name": "confirmed_chat_settings",
+                "sql": "CREATE INDEX confirmed_chat_settings ON workflow_attempts(chat_id)\n        WHERE chat_confirmed=1 AND settings_json IS NOT NULL",
+                "table": "workflow_attempts",
+                "type": "index"
+              },
+              {
                 "name": "turn_subscribers",
                 "sql": "CREATE INDEX turn_subscribers ON workflow_attempts(chat_id,accepted_turn)\n        WHERE accepted_turn IS NOT NULL",
                 "table": "workflow_attempts",
@@ -2363,6 +2369,12 @@
                 "name": "unresolved_turns",
                 "sql": "CREATE INDEX unresolved_turns ON turn_evidence(chat_id,turn_id)\n        WHERE outcome IS NULL OR uncertain=1",
                 "table": "turn_evidence",
+                "type": "index"
+              },
+              {
+                "name": "confirmed_chat_settings",
+                "sql": "CREATE INDEX confirmed_chat_settings ON workflow_attempts(chat_id)\n        WHERE chat_confirmed=1 AND settings_json IS NOT NULL",
+                "table": "workflow_attempts",
                 "type": "index"
               },
               {

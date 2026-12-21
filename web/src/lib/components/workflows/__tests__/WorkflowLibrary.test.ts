@@ -131,7 +131,6 @@ function createWorkspace(
 	options: { owner?: string | null; validate?: WorkflowWorkspaceDeps['validate'] } = {},
 ) {
 	const never = () => new Promise<never>(() => undefined);
-	const listRuns = vi.fn(async () => ({ runs: [] }));
 	const draftStorage = createDraftStorage();
 	const publishDefinition = vi.fn(async (request: WorkflowPublishRequest) => ({
 		...definition(request.definitionId, 1, request.name),
@@ -165,11 +164,10 @@ function createWorkspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 	});
 	if (options.owner !== null) workspace.setOwner(options.owner ?? 'owner-a');
-	return { workspace, publishDefinition, listRuns };
+	return { workspace, publishDefinition };
 }
 
 function createExecutors(snapshots: readonly ExecutorSnapshot[]): ExecutorsStore {
@@ -396,6 +394,36 @@ describe('WorkflowLibrary navigation', () => {
 		workspace.destroy();
 	});
 
+	it('suspends editor navigation and naming while keeping local close available', async () => {
+		const { workspace } = createWorkspace();
+		const draft = workspace.createDraft();
+		workspace.showEditor(draft.id);
+		mountLibrary({ workspace, modal: true });
+		const name = { name: 'Workflow name' };
+		const back = { name: 'Open Workflows library' };
+		await fireEvent.input(await screen.findByRole('textbox', name), {
+			target: { value: 'Local edits' },
+		});
+
+		workspace.setOwner(null);
+		await waitFor(() => expect(screen.queryByRole('textbox', name)).toBeNull());
+		expect(screen.queryByRole('button', back)).toBeNull();
+		expect(workspace.editorDraftId).toBe(draft.id);
+
+		workspace.setOwner('owner-a');
+		expect(await screen.findByRole('textbox', name)).toHaveProperty('value', 'Local edits');
+		expect(screen.getByRole('button', back)).toBeTruthy();
+		expect(workspace.draft(draft.id)).toBe(draft);
+
+		workspace.setOwner(null);
+		await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(workspace.libraryOpen).toBe(false);
+		workspace.setOwner('owner-a');
+		expect(workspace.openDraft(draft.id)?.title).toBe('Local edits');
+		workspace.destroy();
+	});
+
 	it('edits the mobile draft name in one labelled dialog header and persists it on close', async () => {
 		const { workspace } = createWorkspace();
 		workspace.showLibrary();
@@ -417,7 +445,10 @@ describe('WorkflowLibrary navigation', () => {
 
 	it('publishes a new identity with the original source and defaults only', async () => {
 		const head = definition('saved-a', 2, 'Synthetic saved');
-		const bundle = { ...bundleFor(head.bundleDigest), runDefaults: { agentId: 'shell' } };
+		const bundle = {
+			...bundleFor(head.bundleDigest),
+			runDefaults: { permissionMode: 'plan' as const },
+		};
 		definitionApi.list.mockResolvedValue({ definitions: [head] });
 		definitionApi.bundle.mockResolvedValue({ bundleDigest: head.bundleDigest, bundle });
 		const { workspace, publishDefinition } = createWorkspace();
@@ -569,8 +600,9 @@ describe('WorkflowLibrary navigation', () => {
 	it('keeps a failed deletion open for retry and removes only the selected definition', async () => {
 		const head = definition('saved-a', 2, 'Synthetic saved');
 		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		const pending = Promise.withResolvers<void>();
 		workflowApi.deleteWorkflowDefinition
-			.mockRejectedValueOnce(new Error('Unavailable'))
+			.mockReturnValueOnce(pending.promise)
 			.mockResolvedValueOnce(undefined);
 		const { workspace } = createWorkspace();
 		const { notifications } = mountLibrary({ workspace });
@@ -580,9 +612,12 @@ describe('WorkflowLibrary navigation', () => {
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete workflow' }));
 		const confirm = await screen.findByRole('button', { name: 'Delete workflow' });
 		await fireEvent.click(confirm);
+		expect(confirm).toHaveProperty('disabled', true);
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		pending.reject(new Error('Unavailable'));
 		await waitFor(() => expect(notifications.items.at(-1)?.message).toBe('Unavailable'));
 		definitionApi.list.mockResolvedValue({ definitions: [] });
-		await fireEvent.click(confirm);
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete workflow' }));
 		const deletion = workflowApi.deleteWorkflowDefinition.mock.calls[0][0];
 		expect(deletion).toEqual({
 			definitionId: head.definitionId,
@@ -598,11 +633,10 @@ describe('WorkflowLibrary navigation', () => {
 		definitionApi.list.mockResolvedValue({
 			definitions: [definition('saved-a', 2, 'Synthetic saved')],
 		});
-		const { workspace, listRuns } = createWorkspace();
+		const { workspace } = createWorkspace();
 		const { hostProps } = mountLibrary({ workspace });
 		await fireEvent.click(await screen.findByRole('button', { name: 'View runs' }));
 		expect(hostProps.onviewruns).toHaveBeenCalledWith('saved-a');
-		expect(listRuns).not.toHaveBeenCalled();
 		expect(document.querySelector('[data-workflow-library-run]')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
 		await waitFor(() => expect(workspace.editorDraftId).not.toBeNull());
@@ -1302,33 +1336,46 @@ describe('WorkflowLibrary dialog fencing', () => {
 		workspace.destroy();
 	});
 
-	it('opens a successful saved run in the main pane and closes the modal', async () => {
-		const head = definition('saved-a', 2, 'Synthetic choice');
-		definitionApi.list.mockResolvedValue({
-			definitions: [head],
-		} satisfies WorkflowDefinitionsResponse);
-		const { workspace } = createWorkspace();
-		const workspaceContext = createWorkspaceContext(
-			[{ id: 'chat-local', executorId: 'local', projectPath: '/synthetic/project' }],
-			'chat-local',
-		).context;
-		workspace.showLibrary();
-		const { openWorkflowSurface } = mountLibrary({
-			workspace,
-			workspaceContext,
-			modelCatalog: launchModelCatalog(),
-		});
-		const reply = Promise.withResolvers<{ run: WorkflowRun }>();
-		await openSavedLaunch();
-		await beginPendingStart(reply);
-		const runId = '1730000000000000';
-		reply.resolve({ run: listedRun(902, { runId }) });
-		await waitFor(() =>
-			expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface(runId), 'window-1'),
-		);
-		expect(workspace.libraryOpen).toBe(false);
-		workspace.destroy();
-	});
+	it.each([true, false])(
+		'closes the modal and opens a saved run (surface succeeds %s)',
+		async (opens) => {
+			const head = definition('saved-a', 2, 'Synthetic choice');
+			definitionApi.list.mockResolvedValue({
+				definitions: [head],
+			} satisfies WorkflowDefinitionsResponse);
+			const { workspace } = createWorkspace();
+			const workspaceContext = createWorkspaceContext(
+				[{ id: 'chat-local', executorId: 'local', projectPath: '/synthetic/project' }],
+				'chat-local',
+			).context;
+			workspace.showLibrary();
+			const { openWorkflowSurface, view, notifications } = mountLibrary({
+				workspace,
+				workspaceContext,
+				modelCatalog: launchModelCatalog(),
+			});
+			const surface = Promise.withResolvers<undefined>();
+			openWorkflowSurface.mockReturnValueOnce(surface.promise);
+			const reply = Promise.withResolvers<{ run: WorkflowRun }>();
+			await openSavedLaunch();
+			await beginPendingStart(reply);
+			const runId = '1730000000000000';
+			reply.resolve({ run: listedRun(902, { runId }) });
+			await waitFor(() =>
+				expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface(runId), 'window-1'),
+			);
+			expect(workspace.libraryOpen).toBe(false);
+			view.unmount();
+			if (opens) surface.resolve(undefined);
+			else surface.reject(new Error('Synthetic open failure'));
+			await surface.promise.catch(() => {});
+			expect(notifications.items.map((item) => item.message)).toEqual(
+				opens ? [] : [`Started workflow ${runId}. Failed to open view.`],
+			);
+			expect(workflowApi.startWorkflow).toHaveBeenCalledTimes(1);
+			workspace.destroy();
+		},
+	);
 });
 
 describe('WorkflowLibrary refresh stability', () => {

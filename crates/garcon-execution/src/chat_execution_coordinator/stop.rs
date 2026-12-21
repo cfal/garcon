@@ -149,6 +149,18 @@ impl ChatExecutionCoordinator {
             let chat = chat.clone();
             async move { interrupt_agent_turn(&owner.ownership, owner.as_ref(), &chat).await }
         }));
+        if !self.shutting_down.get()
+            && matches!(
+                intent,
+                ChatStopIntent::Stop | ChatStopIntent::InterruptAndSend
+            )
+            && let Some(run) = interrupted
+                .as_ref()
+                .and_then(|turn| turn.turn_id.as_deref())
+            && let Some(observer) = self.managed_observer()
+        {
+            observer.note_exact_stop(chat_id, run);
+        }
         let first = poll_once(interrupt.as_mut());
         tokio::task::spawn_local(async move {
             let stopped = match first {
@@ -258,11 +270,6 @@ impl ChatExecutionCoordinator {
             if let Some(running) = running {
                 let _ = running.wait().await;
                 continue;
-            }
-            if let Some(run) = turn.turn_id.as_deref()
-                && let Some(observer) = self.managed_observer()
-            {
-                observer.note_exact_stop(chat_id, run);
             }
             let outcome = self
                 .request_stop(chat_id, ChatStopIntent::Stop)

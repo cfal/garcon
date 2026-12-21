@@ -1,3 +1,5 @@
+mod managed_route;
+
 use garcon_contract::{
     chat_command_contracts::{ChatStartOrigin, StartChatCommandRequest},
     chat_modes::{PermissionMode, ThinkingMode},

@@ -65,7 +65,6 @@ export interface WorkflowRunActionError {
 
 export interface WorkflowRunSessionOptions {
 	readonly receipts?: WorkflowRunReceipts;
-	readonly onRunCommitted?: (run: WorkflowRun) => void;
 }
 
 export type WorkflowRunPane = 'trace' | 'source';
@@ -175,7 +174,6 @@ export class WorkflowRunSession {
 	readonly #receipts: WorkflowRunReceipts;
 	readonly #receiptOwner: string | null;
 	readonly #unresolved = new Map<string, WorkflowRunReceipt>();
-	readonly #onRunCommitted: (run: WorkflowRun) => void;
 	readonly #decisionDrafts = new Map<string, WorkflowDecisionDraft>();
 	readonly #model = $derived.by(() => {
 		const detail = this.detail;
@@ -199,7 +197,6 @@ export class WorkflowRunSession {
 	) {
 		this.#receipts = options.receipts ?? new WorkflowRunReceipts(memoryRunReceiptStorage(), () => runId);
 		this.#receiptOwner = this.#receipts.ownerKey;
-		this.#onRunCommitted = options.onRunCommitted ?? (() => {});
 		const snapshot = storage.read(runId);
 		this.pane = snapshot?.pane ?? 'trace';
 		this.selectedFile = snapshot?.selectedFile ?? null;
@@ -578,7 +575,6 @@ export class WorkflowRunSession {
 		if (this.#disposed || this.#receiptOwner !== this.#receipts.ownerKey) return true;
 		const detail = this.detail;
 		if (response.run.archived) identity.releaseArchived();
-		if (!detail?.run.archived || response.run.archived) this.#onRunCommitted(response.run);
 		if (detail && this.#acceptSummary(response.run, detail.run)) {
 			this.detail = { ...detail, run: response.run };
 		}

@@ -1,6 +1,7 @@
 import { SidebarOrderController } from '../sidebar-order-controller.svelte';
 import { SidebarOrderTestInput } from './sidebar-order-test-input.svelte';
-import { describe, it, expect, vi } from 'vitest';
+import { createSidebarProjectCollapseStore } from '../../projects/sidebar-project-collapse.svelte';
+import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import type { WorkflowSidebarRun, WorkflowSidebarResponse } from '$shared/workflow-types';
 import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../sidebar-row-model';
 import { sidebarEntries, buildSidebarWorkflowRows } from '../sidebar-workflow-rows';
@@ -68,6 +69,57 @@ function project(query = '', options: Partial<SidebarRowModelInput> = {}, data =
 	);
 }
 describe('shared sidebar order', () => {
+	for (const fields of [['executor'], ['project'], ['executor', 'project']] as const) {
+		it(`keeps runs without a launch project outside ${fields.join(' and ')} groups`, () => {
+			const { rows } = project(
+				'',
+				{ groupingFields: fields.map((field) => ({ field, enabled: true })) },
+				{ ...snapshot, runs: [manualRun({ executorId: '', projectPath: '' })] },
+			);
+			expect(rows[0]).toMatchObject({ type: 'workflow-run', depth: 0, key: 'run:run-a' });
+			const headers = rows.filter(
+				(row) => row.type === 'executor-header' || row.type === 'project-header',
+			);
+			expect(headers.map((row) => row.type)).toEqual(fields.map((field) => `${field}-header`));
+			for (const header of headers) {
+				expect(header.executorId).toBe('local');
+				expect(header.containsChat('run-a')).toBe(false);
+				expect(header.containsChat('other')).toBe(true);
+			}
+		});
+	}
+
+	it.each([
+		['project', 'activity'],
+		['project', 'status'],
+		['executor', 'activity'],
+		['executor', 'status'],
+	] as const)('retains ungrouped %s → %s collapse on roster refresh', (outer, inner) => {
+		const store = createSidebarProjectCollapseStore();
+		onTestFinished(() => store.destroy());
+		const run = manualRun({ executorId: '', projectPath: '' });
+		const local = chat('other', { projectPath: '' });
+		const { allChats } = sidebarEntries([local], { ...snapshot, runs: [run] }, '');
+		const rows = () => {
+			const input = projectionInput(allChats, {
+				groupingFields: [outer, inner].map((field) => ({ field, enabled: true })),
+				collapsedProjectKeys: store.collapsedProjectKeys,
+			});
+			return buildSidebarWorkflowRows(buildSidebarChatListProjection(input).rowModel, null).rows;
+		};
+		const section = rows().find(
+			(row) => row.type === 'section-header' && row.containsChat(run.runId),
+		)!;
+		store.setCollapsed(section.key, true);
+		store.pruneGroupChoices(allChats);
+		const refreshed = rows();
+		expect(refreshed.find((row) => row.key === section.key)).toMatchObject({ isCollapsed: true });
+		expect(refreshed.some((row) => row.type === 'workflow-run')).toBe(false);
+		expect(refreshed.some((row) => row.key === 'chat:other')).toBe(true);
+		store.pruneGroupChoices([local]);
+		expect(store.isCollapsed(section.key)).toBe(false);
+	});
+
 	it('tracks pending receipt approvals with zero running attempts and ignores stale contacts', () => {
 		const active = manualRun({
 			childChatIds: ['owned'],

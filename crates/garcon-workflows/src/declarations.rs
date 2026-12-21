@@ -213,18 +213,7 @@ impl Declarations {
                         settings.api_provider_id = m.api_provider_id.clone();
                         settings.model_endpoint_id = m.model_endpoint_id.clone();
                         settings.thinking_mode = m.thinking_mode;
-                    } else if defaults.model_spec.is_none()
-                        && (settings.agent_id.is_none() || settings.agent_id == defaults.agent_id)
-                    {
-                        settings.agent_id = settings.agent_id.or_else(|| defaults.agent_id.clone());
-                        settings.model = defaults.model.clone();
-                        settings.api_provider_id = defaults.api_provider_id.clone();
-                        settings.model_endpoint_id = defaults.model_endpoint_id.clone();
-                        settings.thinking_mode = defaults.thinking_mode;
                     }
-                }
-                if settings.agent_id.as_deref() == Some("shell") {
-                    return Err("Conversational defaults cannot select Shell".into());
                 }
                 if let Some(mode) = text("permission_mode")? {
                     settings.permission_mode = Some(
@@ -298,15 +287,6 @@ impl Declarations {
         };
         if matches!(kind, WorkflowActionKind::Agent | WorkflowActionKind::Shell) {
             settings.dynamic_project = obj.get("project_dynamic") == Some(&Value::Bool(true));
-            if settings.dynamic_project
-                && settings.model.is_some()
-                && settings.executor_id.is_none()
-            {
-                return Err(
-                    "Use runDefaults.modelSpec instead of runDefaults.model for a dynamic project"
-                        .into(),
-                );
-            }
             let project = obj
                 .get("project")
                 .map(|v| {

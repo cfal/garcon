@@ -175,6 +175,7 @@
 		}
 		return m.sidebar_workflow_item_open_chat({ name });
 	}
+	let retainMenuContent = $state(false);
 </script>
 
 {#snippet runStatusIcon(status: WorkflowRunStatus)}
@@ -402,7 +403,15 @@
 					</button>
 				{/each}
 				{#if menuChatIds.length > 0}
-					<DropdownMenu bind:open={jumpMenuOpen}>
+					<DropdownMenu
+						bind:open={jumpMenuOpen}
+						onOpenChange={(open) => {
+							if (open) retainMenuContent = true;
+						}}
+						onOpenChangeComplete={(open) => {
+							if (!open && !jumpMenuOpen) retainMenuContent = false;
+						}}
+					>
 						<DropdownMenuTrigger
 							bind:ref={jumpMenuTrigger}
 							class={cn(
@@ -419,37 +428,39 @@
 								{#if collapseJumpLinks}{menuChatIds.length}{:else}+{menuChatIds.length}{/if}
 							</span>
 						</DropdownMenuTrigger>
-						<DropdownMenuContent
-							align="end"
-							class="max-h-80 max-w-[min(20rem,calc(100vw-1rem))]"
-							aria-label={m.sidebar_workflow_item_linked_chats()}
-							getFocusReturnTarget={() => jumpMenuTrigger}
-						>
-							{#each menuChatIds as chatId (chatId)}
-								{@const link = run.links.find((candidate) => candidate.chatId === chatId)}
-								{@const label = jumpChatLabel(chatId, link)}
-								<DropdownMenuItem
-									class={cn('min-w-0', isMobile && 'min-h-11 text-base')}
-									aria-label={label}
-									title={label}
-									data-sidebar-workflow-jump-chat={chatId}
-									onclick={() => controls.openChat(chatId)}
-								>
-									<CornerDownRight class="size-3.5" aria-hidden="true" />
-									<span class="flex min-w-0 flex-1 flex-col">
-										<span class="min-w-0 truncate">{jumpChatName(chatId)}</span>
-										{#if link}
-											<span
-												class={cn(
-													'min-w-0 text-[10px] leading-4 text-muted-foreground',
-													isMobile ? 'whitespace-normal break-all' : 'truncate',
-												)}>{linkDetailLabel(link)}</span
-											>
-										{/if}
-									</span>
-								</DropdownMenuItem>
-							{/each}
-						</DropdownMenuContent>
+						{#if isMobile || jumpMenuOpen || retainMenuContent}
+							<DropdownMenuContent
+								align="end"
+								class="max-h-80 max-w-[min(20rem,calc(100vw-1rem))]"
+								aria-label={m.sidebar_workflow_item_linked_chats()}
+								getFocusReturnTarget={() => jumpMenuTrigger}
+							>
+								{#each menuChatIds as chatId (chatId)}
+									{@const link = run.links.find((candidate) => candidate.chatId === chatId)}
+									{@const label = jumpChatLabel(chatId, link)}
+									<DropdownMenuItem
+										class={cn('min-w-0', isMobile && 'min-h-11 text-base')}
+										aria-label={label}
+										title={label}
+										data-sidebar-workflow-jump-chat={chatId}
+										onclick={() => controls.openChat(chatId)}
+									>
+										<CornerDownRight class="size-3.5" aria-hidden="true" />
+										<span class="flex min-w-0 flex-1 flex-col">
+											<span class="min-w-0 truncate">{jumpChatName(chatId)}</span>
+											{#if link}
+												<span
+													class={cn(
+														'min-w-0 text-[10px] leading-4 text-muted-foreground',
+														isMobile ? 'whitespace-normal break-all' : 'truncate',
+													)}>{linkDetailLabel(link)}</span
+												>
+											{/if}
+										</span>
+									</DropdownMenuItem>
+								{/each}
+							</DropdownMenuContent>
+						{/if}
 					</DropdownMenu>
 				{/if}
 			</div>

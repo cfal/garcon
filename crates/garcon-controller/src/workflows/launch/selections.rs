@@ -178,15 +178,23 @@ pub(crate) async fn validate_selections(
     schema: &WorkflowSchema,
     values: &WorkflowData,
 ) -> Result<Vec<SelectionBinding>, DomainError> {
-    selected_targets(context, schema, values)
-        .await
-        .map(|targets| targets.selections)
+    selected_targets(
+        context,
+        schema,
+        values,
+        &mut ProjectInspections::default(),
+        PlanInputs::Live,
+    )
+    .await
+    .map(|targets| targets.selections)
 }
 
 pub(super) async fn selected_targets(
     context: &dyn LaunchContext,
     schema: &WorkflowSchema,
     values: &WorkflowData,
+    inspections: &mut ProjectInspections,
+    inputs: PlanInputs<'_>,
 ) -> Result<RunTargets, DomainError> {
     let mut targets = RunTargets::default();
     let generation = context.generation();
@@ -199,12 +207,22 @@ pub(super) async fn selected_targets(
             WorkflowFieldType::Model => {
                 let model: WorkflowModelSpec = serde_json::from_value(value.clone())
                     .map_err(|_| conflict("Invalid model selection."))?;
+                targets.executors.insert(model.executor_id.clone());
+                targets.api_providers.extend(model.api_provider_id.clone());
+                if let PlanInputs::Dispatch(bindings) = inputs {
+                    let binding = bindings
+                        .iter()
+                        .find(|binding| {
+                            matches!(binding, SelectionBinding::Model { spec, .. } if spec == &model)
+                        })
+                        .ok_or_else(preview_changed)?;
+                    targets.selections.push(binding.clone());
+                    continue;
+                }
                 let provider_revision =
                     tokio::time::timeout_at(deadline, validate_model(context, &model))
                         .await
                         .map_err(|_| executor_unavailable())??;
-                targets.executors.insert(model.executor_id.clone());
-                targets.api_providers.extend(model.api_provider_id.clone());
                 targets.selections.push(SelectionBinding::Model {
                     spec: model,
                     provider_revision,
@@ -213,15 +231,30 @@ pub(super) async fn selected_targets(
             WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew => {
                 let project: WorkflowProjectSpec = serde_json::from_value(value.clone())
                     .map_err(|_| conflict("Invalid project selection."))?;
+                targets.executors.insert(project.executor_id.clone());
+                if let PlanInputs::Dispatch(bindings) = inputs {
+                    let binding = bindings
+                        .iter()
+                        .find(|binding| {
+                            matches!(binding, SelectionBinding::Project { spec, .. } if spec == &project)
+                        })
+                        .ok_or_else(preview_changed)?;
+                    targets.selections.push(binding.clone());
+                    continue;
+                }
                 if !context.executor_ready(&project.executor_id) {
                     return Err(executor_unavailable());
                 }
-                targets.executors.insert(project.executor_id.clone());
                 let remaining = deadline
                     .checked_duration_since(Instant::now())
                     .ok_or_else(executor_unavailable)?;
-                let canonical_path = match context
-                    .project_key(&project.executor_id, &project.project_path, remaining)
+                let canonical_path = match inspections
+                    .inspect(
+                        context,
+                        &project.executor_id,
+                        &project.project_path,
+                        remaining,
+                    )
                     .await
                 {
                     Ok(path) => Some(path),
@@ -257,29 +290,24 @@ fn prospective(binding: &SelectionBinding, requested: &WorkflowProjectSpec) -> b
     matches!(binding, SelectionBinding::Project {spec, canonical_path: None} if spec == requested)
 }
 
-pub(super) fn verify_routes(
-    approved: &[SelectionBinding],
-    current: &[SelectionBinding],
-) -> Result<(), DomainError> {
-    for route in current {
-        let matches = match route {
-            SelectionBinding::Project {spec: requested, ..} => approved.iter().rev()
-                .find(|binding| matches!(binding, SelectionBinding::Project{spec,..} if spec == requested))
-                .is_some_and(|binding| prospective(binding,requested) || binding == route),
-            SelectionBinding::Model { .. } => approved.contains(route),
-        };
-        if !matches {
-            return Err(preview_changed());
-        }
-    }
-    Ok(())
+pub(super) fn routes_match(approved: &[SelectionBinding], current: &[SelectionBinding]) -> bool {
+    current.iter().all(|route| match route {
+        SelectionBinding::Project { spec: requested, .. } => approved
+            .iter()
+            .rev()
+            .find(|binding| matches!(binding, SelectionBinding::Project { spec, .. } if spec == requested))
+            .is_some_and(|binding| prospective(binding, requested) || binding == route),
+        SelectionBinding::Model { .. } => approved.contains(route),
+    })
 }
 
 pub(super) fn verify_launch_inputs(
     approved: &[SelectionBinding],
     current: &mut [SelectionBinding],
 ) -> Result<(), DomainError> {
-    verify_routes(approved, current)?;
+    if !routes_match(approved, current) {
+        return Err(preview_changed());
+    }
     for route in current {
         if let SelectionBinding::Project {
             spec,

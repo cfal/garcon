@@ -31,6 +31,8 @@ use garcon_execution::{
     command_project_path::ManagedProjectInspector,
     command_support::CommandSupport,
     command_validation_error::CommandValidationError,
+    control_input_delivery::ControlInputSignal,
+    control_state::StoredChatExecutionControlState,
     fork_chat::{ForkChatService, ForkSessionRequest, ForkSessions},
     fork_commands::ForkCommands,
     fork_native_history_reader::ForkNativeHistoryInput,
@@ -1371,6 +1373,230 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     assert!(harness.queue.owns_execution(SOURCE));
                     harness.queue.release_direct_turn(&owner).await.unwrap();
                 }
+            }
+        })
+        .await;
+}
+
+#[derive(Debug)]
+enum PendingInput {
+    QueuedUser,
+    QueuedControl,
+    PausedQueue,
+}
+
+fn pending_contents(control: &StoredChatExecutionControlState) -> Vec<&str> {
+    control
+        .control_entries
+        .iter()
+        .map(|entry| entry.input.content.as_str())
+        .chain(control.entries.iter().map(|entry| entry.content.as_str()))
+        .collect()
+}
+
+fn delivered_inputs(ports: &Ports) -> Vec<String> {
+    ports
+        .effects
+        .borrow()
+        .iter()
+        .filter(|effect| effect[0] == "run")
+        .map(|effect| effect[1].as_str().unwrap().to_owned())
+        .collect()
+}
+
+#[tokio::test]
+async fn observed_resume_refuses_to_overtake_pending_input_before_steering() {
+    use garcon_contract::script_permissions::ScriptTurnProfile;
+    use garcon_execution::types::ServerControlDisposition;
+    use garcon_execution::workflow_control::WorkflowResumeOptions;
+    LocalSet::new()
+        .run_until(async {
+            for (pending, delivered) in [
+                (
+                    PendingInput::QueuedUser,
+                    ["first queued input", "second queued input"].as_slice(),
+                ),
+                (PendingInput::QueuedControl, ["control"].as_slice()),
+                (
+                    PendingInput::PausedQueue,
+                    ["paused queued input"].as_slice(),
+                ),
+            ] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), "prepared-control-steer").await;
+                let (_executor_root, executors, _) =
+                    garcon_remote_client::executor_manager_fixture::fixture().await;
+                let controls = WorkflowChatControls::new(
+                    harness.commands.session.clone(),
+                    harness.queue.clone(),
+                    executors.clone(),
+                    harness.commands.fork.ownership.clone(),
+                );
+                let fence = || WorkflowControlFence {
+                    deadline: 1000.0,
+                    signal: CancellationToken::new(),
+                    is_current: Rc::new(|| true),
+                };
+                let caller = WorkflowControlIdentity {
+                    run_id: "run-00000000000000000000000000000001".into(),
+                    operation_id: "synthetic-operation".into(),
+                    attempt: 1,
+                    approved_by: "browser:local".into(),
+                };
+                let target = controls
+                    .capture_conversational_target(id(SOURCE), &fence())
+                    .await
+                    .unwrap();
+                let _producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
+                harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
+                let active = harness
+                    .queue
+                    .reserve_direct_turn(&id(SOURCE), &child_turn())
+                    .unwrap();
+                let token = CancellationToken::new();
+                let pause_id = if matches!(pending, PendingInput::QueuedControl) {
+                    assert!(matches!(
+                        harness
+                            .queue
+                            .queue_server_control_input(
+                                SOURCE,
+                                &super::control_input(),
+                                ControlInputSignal {
+                                    token: &token,
+                                    reason: &|| "cancelled".into(),
+                                },
+                            )
+                            .await
+                            .unwrap(),
+                        ServerControlDisposition::Queued
+                    ));
+                    None
+                } else {
+                    for content in delivered {
+                        harness
+                            .queue
+                            .create_chat_queue_entry(SOURCE, (*content).into(), None)
+                            .await
+                            .unwrap();
+                    }
+                    if matches!(pending, PendingInput::PausedQueue) {
+                        Some(
+                            harness
+                                .queue
+                                .pause_chat_queue(SOURCE)
+                                .await
+                                .unwrap()
+                                .pause
+                                .unwrap()
+                                .id,
+                        )
+                    } else {
+                        None
+                    }
+                };
+                let before = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert_eq!(pending_contents(&before), delivered, "{pending:?}");
+                assert_eq!(before.pause.is_some(), pause_id.is_some(), "{pending:?}");
+                let result = tokio::time::timeout(
+                    Duration::from_secs(5),
+                    controls.resume_observed(
+                        caller,
+                        target.clone(),
+                        "Synthetic prompt".into(),
+                        fence(),
+                        WorkflowResumeOptions {
+                            script_profile: ScriptTurnProfile::Interactive,
+                            turn_id: "reserved".into(),
+                            allow_steer: true,
+                            approved_bypass: false,
+                        },
+                    ),
+                )
+                .await
+                .unwrap();
+                let refused = match result {
+                    Err(error @ ManagedDispatchError::Refused(_)) => error,
+                    _ => panic!("{pending:?}: steering must refuse to overtake pending input"),
+                };
+                assert_eq!(
+                    refused.to_string(),
+                    "Workflow control admission is no longer current"
+                );
+                assert!(harness.ports.effects.borrow().is_empty(), "{pending:?}");
+                assert_eq!(harness.ports.target_captures.get(), 0, "{pending:?}");
+                assert_eq!(
+                    harness
+                        .queue
+                        .read_chat_execution_control(SOURCE)
+                        .await
+                        .unwrap(),
+                    before
+                );
+                harness
+                    .queue
+                    .assert_direct_turn_reservation_active(&active)
+                    .unwrap();
+                assert_eq!(controls.capture_stop_turn(&target).as_deref(), Some(TURN));
+                if let Some(pause_id) = pause_id {
+                    harness
+                        .queue
+                        .resume_chat_queue(SOURCE, &pause_id)
+                        .await
+                        .unwrap();
+                }
+                let finish = async {
+                    harness.queue.release_direct_turn(&active).await.unwrap();
+                    harness.queue.trigger_drain(SOURCE).await.unwrap();
+                };
+                let settle = async {
+                    for _ in delivered {
+                        harness.ports.launched.notified().await;
+                        let launched_turn = harness.ports.last_turn.borrow().clone().unwrap();
+                        harness
+                            .queue
+                            .on_agent_turn_terminal(
+                                SOURCE,
+                                Some(&super::turn(&launched_turn)),
+                                super::AgentTurnSettlementOutcome::Finished,
+                            )
+                            .await
+                            .unwrap();
+                        harness.ports.released.notify_one();
+                    }
+                };
+                let ((), ()) = tokio::time::timeout(Duration::from_secs(5), async {
+                    tokio::join!(finish, settle)
+                })
+                .await
+                .unwrap();
+                harness.queue.wait_for_dispatches().await.unwrap();
+                harness.queue.wait_for_execution_owners().await;
+                assert_eq!(delivered_inputs(&harness.ports), delivered, "{pending:?}");
+                assert_eq!(harness.ports.target_captures.get(), 0, "{pending:?}");
+                let after = harness
+                    .queue
+                    .read_chat_execution_control(SOURCE)
+                    .await
+                    .unwrap();
+                assert!(pending_contents(&after).is_empty() && after.pause.is_none());
+                assert_eq!(
+                    after
+                        .recently_dispatched
+                        .iter()
+                        .map(|entry| entry.entry_id.as_str())
+                        .collect::<Vec<_>>(),
+                    before
+                        .entries
+                        .iter()
+                        .map(|entry| entry.id.as_str())
+                        .collect::<Vec<_>>()
+                );
+                assert!(!harness.queue.owns_execution(SOURCE));
+                executors.dispose().await.unwrap();
             }
         })
         .await;

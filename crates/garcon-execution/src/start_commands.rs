@@ -617,6 +617,10 @@ impl StartCommands {
             model_endpoint_id: OptionalNullable::ABSENT,
             dispatch_deadline: (!delegated_start).then_some(deadline),
             workflow_input: start.workflow_input.clone(),
+            approved_endpoint: managed
+                .as_ref()
+                .and_then(|attempt| attempt.fence.approved_endpoint())
+                .cloned(),
             managed_script_origin: managed.is_some() || input.origin == ChatStartOrigin::Scheduled,
             script_control_guard: delegated.as_ref().and_then(|launch| launch.guard.clone()),
             script_profile: if let Some(attempt) = &managed {

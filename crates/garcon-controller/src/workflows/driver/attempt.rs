@@ -4,17 +4,19 @@ use std::{
 };
 
 use garcon_base::log::Logger;
+use garcon_contract::error_codes::ErrorCode;
 use garcon_contract::workflows::{
     WorkflowData, WorkflowDelivery, WorkflowOperationKind, WorkflowSettings, WorkflowTurnKind,
 };
 use garcon_execution::managed_operation::{
     ManagedAttemptFence, ManagedDispatch, ManagedDispatchError, ManagedSignalIntake, ManagedTurnKey,
 };
+use garcon_interface::domain_error::DomainError;
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     records::{
-        AttemptRef, AttemptReservation, AttemptStatus, BudgetProbe, CheckpointCapture,
-        ClaimOutcome, ClaimRequest,
+        AttemptRecord, AttemptRef, AttemptReservation, AttemptStatus, BudgetProbe,
+        CheckpointCapture, ClaimOutcome, ClaimRequest,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -26,6 +28,7 @@ use super::{
     observe::{Recorded, SignalIntake, Watched, failed, unknown},
     pass::{MAX_PREPARED_PER_PASS, RunContext},
     ports::{ApprovedLaunch, LaunchCheck, TurnEvents},
+    recovery::PROBE_INTERVAL,
 };
 
 const RECHECK_ROUNDS: usize = 4;
@@ -71,6 +74,17 @@ pub(super) struct Prepared {
     pub(super) source: Option<CheckpointCapture>,
     pub(super) launch: ApprovedLaunch,
     pub(super) signal: Option<String>,
+}
+
+pub(super) fn prior_attempts<'a>(
+    attempt: &AttemptRef,
+    history: &'a [AttemptRecord],
+) -> Option<&'a [AttemptRecord]> {
+    let (claimed, prior) = history.split_last()?;
+    (claimed.number == attempt.number
+        && history.len() == attempt.number as usize
+        && claimed.reservation.as_ref() == Some(&attempt.reservation))
+    .then_some(prior)
 }
 
 impl WorkflowDriver {
@@ -140,22 +154,83 @@ impl WorkflowDriver {
         }
     }
 
-    pub(super) async fn claim(
+    pub(super) async fn refuse_before_claim(
         &self,
-        run_id: &str,
+        run: &RunContext,
         operation_id: &str,
-        reservation: AttemptReservation,
-    ) -> Option<AttemptRef> {
+        reason: &str,
+    ) {
+        if self.sealed() {
+            return;
+        }
         match self
             .deps
             .journal
-            .claim(ClaimRequest {
-                run_id: run_id.to_owned(),
-                operation_id: operation_id.to_owned(),
-                reservation,
-            })
+            .refuse_launch(run.run_id.clone(), operation_id.to_owned(), reason.into())
             .await
         {
+            Ok(()) => self.wake(&run.run_id),
+            Err(error) => {
+                self.commit_refused(&run.run_id, run.version, &error).await;
+            }
+        }
+    }
+
+    pub(super) async fn claim(
+        &self,
+        run: &RunContext,
+        operation_id: &str,
+        reservation: AttemptReservation,
+        live: &LiveAttempt,
+    ) -> Option<AttemptRef> {
+        let run_id = &run.run_id;
+        let request = ClaimRequest {
+            run_id: run_id.clone(),
+            operation_id: operation_id.to_owned(),
+            reservation,
+        };
+        let mut first_check = true;
+        let claim = loop {
+            let error = match self.deps.journal.prepare_claim(request.clone()) {
+                Ok(claim) => break claim,
+                Err(error) => error,
+            };
+            match error.downcast_ref::<DomainError>() {
+                Some(e) if e.code == ErrorCode::EXECUTOR_NOT_FOUND => {
+                    self.refuse_before_claim(
+                        run,
+                        operation_id,
+                        "The selected executor no longer exists.",
+                    )
+                    .await;
+                    return None;
+                }
+                Some(e)
+                    if e.retryable
+                        && matches!(
+                            e.code,
+                            ErrorCode::EXECUTOR_IN_USE | ErrorCode::EXECUTOR_UNAVAILABLE
+                        ) => {}
+                _ => {
+                    self.logger.warn(&format!("Workflow run {run_id} could not retain references for {operation_id}: {error}"));
+                    return None;
+                }
+            }
+            if first_check {
+                first_check = false;
+                self.wake(run_id);
+            }
+            tokio::select! {
+                () = self.cancel.cancelled() => return None,
+                () = live.cancelling.cancelled() => return None,
+                () = tokio::time::sleep(PROBE_INTERVAL) => {}
+            }
+            if !self.wait_unfenced(run_id).await || self.sealed() || live.cancelling.is_cancelled()
+            {
+                return None;
+            }
+        };
+        match claim.await {
             Ok(ClaimOutcome::Claimed { attempt }) => Some(attempt),
             Ok(ClaimOutcome::BudgetLimited { .. }) => {
                 self.wake(run_id);
@@ -189,13 +264,7 @@ impl WorkflowDriver {
             .flatten()
             .ok_or(unavailable)?
             .attempts;
-        let (claimed, prior) = history.split_last().ok_or(unavailable)?;
-        if claimed.number != attempt.number
-            || history.len() != attempt.number as usize
-            || claimed.reservation.as_ref() != Some(&attempt.reservation)
-        {
-            return Err(unavailable);
-        }
+        let prior = prior_attempts(attempt, &history).ok_or(unavailable)?;
         let mut pinned = false;
         for record in prior {
             if record.status != AttemptStatus::Failed {
@@ -254,7 +323,7 @@ impl WorkflowDriver {
         };
         let Some(attempt) = self
             .claim(
-                &run.run_id,
+                &run,
                 &prepared.operation_id,
                 AttemptReservation {
                     executor_id: prepared.launch.executor_id.clone(),
@@ -263,6 +332,7 @@ impl WorkflowDriver {
                     turn_id: reservation.turn_id.clone(),
                     client_message_id: reservation.client_message_id.clone(),
                 },
+                live,
             )
             .await
         else {

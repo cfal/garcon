@@ -45,6 +45,7 @@ pub(crate) struct PiActiveTurn {
     pub operation: AgentRuntimeOperation,
     pub bound: bool,
     pub stop_requested: bool,
+    pub pending_steer_confirmations: Vec<oneshot::Sender<()>>,
     pub settlement: PiTurnSettlement,
     pub completion: PiTurnCompletion,
     pub failure_message: Option<String>,

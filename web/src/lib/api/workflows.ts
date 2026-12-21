@@ -11,7 +11,6 @@ import type {
 	WorkflowDeleteRunRequest,
 	WorkflowDeleteDefinitionRequest,
 	WorkflowRunCommand,
-	WorkflowRunOriginKind,
 	WorkflowSidebarResponse,
 	WorkflowSimulateRequest,
 	WorkflowStartRequest,
@@ -30,7 +29,6 @@ import {
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeRunsResponse,
 	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
@@ -118,16 +116,6 @@ export async function deleteWorkflowRun(request: WorkflowDeleteRunRequest) {
 
 export async function deleteWorkflowDefinition(request: WorkflowDeleteDefinitionRequest) {
 	return apiPost<null>(`${endpoint}/definitions/delete`, request);
-}
-
-export async function listWorkflowRuns(
-	cursor?: string,
-	signal?: AbortSignal,
-	origin?: WorkflowRunOriginKind,
-) {
-	return decodeRunsResponse(
-		await apiGet<unknown>(`${endpoint}/runs${query({ cursor, origin })}`, { signal }),
-	);
 }
 
 export async function getWorkflowRun(runId: string, cursor?: string, signal?: AbortSignal) {

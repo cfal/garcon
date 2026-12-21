@@ -355,9 +355,15 @@ fn executor_readiness_can_replace_a_deferred_run_during_recovery() {
                 driver.defer(RUN, 2, Retry::DeadlineExceeded);
             }
         })));
-        harness
-            .driver
-            .defer(RUN, 1, Retry::Plan(BTreeSet::from([EXECUTOR.into()])));
+        harness.driver.defer(
+            RUN,
+            1,
+            Retry::Targets {
+                plan: Some(BTreeSet::from([EXECUTOR.into()])),
+                scripts: BTreeSet::new(),
+                offline: BTreeSet::new(),
+            },
+        );
         until("executor readiness callback", || observed.get().is_some()).await;
         assert_eq!(
             observed.get(),
@@ -370,5 +376,75 @@ fn executor_readiness_can_replace_a_deferred_run_during_recovery() {
         );
         assert!(!harness.driver.state.borrow().passes.contains_key(RUN));
         harness.close().await;
+    });
+}
+
+async fn assert_unconfirmed_steer(harness: &Harness, retry_id: &str) {
+    let attempts = harness.attempts().await;
+    assert_eq!(attempts.len(), 1);
+    let attempt = &attempts[0];
+    assert_eq!(attempt.status, AttemptStatus::Unknown);
+    assert!(attempt.receipt.is_none());
+    assert!(attempt.turn.is_none());
+    assert!(!attempt.can_retry);
+    let Err(error) = harness
+        .journal
+        .retry(RetryRequest {
+            receipt: receipt(retry_id),
+            run_id: RUN.into(),
+            operation_id: attempt.operation_id.clone(),
+            attempt: 1,
+        })
+        .await
+    else {
+        panic!("an unconfirmed steer cannot be retried");
+    };
+    assert_eq!(error.kind, WorkflowStoreErrorKind::Conflict);
+}
+
+#[test]
+fn lost_steer_acknowledgment_stays_unknown_without_retry_or_redelivery_after_restart() {
+    on_local(async {
+        for method in ["resume_chat_blocking", "resume_chat"] {
+            let harness = Harness::open().await;
+            harness.workspace.uncertain_steer.set(true);
+            let source = format!(
+                r#"
+async def run(wf, inputs):
+    await wf.{method}("1700000000000001", "Review.", allow_steer=True)
+    return await wf.start_chat("Next.")
+
+workflow(name="Steer", run=run)
+"#
+            );
+            harness.start(&source, 2).await;
+            harness.driver.wake(RUN);
+            harness
+                .until_attempts("unconfirmed steer", |attempts| {
+                    attempts
+                        .first()
+                        .is_some_and(|a| a.status == AttemptStatus::Unknown)
+                })
+                .await;
+            assert_unconfirmed_steer(&harness, "retry-before").await;
+            let workspace = harness.workspace.clone();
+            let (harness, opened) = harness.restart().await;
+            let inputs = workspace.resume_inputs.take();
+            assert_eq!(inputs.len(), 1);
+            assert_eq!(inputs[0].0.turn_id, "active");
+            assert!(inputs[0].1.starts_with("Review."));
+
+            harness.driver.recover(&opened).await;
+            harness.driver.wake(RUN);
+            settle_quietly().await;
+            until("steer recovery", || {
+                harness.driver.state.borrow().passes.is_empty()
+            })
+            .await;
+            assert_unconfirmed_steer(&harness, "retry-after").await;
+            assert!(harness.workspace.resume_inputs.borrow().is_empty());
+            assert_eq!(harness.managed.count(), 0);
+            harness.close().await;
+        }
     });
 }

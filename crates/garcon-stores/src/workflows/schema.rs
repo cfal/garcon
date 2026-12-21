@@ -130,6 +130,8 @@ pub(super) const JOURNAL_SCHEMA: &[&str] = &[
     "CREATE TABLE turn_evidence(chat_id TEXT, turn_id TEXT, outcome TEXT, detached INTEGER NOT NULL DEFAULT 0, uncertain INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(chat_id,turn_id)) WITHOUT ROWID, STRICT",
     "CREATE INDEX unresolved_turns ON turn_evidence(chat_id,turn_id)
         WHERE outcome IS NULL OR uncertain=1",
+    "CREATE INDEX confirmed_chat_settings ON workflow_attempts(chat_id)
+        WHERE chat_confirmed=1 AND settings_json IS NOT NULL",
     "CREATE INDEX turn_subscribers ON workflow_attempts(chat_id,accepted_turn)
         WHERE accepted_turn IS NOT NULL",
     "CREATE INDEX unconfirmed_turns ON workflow_attempts(status)

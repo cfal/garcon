@@ -294,16 +294,18 @@
 			</fieldset>
 		{/if}
 		{#if selectedChoice}
-			<WorkflowLaunchInputs
-				simulation={!liveDecision}
-				schema={selectedChoice.fields}
-				values={choiceFields}
-				{disabled}
-				onchange={(name, value) => {
-					choiceFields[name] = value;
-					saveDecisionDraft();
-				}}
-			/>
+			{#key selectedChoice.id}
+				<WorkflowLaunchInputs
+					simulation={!liveDecision}
+					schema={selectedChoice.fields}
+					values={choiceFields}
+					{disabled}
+					onchange={(name, value) => {
+						choiceFields[name] = value;
+						saveDecisionDraft();
+					}}
+				/>
+			{/key}
 		{/if}
 	{:else if kind === 'signal' || kind === 'close'}
 		<label class="flex items-center gap-2">

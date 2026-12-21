@@ -652,6 +652,57 @@ workflow(name="Copies", run=run)
 "#;
 
 #[test]
+fn managed_start_and_point_forks_carry_the_approved_provider_reference() {
+    use garcon_contract::{
+        agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
+        api_providers::ApiProtocol,
+    };
+
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(COPIES, 4).await;
+        let expected = AgentCredentialReference {
+            kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+            api_provider_id: "draft-provider".into(),
+            endpoint_id: "draft-endpoint".into(),
+            revision: 37,
+        };
+        let mut approved = launch(EXECUTOR, "synthetic-model");
+        approved.provider_revision = Some(expected.revision);
+        let model = &mut approved.selection.model_selection;
+        model.api_provider_id = Some(expected.api_provider_id.clone());
+        model.model_endpoint_id = Some(expected.endpoint_id.clone());
+        model.model_protocol = Some(ApiProtocol::OpenAiCompatible);
+        for action in ["write", "fix", "fix_b"] {
+            harness.admission.for_action(action, approved.clone());
+        }
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let write = harness.managed.dispatched(0);
+        assert_eq!(write.fence.approved_endpoint(), Some(&expected));
+        let mut point = checkpoint(&write.turn);
+        point.route.selection = approved.selection.model_selection;
+        harness.managed.emit(
+            &write.turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::AgentSucceeded {
+                    text: "First draft".into(),
+                    checkpoint: point.clone(),
+                },
+            },
+        );
+        harness.until_dispatched(3).await;
+        for index in 1..=2 {
+            let fork = harness.managed.dispatched(index);
+            assert_eq!(fork.checkpoint.as_ref(), Some(&point));
+            assert_eq!(fork.fence.approved_endpoint(), Some(&expected));
+            harness.managed.succeed(&fork.turn, "Revised draft");
+        }
+        harness.close().await;
+    });
+}
+
+#[test]
 fn checkpoint_lookup_restarts_a_stale_pass_without_a_new_wake() {
     use garcon_stores::workflows::records::ExtendBudgetRequest;
 

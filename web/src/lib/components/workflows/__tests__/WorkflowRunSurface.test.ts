@@ -213,8 +213,12 @@ describe('WorkflowRunSurface', () => {
 			budget: { maxLaunches: 13 },
 			diagnostics: [],
 		}));
-		const extendBudget = vi.fn<WorkflowRunApi['extendBudget']>(never);
-		const session = mount(detail({ run: { ...detail().run, status: 'running' } }), { previewBudget, extendBudget });
+		const pending = Promise.withResolvers<never>();
+		const extendBudget = vi.fn<WorkflowRunApi['extendBudget']>(() => pending.promise);
+		const session = mount(detail({ run: { ...detail().run, status: 'running' } }), {
+			previewBudget,
+			extendBudget,
+		});
 		await fireEvent.click(await screen.findByRole('button', { name: 'Extend budget' }));
 		const dialog = within(await screen.findByRole('dialog'));
 		await fireEvent.click(dialog.getByRole('button', { name: 'Preview' }));
@@ -223,6 +227,15 @@ describe('WorkflowRunSurface', () => {
 		await fireEvent.click(extend);
 		await waitFor(() => expect(extendBudget).toHaveBeenCalledTimes(1));
 		expect(extendBudget.mock.calls[0][0]).toMatchObject({ confirmBypass: true });
+		await fireEvent.click(dialog.getByRole('button', { name: 'Close' }));
+		pending.reject(new Error('Budget request failed'));
+		await waitFor(() => expect(session.pendingAction).toBeNull());
+		const retry = within(screen.getByRole('dialog'));
+		expect(retry.getByText(/Budget request failed/)).toBeTruthy();
+		expect(retry.getByRole('button', { name: 'Extend with bypass' })).toHaveProperty(
+			'disabled',
+			false,
+		);
 		session.dispose();
 	});
 

@@ -403,6 +403,49 @@ async fn reports_an_acknowledged_steer_that_missed_the_run_as_unknown_never_retr
 }
 
 #[tokio::test]
+async fn queued_acknowledgement_after_final_output_requires_continuation() {
+    for continues in [false, true] {
+        LocalSet::new()
+            .run_until(async {
+                let harness = Harness::new(None).await;
+                let (runtime, fake, turn) = active_turn(&harness, json!({ "steer": "hold" })).await;
+                let steering = launch(harness.steer(runtime.clone(), "racing steer", "m-1").send());
+                let command = fake.wait_for_command("steer").await;
+                fake.push_event(assistant("first reply")).await;
+                fake.push_event(json!({"type": "agent_end", "willRetry": false}))
+                    .await;
+                fake.push_event(json!({
+                    "type": "response",
+                    "command": "steer",
+                    "id": command["id"],
+                    "success": true,
+                    "data": { "disposition": "queued" },
+                }))
+                .await;
+                if continues {
+                    fake.push_event(json!({"type": "agent_start"})).await;
+                    fake.push_event(json!({"type": "turn_start"})).await;
+                    fake.push_event(queue_update(json!([]), json!([]))).await;
+                    fake.push_event(user_message("racing steer")).await;
+                    fake.push_event(assistant("continued reply")).await;
+                }
+                fake.push_event(settled()).await;
+                let result = joined(steering).await;
+                joined(turn).await.unwrap();
+                if continues {
+                    assert_eq!(result["kind"], "accepted");
+                    assert!(!fake.killed());
+                } else {
+                    assert_matches(&result, &json!({"kind": "failed", "outcome": "unknown"}));
+                    fake.wait_killed().await;
+                }
+                runtime.shutdown().await.unwrap();
+            })
+            .await;
+    }
+}
+
+#[tokio::test]
 async fn fences_an_independent_run_during_reserved_settlement_settled() {
     for independent_settled in [false, true] {
         LocalSet::new()

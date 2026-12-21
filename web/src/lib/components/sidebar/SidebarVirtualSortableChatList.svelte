@@ -232,7 +232,8 @@
 			displayOptions.chatItemLayout === 'single-line' ? 0 : CHAT_ROW_SEPARATOR_SLOT_HEIGHT;
 
 		for (const { row, virtualItem } of renderedItems) {
-			if (row.type !== 'chat' || virtualItem.index !== highlightedIndex) continue;
+			if (virtualItem.index !== highlightedIndex) continue;
+			if (row.type !== 'chat' && !(row.type === 'workflow-run' && workflowControls)) continue;
 
 			const top = virtualItem.start > 0 ? virtualItem.start - separatorSlot : virtualItem.start;
 			return {

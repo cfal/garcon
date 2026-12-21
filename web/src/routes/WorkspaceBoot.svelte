@@ -435,9 +435,6 @@
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
 			workflowWorkspace.invalidateDefinitionCatalog();
-			if (ws.connectionStatus.lastDisconnectedAt !== null) {
-				workflowWorkspace.invalidateRunList();
-			}
 			return () => transcriptSearchStatus.cancelRefresh();
 		},
 	);

@@ -140,6 +140,7 @@ async fn controller_only_plans_bind_dynamic_workspace_access_to_the_preview() {
         &target,
         &planned.preview,
         &planned.input_targets.selections,
+        IdentityScope::Full,
     )
     .unwrap();
     assert_ne!(planned.launch_identity, altered);
@@ -890,7 +891,7 @@ async fn prospective_selection_never_authorizes_a_missing_working_directory() {
     step.settings.dynamic_model = true;
     let mut run = snapshot(target(), String::new(), WorkflowData::new());
     run.targets.selections = bindings;
-    let batch = LaunchBatch::new(&run);
+    let mut batch = LaunchBatch::new(&run);
     assert!(
         batch
             .resolve_invocation(&context, &step, &values)
@@ -926,7 +927,7 @@ async fn prospective_selection_never_authorizes_a_missing_working_directory() {
     run.targets.selections = validate_selections(&context, &schema, &values)
         .await
         .unwrap();
-    let pinned = LaunchBatch::new(&run);
+    let mut pinned = LaunchBatch::new(&run);
     pinned
         .resolve_invocation(&context, &step, &values)
         .await
@@ -941,7 +942,7 @@ async fn prospective_selection_never_authorizes_a_missing_working_directory() {
             .await
             .unwrap_err()
             .code,
-        ErrorCode::WORKFLOW_PREVIEW_CHANGED
+        ErrorCode::VALIDATION_FAILED
     );
 }
 
@@ -1084,9 +1085,15 @@ async fn selected_routes_are_validated_and_retained_before_dispatch() {
         ("model".into(), WorkflowFieldType::Model),
     ]);
     let mut data = selected_route("local");
-    let targets = selections::selected_targets(&context, &schema, &data)
-        .await
-        .unwrap();
+    let targets = selections::selected_targets(
+        &context,
+        &schema,
+        &data,
+        &mut ProjectInspections::default(),
+        PlanInputs::Live,
+    )
+    .await
+    .unwrap();
     assert_eq!(targets.executors, BTreeSet::from(["local".into()]));
     assert_eq!(targets.api_providers, BTreeSet::from(["provider-a".into()]));
     data.get_mut("model").unwrap()["modelEndpointId"] = json!("missing");
@@ -1188,6 +1195,63 @@ async fn snapshot_plan(context: &FakeContext, run: &RunSnapshot) -> LaunchPlan {
 }
 
 #[tokio::test]
+async fn typed_and_static_projects_share_inspections_only_within_one_plan() {
+    let context = FakeContext::new();
+    let values =
+        inputs(json!({"project":{"kind":"project","executorId":"local","projectPath":"/new"}}));
+    let mut run = snapshot(at_folder("/new"), String::new(), values);
+    run.program.inputs = WorkflowSchema::from([("project".into(), WorkflowFieldType::Project)]);
+    run.program.actions = vec![action("write", WorkflowActionKind::Agent)];
+    let plan = snapshot_plan(&context, &run).await;
+    assert!(plan.is_launchable());
+    assert_eq!(context.folder_lookups.take().len(), 1);
+    run.targets = plan.targets();
+    run.consent.preview_digest = plan.preview_digest(&WorkflowBudget { max_launches: 4 });
+    context
+        .folders
+        .borrow_mut()
+        .insert(("local".into(), "/new".into()), Err("not-found".into()));
+    let refusal = LaunchBatch::new(&run)
+        .admitted_target(&context, "write")
+        .await
+        .unwrap_err();
+    assert_eq!(refusal.code, ErrorCode::WORKFLOW_PREVIEW_CHANGED);
+    assert_eq!(context.folder_lookups.take().len(), 1);
+}
+
+#[tokio::test]
+async fn static_dispatch_ignores_unused_inputs_but_full_verification_requires_them() {
+    let mut context = FakeContext::new();
+    context.ready_remote = Some("remote".into());
+    context
+        .folders
+        .borrow_mut()
+        .insert(("remote".into(), "/new".into()), Ok("/approved".into()));
+    let mut run = snapshot(target(), String::new(), selected_route("remote"));
+    run.program.inputs = selection_schema();
+    run.program.actions = vec![action("write", WorkflowActionKind::Agent)];
+    let plan = snapshot_plan(&context, &run).await;
+    assert!(plan.is_launchable());
+    run.targets = plan.targets();
+    run.consent.preview_digest = plan.preview_digest(&WorkflowBudget { max_launches: 4 });
+    context.folders.borrow_mut().clear();
+    assert!(
+        matches!(verified_snapshot_plan(&context, &run).await, Err(error) if error.code == ErrorCode::EXECUTOR_UNAVAILABLE)
+    );
+    context.ready_remote = None;
+    context.folder_lookups.take();
+    let approved = LaunchBatch::new(&run)
+        .admitted_target(&context, "write")
+        .await
+        .unwrap();
+    assert_eq!(approved.executor_id, "local");
+    assert_eq!(
+        context.folder_lookups.take(),
+        [("local".to_owned(), run.target.project_path.clone())]
+    );
+}
+
+#[tokio::test]
 async fn prospective_launch_keeps_static_admission_stable_after_canonical_binding() {
     for (requested, canonical) in [
         ("/tmp/new", "/private/tmp/new"),
@@ -1272,12 +1336,14 @@ async fn partial_routes_pin_both_declared_and_late_choices_without_bypass() {
         assert!(plan.is_launchable());
         run.targets = plan.targets();
         assert_eq!(run.targets.selections.len(), 1);
-        let batch = LaunchBatch::new(&run);
-        assert!(
+        let mut batch = LaunchBatch::new(&run);
+        assert_eq!(
             batch
                 .resolve_invocation(&context, &partial, &data)
                 .await
-                .is_err()
+                .unwrap_err()
+                .code,
+            ErrorCode::VALIDATION_FAILED
         );
         let late = if later_model {
             ("model", WorkflowFieldType::Model)
@@ -1293,28 +1359,32 @@ async fn partial_routes_pin_both_declared_and_late_choices_without_bypass() {
             .await
             .unwrap(),
         );
-        let batch = LaunchBatch::new(&run);
+        let mut batch = LaunchBatch::new(&run);
         batch
             .resolve_invocation(&context, &partial, &data)
             .await
             .unwrap();
         *context.provider_revision.borrow_mut() = 2;
-        assert!(
+        assert_eq!(
             batch
                 .resolve_invocation(&context, &partial, &data)
                 .await
-                .is_err()
+                .unwrap_err()
+                .code,
+            ErrorCode::VALIDATION_FAILED
         );
         *context.provider_revision.borrow_mut() = 1;
         context
             .folders
             .borrow_mut()
             .insert(("local".into(), "/new".into()), Ok("/moved".into()));
-        assert!(
+        assert_eq!(
             batch
                 .resolve_invocation(&context, &partial, &data)
                 .await
-                .is_err()
+                .unwrap_err()
+                .code,
+            ErrorCode::VALIDATION_FAILED
         );
         context.folders.borrow_mut().clear();
     }
@@ -1426,4 +1496,129 @@ async fn resume_rechecks_the_provider_revision_and_canonical_chat_folder() {
             code
         );
     }
+}
+
+#[tokio::test]
+async fn unavailable_static_plan_is_inspected_once_per_batch() {
+    let mut context = FakeContext::new();
+    context.ready_remote = Some("remote".into());
+    let mut run = snapshot(
+        WorkflowTarget {
+            executor_id: "remote".into(),
+            ..target()
+        },
+        String::new(),
+        WorkflowData::new(),
+    );
+    run.program.inputs.clear();
+    run.program.actions = vec![
+        action("a", WorkflowActionKind::Agent),
+        action("b", WorkflowActionKind::Agent),
+    ];
+    let key = ("remote".to_owned(), run.target.project_path.clone());
+    context
+        .folders
+        .borrow_mut()
+        .insert(key.clone(), Ok(key.1.clone()));
+    let plan = snapshot_plan(&context, &run).await;
+    assert!(plan.is_launchable());
+    run.targets = plan.targets();
+    run.consent.preview_digest = plan.preview_digest(&WorkflowBudget { max_launches: 4 });
+    context.folder_lookups.take();
+    context.folders.borrow_mut().clear();
+    let mut batch = LaunchBatch::new(&run);
+    for id in ["a", "b"] {
+        assert_eq!(
+            batch.admitted_target(&context, id).await.unwrap_err().code,
+            ErrorCode::EXECUTOR_UNAVAILABLE
+        );
+    }
+    assert_eq!(
+        context.folder_lookups.take().as_slice(),
+        std::slice::from_ref(&key)
+    );
+    context.folders.borrow_mut().insert(key.clone(), Ok(key.1));
+    LaunchBatch::new(&run)
+        .admitted_target(&context, "b")
+        .await
+        .unwrap();
+}
+
+#[tokio::test]
+async fn deferred_fixed_folder_is_rechecked_only_by_its_consumer_during_dispatch() {
+    let mut context = FakeContext::new();
+    context.ready_remote = Some("remote".into());
+    let mut data = selected_route("remote");
+    data.get_mut("model").unwrap()["executorId"] = json!("remote");
+    data.remove("project");
+    let mut run = snapshot(target(), String::new(), data);
+    run.program.inputs = WorkflowSchema::from([("model".into(), WorkflowFieldType::Model)]);
+    let mut remote = action("remote", WorkflowActionKind::Agent);
+    remote.settings.dynamic_model = true;
+    remote.settings.executor_id = Some("remote".into());
+    remote.settings.project_path = Some("/chosen".into());
+    run.program.actions = vec![remote.clone(), action("review", WorkflowActionKind::Agent)];
+    let key = ("remote".to_owned(), "/chosen".to_owned());
+    context
+        .folders
+        .borrow_mut()
+        .insert(key.clone(), Ok("/approved".into()));
+    let plan = snapshot_plan(&context, &run).await;
+    assert!(plan.is_launchable(), "{:?}", plan.preview.diagnostics);
+    run.targets = plan.targets();
+    run.consent.preview_digest = plan.preview_digest(&WorkflowBudget { max_launches: 4 });
+    context.folders.borrow_mut().clear();
+    assert!(
+        matches!(verified_snapshot_plan(&context, &run).await, Err(error) if error.code == ErrorCode::EXECUTOR_UNAVAILABLE)
+    );
+    context.folder_lookups.take();
+    let mut batch = LaunchBatch::new(&run);
+    batch.admitted_target(&context, "review").await.unwrap();
+    assert_eq!(
+        context.folder_lookups.take(),
+        [("local".to_owned(), run.target.project_path.clone())]
+    );
+    assert_eq!(
+        batch
+            .resolve_invocation(&context, &remote, &run.inputs)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::EXECUTOR_UNAVAILABLE
+    );
+    let local = ("local".to_owned(), run.target.project_path.clone());
+    context
+        .folders
+        .borrow_mut()
+        .insert(local.clone(), Ok("/moved-local".into()));
+    assert_eq!(
+        LaunchBatch::new(&run)
+            .admitted_target(&context, "review")
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::WORKFLOW_PREVIEW_CHANGED
+    );
+    context.folders.borrow_mut().remove(&local);
+    context
+        .folders
+        .borrow_mut()
+        .insert(key, Ok("/changed".into()));
+    assert_eq!(
+        LaunchBatch::new(&run)
+            .resolve_invocation(&context, &remote, &run.inputs)
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::VALIDATION_FAILED
+    );
+    run.consent.preview_digest.push('0');
+    assert_eq!(
+        LaunchBatch::new(&run)
+            .admitted_target(&context, "review")
+            .await
+            .unwrap_err()
+            .code,
+        ErrorCode::WORKFLOW_PREVIEW_CHANGED
+    );
 }

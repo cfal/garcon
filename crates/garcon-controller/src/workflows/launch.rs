@@ -48,6 +48,7 @@ pub(crate) use selections::{
     approved_settings, resume_bypass_allowed, resume_settings, validate_selections,
 };
 
+#[derive(Clone)]
 pub(crate) enum ProjectLookupError {
     ExecutorUnavailable(String),
     InvalidFolder(String),
@@ -235,6 +236,7 @@ pub(crate) struct LaunchPlan {
     pub(crate) preview: LaunchPreview,
     pub(crate) inputs_digest: String,
     launch_identity: String,
+    static_identity: Option<String>,
     semantics: WorkflowSemanticsVersion,
 }
 
@@ -265,6 +267,9 @@ impl LaunchPlan {
     }
 
     pub(crate) fn preview_digest(&self, budget: &WorkflowBudget) -> String {
+        if let Some(identity) = &self.static_identity {
+            return dispatch_digest(identity, &self.launch_identity, budget);
+        }
         workflow_json_digest(serde_json::json!({
             "launchIdentity": self.launch_identity,
             "maxLaunches": budget.max_launches,
@@ -286,6 +291,7 @@ impl LaunchPlan {
             target,
             &self.preview,
             &self.input_targets.selections,
+            IdentityScope::Full,
         )?;
         Ok(workflow_json_digest(serde_json::json!({
             "definitionId": definition_id,
@@ -381,7 +387,7 @@ pub(crate) async fn plan_launch(
             refreshed.insert(executor);
         }
     }
-    let mut plan = resolve_plan(context, request, None).await?;
+    let mut plan = resolve_plan(context, request, PlanInputs::Live).await?;
     for executor in script_targets {
         if !refreshed.contains(executor) || !context.script_ready(executor) {
             plan.preview.diagnostics.push(error_diagnostic(
@@ -393,10 +399,17 @@ pub(crate) async fn plan_launch(
     Ok(plan)
 }
 
+#[derive(Clone, Copy)]
+enum PlanInputs<'a> {
+    Live,
+    Verify(&'a [SelectionBinding]),
+    Dispatch(&'a [SelectionBinding]),
+}
+
 async fn resolve_plan(
     context: &dyn LaunchContext,
     request: &LaunchRequest<'_>,
-    approved: Option<&[SelectionBinding]>,
+    inputs: PlanInputs<'_>,
 ) -> Result<LaunchPlan, DomainError> {
     let generation = context.generation();
     let mut lookups = request.lookups();
@@ -429,7 +442,9 @@ async fn resolve_plan(
             catalogs.insert(pair, catalog);
         }
     }
-    let project_keys = resolve_project_keys(context, lookups.folders).await;
+    let mut inspections = ProjectInspections::default();
+    let project_keys = resolve_project_keys(context, lookups.folders, &mut inspections).await;
+    let mut executor_unavailable = project_keys.executor_unavailable;
     if generation != context.generation() {
         return Err(preview_changed());
     }
@@ -452,11 +467,14 @@ async fn resolve_plan(
         context,
         &request.program.inputs,
         request.inputs,
+        &mut inspections,
+        inputs,
     )
     .await
     {
         Ok(targets) => targets,
         Err(error) => {
+            executor_unavailable |= error.code == ErrorCode::EXECUTOR_UNAVAILABLE;
             preview.diagnostics.push(input_error(error.message));
             RunTargets::default()
         }
@@ -464,34 +482,46 @@ async fn resolve_plan(
     if generation != context.generation() {
         return Err(preview_changed());
     }
-    if let Some(bindings) = approved {
+    if let PlanInputs::Verify(bindings) = inputs {
         selections::verify_launch_inputs(bindings, &mut input_targets.selections)?;
     }
     let route_bindings = selections::route_bindings(request, &preview);
     let inputs_digest = request.inputs_digest.to_owned();
-    let launch_identity = launch_identity_digest(
-        request.semantics,
-        request.bundle_digest,
-        Some(&inputs_digest),
-        request.target,
-        &preview,
-        &input_targets.selections,
-    )
-    .map_err(|error| {
-        DomainError::new(
-            ErrorCode::INTERNAL_ERROR,
-            format!("The launch identity could not be encoded: {error}"),
-            500,
-            false,
+    let identity = |scope| {
+        launch_identity_digest(
+            request.semantics,
+            request.bundle_digest,
+            Some(&inputs_digest),
+            request.target,
+            &preview,
+            &input_targets.selections,
+            scope,
         )
-    })?;
+        .map_err(|error| {
+            DomainError::new(
+                ErrorCode::INTERNAL_ERROR,
+                format!("The launch identity could not be encoded: {error}"),
+                500,
+                false,
+            )
+        })
+    };
+    let launch_identity = identity(IdentityScope::Full)?;
+    let static_identity = request
+        .program
+        .actions
+        .iter()
+        .any(deferred)
+        .then(|| identity(IdentityScope::Static))
+        .transpose()?;
     Ok(LaunchPlan {
         input_targets,
         route_bindings,
-        executor_unavailable: project_keys.executor_unavailable,
+        executor_unavailable,
         preview,
         inputs_digest,
         launch_identity,
+        static_identity,
         semantics: request.semantics,
     })
 }
@@ -509,28 +539,73 @@ pub(crate) async fn verified_snapshot_plan(
     context: &dyn LaunchContext,
     snapshot: &RunSnapshot,
 ) -> Result<LaunchPlan, DomainError> {
+    recheck_snapshot(
+        context,
+        snapshot,
+        PlanInputs::Verify(&snapshot.targets.selections),
+    )
+    .await
+}
+
+pub(super) fn static_executors(snapshot: &RunSnapshot) -> BTreeSet<String> {
+    snapshot
+        .program
+        .actions
+        .iter()
+        .filter(|action| launches(action) && !deferred(action))
+        .map(|action| requested_executor(action, &snapshot.target).to_owned())
+        .collect()
+}
+
+fn dispatch_digest(
+    static_identity: &str,
+    launch_identity: &str,
+    budget: &WorkflowBudget,
+) -> String {
+    let digest = workflow_json_digest(serde_json::json!({
+        "staticIdentity": static_identity,
+        "launchIdentity": launch_identity,
+        "maxLaunches": budget.max_launches,
+    }));
+    format!("{digest}/{launch_identity}")
+}
+
+async fn recheck_snapshot(
+    context: &dyn LaunchContext,
+    snapshot: &RunSnapshot,
+    inputs: PlanInputs<'_>,
+) -> Result<LaunchPlan, DomainError> {
     let Some(semantics) = WorkflowSemanticsVersion::from_tag(&snapshot.evaluator_version) else {
         return Err(conflict(
             "This run was started by an unsupported workflow evaluator version.",
         ));
     };
-    let offline = || {
-        snapshot
-            .targets
-            .executors
-            .iter()
-            .any(|id| !context.executor_ready(id))
-    };
+    let dispatch = matches!(inputs, PlanInputs::Dispatch(_));
+    let required = dispatch.then(|| static_executors(snapshot));
+    let executors = required.as_ref().unwrap_or(&snapshot.targets.executors);
+    let offline = || executors.iter().any(|id| !context.executor_ready(id));
     if offline() {
         return Err(executor_unavailable());
     }
     let initial = WorkflowBudget {
         max_launches: snapshot.budget.launches,
     };
+    let static_program =
+        (dispatch && snapshot.program.actions.iter().any(deferred)).then(|| WorkflowProgram {
+            name: snapshot.program.name.clone(),
+            inputs: snapshot.program.inputs.clone(),
+            actions: snapshot
+                .program
+                .actions
+                .iter()
+                .filter(|action| !deferred(action))
+                .cloned()
+                .collect(),
+        });
     let plan = resolve_plan(
         context,
         &LaunchRequest {
-            program: &snapshot.program,
+            program: static_program.as_ref().unwrap_or(&snapshot.program),
             semantics,
             bundle_digest: &snapshot.bundle_digest,
             inputs_digest: &snapshot.inputs_digest,
@@ -538,13 +613,23 @@ pub(crate) async fn verified_snapshot_plan(
             inputs: &snapshot.inputs,
             budget: &initial,
         },
-        Some(&snapshot.targets.selections),
+        inputs,
     )
     .await?;
     if plan.executor_unavailable || offline() {
         return Err(executor_unavailable());
     }
-    if !plan.is_launchable() || plan.preview_digest(&initial) != snapshot.consent.preview_digest {
+    let digest = if static_program.is_some() {
+        let (_, approved) = snapshot
+            .consent
+            .preview_digest
+            .split_once('/')
+            .ok_or_else(preview_changed)?;
+        dispatch_digest(&plan.launch_identity, approved, &initial)
+    } else {
+        plan.preview_digest(&initial)
+    };
+    if !plan.is_launchable() || digest != snapshot.consent.preview_digest {
         return Err(preview_changed());
     }
     Ok(plan)
@@ -552,7 +637,9 @@ pub(crate) async fn verified_snapshot_plan(
 
 pub(crate) struct LaunchBatch<'a> {
     pub(crate) snapshot: &'a RunSnapshot,
-    plan: Option<LaunchPlan>,
+    plan: Option<Result<LaunchPlan, ()>>,
+    unavailable_projects: BTreeSet<(String, String)>,
+    pub(crate) invocation_executor: Option<String>,
     pub(crate) pending_bypass: Option<WorkflowSettings>,
 }
 
@@ -561,23 +648,34 @@ impl<'a> LaunchBatch<'a> {
         Self {
             snapshot,
             plan: None,
+            unavailable_projects: BTreeSet::new(),
+            invocation_executor: None,
             pending_bypass: None,
         }
     }
 
     async fn resolve_invocation(
-        &self,
+        &mut self,
         context: &dyn LaunchContext,
         action: &WorkflowAction,
         data: &WorkflowData,
     ) -> Result<ResolvedTarget, DomainError> {
         let snapshot = self.snapshot;
         let mut action = selections::invocation(action, data)?;
-        if action.settings.project_path.is_none() {
-            if incompatible_project_default(&action, &snapshot.target) {
-                return Err(preview_changed());
-            }
-            action.settings.project_path = Some(snapshot.target.project_path.clone());
+        let executor = requested_executor(&action, &snapshot.target).to_owned();
+        self.invocation_executor = Some(executor.clone());
+        if action.settings.project_path.is_none()
+            && incompatible_project_default(&action, &snapshot.target)
+        {
+            return Err(preview_changed());
+        }
+        let path = action
+            .settings
+            .project_path
+            .get_or_insert_with(|| snapshot.target.project_path.clone());
+        let project = (executor, path.clone());
+        if self.unavailable_projects.contains(&project) || !context.executor_ready(&project.0) {
+            return Err(executor_unavailable());
         }
         let program = WorkflowProgram {
             name: snapshot.program.name.clone(),
@@ -598,10 +696,11 @@ impl<'a> LaunchBatch<'a> {
                     max_launches: snapshot.budget.launches,
                 },
             },
-            None,
+            PlanInputs::Live,
         )
         .await?;
         if plan.executor_unavailable {
+            self.unavailable_projects.insert(project);
             return Err(executor_unavailable());
         }
         if let Some(error) = plan
@@ -612,7 +711,11 @@ impl<'a> LaunchBatch<'a> {
         {
             return Err(DomainError::new_validation(error.message.clone()));
         }
-        selections::verify_routes(&snapshot.targets.selections, &plan.route_bindings)?;
+        if !selections::routes_match(&snapshot.targets.selections, &plan.route_bindings) {
+            return Err(DomainError::new_validation(
+                "The model or project no longer matches the approved workflow destination.",
+            ));
+        }
         let target = plan
             .preview
             .resolved
@@ -630,10 +733,26 @@ impl<'a> LaunchBatch<'a> {
         &mut self,
         context: &dyn LaunchContext,
     ) -> Result<&LaunchPlan, DomainError> {
-        match &mut self.plan {
-            Some(plan) => Ok(plan),
-            slot @ None => Ok(slot.insert(verified_snapshot_plan(context, self.snapshot).await?)),
-        }
+        let cached = match &mut self.plan {
+            Some(cached) => cached,
+            slot @ None => {
+                let result = recheck_snapshot(
+                    context,
+                    self.snapshot,
+                    PlanInputs::Dispatch(&self.snapshot.targets.selections),
+                )
+                .await;
+                slot.insert(match result {
+                    Ok(plan) => Ok(plan),
+                    Err(error) if error.code == ErrorCode::EXECUTOR_UNAVAILABLE => Err(()),
+                    Err(error) => return Err(error),
+                })
+            }
+        };
+        cached.as_ref().map_err(|()| {
+            self.invocation_executor = None;
+            executor_unavailable()
+        })
     }
 
     async fn admitted_target(
@@ -654,13 +773,6 @@ impl<'a> LaunchBatch<'a> {
         }
         Ok(action.target.clone())
     }
-}
-
-pub(crate) fn invocation_executor(action: &WorkflowAction, data: &WorkflowData) -> Option<String> {
-    selections::invocation(action, data)
-        .ok()?
-        .settings
-        .executor_id
 }
 
 pub(super) fn script_target<'a>(
@@ -732,6 +844,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
         check: &LaunchCheck<'_>,
     ) -> Result<ApprovedLaunch, DomainError> {
         batch.pending_bypass = None;
+        batch.invocation_executor = None;
         let action = batch
             .snapshot
             .program
@@ -850,9 +963,33 @@ struct ResolvedProjectKeys {
     diagnostic: Option<WorkflowDiagnostic>,
 }
 
+#[derive(Default)]
+struct ProjectInspections {
+    results: BTreeMap<(String, String), Result<String, ProjectLookupError>>,
+}
+
+impl ProjectInspections {
+    async fn inspect(
+        &mut self,
+        context: &dyn LaunchContext,
+        executor: &str,
+        path: &str,
+        remaining: Duration,
+    ) -> Result<String, ProjectLookupError> {
+        let key = (executor.to_owned(), path.to_owned());
+        if let Some(result) = self.results.get(&key) {
+            return result.clone();
+        }
+        let result = context.project_key(executor, path, remaining).await;
+        self.results.insert(key, result.clone());
+        result
+    }
+}
+
 async fn resolve_project_keys(
     context: &dyn LaunchContext,
     folders: BTreeSet<(String, String)>,
+    inspections: &mut ProjectInspections,
 ) -> ResolvedProjectKeys {
     if folders.len() > MAX_PROJECT_LOOKUPS {
         return ResolvedProjectKeys {
@@ -875,8 +1012,8 @@ async fn resolve_project_keys(
             Err("an executor and a folder are required".to_owned())
         } else {
             match deadline.checked_duration_since(Instant::now()) {
-                Some(remaining) if !remaining.is_zero() => context
-                    .project_key(&executor_id, &requested, remaining)
+                Some(remaining) if !remaining.is_zero() => inspections
+                    .inspect(context, &executor_id, &requested, remaining)
                     .await
                     .map_err(|fault| match fault {
                         ProjectLookupError::ExecutorUnavailable(reason) => {
@@ -985,6 +1122,12 @@ struct ActionIdentity<'a> {
     script_permissions: Option<&'a garcon_contract::script_permissions::ScriptPermissions>,
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum IdentityScope {
+    Full,
+    Static,
+}
+
 fn launch_identity_digest(
     semantics: WorkflowSemanticsVersion,
     bundle_digest: &str,
@@ -992,7 +1135,19 @@ fn launch_identity_digest(
     target: &WorkflowTarget,
     preview: &LaunchPreview,
     selections: &[SelectionBinding],
+    scope: IdentityScope,
 ) -> Result<String, serde_json::Error> {
+    let static_agents = preview
+        .resolved
+        .iter()
+        .filter_map(|action| {
+            let target = &action.target;
+            Some((
+                target.executor_id.as_str(),
+                target.agent.as_ref()?.agent_id.as_str(),
+            ))
+        })
+        .collect::<BTreeSet<_>>();
     let identity = LaunchIdentity {
         selections,
         semantics_version: semantics.as_str(),
@@ -1003,7 +1158,10 @@ fn launch_identity_digest(
         deferred_actions: preview
             .actions
             .iter()
-            .filter(|a| a.settings.dynamic_model || a.settings.dynamic_project)
+            .filter(|a| {
+                scope == IdentityScope::Full
+                    && (a.settings.dynamic_model || a.settings.dynamic_project)
+            })
             .map(|a| (a.action_id.as_str(), &a.settings))
             .collect(),
         model_spec: target.model_spec.as_ref(),
@@ -1029,6 +1187,10 @@ fn launch_identity_digest(
         fork_capabilities: preview
             .fork_capabilities
             .iter()
+            .filter(|((executor_id, agent_id), _)| {
+                scope == IdentityScope::Full
+                    || static_agents.contains(&(executor_id.as_str(), agent_id.as_str()))
+            })
             .map(|((executor_id, agent_id), capable)| {
                 (executor_id.as_str(), agent_id.as_str(), *capable)
             })

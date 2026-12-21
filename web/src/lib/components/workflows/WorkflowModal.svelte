@@ -23,6 +23,7 @@
 	const workflows = getWorkflowWorkspace();
 	let maximized = $state(false);
 	const draftId = $derived(workflows.editorDraftId);
+	const headingDraftId = $derived(workflows.ownerReady ? draftId : null);
 </script>
 
 <Dialog.Root
@@ -37,17 +38,18 @@
 		<Dialog.Header
 			class="min-h-12 min-w-0 shrink-0 flex-row items-center gap-1 border-b py-1.5 ps-2 pe-12 sm:gap-3 sm:py-3 sm:ps-4 max-sm:[&_[data-workflow-name]]:flex-[1_1_7rem]"
 		>
-			<Dialog.Title class={draftId ? 'sr-only' : 'min-w-0 flex-1 truncate text-start text-base'}
+			<Dialog.Title
+				class={headingDraftId ? 'sr-only' : 'min-w-0 flex-1 truncate text-start text-base'}
 				>{m.workflow_sidebar_title()}</Dialog.Title
 			>
-			{#if draftId}
+			{#if headingDraftId}
 				<button
 					type="button"
 					class="workflow-button shrink-0 max-sm:size-9 max-sm:justify-center"
 					aria-label={m.workflow_open_library()}
 					onclick={() => workflows.showLibrary()}><ArrowLeft class="size-4" /></button
 				>
-				<WorkflowEditorHeading {draftId} />
+				<WorkflowEditorHeading draftId={headingDraftId} />
 			{/if}
 			<button
 				type="button"

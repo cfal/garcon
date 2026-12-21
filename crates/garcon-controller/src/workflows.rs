@@ -154,6 +154,7 @@ pub(crate) struct WorkflowDeps<'a> {
 }
 
 struct LiveWorkflows {
+    _metadata_subscription: garcon_stores::workflows::service::RevisionSubscription,
     journal: Rc<WorkflowJournal>,
     driver: Rc<WorkflowDriver>,
     opened: RefCell<Option<OpenedJournal>>,
@@ -378,6 +379,7 @@ fn compose_live(
     });
     let invalidations = WorkflowInvalidation::attach(&journal, &chats.sockets);
     Rc::new(LiveWorkflows {
+        _metadata_subscription: runs::publish_metadata(&journal, chats.chat_metadata().clone()),
         journal,
         driver,
         opened: RefCell::new(Some(opened)),

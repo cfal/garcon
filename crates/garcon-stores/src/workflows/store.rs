@@ -18,7 +18,9 @@ use crate::private_sqlite::{open_private_sqlite_database, secure_private_sqlite_
 use super::{
     errors::{Fault, FaultResult, WorkflowResult, WorkflowStoreError},
     limits::WORKFLOW_SCHEMA_VERSION,
-    records::{AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences},
+    records::{
+        AttemptRef, AttemptReservation, JournalEventKind, OpenedJournal, RunReferences, RunSummary,
+    },
     schema::WORKFLOW_SCHEMA,
     sidebar::SidebarCache,
 };
@@ -44,6 +46,7 @@ pub struct WorkflowStoreOptions {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowCommit {
+    pub(super) summary: Option<RunSummary>,
     pub revision: u64,
     pub references: Vec<(String, Option<RunReferences>)>,
 }
@@ -213,14 +216,16 @@ impl WorkflowStore {
         let commit = if database.total_changes() == before {
             None
         } else {
-            if let Some(id) = run_id {
+            let summary = if let Some(id) = run_id {
                 let references = changes
                     .references
                     .iter()
                     .rfind(|(run_id, _)| run_id == id)
                     .and_then(|(_, targets)| targets.as_ref());
-                files::project(&tx, id, references)?;
-            }
+                Some(files::project(&tx, id, references)?)
+            } else {
+                None
+            };
             tx.execute(
                 "UPDATE workflow_meta SET revision = revision + 1 WHERE singleton = 1",
                 [],
@@ -229,6 +234,7 @@ impl WorkflowStore {
                 before_commit()?;
             }
             Some(WorkflowCommit {
+                summary,
                 revision: meta_revision(&tx)?,
                 references: changes.references,
             })

@@ -110,9 +110,26 @@ describe('workflow draft session', () => {
 		const session = create(deps);
 		const revision = session.revision;
 		const defaults = {
-			inputDefaults: { reviewer: { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'example', model: 'review' } },
-			agentId: 'example',
-			model: 'example-model',
+			inputDefaults: {
+				reviewer: {
+					kind: 'model',
+					executorId: 'local',
+					apiProviderId: null,
+					modelEndpointId: null,
+					thinkingMode: null,
+					agentId: 'example',
+					model: 'review',
+				},
+			},
+			modelSpec: {
+				kind: 'model',
+				executorId: 'local',
+				agentId: 'example',
+				model: 'example-model',
+				apiProviderId: null,
+				modelEndpointId: null,
+				thinkingMode: null,
+			},
 			permissionMode: 'plan',
 			scriptPermissions: { mode: 'off' },
 		} as const;

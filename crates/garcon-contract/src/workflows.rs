@@ -161,17 +161,7 @@ pub struct WorkflowRunDefaults {
     )]
     pub input_defaults: WorkflowData,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub agent_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub thinking_mode: Option<ThinkingMode>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub api_provider_id: Option<String>,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub model_endpoint_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub script_permissions: Option<ScriptPermissions>,
 }

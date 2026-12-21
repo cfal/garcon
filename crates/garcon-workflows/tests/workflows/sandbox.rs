@@ -916,12 +916,14 @@ workflow(name="sample", run=run)
 "#;
     let mut bundle = bundle_of(&[("main.py", source)]);
     let original = bundle.digest();
-    let defaults = json!({
-        "agentId":"writer", "model":"base", "apiProviderId":"provider",
-        "modelEndpointId":"endpoint", "thinkingMode":"high",
-        "permissionMode":"default", "scriptPermissions":{"mode":"off"}
-    });
-    bundle.run_defaults = Some(serde_json::from_value(defaults.clone()).unwrap());
+    bundle.run_defaults = Some(
+        serde_json::from_value(json!({
+            "modelSpec":{"kind":"model","executorId":"remote","agentId":"writer","model":"base",
+                "apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":"high"},
+            "permissionMode":"default","scriptPermissions":{"mode":"off"}
+        }))
+        .unwrap(),
+    );
     assert_ne!(original, bundle.digest());
     let captured = Bundle::capture(&bundle, &Limits::SERVER).unwrap();
     let response = validate(
@@ -937,8 +939,11 @@ workflow(name="sample", run=run)
         response.diagnostics
     );
     let program = response.program.unwrap();
-    let mut expected = defaults.clone();
-    expected["executorId"] = json!("remote");
+    let mut expected = json!({
+        "executorId":"remote","agentId":"writer","model":"base","apiProviderId":"provider",
+        "modelEndpointId":"endpoint","thinkingMode":"high",
+        "permissionMode":"default","scriptPermissions":{"mode":"off"}
+    });
     expected["projectPath"] = json!("/repo");
     expected["inheritsModel"] = json!(true);
     assert_eq!(json!(program.actions[0].settings), expected);
@@ -946,8 +951,7 @@ workflow(name="sample", run=run)
         json!(program.actions[1].settings),
         json!({"inheritsProject":true,"executorId":"remote","agentId":"writer","model":"override","permissionMode":"plan","scriptPermissions":{"mode":"executor"}})
     );
-    let mut expected = defaults;
-    expected["inheritsModel"] = json!(true);
+    expected.as_object_mut().unwrap().remove("projectPath");
     expected["inheritsProject"] = json!(true);
     expected["scriptPermissions"] = json!({"mode":"custom","rules":{"chat_id":"allow"}});
     assert_eq!(json!(program.actions[2].settings), expected);
@@ -969,16 +973,6 @@ workflow(name="sample", run=run)
 }
 
 #[test]
-fn run_defaults_reject_target_overrides_and_blank_selections() {
-    let mut bundle = bundle_of(&[("main.py", "")]);
-    let mut payload = json!(bundle);
-    payload["runDefaults"] = json!({"executorId":"local"});
-    assert!(serde_json::from_value::<WorkflowBundle>(payload).is_err());
-    bundle.run_defaults = Some(serde_json::from_value(json!({"model":" "})).unwrap());
-    assert!(Bundle::capture(&bundle, &Limits::SERVER).is_err());
-}
-
-#[test]
 fn launch_model_selection_replaces_only_inherited_routes_and_replays_unchanged() {
     let source = r#"
 async def run(wf, inputs):
@@ -991,8 +985,8 @@ workflow(name="test", run=run)
 "#;
     let mut bundle = bundle_of(&[("main.py", source)]);
     bundle.run_defaults = Some(serde_json::from_value(json!({
-        "agentId":"saved","model":"old","apiProviderId":"saved-provider","modelEndpointId":"old-endpoint",
-        "thinkingMode":"high","permissionMode":"plan","scriptPermissions":{"mode":"off"}
+        "modelSpec":{"kind":"model","executorId":"remote","agentId":"saved","model":"old","apiProviderId":"saved-provider","modelEndpointId":"old-endpoint",
+        "thinkingMode":"high"},"permissionMode":"plan","scriptPermissions":{"mode":"off"}
     })).unwrap());
     let request = WorkflowValidateRequest {
         draft_revision: 1,

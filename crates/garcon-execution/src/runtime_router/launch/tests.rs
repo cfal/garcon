@@ -237,6 +237,59 @@ mod browser_run {
         (approval, chat, previous)
     }
 
+    #[tokio::test]
+    async fn managed_launch_rejects_endpoint_edits_between_approval_and_resolution() {
+        use super::super::resolve_execution_selection;
+        use garcon_contract::trimmed_string::NonEmptyTrimmedString;
+        use garcon_stores::api_providers::store::{
+            UpdateApiProviderEndpointInput, UpdateApiProviderInput,
+        };
+
+        tokio::task::LocalSet::new()
+            .run_until(async {
+                let (_root, resolver, store) = crate::execution_planning::tests::fixture().await;
+                let (_, mut chat, _) = launch_fixture();
+                chat.model = "acme-code".into();
+                chat.api_provider_id = NonEmptyTrimmedString::new("acme");
+                chat.model_endpoint_id = NonEmptyTrimmedString::new("acme_openai");
+                let resolve = |options: &RunAgentTurnOptions| {
+                    resolve_execution_selection(&resolver, "1783725900000000", &chat, options)
+                };
+                let ordinary = RunAgentTurnOptions::default();
+                let approved = resolve(&ordinary).unwrap().endpoint.unwrap();
+                let options = RunAgentTurnOptions {
+                    approved_endpoint: Some(approved.credential.unwrap()),
+                    ..Default::default()
+                };
+                resolve(&options).unwrap();
+                let changed = "https://changed.invalid/v1";
+                store
+                    .update_api_provider(
+                        "acme".into(),
+                        UpdateApiProviderInput {
+                            endpoint: Some(UpdateApiProviderEndpointInput {
+                                id: Some("acme_openai".into()),
+                                base_url: Some(changed.into()),
+                                ..Default::default()
+                            }),
+                            ..Default::default()
+                        },
+                    )
+                    .await
+                    .unwrap();
+                assert_eq!(
+                    resolve(&ordinary).unwrap().endpoint.unwrap().base_url,
+                    changed
+                );
+                let error = resolve(&options).unwrap_err();
+                assert_eq!(
+                    error.downcast_ref::<DomainError>().unwrap().code,
+                    ErrorCode::API_PROVIDER_CONFIGURATION_CHANGED
+                );
+            })
+            .await;
+    }
+
     #[test]
     fn continuation_checks_project_mode_live_state_and_both_credential_revisions() {
         use crate::session_commands::run_dispatch::Continuation;

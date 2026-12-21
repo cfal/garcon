@@ -348,15 +348,20 @@ describe('saved launch', () => {
 		expect(document.querySelector('[data-workflow-launch-model]')).toBeNull();
 	});
 
-	it('commits the first run-wide model with default effort for the current agent', async () => {
+	it('commits the first run-wide model with default effort without saved defaults', async () => {
 		render(WorkflowSavedLaunchTestHost, {
 			revision: 1,
 			receipt: receiptFor(),
 			onstarted: vi.fn(),
 			targetContext: modelTarget(),
-			runDefaults: { agentId: 'codex' },
 			actions: [
-				{ id: 'review', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true }, choices: [], signals: {} },
+				{
+					id: 'review',
+					kind: 'agent',
+					settings: { inheritsModel: true, inheritsProject: true },
+					choices: [],
+					signals: {},
+				},
 			],
 		});
 		await fireEvent.click(screen.getByText('Run defaults'));
@@ -366,8 +371,7 @@ describe('saved launch', () => {
 		await fireEvent.click(screen.getByRole('button', { name: /^Default Provider default effort/ }));
 		await waitFor(() =>
 			expect(server.previews.at(-1)?.target).toMatchObject({
-				agentId: 'codex',
-				modelSpec: { model: 'gpt-5.5', thinkingMode: 'none' },
+				modelSpec: codex,
 			}),
 		);
 	});
@@ -625,6 +629,88 @@ describe('saved launch', () => {
 		}));
 	});
 
+	it.each(['initial launch', 'Run again'])(
+		'allows explicit recovery from an offline agent-only executor on %s',
+		async (mode) => {
+			const rerun = mode === 'Run again';
+			render(WorkflowSavedLaunchTestHost, {
+				project: { executorId: rerun ? 'local' : remoteExecutor.id, projectPath: '/workspace' },
+				previousTarget: rerun
+					? { executorId: remoteExecutor.id, projectPath: '', agentId: 'codex' }
+					: undefined,
+				actions: [
+					{
+						id: 'review',
+						kind: 'agent',
+						choices: [],
+						signals: {},
+						settings: { inheritsModel: true, dynamicProject: true },
+					},
+				],
+				targetContext: offlineWorkerTarget(),
+				receipt: receiptFor(),
+				revision: 1,
+				onstarted: vi.fn(),
+			});
+			expect(screen.getByText('Run defaults').closest('details')?.open).toBe(true);
+			const executor = screen.getByRole('combobox', { name: 'Executor' });
+			expect(executor).toHaveProperty('value', remoteExecutor.id);
+			expect(element('[data-workflow-launch-model]').contains(executor)).toBe(true);
+			const reason = screen.getByText(`${remoteExecutor.label} is unavailable.`);
+			expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+			expect(server.previews).toEqual([]);
+			await fireEvent.change(executor, { target: { value: 'local' } });
+			expect(reason.isConnected).toBe(false);
+			await waitFor(() => expect(server.previews.at(-1)?.target.executorId).toBe('local'));
+			const target = server.previews.at(-1)?.target;
+			expect(target?.projectPath).toBe('');
+			expect(target).not.toHaveProperty('modelSpec');
+			expect(target?.agentId).toEqual(rerun ? 'codex' : expect.stringMatching(/^(claude|codex)$/));
+		},
+	);
+
+	it.each([remoteExecutor.id, 'removed'])(
+		'opens Run defaults for an unavailable Run again executor %s without a budget',
+		async (executorId) => {
+			render(WorkflowSavedLaunchTestHost, {
+				previousTarget: { executorId, projectPath: '/worker', agentId: 'claude' },
+				targetContext: offlineWorkerTarget(),
+				receipt: receiptFor(),
+				revision: 1,
+				onstarted: vi.fn(),
+			});
+			expect(screen.getByText('Run defaults').closest('details')?.open).toBe(true);
+			const label = executorId === remoteExecutor.id ? remoteExecutor.label : executorId;
+			const reason = screen.getByText(`${label} is unavailable.`);
+			const executor = screen.getByRole('combobox', { name: 'Executor' });
+			expect(executor).toHaveProperty('value', executorId);
+			expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+			expect(server.previews).toEqual([]);
+			await fireEvent.change(executor, { target: { value: 'local' } });
+			expect(reason.isConnected).toBe(false);
+			expect(folder().value).toBe('');
+		},
+	);
+
+	it('keeps a stale Run again agent until the user selects a replacement', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			previousTarget: { executorId: 'local', projectPath: '/app', agentId: 'removed' },
+			targetContext: modelTarget(),
+			receipt: receiptFor(),
+			revision: 1,
+			onstarted: vi.fn(),
+		});
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(true);
+		const reason = screen.getByText('The selected agent is not available for new chats.');
+		const agent = screen.getByRole('combobox', { name: 'Agent' });
+		expect(agent).toHaveProperty('value', 'removed');
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		expect(server.previews).toEqual([]);
+		await fireEvent.change(agent, { target: { value: 'codex' } });
+		expect(reason.isConnected).toBe(false);
+		await waitFor(() => expect(server.previews.at(-1)?.target.agentId).toBe('codex'));
+	});
+
 	it('keeps unavailable pending receipt choices ahead of Run again target and budget', () => {
 		const storage = new MemoryIntentReceiptStorage();
 		const target = { executorId: 'missing-executor', projectPath: '/synthetic/recovery/', agentId: 'missing-agent' };
@@ -697,13 +783,28 @@ describe('saved launch', () => {
 		const reviewer = { ...codex, executorId: remoteExecutor.id, model: 'worker-model', thinkingMode: null };
 		const roles = kind === 'roles';
 		render(WorkflowSavedLaunchTestHost, {
-			receipt: receiptFor(), revision: 1, onstarted: vi.fn(), targetContext: { catalog, executors },
+			receipt: receiptFor(),
+			revision: 1,
+			onstarted: vi.fn(),
+			targetContext: { catalog, executors },
 			inputSchema: roles ? { reviewer: 'model', task: 'text' } : {},
-			runDefaults: roles ? { inputDefaults: { reviewer } } : kind === 'unavailable' ? { agentId: 'claude' } : undefined,
-			actions: [{
-				id: 'review', kind: 'agent', choices: [], signals: {},
-				settings: { inheritsProject: true, ...(roles ? { dynamicModel: true } : { model: reviewer.model }) },
-			}],
+			runDefaults: roles ? { inputDefaults: { reviewer } } : undefined,
+			previousTarget:
+				kind === 'unavailable'
+					? { executorId: remoteExecutor.id, projectPath: '/worker/project', agentId: 'claude' }
+					: undefined,
+			actions: [
+				{
+					id: 'review',
+					kind: 'agent',
+					choices: [],
+					signals: {},
+					settings: {
+						inheritsProject: true,
+						...(roles ? { dynamicModel: true } : { model: reviewer.model }),
+					},
+				},
+			],
 		});
 		await fireEvent.change(element('[data-workflow-launch-executor]'), { target: { value: remoteExecutor.id } });
 		await fireEvent.input(folder(), { target: { value: '/worker/project' } });

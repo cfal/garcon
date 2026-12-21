@@ -1,7 +1,7 @@
 use super::super::launch::{resume_bypass_allowed, resume_settings};
 use super::{
     WorkflowDriver,
-    attempt::{LiveAttempt, drain_deadline},
+    attempt::{LiveAttempt, drain_deadline, prior_attempts},
     observe::{Watched, failed, unknown},
     pass::{Candidate, RunContext},
     workspace::ResumeRequest,
@@ -9,6 +9,7 @@ use super::{
 use garcon_base::interactive_deadline::interactive_deadline;
 use garcon_contract::{
     chat_id::ChatId,
+    executors::effective_executor_id,
     workflows::{
         WorkflowData, WorkflowDelivery, WorkflowOperationKind, WorkflowSettings, WorkflowTurnKind,
     },
@@ -49,13 +50,7 @@ fn retry_policy(
     settings: &WorkflowSettings,
     history: &[AttemptRecord],
 ) -> Option<ResumePolicy> {
-    let (claimed, prior) = history.split_last()?;
-    if claimed.number != attempt.number
-        || history.len() != attempt.number as usize
-        || claimed.reservation.as_ref() != Some(&attempt.reservation)
-    {
-        return None;
-    }
+    let prior = prior_attempts(attempt, history)?;
     let mut policy = ResumePolicy::default();
     let mut original = None;
     for previous in prior {
@@ -127,16 +122,31 @@ impl WorkflowDriver {
             .await;
             return;
         };
+        let approved =
+            crate::workflows::preview::approved_controller_actions(run.snapshot.snapshot_version)
+                .is_some_and(|approved| {
+                    approved.scope == garcon_contract::workflows::WorkflowControllerScope::Workspace
+                        && approved.capabilities.contains(
+                            &garcon_contract::workflows::WorkflowControllerCapability::ResumeAgent,
+                        )
+                });
         let chat = self.deps.workspace.resume_chat(&chat_id);
-        let executor = chat
-            .as_ref()
-            .and_then(|c| resume_settings(c).executor_id)
-            .unwrap_or_else(|| "unavailable".into());
+        let Some(chat) = chat.filter(|_| approved) else {
+            let reason = if approved {
+                "The requested chat no longer exists."
+            } else {
+                "The preview does not authorize resuming chats."
+            };
+            self.refuse_before_claim(&run, &candidate.operation_id, reason)
+                .await;
+            return;
+        };
+        let executor = effective_executor_id(chat.executor_id.as_deref());
         let new = &self.deps.new_id;
         let turn_id = new();
         let Some(attempt) = self
             .claim(
-                &run.run_id,
+                &run,
                 &candidate.operation_id,
                 AttemptReservation {
                     chat_id: Some(chat_id.to_string()),
@@ -145,6 +155,7 @@ impl WorkflowDriver {
                     turn_id: turn_id.clone(),
                     client_message_id: new(),
                 },
+                live,
             )
             .await
         else {
@@ -166,21 +177,6 @@ impl WorkflowDriver {
             script_executor: None,
         };
         let reject = |reason: &str| self.settle(&watched, failed(reason));
-        if !crate::workflows::preview::approved_controller_actions(run.snapshot.snapshot_version)
-            .is_some_and(|approved| {
-                approved.scope == garcon_contract::workflows::WorkflowControllerScope::Workspace
-                    && approved.capabilities.contains(
-                        &garcon_contract::workflows::WorkflowControllerCapability::ResumeAgent,
-                    )
-            })
-        {
-            reject("The preview does not authorize resuming chats.").await;
-            return;
-        }
-        let Some(chat) = chat else {
-            reject("The requested chat no longer exists.").await;
-            return;
-        };
         let Some(prompt) = resume_prompt(data) else {
             reject("The resume prompt is missing.").await;
             return;

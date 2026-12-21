@@ -3461,6 +3461,41 @@ describe('SidebarVirtualSortableChatList', () => {
 });
 
 describe('workflow rows in the virtual sidebar list', () => {
+	it.each([
+		{ chatItemLayout: 'compact', selected: true },
+		{ chatItemLayout: 'detailed', selected: true },
+		{ chatItemLayout: 'detailed', selected: false },
+	] as const)(
+		'covers the separator above a highlighted workflow %o',
+		({ chatItemLayout, selected }) => {
+			const run = makeWorkflowRunRow(makeSidebarRun(), {
+				selected,
+				isCollapsed: !selected,
+				containsChat: (id) => id === 'child',
+			});
+			const { container } = render(SidebarVirtualSortableChatListHost, {
+				rows: [...makeRows(1), run],
+				rowHeight,
+				selectedChatId: selected ? null : 'child',
+				workflowControls: makeWorkflowControls(),
+				displayOptions: { chatItemLayout },
+			});
+			const background = container.querySelector<HTMLElement>(
+				'[data-sidebar-virtual-list-selected-background="run:run-1"]',
+			);
+			const item = container.querySelector<HTMLElement>(
+				'[data-sidebar-virtual-item="workflow-run"]',
+			)!;
+			const action = item.querySelector('[data-sidebar-workflow-run="run-1"]')!;
+			expect(action.getAttribute('aria-current')).toBe(selected ? 'page' : null);
+			expect(background?.getAttribute('aria-hidden')).toBe('true');
+			expect(background?.style.top).toBe(`${rowHeight - CHAT_ROW_SEPARATOR_SLOT_HEIGHT}px`);
+			expect(background?.style.height).toBe(
+				`${parseFloat(item.style.height) + CHAT_ROW_SEPARATOR_SLOT_HEIGHT}px`,
+			);
+		},
+	);
+
 	it('renders workflow rows only when workflow controls are provided', async () => {
 		const controls = makeWorkflowControls();
 		const rows: SidebarVirtualRow[] = [

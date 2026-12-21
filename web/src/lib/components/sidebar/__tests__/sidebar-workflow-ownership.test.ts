@@ -111,6 +111,9 @@ async function renderHistory() {
 			chats: [],
 			autoLoadSavedSearches: false,
 			workflowControls: {
+				get runs() {
+					return sidebar.snapshot?.runs;
+				},
 				get ownershipPending() {
 					return sidebar.ownershipPending;
 				},

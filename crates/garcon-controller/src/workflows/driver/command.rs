@@ -1,4 +1,5 @@
 use garcon_contract::{
+    agent_execution::{AgentCredentialReference, AgentCredentialReferenceKind},
     chat_command_contracts::{ChatStartOrigin, CommandRoutingOverrides},
     chat_id::ChatId,
     workflows::{WorkflowAction, WorkflowData, WorkflowOperationKind},
@@ -55,6 +56,8 @@ pub(super) struct Dispatch<'a> {
 pub(super) enum CommandError {
     #[error("The declaration has no prompt.")]
     MissingPrompt,
+    #[error("The approved provider route is incomplete.")]
+    InvalidProviderRoute,
     #[error("The declaration has no script.")]
     MissingScript,
     #[error("The producer declaration has no schema for the subscribed signal.")]
@@ -74,11 +77,11 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
         (WorkflowOperationKind::Agent | WorkflowOperationKind::StartAgent, None)
             if dispatch.launch.agent_id != "shell" =>
         {
-            Ok(fresh_start(
+            fresh_start(
                 dispatch,
                 agent_command(dispatch.action, dispatch.signal, dispatch.data)?,
                 ManagedStartKind::Agent,
-            ))
+            )
         }
         (WorkflowOperationKind::Shell | WorkflowOperationKind::StartAgent, None) => {
             let script = dispatch
@@ -92,11 +95,7 @@ pub(super) fn managed_request(dispatch: &Dispatch<'_>) -> Result<ManagedRequest,
                     .get("data")
                     .map_or_else(|| "{}".to_owned(), canonical_input),
             )?;
-            Ok(fresh_start(
-                dispatch,
-                script.clone(),
-                ManagedStartKind::Shell(input),
-            ))
+            fresh_start(dispatch, script.clone(), ManagedStartKind::Shell(input))
         }
         (WorkflowOperationKind::Fork, Some(source)) => point_fork(
             dispatch,
@@ -145,6 +144,26 @@ For this turn, use only emit_signal("{signal}", key, data) in a Python <garcon-s
     Ok(prompt)
 }
 
+fn launch_fence(dispatch: &Dispatch<'_>) -> Result<ManagedAttemptFence, CommandError> {
+    let model = &dispatch.launch.selection.model_selection;
+    match (
+        &model.api_provider_id,
+        &model.model_endpoint_id,
+        dispatch.launch.provider_revision,
+    ) {
+        (None, None, None) => Ok(dispatch.fence.clone()),
+        (Some(provider), Some(endpoint), Some(revision)) => Ok(dispatch
+            .fence
+            .with_approved_endpoint(AgentCredentialReference {
+                kind: AgentCredentialReferenceKind::ApiProviderEndpoint,
+                api_provider_id: provider.clone(),
+                endpoint_id: endpoint.clone(),
+                revision,
+            })),
+        _ => Err(CommandError::InvalidProviderRoute),
+    }
+}
+
 fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     let model = &launch.selection.model_selection;
     CommandRoutingOverrides {
@@ -154,10 +173,14 @@ fn routing(launch: &ApprovedLaunch) -> CommandRoutingOverrides {
     }
 }
 
-fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind) -> ManagedRequest {
+fn fresh_start(
+    dispatch: &Dispatch<'_>,
+    command: String,
+    kind: ManagedStartKind,
+) -> Result<ManagedRequest, CommandError> {
     let launch = dispatch.launch;
     let reservation = dispatch.reservation;
-    ManagedRequest::Start(Box::new(ManagedChatStart {
+    Ok(ManagedRequest::Start(Box::new(ManagedChatStart {
         script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         turn_id: reservation.turn_id.clone(),
@@ -184,8 +207,8 @@ fn fresh_start(dispatch: &Dispatch<'_>, command: String, kind: ManagedStartKind)
             ordered_preamble_ids: None,
         },
         kind,
-        fence: dispatch.fence.clone(),
-    }))
+        fence: launch_fence(dispatch)?,
+    })))
 }
 
 fn point_fork(
@@ -227,7 +250,7 @@ fn point_fork(
             model: Some(launch.selection.model_selection.model.clone()),
             routing: routing(launch),
         },
-        fence: dispatch.fence.clone(),
+        fence: launch_fence(dispatch)?,
     })))
 }
 

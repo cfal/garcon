@@ -34,6 +34,7 @@ use crate::workflows::{
 mod run_only;
 
 struct Harness {
+    clock: Rc<ManualClock>,
     service: WorkflowRunService,
     launch: Rc<FakeLaunchContext>,
     dir: TempDir,
@@ -49,7 +50,7 @@ impl Harness {
     }
 
     async fn open_with(dir: TempDir, store: WorkflowStoreOptions) -> Self {
-        let clock: Rc<dyn Clock> = Rc::new(ManualClock::new(1_790_000_000_000));
+        let clock = Rc::new(ManualClock::new(1_790_000_000_000));
         let (journal, opened) = WorkflowJournal::open(
             dir.path(),
             WorkflowJournalOptions {
@@ -88,6 +89,7 @@ impl Harness {
         });
         driver.seal();
         let harness = Self {
+            clock: clock.clone(),
             service: WorkflowRunService {
                 metadata: None,
                 lifecycle: Default::default(),
@@ -389,6 +391,95 @@ async fn refuses_a_start_whose_budget_or_bypass_consent_differs_from_its_preview
             confirmed.confirm_bypass = true;
             service.start(&browser(), intent(confirmed)).await.unwrap();
             assert_eq!(run_count(service).await, 1);
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn workflow_activity_order_reflects_commits_before_any_sidebar_read() {
+    use garcon_chats::{
+        chat_order_ranking::build_entry_order_comparator,
+        metadata_store::{ExistingTranscriptPreview, MetadataIndex, MetadataTranscriptSource},
+        registry_contracts::ChatRegistryEntry,
+    };
+    use garcon_contract::{chat_id::ChatId, chat_order_sort::ChatOrderSortKey};
+
+    struct NoChats;
+
+    impl MetadataTranscriptSource for NoChats {
+        fn existing_view_id(
+            &self,
+            _: &ChatId,
+        ) -> Result<Option<String>, Box<dyn std::error::Error>> {
+            panic!("workflow ordering must not read chat transcripts")
+        }
+
+        fn existing_preview(
+            &self,
+            _: &ChatRegistryEntry,
+            _: &ChatId,
+        ) -> Result<Option<ExistingTranscriptPreview>, Box<dyn std::error::Error>> {
+            panic!("workflow ordering must not read chat previews")
+        }
+    }
+
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            let service = &mut harness.service;
+            let metadata = MetadataIndex::open(
+                service.registry.clone(),
+                Rc::new(NoChats),
+                Default::default(),
+            )
+            .await;
+            let _subscription = publish_metadata(&service.journal, metadata.clone());
+            service.metadata = Some(metadata.clone());
+            let preview = service
+                .preview(&browser(), intent(preview_request(2)))
+                .await
+                .unwrap();
+            let start = |id| intent(start_request(id, 2, &preview.preview_digest));
+            let first = service
+                .start(&browser(), start("start-first"))
+                .await
+                .unwrap();
+            harness.clock.advance(1000);
+            let second = service
+                .start(&browser(), start("start-second"))
+                .await
+                .unwrap();
+            let compare = || {
+                let snapshot = metadata.validated_metadata();
+                let order = build_entry_order_comparator(ChatOrderSortKey::Activity, &snapshot);
+                order(&first.run_id, &second.run_id)
+            };
+            assert!(compare() > 0.0);
+            harness.clock.advance(1000);
+            service
+                .journal
+                .commit(
+                    first.run_id.clone(),
+                    JournalCommit {
+                        expected_version: first.journal_version.get(),
+                        operations: vec![sidebar_operation(
+                            &first.run_id,
+                            0,
+                            "write",
+                            WorkflowOperationKind::Shell,
+                        )],
+                        subscriptions: Vec::new(),
+                        deliveries: Vec::new(),
+                        terminal: None,
+                    },
+                )
+                .await
+                .unwrap();
+            assert!(compare() < 0.0);
+            service.sidebar_runs(&browser(), 0).await.unwrap();
+            assert!(compare() < 0.0);
+            metadata.close().await;
             harness.close().await;
         })
         .await;

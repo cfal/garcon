@@ -843,24 +843,17 @@ fn inheritance_depends_on_omitted_arguments_even_when_values_match() {
         )?;
         Ok::<_, String>(decl.actions.remove(0).settings)
     };
-    let mut legacy = loaded_engine().bundle;
-    legacy.run_defaults =
-        serde_json::from_value(json!({"agentId":"writer","model":"alpha"})).unwrap();
-    assert!(
-        settings(&legacy, json!({"project_dynamic":true}))
-            .unwrap_err()
-            .contains("modelSpec")
-    );
-    assert!(settings(&legacy, json!({"project":project})).is_ok());
-    assert!(settings(&legacy, json!({"project_dynamic":true,"model":model})).is_ok());
-    assert!(
-        settings(
-            &legacy,
-            json!({"project_dynamic":true,"model_dynamic":true})
-        )
-        .is_ok()
-    );
-    assert!(settings(&bundle, json!({"project_dynamic":true})).is_ok());
+    let dynamic = settings(&bundle, json!({"project_dynamic":true})).unwrap();
+    assert_eq!(dynamic.executor_id.as_deref(), Some("worker"));
+    assert_eq!(dynamic.model.as_deref(), Some("alpha"));
+    assert!(dynamic.project_path.is_none());
+    assert!(settings(&bundle, json!({"project_dynamic":true,"model":model})).is_ok());
+    let deferred = settings(
+        &bundle,
+        json!({"project_dynamic":true,"model_dynamic":true}),
+    )
+    .unwrap();
+    assert!(deferred.model.is_none() && deferred.executor_id.is_none());
     let literal = json!({"model":model,"project":project});
     let explicit = settings(&bundle, literal.clone()).unwrap();
     let inherited = settings(&bundle, json!({})).unwrap();

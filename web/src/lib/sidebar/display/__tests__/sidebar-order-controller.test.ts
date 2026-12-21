@@ -6,6 +6,7 @@ import {
 } from '../sidebar-order-controller.svelte';
 import { buildSidebarChatOrderMap, buildSidebarRowModel } from '../sidebar-row-model';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
+import { deriveSidebarEntries } from '../sidebar-order-entries.svelte';
 import { SidebarOrderTestInput } from './sidebar-order-test-input.svelte';
 
 function fixture() {
@@ -26,9 +27,10 @@ function fixture() {
 	const refresh = vi.fn<() => Promise<boolean>>().mockResolvedValue(true);
 	const sort = vi.fn<() => Promise<{ changed: boolean }>>().mockResolvedValue({ changed: false });
 	const onError = vi.fn();
+	const readInput = vi.fn(() => input.current);
 	const controller = new SidebarOrderController({
 		get input() {
-			return input.current;
+			return readInput();
 		},
 		write,
 		refresh,
@@ -51,6 +53,7 @@ function fixture() {
 	};
 	return {
 		controller,
+		readInput,
 		move,
 		write,
 		refresh,
@@ -66,6 +69,56 @@ function fixture() {
 }
 
 describe('SidebarOrderController', () => {
+	it('shares input across drag frames and revalidates when a target disappears', () => {
+		const f = fixture();
+		f.controller.begin('normal', 'c', { ids: ['a', 'b', 'c'] });
+		const preview = () =>
+			f.controller.preview({
+				list: 'normal',
+				sourceChatId: 'c',
+				targetChatId: 'a',
+				closestEdge: 'top',
+			});
+		for (let frame = 0; frame < 5; frame++) {
+			expect(preview()).toBe(true);
+			expect(f.controller.dragPresentationChanged).toBe(false);
+			expect(f.controller.orders.normal).toEqual(f.input.orders.normal);
+		}
+		expect(f.readInput).toHaveBeenCalledOnce();
+		f.input = { ...f.input, matchingChatIds: new Set(['b', 'c']) };
+		expect(f.controller.dragPresentationChanged).toBe(false);
+		expect(preview()).toBe(false);
+		expect(f.controller.finish('normal')).toBeNull();
+		expect(f.readInput).toHaveBeenCalledTimes(2);
+	});
+
+	it('reuses merged entries across selection changes and updates them when chats change', () => {
+		const sessions = new SidebarOrderTestInput(projectionInput([chat('a')]));
+		const display = new SidebarOrderTestInput(projectionInput([]));
+		const entries = deriveSidebarEntries(() => [
+			sessions.current.allChats.filter((entry) => 'orderGroup' in entry),
+			null,
+			'',
+		]);
+		const controller = new SidebarOrderController({
+			get input() {
+				return { ...display.current, ...entries() };
+			},
+			write: vi.fn(),
+			refresh: vi.fn(),
+			sort: vi.fn(),
+			onError: vi.fn(),
+		});
+		const initial = controller.projection;
+		const merged = entries();
+		display.current = { ...display.current, selectedChatId: 'a' };
+		expect(controller.projection).not.toBe(initial);
+		expect(entries()).toBe(merged);
+		sessions.current = projectionInput([chat('b')]);
+		expect(controller.orders.normal).toEqual(['b']);
+		expect(controller.projection.rowModel.visibleChatIds).toEqual(['b']);
+	});
+
 	it.each([false, true])(
 		'invalidates existing gestures and requests on archive separation changes (%s)',
 		(separateArchivedBranches) => {

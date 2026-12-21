@@ -36,8 +36,8 @@
 
 <Dialog.Root
 	open
-	onOpenChange={(open) => {
-		if (!open && !busy) onclose();
+	requestClose={() => {
+		if (!busy) onclose();
 	}}
 >
 	<Dialog.Content class="max-h-[90vh] overflow-auto sm:max-w-3xl">

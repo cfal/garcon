@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { setRunConfirmation } from '../sidebar-run-confirmation';
 	import { setNotifications } from '$lib/context';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
 	import { onMount, untrack } from 'svelte';
@@ -103,6 +104,7 @@
 	});
 	onMount(() => onRegisterReorder?.(reorder));
 
+	setRunConfirmation(() => undefined);
 	setNotifications({
 		error(message: string) {
 			throw new Error(message);

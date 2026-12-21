@@ -1,6 +1,7 @@
 use std::{
     cell::{Cell, RefCell},
     collections::HashMap,
+    error::Error,
     path::Path,
     rc::Rc,
 };
@@ -51,16 +52,16 @@ pub struct WorkflowJournalOptions {
     pub store: WorkflowStoreOptions,
 }
 
-type RevisionCallback = Rc<dyn Fn(u64)>;
+type CommitCallback = Rc<dyn Fn(u64, Option<&RunSummary>)>;
 
 #[derive(Default)]
 struct Subscribers {
     next_id: u64,
-    entries: Vec<(u64, RevisionCallback)>,
+    entries: Vec<(u64, CommitCallback)>,
 }
 
 impl Subscribers {
-    fn insert(&mut self, callback: RevisionCallback) -> u64 {
+    fn insert(&mut self, callback: CommitCallback) -> u64 {
         let id = self.next_id;
         self.next_id += 1;
         self.entries.push((id, callback));
@@ -71,7 +72,7 @@ impl Subscribers {
         self.entries.retain(|(entry, _)| *entry != id);
     }
 
-    fn snapshot(&self) -> Vec<RevisionCallback> {
+    fn snapshot(&self) -> Vec<CommitCallback> {
         self.entries
             .iter()
             .map(|(_, callback)| Rc::clone(callback))
@@ -114,7 +115,7 @@ impl Publication {
         }
         let subscribers = self.subscribers.borrow().snapshot();
         for subscriber in subscribers {
-            subscriber(revision);
+            subscriber(revision, commit.summary.as_ref());
         }
     }
 
@@ -166,6 +167,10 @@ struct Retained {
     executors: Vec<String>,
     api_providers: Vec<String>,
     chats: Vec<String>,
+}
+
+fn retention_conflict(error: Box<dyn Error>) -> WorkflowStoreError {
+    WorkflowStoreError::new(WorkflowStoreErrorKind::Conflict, error.to_string())
 }
 
 pub struct WorkflowJournal {
@@ -283,6 +288,18 @@ impl WorkflowJournal {
     }
 
     pub fn subscribe_revision(&self, callback: Rc<dyn Fn(u64)>) -> RevisionSubscription {
+        self.subscribe_commit(Rc::new(move |revision, _| callback(revision)))
+    }
+
+    pub fn subscribe_run_summary(&self, callback: Rc<dyn Fn(&RunSummary)>) -> RevisionSubscription {
+        self.subscribe_commit(Rc::new(move |_, summary| {
+            if let Some(summary) = summary {
+                callback(summary);
+            }
+        }))
+    }
+
+    fn subscribe_commit(&self, callback: CommitCallback) -> RevisionSubscription {
         let subscribers = Rc::clone(&self.publication.subscribers);
         let id = subscribers.borrow_mut().insert(callback);
         RevisionSubscription { subscribers, id }
@@ -721,12 +738,21 @@ impl WorkflowJournal {
     }
 
     pub async fn claim(&self, request: ClaimRequest) -> WorkflowResult<ClaimOutcome> {
-        let leases = self.retain(Retained {
+        self.prepare_claim(request)
+            .map_err(retention_conflict)?
+            .await
+    }
+
+    pub fn prepare_claim(
+        &self,
+        request: ClaimRequest,
+    ) -> Result<impl Future<Output = WorkflowResult<ClaimOutcome>> + '_, Box<dyn Error>> {
+        let leases = self.try_retain(Retained {
             executors: vec![request.reservation.executor_id.clone()],
             api_providers: Vec::new(),
             chats: request.reservation.chat_id.iter().cloned().collect(),
         })?;
-        self.write_run(
+        Ok(self.write_run(
             request.run_id.clone(),
             Class::Lifecycle,
             leases,
@@ -735,8 +761,7 @@ impl WorkflowJournal {
                 changes.mark_run(&request.run_id);
                 Ok(outcome)
             },
-        )
-        .await
+        ))
     }
 
     pub async fn limit_if_exhausted(
@@ -1033,6 +1058,10 @@ impl WorkflowJournal {
     }
 
     fn retain(&self, retained: Retained) -> WorkflowResult<Vec<ReferenceLease>> {
+        self.try_retain(retained).map_err(retention_conflict)
+    }
+
+    fn try_retain(&self, retained: Retained) -> Result<Vec<ReferenceLease>, Box<dyn Error>> {
         let mut leases = Vec::new();
         for (ids, external) in [
             (&retained.executors, &self.retain_executor_references),
@@ -1041,9 +1070,7 @@ impl WorkflowJournal {
             if let Some(retain) = external
                 && !ids.is_empty()
             {
-                leases.push(retain(ids, &[]).map_err(|error| {
-                    WorkflowStoreError::new(WorkflowStoreErrorKind::Conflict, error.to_string())
-                })?);
+                leases.push(retain(ids, &[])?);
             }
         }
         for (ids, pending) in [

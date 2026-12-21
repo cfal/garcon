@@ -1,6 +1,7 @@
 use std::{cell::Cell, rc::Rc};
 
 use garcon_contract::{
+    agent_execution::AgentCredentialReference,
     agent_integration::AgentSettingsEnvelope,
     chat_command_contracts::CommandRoutingOverrides,
     chat_id::ChatId,
@@ -140,6 +141,7 @@ pub enum ManagedTurnEvent {
 
 #[derive(Debug, Clone, Default)]
 pub struct ManagedAttemptFence {
+    approved_endpoint: Option<AgentCredentialReference>,
     closed: Rc<Cell<bool>>,
     child: Rc<std::cell::OnceCell<garcon_chats::store::WorkflowChildReservation>>,
 }
@@ -151,6 +153,17 @@ pub struct ManagedAttemptFenced;
 impl ManagedAttemptFence {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn approved_endpoint(&self) -> Option<&AgentCredentialReference> {
+        self.approved_endpoint.as_ref()
+    }
+
+    pub fn with_approved_endpoint(&self, approved_endpoint: AgentCredentialReference) -> Self {
+        Self {
+            approved_endpoint: Some(approved_endpoint),
+            ..self.clone()
+        }
     }
 
     pub fn close(&self) {

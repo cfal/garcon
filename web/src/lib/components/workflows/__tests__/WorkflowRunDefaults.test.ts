@@ -13,6 +13,8 @@ afterEach(() => {
 
 const codex = { kind: 'model', executorId: 'local', agentId: 'codex', model: 'gpt-5.5', thinkingMode: 'none', apiProviderId: null, modelEndpointId: null } as const;
 
+const claude = { ...codex, agentId: 'claude', model: 'opus', thinkingMode: null };
+
 it('discovers a cold worker once for independent model prefills', async () => {
 	const response = Promise.withResolvers<Response>();
 	const fetch = vi.fn().mockReturnValue(response.promise);
@@ -59,7 +61,7 @@ it('keeps the open model picker on its original executor when workspace selectio
 
 it('keeps provider bypass independent from the Script restriction and applies only on Done', async () => {
 	const onchange = vi.fn();
-	render(WorkflowRunDefaultsTestHost, { defaults: { agentId: 'claude', model: 'example' }, onchange });
+	render(WorkflowRunDefaultsTestHost, { defaults: { modelSpec: claude }, onchange });
 	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));
 	expect(document.querySelector('[data-slot="model-selector-trigger"]')).toBeTruthy();
 	await fireEvent.change(screen.getByRole('combobox', { name: 'Provider permissions' }), { target: { value: 'bypassPermissions' } });
@@ -67,8 +69,7 @@ it('keeps provider bypass independent from the Script restriction and applies on
 	expect(onchange).not.toHaveBeenCalled();
 	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 	expect(onchange.mock.calls[0][0]).toMatchObject({
-		agentId: 'claude',
-		model: 'example',
+		modelSpec: claude,
 		permissionMode: 'bypassPermissions',
 		scriptPermissions: { mode: 'custom', rules: { read_chat: 'allow', start_chat: 'deny' } },
 	});
@@ -103,6 +104,58 @@ it('shows one path label per project and preserves separate default and input pa
 	}
 	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 	expect(onchange).toHaveBeenCalledWith({ projectSpec, inputDefaults: { project } });
+});
+
+async function selectRemoteExecutors() {
+	vi.stubGlobal('fetch', vi.fn().mockReturnValue(Promise.withResolvers<Response>().promise));
+	for (const select of screen.getAllByRole('combobox', { name: 'Executor' })) {
+		await fireEvent.change(select, { target: { value: remoteExecutor.id } });
+	}
+}
+
+function executorValues() {
+	return screen.getAllByRole('combobox', { name: 'Executor' }).map((select) => (select as HTMLSelectElement).value);
+}
+
+it('discards pending executors and binds the next project to the workspace after reset', async () => {
+	const onchange = vi.fn();
+	render(WorkflowRunDefaultsTestHost, {
+		program: { name: 'Review', inputs: { reviewer: 'model', repo: 'project' }, actions: [] },
+		defaults: { modelSpec: codex, projectSpec: { kind: 'project', executorId: 'local', projectPath: '/app' } },
+		onchange,
+	});
+	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));
+	await selectRemoteExecutors();
+	const path = () => within(screen.getByRole('group', { name: 'Project Path' })).getByRole('textbox');
+	await fireEvent.input(path(), { target: { value: '/remote/app' } });
+	expect(executorValues()).toEqual(Array(4).fill(remoteExecutor.id));
+	await fireEvent.click(screen.getByRole('button', { name: 'Reset defaults' }));
+	expect(executorValues()).toEqual(Array(4).fill('local'));
+	expect(screen.queryAllByRole('button', { name: 'Clear' })).toHaveLength(0);
+	expect(path()).toHaveProperty('value', '');
+	await fireEvent.input(path(), { target: { value: '/local/app' } });
+	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+	expect(onchange).toHaveBeenCalledWith({
+		projectSpec: { kind: 'project', executorId: 'local', projectPath: '/local/app' },
+	});
+});
+
+it('isolates model and project executors between decisions with identical field names', async () => {
+	const fields = { reviewer: 'model', repo: 'project' } as const;
+	render(WorkflowRunDefaultsTestHost, {
+		fixture: {
+			formId: 'question', liveDecision: true, accepts: ['decision'],
+			choices: [{ id: 'first', fields }, { id: 'second', fields }],
+			submitLabel: 'Submit', onsubmit: vi.fn(),
+		},
+	});
+	await fireEvent.click(screen.getByRole('radio', { name: 'first' }));
+	await selectRemoteExecutors();
+	await fireEvent.input(screen.getByRole('textbox'), { target: { value: '/remote/app' } });
+	expect(executorValues()).toEqual([remoteExecutor.id, remoteExecutor.id]);
+	await fireEvent.click(screen.getByRole('radio', { name: 'second' }));
+	expect(executorValues()).toEqual(['local', 'local']);
+	expect(screen.getByRole('textbox')).toHaveProperty('value', '');
 });
 
 it('resets model and project defaults together', async () => {
@@ -152,21 +205,25 @@ it('edits multiline prefills and rejects invalid JSON until corrected', async ()
 	expect(onchange).toHaveBeenCalledWith({inputDefaults: {task: 'one\ntwo', data:[null]}});
 });
 
-it('saves a declared model input independently of the global agent', async () => {
+it('saves a declared model input independently of the saved model', async () => {
 	const onchange = vi.fn();
 	render(WorkflowRunDefaultsTestHost, {
 		program: { name: 'Review', inputs: { reviewer: 'model', task: 'text' }, actions: [] },
-		defaults: { agentId: 'claude' },
+		defaults: { modelSpec: claude },
 		onchange,
 	});
 	await fireEvent.click(screen.getByRole('button', { name: 'Run defaults' }));
-	await fireEvent.click(within(screen.getByRole('group', { name: 'reviewer' })).getByRole('button', { name: 'Choose a model' }));
+	await fireEvent.click(
+		within(screen.getByRole('group', { name: 'reviewer' })).getByRole('button', {
+			name: 'Choose a model',
+		}),
+	);
 	await fireEvent.click(await screen.findByRole('button', { name: /^Codex\b/ }));
 	await fireEvent.click(await screen.findByRole('option', { name: /GPT-5.5/ }));
 	await fireEvent.click(screen.getByRole('button', { name: /^Default Provider default effort/ }));
 	await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
 	expect(onchange).toHaveBeenCalledWith({
-		agentId: 'claude',
+		modelSpec: claude,
 		inputDefaults: { reviewer: codex },
 	});
 });

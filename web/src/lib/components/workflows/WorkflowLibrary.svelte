@@ -53,9 +53,9 @@
 
 	import {
 		workflowEditorSurface,
-		workflowRunSurface,
 		type PresentationHostId,
 	} from '$lib/workspace/surface-types.js';
+	import { openLaunchedRun } from './open-launched-run.js';
 	import WorkflowConfirmDialog from './WorkflowConfirmDialog.svelte';
 	import WorkflowDefinitionDetails from './WorkflowDefinitionDetails.svelte';
 
@@ -314,15 +314,6 @@
 		return true;
 	}
 
-	function openRun(runId: string, epoch: number): void {
-		if (!isCurrent(epoch)) return;
-		workflows.closeLibrary();
-		workflows.openRun(runId);
-		void workspace
-			.openWorkflowSurface(workflowRunSurface(runId), windowId)
-			.catch((error) => reportFailure(error, epoch));
-	}
-
 	function openDefinition(definitionId: string): void {
 		const epoch = actionEpoch();
 		if (epoch === null) return;
@@ -370,7 +361,8 @@
 	function started(run: WorkflowRun, attempt: DialogAttempt): void {
 		if (launching !== attempt) return;
 		launching = null;
-		if (attemptCurrent(attempt)) openRun(run.runId, attempt.epoch);
+		if (!attemptCurrent(attempt)) return;
+		void openLaunchedRun({ workflows, workspace, notifications }, run.runId, windowId);
 	}
 
 	function closeLaunch(attempt: DialogAttempt): void {
