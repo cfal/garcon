@@ -6,10 +6,15 @@ const AT: &str = "2026-01-01T00:00:00.000Z";
 const FORKED_AT: &str = "2026-02-01T00:00:00.000Z";
 
 async fn fork(entries: &[Opaque]) -> ForkTranscriptTransformResult {
+    fork_through(entries, None).await
+}
+
+async fn fork_through(entries: &[Opaque], end: Option<usize>) -> ForkTranscriptTransformResult {
     let sequence = Cell::new(0_u64);
     transform_entries(
         ForkTranscriptTransformInput {
-            selected_entries: entries.to_vec(),
+            is_whole_session: end.is_none(),
+            selected_entries: end.map_or(entries, |index| &entries[..=index]).to_vec(),
             source_entries: entries.to_vec(),
             source_agent_session_id: SOURCE.into(),
             target_agent_session_id: TARGET.into(),
@@ -109,6 +114,49 @@ async fn preserves_descriptive_task_ids_that_do_not_activate_a_monitor_on_resume
     let forked = fork(&source).await;
     assert_eq!(forked.entries[0]["toolUseResult"], metadata);
     assert_eq!(source[0]["toolUseResult"], metadata);
+}
+
+#[tokio::test]
+async fn remaps_kept_messages_unless_the_fork_cuts_at_or_before_their_anchor() {
+    let metadata = |anchor: &str, kept: &str| {
+        json!({
+            "trigger": "manual",
+            "preservedMessages": {"anchorUuid": anchor, "uuids": [kept], "allUuids": [kept, "absent"]},
+            "preservedSegment": {"anchorUuid": anchor, "headUuid": kept, "tailUuid": kept},
+        })
+    };
+    let source = [
+        user("kept", None, "Synthetic request", AT),
+        json!({
+            "type": "system", "subtype": "compact_boundary", "uuid": "boundary",
+            "parentUuid": null, "sessionId": SOURCE, "timestamp": AT,
+            "compactMetadata": metadata("summary", "kept"),
+        }),
+        user("summary", Some("boundary"), "Synthetic summary", AT),
+        assistant("after", "summary", "Synthetic reply", AT),
+    ]
+    .map(Opaque::from_value);
+    for end in [1, 2] {
+        let forked = fork_through(&source, Some(end)).await;
+        assert_eq!(
+            forked.entries[1]["compactMetadata"],
+            metadata("summary", "kept")
+        );
+    }
+    for forked in [
+        fork(&source[..=2]).await,
+        fork_through(&source, Some(3)).await,
+    ] {
+        let entries = forked.entries;
+        assert_eq!(
+            entries[1]["compactMetadata"],
+            metadata(
+                entries[2]["uuid"].as_str().unwrap(),
+                entries[0]["uuid"].as_str().unwrap()
+            )
+        );
+    }
+    assert_eq!(source[1]["compactMetadata"], metadata("summary", "kept"));
 }
 
 #[tokio::test]

@@ -303,7 +303,7 @@ describe('scripted Claude fork lifecycle matrix', () => {
     });
   });
 
-  test('forks a transcript containing microcompaction re-appends', async () => {
+  test('resumes a fork with messages kept through microcompaction re-appends', async () => {
     if (!environment) throw new Error('Scripted Claude environment was not initialized.');
     const testEnvironment = environment;
     const prompt = marker('COMPACTED_PROMPT');
@@ -336,6 +336,28 @@ describe('scripted Claude fork lifecycle matrix', () => {
       const fork = await fixture.client.getMessages(forkChatId);
       expect(countUserContent(fork.messages, prompt)).toBe(1);
       expect(assistantContents(fork.messages).filter((content) => content === reply)).toHaveLength(1);
+      const childPrompt = marker('COMPACTED_CHILD_PROMPT');
+      const childReply = marker('COMPACTED_CHILD_REPLY');
+      testEnvironment.model.scriptTurn((request) => {
+        expect(request.lastUserText).toContain(childPrompt);
+        const messages = JSON.stringify(request.body.messages);
+        expect(messages).toContain(prompt);
+        expect(messages).toContain(reply);
+        return [claudeText(childReply)];
+      });
+      const childCursor = fixture.client.markEvents();
+      const childTurn = await fixture.client.runChat(liveClaudeRunRequest({
+        chatId: forkChatId,
+        command: childPrompt,
+        permissionMode: 'bypassPermissions',
+      }));
+      await waitForVisibleResponse({
+        fixture,
+        chatId: forkChatId,
+        turnId: childTurn.turnId,
+        marker: childReply,
+        afterIndex: childCursor,
+      });
       testEnvironment.model.assertSettled();
     }, {
       serverEnvironment: testEnvironment.serverEnvironment,
@@ -740,16 +762,25 @@ async function appendMicrocompaction(chat: PersistedClaudeChat): Promise<void> {
       type: 'system',
       subtype: 'compact_boundary',
       uuid: boundaryUuid,
-      parentUuid: assistant.uuid,
+      parentUuid: null,
+      logicalParentUuid: assistant.uuid,
       sessionId: chat.agentSessionId,
       timestamp,
       isSidechain: false,
-      compactMetadata: { trigger: 'auto', pre_tokens: 200_000 },
+      compactMetadata: {
+        trigger: 'auto',
+        pre_tokens: 200_000,
+        preservedMessages: {
+          anchorUuid: summaryUuid,
+          uuids: [user.uuid, assistant.uuid],
+          allUuids: [user.uuid, assistant.uuid],
+        },
+      },
     },
     {
       type: 'user',
       uuid: summaryUuid,
-      parentUuid: assistant.uuid,
+      parentUuid: boundaryUuid,
       sessionId: chat.agentSessionId,
       timestamp,
       isSidechain: false,
