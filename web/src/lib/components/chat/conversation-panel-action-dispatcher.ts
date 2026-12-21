@@ -10,7 +10,7 @@ import type {
 import { StaleConversationSurfaceError, type ConversationPanelActions } from './conversation-panel-actions.js';
 
 interface PanelActionOptions {
-	conversationPanels: Pick<ReturnType<typeof getConversationPanels>, 'panel' | 'loadChatSnapshot'>;
+	conversationPanels: Pick<ReturnType<typeof getConversationPanels>, 'panel' | 'loadChatSnapshot' | 'clearResendExclusions'>;
 	sessions: Pick<ReturnType<typeof getChatSessions>, 'byId' | 'selectedChatId' | 'generateChatTitleFromMessage'>;
 	rootModelCatalog: Pick<ReturnType<typeof getModelCatalog>, 'forExecutor'>;
 	controller: ConversationSessionController;
@@ -48,6 +48,17 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 			options.selectDelegate(surfaceId, sourceChatId, targetChatId);
 		},
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
+		isDirectAdmissionPending: (chatId) => controller.isDirectAdmissionPending(chatId),
+		choiceStatus: (key) => controller.choices.replies.status(key),
+		answerChoice(surfaceId, chatId, transcriptViewId, questionKey, answers) {
+			const panel = assertRenderedPanel(surfaceId, chatId);
+			return controller.choices.submit({
+				chatId, transcriptViewId, questionKey, answers, transcript: panel.transcript,
+				isCurrent: () => conversationPanels.panel(surfaceId) === panel && panel.isPresentationVisible
+					&& allowsConversationalActions(chatId),
+				clearResendExclusions: () => conversationPanels.clearResendExclusions(chatId),
+			});
+		},
 		reload(surfaceId, chatId) {
 			const panel = assertRenderedPanel(surfaceId, chatId);
 			void controller.loadPanelChat(chatId, panel.transcript, (options) =>

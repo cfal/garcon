@@ -74,9 +74,15 @@ export class ConversationChoiceService {
 					if (deps.sessions.byId[chatId]?.agentOwnershipEpoch === captured.agentOwnershipEpoch)
 						response.setExecutionControlFromLiveUpdate(chatId, result.control);
 				} else {
-					await this.inputs.run({ ...target, command: answer }).submit();
-					if (deps.sessions.byId[chatId]?.agentOwnershipEpoch === captured.agentOwnershipEpoch
-						&& transcript.transcriptViewId === viewId) deps.lifecycleForChat(chatId).beginTurn(chatId);
+					const submission = this.inputs.run({ ...target, command: answer });
+					const pendingReply = deps.trackTurnReply(chatId);
+					try {
+						const response = await submission.submit();
+						if (deps.sessions.byId[chatId]?.agentOwnershipEpoch === captured.agentOwnershipEpoch
+							&& transcript.transcriptViewId === viewId) pendingReply.apply(response);
+					} finally {
+						pendingReply.dispose();
+					}
 					await deps.requestProcessingSnapshot('admission').catch(() => undefined);
 				}
 				if (deps.sessions.byId[chatId] && transcript.transcriptViewId === viewId) clearResendExclusions();
