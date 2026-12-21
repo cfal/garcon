@@ -1,3 +1,4 @@
+import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { describe, expect, it } from 'vitest';
 import {
 	mountedElementForScrollTarget,
@@ -10,8 +11,6 @@ import {
 } from '../../../sidebar/display/sidebar-row-model';
 import {
 	type SidebarVirtualRow,
-	type SidebarVirtualWorkflowBandRow,
-	type SidebarVirtualWorkflowGroupRow,
 	type SidebarVirtualWorkflowRunRow,
 } from '../../../sidebar/display/sidebar-virtual-chat-list';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
@@ -29,6 +28,12 @@ function sidebarRun(runId: string): WorkflowSidebarRun {
 		hasUnresolvedAttempts: false,
 		links: [],
 		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 	};
 }
 
@@ -39,6 +44,7 @@ function workflowRunRow(
 	const owned = new Set(options.contains ?? []);
 	return {
 		type: 'workflow-run',
+		sortable: sortableRun(sidebarRun(runId)),
 		key: `run:${runId}`,
 		depth: 0,
 		run: sidebarRun(runId),
@@ -49,37 +55,6 @@ function workflowRunRow(
 		processing: 0,
 		selected: false,
 		jumpChatIds: [],
-	};
-}
-
-function workflowGroupRow(
-	identity: string,
-	options: { isCollapsed?: boolean; contains?: readonly string[] } = {},
-): SidebarVirtualWorkflowGroupRow {
-	const owned = new Set(options.contains ?? []);
-	return {
-		type: 'workflow-group',
-		key: `run-group:${identity}`,
-		depth: 0,
-		name: identity,
-		count: 1,
-		isCollapsed: options.isCollapsed ?? false,
-		containsChat: (chatId) => owned.has(chatId),
-		unread: 0,
-		processing: 0,
-		selected: false,
-	};
-}
-
-function workflowBandRow(contains: readonly string[] = []): SidebarVirtualWorkflowBandRow {
-	const owned = new Set(contains);
-	return {
-		type: 'workflow-band',
-		key: 'workflow-band',
-		depth: 0,
-		count: 1,
-		isCollapsed: true,
-		containsChat: (chatId) => owned.has(chatId),
 	};
 }
 
@@ -207,7 +182,7 @@ describe('sidebar chat scroll targets', () => {
 		expect(target && mountedElementForScrollTarget(viewport, target)).toBe(inactiveHeader);
 	});
 
-	it('anchors a chat hidden under a collapsed workflow run or group before enclosing headers', () => {
+	it('anchors a chat hidden under a collapsed workflow run before enclosing headers', () => {
 		const projectHeader: SidebarVirtualRow = {
 			type: 'project-header',
 			key: 'project:/tmp/work',
@@ -224,22 +199,16 @@ describe('sidebar chat scroll targets', () => {
 			index: 1,
 			workflowKey: 'run:run-a',
 		});
-		const groupRow = workflowGroupRow('group-a', { isCollapsed: true, contains: ['hidden'] });
-		expect(sidebarScrollTargetForChat([projectHeader, groupRow], 'hidden')).toEqual({
-			index: 1,
-			workflowKey: 'run-group:group-a',
-		});
 	});
 
-	it('uses the closest collapsed workflow ancestor and ignores expanded rows and jump-only bands', () => {
-		const expandedGroup = workflowGroupRow('group-a', { contains: ['hidden'] });
+	it('uses the closest collapsed workflow ancestor and ignores expanded rows', () => {
+		const expandedRun = workflowRunRow('run-b', { contains: ['hidden'] });
 		const collapsedRun = workflowRunRow('run-a', { isCollapsed: true, contains: ['hidden'] });
-		expect(sidebarScrollTargetForChat([expandedGroup, collapsedRun], 'hidden')).toEqual({
+		expect(sidebarScrollTargetForChat([expandedRun, collapsedRun], 'hidden')).toEqual({
 			index: 1,
 			workflowKey: 'run:run-a',
 		});
-		expect(sidebarScrollTargetForChat([expandedGroup], 'hidden')).toBeNull();
-		expect(sidebarScrollTargetForChat([workflowBandRow(['hidden'])], 'hidden')).toBeNull();
+		expect(sidebarScrollTargetForChat([expandedRun], 'hidden')).toBeNull();
 	});
 
 	it('prefers a visible delegated branch over a collapsed workflow ancestor', () => {
@@ -283,8 +252,6 @@ describe('sidebar chat scroll targets', () => {
 		const chatRow = document.createElement('div');
 		chatRow.dataset.sidebarVirtualRow = 'run:same';
 		viewport.append(workflowRow, chatRow);
-		expect(mountedElementForScrollTarget(viewport, { index: 1, chatId: 'run:same' })).toBe(
-			chatRow,
-		);
+		expect(mountedElementForScrollTarget(viewport, { index: 1, chatId: 'run:same' })).toBe(chatRow);
 	});
 });

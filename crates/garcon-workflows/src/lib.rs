@@ -7,6 +7,7 @@ mod identity;
 mod journal;
 mod limits;
 mod output;
+mod records;
 mod sandbox;
 mod simulation;
 
@@ -26,7 +27,7 @@ pub use journal::{
     OperationRequest, ReplayPrefix, Subscription,
 };
 pub use limits::{Interrupt, Limits};
-pub use output::SuccessfulOutput;
+pub use output::{bounded_agent_result, completed_chat_result};
 pub use simulation::{
     MAX_PENDING_BYTES, SimulationRun, run_simulation, scenario_digest, simulate, simulation_status,
 };
@@ -56,10 +57,24 @@ pub fn validate(
     request: &WorkflowValidateRequest,
     interrupt: &Interrupt,
 ) -> WorkflowValidateResponse {
+    validate_for_target(request, None, None, interrupt)
+}
+
+pub fn validate_for_target(
+    request: &WorkflowValidateRequest,
+    target: Option<garcon_contract::workflows::WorkflowTarget>,
+    inputs: Option<&WorkflowData>,
+    interrupt: &Interrupt,
+) -> WorkflowValidateResponse {
     let (bundle_digest, program, diagnostics) =
         match Bundle::capture(&request.bundle, &Limits::SERVER) {
             Err(rejected) => (rejected.digest, None, rejected.diagnostics),
             Ok(bundle) => {
+                let bundle = bundle.with_target(target);
+                let bundle = match inputs {
+                    Some(inputs) => bundle.with_inputs(inputs),
+                    None => bundle,
+                };
                 let (program, diagnostics) = match Engine::inspect(&bundle, interrupt) {
                     Ok(program) => (Some(program), Vec::new()),
                     Err(halt) => (halt.program, halt.diagnostics),

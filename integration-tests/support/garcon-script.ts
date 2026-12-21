@@ -1,6 +1,7 @@
 import { expect } from 'bun:test';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { cliPreset, scriptPreset, type ExecutorScope } from '../../contract/script-permissions.js';
 import type {
   ChatScriptPolicySnapshot, ExecutorScriptPolicySnapshot, ScriptDefaults, SetWorkspaceScriptPermissionsRequest,
   WorkspaceScriptPolicySnapshot,
@@ -9,43 +10,47 @@ import { seedCurrentWorkspace } from './current-workspace.js';
 import { withTimeout } from './deferred.js';
 import type { IntegrationFixture } from './integration-fixture.js';
 
-export function prepareScriptWorkspace(scriptDefaults: ScriptDefaults = {}, { allowWorkspaceReads = false } = {}) {
+export function prepareScriptWorkspace(overrides: ScriptDefaults = {}, scope: ExecutorScope = 'this-executor') {
   return async ({ workspace }: { workspace: string }) => {
     await seedCurrentWorkspace(workspace);
+    const script = {
+      scope,
+      rules: {
+        ...scriptPreset('off'), chat_id: 'allow', persist: 'allow', list_children: 'allow',
+        start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', reply_parent: 'allow',
+        watch_turns: 'allow', copy_history: 'allow', send_message: 'allow', read_tickets: 'allow',
+        write_tickets: 'allow', change_target: 'ask', retire_child: 'ask', delete_chat: 'ask',
+        schedule: 'ask', ...overrides,
+      },
+    };
     await writeFile(join(workspace, 'project-settings.json'), JSON.stringify({
       scriptPermissions: {
-        scriptsEnabled: true, scriptDefaults, localScriptLimits: { allowWorkspaceReads },
-        cliDefaults: { rules: {}, scope: 'this-executor' },
+        localScript: script, initialScript: script,
+        initialCli: { rules: cliPreset('off'), scope: 'this-executor' },
       },
     }));
   };
 }
 
 export function workspacePolicyRequest(snapshot: WorkspaceScriptPolicySnapshot): SetWorkspaceScriptPermissionsRequest {
-  const { policyRevision, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults } = snapshot;
-  return { policyRevision, scriptsEnabled, scriptDefaults, localScriptLimits, cliDefaults };
+  const { policyRevision, localScript, initialScript, initialCli } = snapshot;
+  return { policyRevision, localScript, initialScript, initialCli };
 }
 
-export async function allowWorkspaceReads({ client }: IntegrationFixture) {
-  const scriptLimits = { allowWorkspaceReads: true };
+export async function setExecutorScriptRules({ client }: IntegrationFixture, rules: ScriptDefaults, scope?: ExecutorScope) {
   if (client.executorId === 'local') {
     const route = '/api/v1/script-permissions/workspace';
     const snapshot = await client.get<WorkspaceScriptPolicySnapshot>(route);
-    await client.put(route, { ...workspacePolicyRequest(snapshot), localScriptLimits: scriptLimits });
+    const previous = snapshot.localScript;
+    const localScript = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    await client.put(route, { ...workspacePolicyRequest(snapshot), localScript });
   } else {
     const route = `/api/v1/script-permissions/executors/${client.executorId}`;
-    const { policyRevision, cliPermissions, allowExecutorManagement } = await client.get<ExecutorScriptPolicySnapshot>(route);
-    await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, scriptLimits });
+    const { policyRevision, cliPermissions, allowExecutorManagement, script: previous } =
+      await client.get<ExecutorScriptPolicySnapshot>(route);
+    const script = { scope: scope ?? previous.scope, rules: { ...previous.rules, ...rules } };
+    await client.put(route, { policyRevision, cliPermissions, allowExecutorManagement, script });
   }
-}
-
-export async function setChatScriptRules({ client }: IntegrationFixture, chatId: string, rules: ScriptDefaults) {
-  const route = '/api/v1/chats/script-permissions';
-  const { policyRevision, transcriptViewId, agentOwnershipEpoch } =
-    await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-  await client.put(route, {
-    chatId, policyRevision, transcriptViewId, agentOwnershipEpoch, scriptPermissions: { mode: 'custom', rules },
-  });
 }
 
 export function scriptKeywords(fields: Record<string, string | number | readonly string[]> = {}) {

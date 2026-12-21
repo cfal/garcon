@@ -28,6 +28,7 @@ use garcon_execution::{
 };
 use garcon_js::Clock;
 use garcon_ledger::{
+    garcon_command_publication::GarconCommandDispatch,
     service::{
         GarconCommandSink, TranscriptCommitEvent, TranscriptCommitWork, TranscriptLedgerService,
     },
@@ -82,11 +83,6 @@ impl AgentCommandRuntime {
         self.scripts.get()?.preamble(chat_id, profile)
     }
 
-    pub(super) fn inter_agent_messages(
-        &self,
-    ) -> &garcon_chats::agent_command_composition::InterAgentMessageComposition {
-        &self.commands.inter_agent_messages
-    }
     pub(super) fn new(#[cfg(test)] workspace: &Path) -> Self {
         Self {
             commands: AgentCommandComposition::default(),
@@ -107,15 +103,10 @@ impl AgentCommandRuntime {
                 if instrumentation::withholds_request(&command, &runtime.workspace) {
                     return Ok(());
                 }
-                if runtime
-                    .scripts
-                    .get()
-                    .is_none_or(|script| !script.legacy_compatibility(&command))
-                {
-                    runtime.commands.observe_legacy_usage(&command);
-                    return Ok(());
+                if matches!(command, GarconCommandDispatch::Rejected { .. }) {
+                    return runtime.commands.dispatch(command);
                 }
-                runtime.commands.dispatch(command)?;
+                runtime.commands.observe_legacy_usage(&command);
             }
             Ok(())
         })
@@ -136,6 +127,12 @@ impl AgentCommandRuntime {
             agents: execution.runtime.catalog.clone(),
             api_providers: options.providers.clone(),
         });
+        let turns = execution.runtime.command_ledger.clone();
+        #[cfg(test)]
+        let turns = Rc::new(instrumentation::ScopedTerminals {
+            ledger: turns,
+            workspace: self.workspace.clone(),
+        });
         self.scripts
             .set(ChatScripts::bind(
                 execution,
@@ -155,18 +152,13 @@ impl AgentCommandRuntime {
                 options.script_search,
                 options.services,
                 options.forks,
+                turns.clone(),
             ))
             .map_err(|_| "Script commands are already initialized")?;
         let queue = Rc::new(AgentCommandQueue(execution.runtime.coordinator.clone()));
         let notices = Rc::new(AgentCommandLedgerNotices {
             store: options.store.clone(),
             service: options.ledger.clone(),
-        });
-        let turns = execution.runtime.command_ledger.clone();
-        #[cfg(test)]
-        let turns = Rc::new(instrumentation::ScopedTerminals {
-            ledger: turns,
-            workspace: self.workspace.clone(),
         });
         self.commands.initialize(AgentCommandCompositionOptions {
             registry: chats.clone(),
@@ -177,16 +169,6 @@ impl AgentCommandRuntime {
             notices,
             chat_mutation_lock: support.chat_mutation_lock.clone(),
             clock: options.clock,
-            settings: Rc::new({
-                let settings = options.settings.clone();
-                move || {
-                    let mut features = settings.feature_settings().agent_commands;
-                    features.enabled &= settings
-                        .script_policy()
-                        .is_some_and(|policy| policy.uses_legacy_categories());
-                    features
-                }
-            }),
             execution_defaults: Rc::new({
                 let settings = options.settings.clone();
                 move || settings.snapshot().execution_defaults.clone()
@@ -226,7 +208,6 @@ impl AgentCommandRuntime {
         let runtime = Rc::downgrade(self);
         let removed = chats.subscribe(Rc::new(move |event| {
             if let RegistryEvent::ChatRemoved(chat, _)
-            | RegistryEvent::ChatScriptPermissionsUpdated(chat)
             | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event
                 && let Some(runtime) = runtime.upgrade()
             {

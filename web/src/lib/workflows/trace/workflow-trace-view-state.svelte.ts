@@ -34,6 +34,7 @@ export function parseTraceViewSnapshot(value: unknown): WorkflowTraceViewSnapsho
 export class WorkflowTraceViewState {
 	view = $state<WorkflowTraceView>('graph');
 	selectedId = $state<string | null>(null);
+	viewportSize: { width: number; height: number } | null = null;
 	camera = $state.raw<WorkflowCamera | null>(null);
 
 	constructor(

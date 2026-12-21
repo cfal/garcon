@@ -83,3 +83,10 @@ impl ChatExecutionCoordinator {
         Ok(outcome.turn_id)
     }
 }
+
+impl ChatExecutionCoordinator {
+    pub(crate) fn workflow_input_clear(&self, chat: &str) -> bool {
+        let control = self.query_state.repository.load(chat);
+        control.pause.is_none() && control.entries.is_empty() && control.control_entries.is_empty()
+    }
+}

@@ -11,7 +11,6 @@ pub mod fault_points;
 pub mod persistence;
 pub mod preambles;
 pub mod private_sqlite;
-pub mod pull_request_reviews;
 mod revisioned_catalog;
 pub mod scheduled_prompts;
 pub mod settings;

@@ -187,6 +187,57 @@ fn terminal_without_a_tracked_start_still_rejects_late_failure() {
 }
 
 #[tokio::test]
+async fn initial_list_and_summary_include_script_approvals_after_processing_stops() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = registry(directory.path()).await;
+            let index = MetadataIndex::open(
+                registry.clone(),
+                Rc::new(Transcript::default()),
+                Default::default(),
+            )
+            .await;
+            let projector = ChatListProjector::new(ChatListProjectorDeps {
+                registry: registry.clone(),
+                metadata: index.clone(),
+                settings: Rc::new(Settings),
+                processing_phase: Rc::new(|_| None),
+                has_pending_user_action: Rc::new(|_| false),
+                can_reload_from_native_history: Rc::new(|_, _| false),
+            });
+            let pending = Rc::new(Cell::new(true));
+            index.bind_pending_script_approval({
+                let pending = pending.clone();
+                move |chat| chat.as_str() == REMOTE && pending.get()
+            });
+            let sessions = registry.snapshot();
+            let list = projector.build_many(sessions.iter()).unwrap();
+            assert_eq!(
+                list[REMOTE].activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            assert_ne!(
+                list[LOCAL].activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+            let summary = projector.build_summary(&id(REMOTE)).unwrap().unwrap();
+            assert_eq!(summary.processing_phase, None);
+            assert_eq!(summary.chat.activity_status, list[REMOTE].activity_status);
+            pending.set(false);
+            assert_ne!(
+                projector
+                    .build_one(&id(REMOTE))
+                    .unwrap()
+                    .unwrap()
+                    .activity_status,
+                Some(ChatActivityStatus::PendingUserAction)
+            );
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn active_order_tracks_turns_and_input_independently_of_streaming_activity() {
     LocalSet::new()
         .run_until(async {

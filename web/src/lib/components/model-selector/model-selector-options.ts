@@ -156,6 +156,7 @@ export function currentModelValue(
 	modelCatalog: Pick<ModelCatalogStore, 'getDefaultModel' | 'selectionValueFor'>,
 	value: ModelSelectorValue,
 ): string {
+	if (!value.model && value.emptyModel === 'unset') return '';
 	const model = value.model || modelCatalog.getDefaultModel(value.agentId);
 	return modelCatalog.selectionValueFor(value.agentId, model, value.modelEndpointId);
 }

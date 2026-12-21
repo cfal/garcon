@@ -1,14 +1,11 @@
 use super::*;
 
 const AFTER_DECISION: &str = r#"
-choose = user_decision(name="choose", prompt="Continue?", choices=[{"id": "yes"}, {"id": "no"}])
-producer = agent(name="producer", prompt="Find.", signals={"finding": {"claim": "text"}})
-writer = agent(name="writer", prompt="Draft.")
 async def run(wf, inputs):
-    answer = await wf.ask(choose, {})
+    answer = await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}])
     if answer["choice"] == "yes":
-        return await wf.collect_signals(producer, "finding", {})
-    return (await wf.run(writer, {}))["text"]
+        return await wf.collect_signals("Find.", name="producer", signal="finding", schema={"claim": "text"})
+    return (await wf.start_chat_blocking("Draft.", name="writer"))["text"]
 
 workflow(name="Readiness", run=run)
 "#;
@@ -90,11 +87,11 @@ fn an_unused_signal_declaration_does_not_gate_an_ordinary_action() {
 #[test]
 fn sibling_preparation_probes_each_script_executor_once() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let source = scripted_siblings("");
         harness.start(&source, 64).await;
         harness.driver.wake(RUN);
-        harness.until_dispatched(64).await;
+        harness.until_wave(64, None).await;
         assert_eq!(harness.admission.probes.get(), 1);
         assert_eq!(harness.admission.confirmed.get(), 64);
         harness.close().await;
@@ -137,13 +134,11 @@ fn scripted_siblings(extra_member: &str) -> String {
         .collect::<String>();
     format!(
         r#"
-scripted = agent(name="scripted", prompt="Use scripts.", script_permissions={{"mode":"custom"}})
-ordinary = agent(name="ordinary", prompt="Plain draft.")
 async def run(wf, inputs):
     async def scripted_member(branch):
-        return (await branch.run(scripted, {{}}))["text"]
+        return (await branch.start_chat_blocking("Use scripts.", name="scripted", script_permissions={{"mode":"custom"}}))["text"]
     async def ordinary_member(branch):
-        return (await branch.run(ordinary, {{}}))["text"]
+        return (await branch.start_chat_blocking("Plain draft.", name="ordinary"))["text"]
     return await wf.parallel({{{members}{extra_member}}})
 
 workflow(name="Mixed readiness", run=run)
@@ -154,12 +149,12 @@ workflow(name="Mixed readiness", run=run)
 #[test]
 fn unavailable_scripts_do_not_consume_the_preparation_slots_of_an_ordinary_sibling() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let source = scripted_siblings(r#""z": ordinary_member"#);
         harness.start(&source, 65).await;
         harness.admission.script_down.set(true);
         harness.driver.wake(RUN);
-        harness.until_dispatched(1).await;
+        harness.until_wave(1, None).await;
         let first = harness.managed.dispatched(0);
         assert_eq!(first.command, "Plain draft.");
         assert_eq!(harness.managed.count(), 1);
@@ -174,7 +169,7 @@ fn unavailable_scripts_do_not_consume_the_preparation_slots_of_an_ordinary_sibli
             64
         );
         harness.admission.script_down.set(false);
-        harness.until_dispatched(65).await;
+        harness.until_wave(65, None).await;
         assert_eq!(
             (0..65)
                 .filter(|&index| harness.managed.dispatched(index).command == "Plain draft.")

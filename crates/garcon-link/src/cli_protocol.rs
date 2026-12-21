@@ -292,6 +292,27 @@ mod grants_tests {
     }
 
     #[test]
+    fn shared_schedules_require_both_workspace_scope_and_read_access() {
+        let full = CliPermissions::from_legacy(true).resolve(&CliDefaults::default(), false);
+        for operation in [
+            "GET /api/v1/scheduled-prompts",
+            "POST /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts",
+            "DELETE /api/v1/scheduled-prompts",
+            "PUT /api/v1/scheduled-prompts/enabled",
+        ] {
+            let http = request(operation, Value::Null);
+            assert!(assert_cli_grants(&http, &full).is_ok());
+            let mut local = full.clone();
+            local.scope = CliTargetScope::ThisExecutor;
+            assert!(assert_cli_grants(&http, &local).is_err());
+            let mut direct = full.clone();
+            direct.rules.remove(&CliPermissionKey::WorkspaceRead);
+            assert!(assert_cli_grants(&http, &direct).is_err());
+        }
+    }
+
+    #[test]
     fn execution_does_not_imply_handoff_or_schedule_authority() {
         let permissions: CliPermissions = serde_json::from_value(json!({
             "mode":"custom", "rules":{"execution":"allow","write_schedules":"allow","read_schedules":"allow"}, "scope":"all-executors"
@@ -951,6 +972,7 @@ fn validate_operation(
     ) && [
         "allowControllerCli",
         "cliPermissions",
+        "script",
         "scriptLimits",
         "allowExecutorManagement",
     ]
@@ -1064,6 +1086,7 @@ mod tests {
                 ("allowControllerCli", json!(true)),
                 ("allowControllerCli", json!(false)),
                 ("cliPermissions", json!({"mode":"full"})),
+                ("script", json!({"scope":"all-executors","rules":{}})),
                 ("scriptLimits", json!({"allowWorkspaceReads":true})),
                 ("allowExecutorManagement", json!(true)),
                 ("allowExecutorManagement", json!(false)),

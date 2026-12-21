@@ -1,52 +1,19 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { test } from 'bun:test';
-import { mkdir, writeFile } from 'node:fs/promises';
-import { join } from 'node:path';
 import { expect } from 'playwright/test';
 import type {
-  WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowRunDetail,
+  WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowRunDetail, WorkflowRunsResponse,
   WorkflowValidateRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
-import { fullscreenDetachesAndRestoresSource, reloadRestoresVisibleSources } from '../../support/workflow-browser-scenarios.js';
 import { singleFileWorkflowBundle, startWorkflowWithoutBypass } from '../../support/workflow-runs.js';
 import {
-  LIVE_RUN_ID,
-  REVIEW_LOOP_NODES,
-  chatComposer,
-  closeDraft,
-  contentShot,
-  editorSurface,
-  expectGraphNotPainted,
-  expectServedWebBuild,
-  expectTabStopsOutside,
-  hitsOutsideGraph,
-  mockWorkflowAuthoring,
-  mockWorkflowRun,
-  openLiveRunById,
-  openNewWorkflow,
-  openWorkflowLibrary,
-  openWorkspace,
-  panGraph,
-  paintedGraph,
-  pixelDifference,
-  regionWithin,
-  runSimulation,
-  runSurface,
-  selectTab,
-  selectedNode,
-  showSimulationPane,
-  surfaceIds,
-  tabFor,
-  windowIdOf,
+  REVIEW_LOOP_NODES, WORKFLOW_CONTROLLER_CAPABILITIES, configureLaunch, editorSurface, expectGraphNotPainted, expectServedWebBuild,
+  hitsOutsideGraph, mockWorkflowAuthoring, openLiveRunById, openNewWorkflow, openWorkflowLibrary, openWorkspace, panGraph,
+  paintedGraph, refreshLaunchPreview, runSimulation, runSurface, saveLibraryCopy, savedRow, selectFieldExecutor, selectTab, selectedNode,
+  showSimulationPane, sourceContent, tabFor, typeIntoSource,
 } from '../../support/workflow-browser.js';
-
-const ARTIFACTS = join(import.meta.dir, '..', '..', 'artifacts', 'chromium', 'workflow-tab-visibility');
-
-async function saveArtifact(name: string, image: Buffer): Promise<void> {
-  await mkdir(ARTIFACTS, { recursive: true });
-  await writeFile(join(ARTIFACTS, `${name}.png`), image);
-}
 
 test('a new workflow draft mounts its source editor on first open', async () => {
   await withChromiumFixture('workflow-editor-first-open', async ({ page, integration, assertNoBrowserErrors }) => {
@@ -56,7 +23,7 @@ test('a new workflow draft mounts its source editor on first open', async () => 
     const draftId = await openNewWorkflow(page);
     await expect(editorSurface(page, draftId).locator('[data-workflow-source-editor] .cm-content')).toBeVisible({ timeout: 10_000 });
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 120_000);
 
 test('More actions opens the Workflows Library with its actions and catalog without a sidebar footer', async () => {
@@ -65,7 +32,6 @@ test('More actions opens the Workflows Library with its actions and catalog with
       requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name: 'Synthetic library entry',
       bundle: singleFileWorkflowBundle('async def run(wf, inputs):\n    return "synthetic"\nworkflow(name="Synthetic library entry", run=run)\n'),
     });
-    await mockWorkflowRun(page);
     await openWorkspace(page, integration);
     await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
     await expect(page.locator('[data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]')).toHaveCount(0);
@@ -75,251 +41,255 @@ test('More actions opens the Workflows Library with its actions and catalog with
     const library = page.locator('[data-workflow-library]').filter({ visible: true });
     await expect(library).toBeVisible();
     await expect(library.getByRole('button', { name: 'New', exact: true })).toBeVisible();
-    await expect(library.getByRole('button', { name: 'From files', exact: true })).toBeVisible();
     await expect(library.getByRole('button', { name: 'Import', exact: true })).toBeVisible();
     await expect(library.locator(`[data-workflow-library-definition="${definition.definitionId}"]`)).toBeVisible();
-    await expect(library.locator(`[data-workflow-library-run="${LIVE_RUN_ID}"]`)).toBeVisible();
-    await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
+
+    await expect(library.locator('[data-workflow-template], [data-workflow-library-run], [data-workflow-from-files-open]')).toHaveCount(0);
+    const search = library.getByRole('searchbox', { name: 'Search workflows' });
+    await search.fill('absent');
+    const row = savedRow(library, definition.definitionId);
+    await expect(row).toHaveCount(0);
+    await search.fill('library entry');
+    for (const name of ['Edit', 'Run', 'View runs']) {
+      await expect(row.getByRole('button', { name, exact: true })).toBeEnabled();
+    }
+    await row.getByRole('button', { name: 'Edit', exact: true }).click();
+    const editor = page.locator('[data-workflow-editor-surface]');
+    await editor.getByRole('button', { name: 'Run defaults', exact: true }).click();
+    const defaults = page.getByRole('dialog', { name: 'Run defaults', exact: true });
+    const executorId = integration.client.executorId;
+    const modelField = defaults.locator('[data-workflow-model-input]');
+    await selectFieldExecutor(modelField, executorId);
+    const trigger = modelField.locator('[data-slot="model-selector-trigger"]');
+    await expect(trigger).toContainText('Choose a model');
+    await trigger.click();
+    const picker = page.locator('[data-slot="model-selector-columns"]');
+    await picker.getByRole('button', { name: /^Codex\b/ }).click();
+    const model = picker.getByRole('option').first();
+    const label = await model.innerText();
+    await model.click();
+    await picker.getByRole('button', { name: /^Default Provider default effort/ }).click();
+    await expect(picker).toBeHidden();
+    await expect(trigger).toContainText(label);
+    await defaults.getByLabel('Garcon Script restriction').selectOption('off');
+    await defaults.getByRole('button', { name: 'Done', exact: true }).click();
+    await expect(editor.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+    await editor.locator('[data-workflow-save]').click();
+    const [saved] = await Promise.all([
+      page.waitForResponse(reply => reply.url().endsWith('/api/v1/workflows/definitions/publish')),
+      page.locator('[data-workflow-save-submit]').click(),
+    ]);
+    const updated: WorkflowDefinition = await saved.json();
+    expect(updated).toMatchObject({ definitionId: definition.definitionId, revision: 2 });
+    await expect(page.locator('[data-workflow-save-submit]')).toHaveCount(0);
+    await page.getByRole('button', { name: 'Open Workflows library' }).click();
+    await row.getByRole('button', { name: 'More actions for Synthetic library entry' }).click();
+    await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
+    const copy = await saveLibraryCopy(page, 'Duplicate', 'Independent workflow');
+    expect(copy.definitionId).not.toBe(definition.definitionId);
+    expect(copy.revision).toBe(1);
+    expect(copy.bundleDigest).toBe(updated.bundleDigest);
+    const { bundle } = await integration.client.get<{ bundle: WorkflowBundle }>(`/api/v1/workflows/bundles?digest=${copy.bundleDigest}`);
+    expect(bundle.runDefaults).toMatchObject({
+      modelSpec: { kind: 'model', executorId, agentId: 'codex', model: expect.any(String) },
+      scriptPermissions: { mode: 'off' },
+    });
+    expect(bundle.files['main.py']).toContain('Synthetic library entry');
+    await savedRow(library, copy.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();
+    await editor.getByRole('button', { name: 'Run defaults', exact: true }).click();
+    await expect(trigger).toContainText(label);
+    if (executorId !== 'local') await expect(modelField.getByRole('combobox', { name: 'Executor', exact: true })).toHaveValue(executorId);
+    await expect(defaults.getByLabel('Garcon Script restriction')).toHaveValue('off');
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 120_000);
 
-test('[fixture trace] a replaced simulation tab stops painting its graph and returns with its camera and selection', async () => {
-  await withChromiumFixture('workflow-tab-visibility-simulation', async ({ page, integration, assertNoBrowserErrors }) => {
-    await mockWorkflowAuthoring(page);
-    const chatSurface = await openWorkspace(page, integration);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    await showSimulationPane(graphSurface);
-    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    await panGraph(page, graphSurface, 40, -30);
-    await graphSurface.locator('[data-workflow-node="op-fix-1"]').click();
-    await expect(graphSurface.locator('[data-workflow-inspector]')).toContainText('fix #1');
-    const before = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
-    const windowId = await windowIdOf(page, graphId);
-    const graphRegion = await regionWithin(page, graphSurface.locator('[data-workflow-graph]'), windowId);
-    const withGraph = await contentShot(page, windowId);
-
-    await tabFor(page, chatSurface).click();
-    await expect(tabFor(page, graphId)).toHaveAttribute('aria-selected', 'false');
-    await expectGraphNotPainted(page, before, graphSurface);
-    expect(await hitsOutsideGraph(page, Object.values(before.nodes), graphId)).toBe(true);
-    const composer = chatComposer(page);
-    await composer.click();
-    await page.keyboard.type('Synthetic replacement input');
-    await expect(composer).toHaveValue('Synthetic replacement input');
-    await expectTabStopsOutside(page, `[data-workspace-surface-id="${graphId}"], [data-workflow-editor-surface="${graphId}"]`, composer);
-
-    await selectTab(page, graphId);
-    const returned = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(returned.transform).toBe(before.transform);
-    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
-    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
-
-    for (let round = 0; round < 4; round += 1) {
-      await tabFor(page, chatSurface).click();
-      await tabFor(page, graphId).click();
-    }
-    const rapid = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(rapid.transform).toBe(before.transform);
-    expect(await selectedNode(graphSurface)).toBe('op-fix-1');
-    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
-
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, before, graphSurface);
-    const withHiddenGraph = await contentShot(page, windowId);
-    await closeDraft(page, graphId);
-    await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
-    const withoutGraph = await contentShot(page, windowId);
-    await saveArtifact('simulation-visible', withGraph);
-    await saveArtifact('replacement-with-hidden-graph', withHiddenGraph);
-    await saveArtifact('replacement-after-graph-closed', withoutGraph);
-    expect(await pixelDifference(page, withGraph, withHiddenGraph, graphRegion)).toBeGreaterThan(500);
-    expect(await pixelDifference(page, withHiddenGraph, withoutGraph)).toBe(0);
-    await expect(composer).toHaveValue('Synthetic replacement input');
-    assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
-
-test('[fixture trace] graph visibility follows each split pane, not global focus, through move and close', async () => {
-  await withChromiumFixture('workflow-tab-visibility-panes', async ({ page, integration, assertNoBrowserErrors }) => {
-    await mockWorkflowAuthoring(page);
-    const chatSurface = await openWorkspace(page, integration, 1600);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    const chatWindow = await windowIdOf(page, graphId);
-    await page.locator(`[data-workspace-window-menu-trigger="${chatWindow}"]`).click();
-    await page.locator(`[data-workspace-window-menu="${chatWindow}"] [data-workspace-window-tab-action="move-new-right"]`).click();
-    await expect.poll(() => windowIdOf(page, graphId)).not.toBe(chatWindow);
-    const graphWindow = await windowIdOf(page, graphId);
-    await selectTab(page, chatSurface);
-    await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
-    await showSimulationPane(graphSurface);
-    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
-    const fitted = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    const [firstId, firstPoint] = Object.entries(fitted.nodes)[0]!;
-    await page.mouse.click(firstPoint.x, firstPoint.y);
-    await expect.poll(() => selectedNode(graphSurface)).toBe(firstId);
-    const split = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-
-    const composer = chatComposer(page);
-    await composer.click();
-    await page.keyboard.type('Focus in the other pane');
-    await expect(composer).toHaveValue('Focus in the other pane');
-    const unfocused = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(unfocused.transform).toBe(split.transform);
-    const [nodeId, point] = Object.entries(unfocused.nodes).find(([id]) => id !== firstId)!;
-    await page.mouse.click(point.x, point.y);
-    await expect.poll(() => selectedNode(graphSurface)).toBe(nodeId);
-
-    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
-    await expect(page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`)).toHaveAttribute('aria-label', 'Exit fullscreen');
-    await expectGraphNotPainted(page, unfocused, graphSurface);
-    expect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
-    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
-    const restored = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(restored.transform).toBe(unfocused.transform);
-    expect(await selectedNode(graphSurface)).toBe(nodeId);
-
-    await graphSurface.locator('[data-workflow-simulation-status]').click();
-    const coverId = await openNewWorkflow(page);
-    expect(await windowIdOf(page, coverId)).toBe(graphWindow);
-    await expectGraphNotPainted(page, unfocused, graphSurface);
-    expect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
-    await composer.click();
-    await page.keyboard.type(' while hidden');
-    await expect(composer).toHaveValue('Focus in the other pane while hidden');
-
-    await selectTab(page, graphId);
-    await page.locator(`[data-workspace-window-menu-trigger="${graphWindow}"]`).click();
-    await page.locator(`[data-workspace-window-menu="${graphWindow}"] [data-workspace-window-tab-action="move-new-bottom"]`).click();
-    await expect.poll(() => windowIdOf(page, graphId)).not.toBe(graphWindow);
-    await showSimulationPane(graphSurface);
-    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
-    const moved = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(await selectedNode(graphSurface)).toBe(nodeId);
-    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
-
-    await closeDraft(page, graphId);
-    await expect(page.locator('[data-workflow-node]')).toHaveCount(0);
-    await expect(page.locator('[data-workflow-graph]')).toHaveCount(0);
-    await expect(page.locator('[data-workflow-inspector]')).toHaveCount(0);
-    expect(await page.evaluate((points) => points.some(({ x, y }) =>
-      Boolean(document.elementFromPoint(x, y)?.closest('[data-workflow-graph], [data-workflow-node]'))),
-    Object.values(moved.nodes))).toBe(false);
-    assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
-
-test('[fixture trace] narrow, mobile and fullscreen presentations hide the graph pane without losing its view', async () => {
-  await withChromiumFixture('workflow-tab-visibility-narrow', async ({ page, integration, assertNoBrowserErrors }) => {
-    await mockWorkflowAuthoring(page);
+test('a closed library drops pending Duplicate and controller previews never start a run', async () => {
+  await withChromiumFixture('workflow-controller-preview', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const base = '/api/v1/workflows';
+    const publish = (name: string, source: string) => integration.client.post<WorkflowDefinition>(`${base}/definitions/publish`, {
+      requestId: crypto.randomUUID(), definitionId: crypto.randomUUID(), name, bundle: singleFileWorkflowBundle(source),
+    });
+    const simple = await publish('Controller only', `async def run(wf, inputs):
+    return "synthetic"
+workflow(name="Controller only", run=run)`);
+    const inputOnly = await publish('Input only', `async def run(wf, inputs):
+    return "Synthetic delivery for " + inputs["recipient"]
+workflow(name="Input only", inputs={"recipient": "text"}, run=run)`);
     await openWorkspace(page, integration);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    await showSimulationPane(graphSurface);
-    await graphSurface.locator('[data-workflow-node="op-fix-2"]').click();
-    const windowId = await windowIdOf(page, graphId);
-
-    await page.locator(`[data-workspace-window-fullscreen="${windowId}"]`).click();
-    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    await page.locator(`[data-workspace-window-fullscreen="${windowId}"]`).click();
-    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    expect(await selectedNode(graphSurface)).toBe('op-fix-2');
-
-    for (const viewport of [{ width: 820, height: 900 }, { width: 390, height: 844 }]) {
-      await page.setViewportSize(viewport);
-      const panes = graphSurface.getByRole('tablist', { name: 'Workflow views' });
-      await expect(panes).toBeVisible();
-      await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
-      await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
-      const shown = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-      expect(await selectedNode(graphSurface)).toBe('op-fix-2');
-      await panes.getByRole('tab', { name: 'Source', exact: true }).click();
-      await expectGraphNotPainted(page, shown, graphSurface);
-      expect(await hitsOutsideGraph(page, Object.values(shown.nodes), '')).toBe(true);
-      await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
-      const back = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-      expect(back.transform).toBe(shown.transform);
-      expect(await selectedNode(graphSurface)).toBe('op-fix-2');
+    const { sessions } = await integration.client.listChats();
+    expect(sessions).toHaveLength(1);
+    const chatIds = sessions.map(session => session.id);
+    const recipient = 'Synthetic recipient';
+    const mutations: string[] = [];
+    const previews: WorkflowPreviewRequest[] = [];
+    page.on('request', request => {
+      if (request.method() !== 'POST') return;
+      const path = new URL(request.url()).pathname;
+      if (path === `${base}/preview`) previews.push(request.postDataJSON());
+      if (path === `${base}/runs` || path === `${base}/definitions/publish`) mutations.push(path);
+    });
+    phase('closing the library while Duplicate loads its original definition');
+    const library = await openWorkflowLibrary(page);
+    const held = new Deferred<void>();
+    const release = new Deferred<void>();
+    const delivered = new Deferred<void>();
+    await page.route('**/api/v1/workflows/definitions/detail?*', async route => {
+      const response = await route.fetch();
+      expect(response.ok()).toBe(true);
+      expect(new URL(route.request().url()).searchParams.get('id')).toBe(simple.definitionId);
+      held.resolve();
+      await release.promise;
+      await route.fulfill({ response });
+      delivered.resolve();
+    }, { times: 1 });
+    try {
+      await savedRow(library, simple.definitionId).getByRole('button', { name: 'More actions for Controller only' }).click();
+      await page.getByRole('menuitem', { name: 'Duplicate', exact: true }).click();
+      await withTimeout(held.promise, 10_000, () => 'Duplicate did not request the saved definition');
+      await page.keyboard.press('Escape');
+      await expect(library).toHaveCount(0);
+      await openWorkflowLibrary(page);
+      await expect(savedRow(library, inputOnly.definitionId)).toBeVisible();
+    } finally {
+      release.resolve();
     }
+    await withTimeout(delivered.promise, 10_000, () => 'Duplicate response did not settle');
+    await expect(page.getByRole('dialog', { name: 'Duplicate', exact: true })).toHaveCount(0);
+    await expect(page.locator('[data-workflow-launch]')).toHaveCount(0);
+    expect(previews).toEqual([]);
+    for (const definition of [inputOnly, simple]) {
+      phase(`checking the workspace catalog for ${definition.name}`);
+      await savedRow(library, definition.definitionId).getByRole('button', { name: 'Run', exact: true }).click();
+      const launch = page.getByRole('dialog', { name: `Run ${definition.name}`, exact: true });
+      if (definition === inputOnly) await launch.getByRole('textbox', { name: /^recipient\b/ }).fill(recipient);
+      const summary = await configureLaunch(launch, { projectPath: '' });
+      await expect(launch.locator('[data-workflow-launch-executor], [data-workflow-launch-folder]')).toHaveCount(0);
+      const { request, preview } = await refreshLaunchPreview(launch);
+      expect(request.target).toEqual({ executorId: integration.client.executorId, projectPath: '', agentId: '' });
+      expect(request.source).toEqual({ published: { definitionId: definition.definitionId, revision: definition.revision } });
+      expect(request.inputs).toEqual(definition === inputOnly ? { recipient } : {});
+      expect(preview.actions).toEqual([]);
+      expect(preview.controllerActions.scope).toBe('workspace');
+      expect(preview.controllerActions.capabilities).toHaveLength(WORKFLOW_CONTROLLER_CAPABILITIES.length);
+      expect([...preview.controllerActions.capabilities].sort()).toEqual([...WORKFLOW_CONTROLLER_CAPABILITIES].sort());
+      const access = summary.locator('[data-workflow-controller-actions]');
+      const disclosure = access.locator('summary');
+      await expect(disclosure).toBeVisible();
+      await expect(disclosure).not.toContainText('message');
+      await disclosure.click();
+      await expect(access.getByText('The workflow can choose chats on any executor and workspace tickets as it runs.')).toBeVisible();
+      const capabilities = access.getByRole('listitem');
+      await expect(capabilities).toHaveCount(WORKFLOW_CONTROLLER_CAPABILITIES.length);
+      expect((await capabilities.allTextContents()).sort()).toEqual([
+        'List chats', 'Capture checkpoint', 'Search transcripts', 'Read chat', 'Resume chat',
+        'Stop chat', 'List and read tickets and their history', 'Write ticket', 'Schedule prompt',
+      ].sort());
+      await expect(launch.locator('[data-workflow-start]')).toBeEnabled();
+      await launch.getByRole('button', { name: 'Cancel', exact: true }).click();
+      await expect(launch).toHaveCount(0);
+      await expect(page.getByRole('dialog', { name: 'Duplicate', exact: true })).toHaveCount(0);
+    }
+    expect((await integration.client.get<WorkflowRunsResponse>(`${base}/runs`)).runs).toEqual([]);
+    expect((await integration.client.listChats()).sessions.map(session => session.id)).toEqual(chatIds);
+    expect(mutations).toEqual([]);
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
+  });
+}, 120_000);
 
-test('[fixture run] a live run graph hides with its tab while simulation exposes no live controls', async () => {
-  await withChromiumFixture('workflow-tab-visibility-live', async ({ page, integration, assertNoBrowserErrors }) => {
+test('the modal preserves draft text and resizes the simulation graph before stacking on phones', async () => {
+  await withChromiumFixture('workflow-responsive-editor', async ({ page, integration, assertNoBrowserErrors }) => {
     await mockWorkflowAuthoring(page);
-    await mockWorkflowRun(page);
-    const chatSurface = await openWorkspace(page, integration);
-    const simulationId = await openNewWorkflow(page);
-    const simulation = editorSurface(page, simulationId);
-    await runSimulation(simulation);
-    await showSimulationPane(simulation);
-    await simulation.locator('[data-workflow-node="op-write"]').click();
-    await expect(simulation.locator('[data-workflow-inspector]')).toContainText('write #1');
-    await expect(simulation.locator('[data-workflow-stop], [data-workflow-live-actions], [data-workflow-run-status]')).toHaveCount(0);
-    await expect(simulation.getByRole('button', { name: 'Open chat', exact: true })).toHaveCount(0);
-
-    await expect(page.locator('[data-workflow-sidebar]')).toHaveCount(0);
-    const runId = await openLiveRunById(page, LIVE_RUN_ID);
-    const run = runSurface(page, runId);
-    await expect(run.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
-    await expect(run.locator('[data-workflow-stop]')).toBeVisible();
-    await run.locator('[data-workflow-node="op-fix-1"]').click();
-    await expect(run.getByRole('button', { name: 'Open chat', exact: true })).toBeVisible();
-    const initial = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    await panGraph(page, run, -40, 25);
-    const before = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    expect(before.transform).not.toBe(initial.transform);
-    const windowId = await windowIdOf(page, runId);
-
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, before, run);
-    await expect(run.locator('[data-workflow-stop]')).toBeHidden();
-    expect(await hitsOutsideGraph(page, Object.values(before.nodes), runId)).toBe(true);
-
-    await selectTab(page, runId);
-    const returned = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    expect(returned.transform).toBe(before.transform);
-    expect(await selectedNode(run)).toBe('op-fix-1');
+    await openWorkspace(page, integration, 1800);
+    const id = await openNewWorkflow(page);
+    const draft = editorSurface(page, id);
+    const modal = page.getByRole('dialog').filter({ has: draft });
+    const width = async () => (await modal.boundingBox())!.width;
+    const initial = await width();
+    await modal.getByRole('button', { name: 'Maximize dialog' }).click();
+    await expect.poll(width).toBeGreaterThan(initial);
+    await typeIntoSource(page, draft, '\nmarker = "synthetic"');
+    await runSimulation(draft);
+    const separator = draft.getByRole('separator');
+    await expect(separator).toBeVisible();
+    const simulation = draft.locator('[data-workflow-simulation]');
+    await expect(simulation).toHaveAttribute('data-workflow-simulation-layout', 'split');
+    const graph = simulation.locator('[data-workflow-simulation-graph]');
+    const graphWidth = async () => (await graph.boundingBox())!.width;
+    const before = await graphWidth();
+    const box = (await separator.boundingBox())!;
+    const x = box.x + box.width / 2;
+    const y = box.y + box.height / 2;
+    await page.mouse.move(x, y);
+    await page.mouse.down();
+    await page.mouse.move(x - 120, y, { steps: 8 });
+    await page.mouse.up();
+    await expect.poll(graphWidth).toBeLessThan(before - 40);
+    const dragged = await graphWidth();
+    await separator.press('ArrowRight');
+    await expect.poll(graphWidth).toBeGreaterThan(dragged);
+    const painted = await paintedGraph(page, draft, REVIEW_LOOP_NODES);
+    await panGraph(page, draft, 30, -20);
+    await expect.poll(async () => (await paintedGraph(page, draft, REVIEW_LOOP_NODES)).transform).not.toBe(painted.transform);
+    await modal.getByRole('button', { name: 'Restore dialog' }).click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await expect(simulation).toHaveAttribute('data-workflow-simulation-layout', 'stacked');
+    await expect(separator).toBeHidden();
+    await expect(graph).toBeVisible();
+    for (const width of [320, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await expect.poll(() => simulation.evaluate((root, expectedWidth) => {
+        const board = root.querySelector('[data-workflow-simulation-graph]');
+        const viewport = board?.querySelector('[data-workflow-graph]')?.getBoundingClientRect();
+        const toolbar = board?.querySelector('button[aria-label="Zoom in"]')?.parentElement;
+        const controls = root.querySelector('[data-workflow-simulation-controls]')?.getBoundingClientRect();
+        if (!board || !viewport || !toolbar || !controls) return null;
+        const bounds = board.getBoundingClientRect();
+        const bar = toolbar.getBoundingClientRect();
+        const buttons = Array.from(toolbar.querySelectorAll('button'), button => button.getBoundingClientRect());
+        return {
+          width: window.innerWidth,
+          stacked: root.getAttribute('data-workflow-simulation-layout') === 'stacked',
+          fits: bounds.width <= expectedWidth && viewport.width > 0 && viewport.height > 0,
+          separate: viewport.bottom <= bar.top && bar.bottom <= bounds.bottom && bounds.bottom <= controls.top + 1,
+          touchTargets: buttons.filter(rect => rect.width >= 44 && rect.height >= 44).length,
+        };
+      }, width)).toEqual({ width, stacked: true, fits: true, separate: true, touchTargets: 3 });
+    }
+    expect(await modal.evaluate(node => node.scrollWidth <= node.clientWidth + 1)).toBe(true);
+    await draft.getByRole('tab', { name: 'Editor', exact: true }).click();
+    await expect(sourceContent(draft)).toContainText('synthetic');
+    await page.setViewportSize({ width: 1400, height: 900 });
+    await page.reload();
+    const library = await openWorkflowLibrary(page);
+    await library.locator('[data-workflow-library-draft]').click();
+    await expect(sourceContent(draft)).toContainText('marker = "synthetic"');
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
+  });
+}, 120_000);
 
-test('[fixture trace] a simulation reply that lands while its tab is hidden paints nothing until the tab returns', async () => {
-  await withChromiumFixture('workflow-tab-visibility-late-reply', async ({ page, integration, assertNoBrowserErrors }) => {
-    const authoring = await mockWorkflowAuthoring(page);
-    const chatSurface = await openWorkspace(page, integration);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    const first = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    const release = authoring.holdNextSimulation();
-    await graphSurface.locator('[data-workflow-simulate]').click();
-    await expect.poll(() => authoring.simulations()).toBe(2);
-    await expect(graphSurface.locator('[data-workflow-simulation-status]')).toContainText('Simulating');
-    const windowId = await windowIdOf(page, graphId);
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, first, graphSurface);
-    const beforeReply = await contentShot(page, windowId);
-    const replied = page.waitForResponse('**/api/v1/workflows/simulate');
-    release();
-    await replied;
-    await page.waitForTimeout(500);
-    await expect(page.locator('[data-workflow-node]')).toHaveCount(0);
-    const afterReply = await contentShot(page, windowId);
-    expect(await pixelDifference(page, beforeReply, afterReply)).toBe(0);
-    await selectTab(page, graphId);
-    await expect(graphSurface.locator('[data-workflow-simulation-status]')).toContainText('Complete');
-    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
+test('a delayed simulation stays hidden while editing', async () => {
+  await withChromiumFixture('workflow-hidden-simulation', async ({ page, integration }) => {
+    const mock = await mockWorkflowAuthoring(page);
+    await openWorkspace(page, integration);
+    const draft = editorSurface(page, await openNewWorkflow(page));
+    await showSimulationPane(draft);
+    const response = page.waitForResponse(reply => reply.url().endsWith('/api/v1/workflows/simulate'));
+    const release = mock.holdNextSimulation();
+    try {
+      await draft.locator('[data-workflow-simulate]').click();
+      await expect.poll(mock.simulations).toBe(1);
+      await draft.getByRole('tab', { name: 'Editor', exact: true }).click();
+    } finally {
+      release();
+    }
+    await (await response).finished();
+    await expect(sourceContent(draft)).toBeVisible();
+    await expect(draft.locator('[data-workflow-node]')).toHaveCount(0);
+    await showSimulationPane(draft);
+    await paintedGraph(page, draft, REVIEW_LOOP_NODES);
+  });
+}, 120_000);
 
 test('the real validate and simulate routes paint the starter trace and hide it with its tab', async () => {
   await withChromiumFixture('workflow-tab-visibility-real-authoring', async ({ page, integration, assertNoBrowserErrors }) => {
@@ -327,45 +297,30 @@ test('the real validate and simulate routes paint the starter trace and hide it 
     page.on('response', (response) => {
       if (response.url().endsWith('/api/v1/workflows/simulate')) simulated.push(response.status());
     });
-    const chatSurface = await openWorkspace(page, integration);
+    await openWorkspace(page, integration);
     const graphId = await openNewWorkflow(page);
     const graphSurface = editorSurface(page, graphId);
     await runSimulation(graphSurface);
-    await showSimulationPane(graphSurface);
     expect(simulated).toEqual([200]);
     const nodeIds = await graphSurface.locator('[data-workflow-node]').evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('data-workflow-node')!));
     expect(nodeIds.length).toBeGreaterThanOrEqual(3);
     await graphSurface.locator(`[data-workflow-node="${nodeIds[1]}"]`).click();
+    const fitted = await paintedGraph(page, graphSurface, nodeIds);
+    await panGraph(page, graphSurface, 30, -20);
+    await expect.poll(async () => (await paintedGraph(page, graphSurface, nodeIds)).transform).not.toBe(fitted.transform);
     const before = await paintedGraph(page, graphSurface, nodeIds);
-    const windowId = await windowIdOf(page, graphId);
-    await tabFor(page, chatSurface).click();
+    await graphSurface.getByRole('tab', { name: 'Editor', exact: true }).click();
     await expectGraphNotPainted(page, before, graphSurface);
-    await selectTab(page, graphId);
-    const returned = await paintedGraph(page, graphSurface, nodeIds);
-    expect(returned.transform).toBe(before.transform);
+    await showSimulationPane(graphSurface);
+    await expect.poll(async () => (await paintedGraph(page, graphSurface, nodeIds)).transform).toBe(before.transform);
     expect(await selectedNode(graphSurface)).toBe(nodeIds[1]!);
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 180_000);
 
-test('[fixture run] a real reload restores the active editor and run with visible, editable sources', async () => {
-  await withChromiumFixture('workflow-reload-sources', async ({ page, integration, assertNoBrowserErrors }) => {
-    await reloadRestoresVisibleSources(page, integration);
-    assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
-
-test('[fixture trace] another pane going fullscreen detaches a workflow source editor and restores it intact', async () => {
-  await withChromiumFixture('workflow-fullscreen-sources', async ({ page, integration, assertNoBrowserErrors }) => {
-    await fullscreenDetachesAndRestoresSource(page, integration);
-    assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
-}, 180_000);
-
-const CHOICE_SOURCE = `check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" }, { "id": "no" } ])
-async def run(wf, inputs):
-    return (await wf.ask(check, {}))["choice"]
+const CHOICE_SOURCE = `async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}]))["choice"]
 workflow(name="Synthetic live choice", run=run)
 `;
 
@@ -389,9 +344,9 @@ test('the real workflow service shows a waiting live decision that hides with it
 
     const runId = await openLiveRunById(page, started.runId);
     const run = runSurface(page, runId);
-    await expect(run.getByText('Live run', { exact: true })).toBeVisible();
+    await expect(run.getByRole('heading', { level: 2, name: started.name, exact: true })).toBeVisible();
     await expect(run.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
-    await run.locator(`[data-workflow-node="${pending!.operationId}"]`).click();
+    await expect.poll(() => selectedNode(run)).toBe(pending!.operationId);
     const decision = run.locator(`[data-workflow-live-actions="${pending!.operationId}"]`);
     await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();
     const before = await paintedGraph(page, run, [pending!.operationId], 1);
@@ -400,32 +355,35 @@ test('the real workflow service shows a waiting live decision that hides with it
     await expectGraphNotPainted(page, before, run);
     expect(await hitsOutsideGraph(page, Object.values(before.nodes), runId)).toBe(true);
     await selectTab(page, runId);
-    const returned = await paintedGraph(page, run, [pending!.operationId], 1);
-    expect(returned.transform).toBe(before.transform);
+    await expect.poll(async () => (await paintedGraph(page, run, [pending!.operationId], 1)).transform).toBe(before.transform);
     expect(await selectedNode(run)).toBe(pending!.operationId);
     await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();
 
-    await decision.getByRole('radio', { name: 'yes' }).check();
-    await decision.getByRole('button', { name: 'Record decision', exact: true }).click();
+    const record = decision.getByRole('button', { name: 'Record decision', exact: true });
+    await expect(decision.getByRole('radio', { checked: true })).toHaveCount(0);
+    await expect(record).toBeDisabled();
+    await decision.getByRole('radio', { name: 'yes', exact: true }).check();
+    await expect(record).toBeEnabled();
+    await record.click();
     await expect.poll(async () => {
       const settled = await detail(started.runId);
       return { status: settled.run.status, result: settled.result, pending: settled.pending.length };
     }, { timeout: 30_000 }).toEqual({ status: 'completed', result: 'yes', pending: 0 });
     await expect(run.locator('[data-workflow-run-status="completed"]')).toBeVisible({ timeout: 15_000 });
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 180_000);
 
 const IMPORTED_SOURCE = {
   entry: 'flows/main.py', semanticsVersion: WORKFLOW_SEMANTICS,
   files: {
-    'flows/main.py': 'check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" } ])\nasync def run(wf, inputs):\n    return (await wf.ask(check, {}))["choice"]\nworkflow(name="Imported synthetic", run=run)\n',
+    'flows/main.py': 'async def run(wf, inputs):\n    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}]))["choice"]\nworkflow(name="Imported synthetic", run=run)\n',
     'flows/lib/helper.py': '﻿# synthetic helper\r\ngreeting = "café \u{1F600}"\r\n',
     'flows/prompts/draft.md': 'Line with "quotes", a tab\tand \\ backslashes.\n',
   },
 };
 
-test('workflow source import and export round-trip exact bytes into a new local draft without side effects', async () => {
+test('workflow source import and export round-trip exact bytes into independent saved copies without launching', async () => {
   await withChromiumFixture('workflow-source-import-export', async ({ page, integration, assertNoBrowserErrors }) => {
     await openWorkspace(page, integration);
     const workflowRequests: string[] = [];
@@ -438,7 +396,8 @@ test('workflow source import and export round-trip exact bytes into a new local 
     const chatsBefore = (await integration.client.listChats()).sessions.length;
     const openImportLibrary = async () => {
       captureWorkflowRequests = false;
-      const library = await openWorkflowLibrary(page);
+      const library = page.locator('[data-workflow-library]');
+      if (!await library.isVisible()) await openWorkflowLibrary(page);
       await expect(library.locator('[data-workflow-library-refresh]')).toBeEnabled();
       captureWorkflowRequests = true;
       return library;
@@ -465,8 +424,11 @@ test('workflow source import and export round-trip exact bytes into a new local 
       await expect(page.getByText(message, { exact: false })).toBeVisible();
     }
     await expect(page.locator('[data-workflow-editor-surface]')).toHaveCount(editorsBefore);
-
     await importText('synthetic.workflow.json', JSON.stringify(IMPORTED_SOURCE));
+    const first = await saveLibraryCopy(page, 'Import', 'Imported first');
+    const library = page.locator('[data-workflow-library]');
+    await savedRow(library, first.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();
+
     await expect(page.locator('[data-workflow-editor-surface]')).toHaveCount(editorsBefore + 1);
     const imported = page.locator('[data-workflow-editor-surface]').last();
     await expect(imported.locator('[data-workflow-source-editor] .cm-content')).toContainText('Imported synthetic');
@@ -478,28 +440,28 @@ test('workflow source import and export round-trip exact bytes into a new local 
     for (const [path, content] of Object.entries(IMPORTED_SOURCE.files)) {
       expect(Buffer.from(JSON.parse(exported).files[path], 'utf8').equals(Buffer.from(content, 'utf8'))).toBe(true);
     }
-
-    const firstId = await imported.getAttribute('data-workflow-editor-surface');
+    await page.getByRole('button', { name: 'Open Workflows library' }).click();
     await importText('again.workflow.json', exported);
-    await expect.poll(async () => (await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface'))
-      .some((id) => id !== firstId)).toBe(true);
-    await expect(tabFor(page, firstId!)).toHaveAttribute('aria-selected', 'false');
-    const againId = (await surfaceIds(page, '[data-workflow-editor-surface]', 'data-workflow-editor-surface')).find((id) => id !== firstId)!;
-    const again = editorSurface(page, againId);
-    await expect(again.locator('[data-workflow-source-editor] .cm-content')).toContainText('Imported synthetic');
+    const copy = await saveLibraryCopy(page, 'Import', 'Imported again');
+    expect(copy.definitionId).not.toBe(first.definitionId);
+    expect(copy.bundleDigest).toBe(first.bundleDigest);
+    await savedRow(library, copy.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();
+    const again = page.locator('[data-workflow-editor-surface]');
     const [second] = await Promise.all([page.waitForEvent('download'), again.locator('[data-workflow-export]').click()]);
+    expect(workflowRequests.filter(request => request.startsWith('POST ') && !request.endsWith('/validate'))).toEqual([
+      'POST /api/v1/workflows/definitions/publish', 'POST /api/v1/workflows/definitions/publish',
+    ]);
     expect(await Bun.file((await second.path())!).text()).toBe(exported);
 
-    expect(workflowRequests.filter((request) => request !== 'POST /api/v1/workflows/validate')).toEqual([]);
     expect((await integration.client.listChats()).sessions.length).toBe(chatsBefore);
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 180_000);
 
 const CRLF_SOURCE = {
   entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
   files: {
-    'main.py': 'check = user_decision(name= "choose", prompt = "Continue?", choices = [ { "id": "yes" } ])\r\nasync def run(wf, inputs):\r\n    return (await wf.ask(check, {}))["choice"]\r\nworkflow(name="Synthetic CRLF", run=run)\r\n',
+    'main.py': 'async def run(wf, inputs):\r\n    return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}]))["choice"]\r\nworkflow(name="Synthetic CRLF", run=run)\r\n',
     'lib/helper.py': '﻿# synthetic helper\r\ngreeting = "test"\r\n',
   },
 };
@@ -518,6 +480,8 @@ test('an imported CRLF entry keeps its exact bytes for validation and export unt
     await library.locator('[data-workflow-import-input]').setInputFiles({
       name: 'crlf.workflow.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(CRLF_SOURCE), 'utf8'),
     });
+    const saved = await saveLibraryCopy(page, 'Import', 'Imported CRLF');
+    await savedRow(library, saved.definitionId).getByRole('button', { name: 'Edit', exact: true }).click();
     const draft = page.locator('[data-workflow-editor-surface]').last();
     await expect(draft.locator('[data-workflow-source-editor] .cm-content')).toContainText('Synthetic CRLF');
     await expect.poll(() => validations.find((entry) => entry.digest === expected.bundleDigest) !== undefined).toBe(true);
@@ -540,5 +504,5 @@ test('an imported CRLF entry keeps its exact bytes for validation and export unt
       files: { ...CRLF_SOURCE.files, 'main.py': `${CRLF_SOURCE.files['main.py']}# synthetic edit` },
     });
     assertNoBrowserErrors();
-  }, undefined, { serverEnvironment: { GARCON_WORKFLOW_LIVE: '1' } });
+  });
 }, 180_000);

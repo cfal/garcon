@@ -29,7 +29,6 @@
 	import SettingsExecutorSections from './SettingsExecutorSections.svelte';
 	import GeneralSettingsSection from './GeneralSettingsSection.svelte';
 	import GitHubCliSettingsCard from './GitHubCliSettingsCard.svelte';
-	import GitHubRepositoriesSettingsSection from './GitHubRepositoriesSettingsSection.svelte';
 	import NotificationsSettingsSection from './NotificationsSettingsSection.svelte';
 	import ExecutorsSection from '../executors/ExecutorsSection.svelte';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
@@ -39,9 +38,7 @@
 	import MousePointer from '@lucide/svelte/icons/mouse-pointer';
 	import KeyboardShortcutsSection from './KeyboardShortcutsSection.svelte';
 	import Globe from '@lucide/svelte/icons/globe';
-	import ShieldCheck from '@lucide/svelte/icons/shield-check';
 	import BrowserPolicySettingsSection from './BrowserPolicySettingsSection.svelte';
-	import PermissionsSettingsSection from './PermissionsSettingsSection.svelte';
 
 	const appShell = getAppShell();
 	const remoteSettings = getRemoteSettings();
@@ -75,7 +72,6 @@
 				{ value: 'notifications', label: m.settings_tab_notifications(), icon: Bell },
 				{ value: 'github', label: m.settings_tab_github(), icon: GitPullRequest },
 				{ value: 'executors', label: m.settings_tab_executors(), icon: Network },
-				{ value: 'permissions', label: m.settings_permissions_nav_tab(), icon: ShieldCheck },
 				{ value: 'browser', label: m.settings_tab_browser(), icon: Globe },
 			],
 		},
@@ -130,7 +126,7 @@
 		if (target) appShell.openSettings(value, target);
 		else appShell.setSettingsTab(value);
 		const hasFocusTarget = untrack(
-			() => appShell.settingsTab === 'permissions' && appShell.permissionTarget !== null,
+			() => appShell.settingsTab === 'executors' && appShell.permissionTarget !== null,
 		);
 		if (!hasFocusTarget) {
 			requestAnimationFrame(() => {
@@ -155,10 +151,6 @@
 	function openSearchResult(result: SettingsSearchEntry): void {
 		if (result.sidebar) {
 			sidebarSection = result.sidebar;
-			return;
-		}
-		if (result.tab === 'permissions' && appShell.settingsTab === 'permissions') {
-			void performOpenSearchResult(result);
 			return;
 		}
 		appShell.requestSettingsExit(() => {
@@ -318,19 +310,12 @@
 							<SettingsExecutorSections>
 								{#snippet children(executorId)}<GitHubCliSettingsCard {executorId} />{/snippet}
 							</SettingsExecutorSections>
-							<GitHubRepositoriesSettingsSection />
 						{/if}
 					</Tabs.Content>
 
 					<Tabs.Content value="executors" class="mt-0 space-y-6">
 						{#if appShell.settingsTab === 'executors'}
 							<ExecutorsSection />
-						{/if}
-					</Tabs.Content>
-
-					<Tabs.Content value="permissions" class="mt-0 space-y-6">
-						{#if appShell.settingsTab === 'permissions'}
-							<PermissionsSettingsSection />
 						{/if}
 					</Tabs.Content>
 

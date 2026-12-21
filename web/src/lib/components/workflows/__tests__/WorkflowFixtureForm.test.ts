@@ -2,6 +2,14 @@ import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { JsonValue } from '$shared/json';
 import { WORKFLOW_DATA_MAX_DEPTH } from '$lib/workflows/fields/workflow-field-values.js';
+import { isWorkflowTurnReceipt } from '$shared/workflow-types';
+import {
+	isSimulatedWorkflowChatId,
+	isSimulatedWorkflowTurnId,
+} from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+import { simulateResponse, validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { workflowWorkspaceHarness } from '$lib/workflows/__tests__/workflow-workspace-harness.js';
+import WorkflowSimulationPending from '../WorkflowSimulationPending.svelte';
 import WorkflowFixtureForm from '../WorkflowFixtureForm.svelte';
 
 afterEach(cleanup);
@@ -16,6 +24,150 @@ function nested(levels: number): JsonValue {
 }
 
 describe('WorkflowFixtureForm', () => {
+	it('submits a fields question without asking for a choice', async () => {
+		const onsubmit = vi.fn();
+		render(WorkflowFixtureForm, { formId: 'question', liveDecision: true, accepts: ['decision'], choices: [{ id: '', fields: { notes: 'text', ready: 'boolean' } }], submitLabel: 'Submit', onsubmit });
+		expect(screen.queryByRole('radio')).toBeNull();
+		await fireEvent.input(screen.getByRole('textbox'), { target: { value: 'first\nsecond' } });
+		await fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
+		expect(onsubmit).toHaveBeenCalledWith({ decision: { choice: '', fields: { notes: 'first\nsecond', ready: false } } });
+	});
+
+	it('uses the pending action to prefill a Shell receipt for a nonblocking start', async () => {
+		const { workspace } = workflowWorkspaceHarness({
+			validate: async ({ draftRevision }) =>
+				validateResponse({
+					draftRevision,
+					program: {
+						name: 'Shell',
+						inputs: {},
+						actions: [{ id: 'command', kind: 'shell', settings: {}, choices: [], signals: {} }],
+					},
+				}),
+			simulate: async ({ draftRevision }) =>
+				simulateResponse({
+					draftRevision,
+					status: 'awaiting-fixture',
+					trace: [],
+					pending: [
+						{
+							operationId: 'sim/42',
+							branchPath: [],
+							actionId: 'command',
+							occurrence: 1,
+							kind: 'start-agent',
+							choices: [],
+							accepts: ['receipt', 'refused'],
+						},
+					],
+				}),
+		});
+		try {
+			workspace.setOwner('owner');
+			const session = workspace.createDraft();
+			await session.validation.flush();
+			await session.simulation.run();
+			render(WorkflowSimulationPending, { session, traceId: 'pending' });
+			await fireEvent.click(screen.getByRole('button', { name: 'Add response and continue' }));
+			expect(session.scenario.fixtures.at(-1)?.observation).toEqual({
+				receipt: {
+					receipt: {
+						kind: 'shell',
+						chatId: 'sim:sim/42:1',
+						turnId: 'sim-turn:sim/42:1',
+						receiptId: 'sim-receipt:sim/42:1',
+						delivery: 'started',
+					},
+				},
+			});
+		} finally {
+			workspace.destroy();
+		}
+	});
+
+	it('submits distinct bounded Shell receipts and matching turns for long operation IDs', async () => {
+		const prefix = 'sim/' + 'x'.repeat(115);
+		const ids = new Set<string>();
+		for (const operationId of [prefix + '1', prefix + '2']) {
+			const onsubmit = vi.fn();
+			const form = render(WorkflowFixtureForm, {
+				formId: operationId,
+				operationId,
+				turnKind: 'shell',
+				accepts: ['receipt', 'refused'],
+				choices: [],
+				submitLabel: 'Continue',
+				onsubmit,
+			});
+			await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+			const receipt = onsubmit.mock.calls[0][0].receipt.receipt;
+			expect(isWorkflowTurnReceipt(receipt)).toBe(true);
+			expect(receipt.kind).toBe('shell');
+			expect(isSimulatedWorkflowChatId(receipt.chatId)).toBe(true);
+			expect(isSimulatedWorkflowTurnId(receipt.turnId)).toBe(true);
+			for (const id of [receipt.receiptId, receipt.chatId, receipt.turnId]) {
+				expect(ids.has(id)).toBe(false);
+				ids.add(id);
+			}
+			form.unmount();
+
+			const read = render(WorkflowFixtureForm, {
+				formId: 'read',
+				operationId: operationId + '/read',
+				workspaceIntent: { receipt },
+				accepts: ['turn'],
+				choices: [],
+				submitLabel: 'Continue',
+				onsubmit,
+			});
+			await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+			expect(onsubmit.mock.calls[1][0].turn.result).toMatchObject({
+				kind: 'shell',
+				chatId: receipt.chatId,
+				turnId: receipt.turnId,
+				delivery: receipt.delivery,
+				status: 'completed',
+				exitCode: 0,
+			});
+			read.unmount();
+		}
+	});
+
+	it('preserves the requested chat when a blocking resume needs a short turn ID', async () => {
+		const onsubmit = vi.fn();
+		const chatId = 'sim:sim/1:1';
+		render(WorkflowFixtureForm, {
+			formId: 'resume',
+			operationId: 'sim/' + 'a'.repeat(120),
+			workspaceIntent: { chat_id: chatId },
+			accepts: ['turn'],
+			choices: [],
+			submitLabel: 'Continue',
+			onsubmit,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Continue' }));
+		const result = onsubmit.mock.calls[0][0].turn.result;
+		expect(result).toMatchObject({ kind: 'chat', chatId, delivery: 'started' });
+		expect(isSimulatedWorkflowTurnId(result.turnId)).toBe(true);
+	});
+
+	it('binds simulated turn snapshots to the original receipt', async () => {
+		const onsubmit = vi.fn();
+		const receipt = { kind: 'chat', chatId: 'sim:sim/1:1', turnId: 'sim-turn:sim/1:1', delivery: 'steered', receiptId: 'one' };
+		render(WorkflowFixtureForm, { formId: 'check', accepts: ['turn'], workspaceIntent: { receipt, wait: false }, choices: [], submitLabel: 'Continue', onsubmit });
+		const input = screen.getByRole('textbox');
+		const submit = screen.getByRole('button', { name: 'Continue' });
+		const result = { kind: receipt.kind, chatId: receipt.chatId, turnId: receipt.turnId, delivery: receipt.delivery, status: 'running', text: null, error: null, checkpoint: null };
+		for (const patch of [{ turnId: 'other' }, { text: 'early' }]) {
+			await fireEvent.input(input, { target: { value: JSON.stringify({ ...result, ...patch }) } });
+			await fireEvent.click(submit);
+			expect(onsubmit).not.toHaveBeenCalled();
+		}
+		await fireEvent.input(input, { target: { value: JSON.stringify(result) } });
+		await fireEvent.click(submit);
+		expect(onsubmit).toHaveBeenCalledWith({ turn: { result } });
+	});
+
 	it('submits an admission-only fixture without a synthetic completion', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, { formId: 'admission', accepts: ['agent-started'], choices: [], submitLabel: 'Continue', onsubmit });
@@ -113,7 +265,7 @@ describe('WorkflowFixtureForm', () => {
 		expect(onsubmit).toHaveBeenLastCalledWith({ workspace: { result: checkpoint } });
 	});
 
-	it('names a decision field whose JSON contains null and submits once it is valid', async () => {
+	it('names a decision field with malformed JSON and submits once it is valid', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {
 			formId: 'decision-form',
@@ -123,9 +275,9 @@ describe('WorkflowFixtureForm', () => {
 			onsubmit,
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'notes (json)' }), {
-			target: { value: '{"lines":[null]}' },
+			target: { value: '{"lines":' },
 		});
-		await fireEvent.input(screen.getByRole('textbox', { name: 'count (number)' }), { target: { value: '2' } });
+		await fireEvent.input(screen.getByLabelText('count (number)'), { target: { value: '2' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe('The value for notes does not match its type.');
 		expect(onsubmit).not.toHaveBeenCalled();
@@ -138,7 +290,7 @@ describe('WorkflowFixtureForm', () => {
 		});
 	});
 
-	it('refuses signal data that contains null', async () => {
+	it('refuses non-finite signal data', async () => {
 		const onsubmit = vi.fn();
 		render(WorkflowFixtureForm, {
 			formId: 'signal-form',
@@ -149,10 +301,10 @@ describe('WorkflowFixtureForm', () => {
 			onsubmit,
 		});
 		await fireEvent.input(screen.getByRole('textbox', { name: 'Item key' }), { target: { value: 'item-1' } });
-		await fireEvent.input(screen.getByRole('textbox', { name: 'Data (JSON object)' }), { target: { value: '{"label":null}' } });
+		await fireEvent.input(screen.getByRole('textbox', { name: 'Data (JSON object)' }), { target: { value: '{"label":1e999}' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe(
-			'Signal data cannot contain null or nest deeper than 32 levels.',
+			'Signal data must be finite and at most 32 levels deep.',
 		);
 		expect(onsubmit).not.toHaveBeenCalled();
 	});
@@ -174,7 +326,7 @@ describe('WorkflowFixtureForm', () => {
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Add' }));
 		expect(screen.getByRole('alert').textContent).toBe(
-			'Signal data cannot contain null or nest deeper than 32 levels.',
+			'Signal data must be finite and at most 32 levels deep.',
 		);
 		expect(onsubmit).not.toHaveBeenCalled();
 		const accepted = { label: nested(WORKFLOW_DATA_MAX_DEPTH) };

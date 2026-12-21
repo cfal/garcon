@@ -7,7 +7,6 @@ use crate::ws_value_parsing::non_negative_int;
 #[serde(rename_all = "kebab-case")]
 pub enum RevisionInvalidationType {
     TicketsInvalidated,
-    PullRequestReviewsInvalidated,
     WorkflowsInvalidated,
 }
 
@@ -23,22 +22,6 @@ impl TicketsInvalidatedMessage {
         Self {
             revision,
             message_type: RevisionInvalidationType::TicketsInvalidated,
-        }
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
-pub struct PullRequestReviewsInvalidatedMessage {
-    pub revision: u64,
-    #[serde(rename = "type")]
-    message_type: RevisionInvalidationType,
-}
-
-impl PullRequestReviewsInvalidatedMessage {
-    pub fn new(revision: u64) -> Self {
-        Self {
-            revision,
-            message_type: RevisionInvalidationType::PullRequestReviewsInvalidated,
         }
     }
 }
@@ -63,16 +46,12 @@ impl WorkflowsInvalidatedMessage {
 #[serde(untagged)]
 pub enum RevisionInvalidationMessage {
     TicketsInvalidated(TicketsInvalidatedMessage),
-    PullRequestReviewsInvalidated(PullRequestReviewsInvalidatedMessage),
     WorkflowsInvalidated(WorkflowsInvalidatedMessage),
 }
 
 pub fn is_revision_invalidation_type(value: &Value) -> Option<RevisionInvalidationType> {
     match value.as_str()? {
         "tickets-invalidated" => Some(RevisionInvalidationType::TicketsInvalidated),
-        "pull-request-reviews-invalidated" => {
-            Some(RevisionInvalidationType::PullRequestReviewsInvalidated)
-        }
         "workflows-invalidated" => Some(RevisionInvalidationType::WorkflowsInvalidated),
         _ => None,
     }
@@ -90,11 +69,6 @@ pub fn parse_revision_invalidation(value: &Value) -> Option<RevisionInvalidation
             RevisionInvalidationMessage::TicketsInvalidated(TicketsInvalidatedMessage::new(
                 revision,
             ))
-        }
-        RevisionInvalidationType::PullRequestReviewsInvalidated => {
-            RevisionInvalidationMessage::PullRequestReviewsInvalidated(
-                PullRequestReviewsInvalidatedMessage::new(revision),
-            )
         }
         RevisionInvalidationType::WorkflowsInvalidated => {
             RevisionInvalidationMessage::WorkflowsInvalidated(WorkflowsInvalidatedMessage::new(
@@ -146,11 +120,7 @@ mod tests {
 
     #[test]
     fn parses_every_invalidation_with_only_the_revision() {
-        for kind in [
-            "tickets-invalidated",
-            "pull-request-reviews-invalidated",
-            "workflows-invalidated",
-        ] {
+        for kind in ["tickets-invalidated", "workflows-invalidated"] {
             let valid = json!({"type":kind,"revision":3});
             assert_eq!(json!(parse_revision_invalidation(&valid)), valid);
             for invalid in [

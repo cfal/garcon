@@ -2,9 +2,8 @@
 	import { tick } from 'svelte';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { getExecutors, getRemoteSettings } from '$lib/context';
-	import type { NewChatFormState } from '$lib/chat/new-chat/new-chat-form-state.svelte';
 	import { executorStatus } from '$lib/executors/executors-store.svelte';
-	import { NewChatPinnedPathsController } from '$lib/chat/new-chat/new-chat-pinned-paths-controller';
+	import { NewChatPinnedPathsController, type PinnedPathForm } from '$lib/chat/new-chat/new-chat-pinned-paths-controller';
 	import ProjectPinnedPathList from '$lib/components/project-paths/ProjectPinnedPathList.svelte';
 	import * as Popover from '$lib/components/ui/popover';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -14,7 +13,7 @@
 		form,
 		onPathSelected,
 	}: {
-		form: NewChatFormState;
+		form: PinnedPathForm;
 		onPathSelected: () => void;
 	} = $props();
 	const id = $props.id();

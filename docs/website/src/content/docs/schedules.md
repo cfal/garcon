@@ -48,9 +48,9 @@ On resume, a recurring task uses the first future slot on its original cadence. 
 
 ## Workflow schedules
 
-For a [saved workflow](/workflows/), choose a fixed save and inputs, then approve a finite number of runs in the authenticated browser. Missed slots are skipped. The CLI can list these schedules and show their history. Enrollment and re-enabling require browser approval.
+Timed prompts live in Scheduled prompts. Setting up a schedule for a [saved workflow](/workflows/) from the Workflows dialog is deferred. A published workflow schedule that already exists stays pinned to the revision it approved. Missed slots are skipped. The CLI can list these schedules and show their history. Enrollment and re-enabling require browser approval.
 
-A later save does not replace the pinned save. Schedule links in the Library and Scheduled prompts show **Uses earlier save** with **Review & update** when the pinned save is behind the latest. Review shows source changes, current and proposed inputs, target and budget and requires a fresh preview. The schedule ID, name, enabled state, cadence, end and remaining firings stay fixed. No extra firings are granted. Cancel leaves the original pin untouched. Exhausted schedules can be deleted but not re-enabled. To change cadence, end, name or firing allowance, pause or delete the old schedule and enroll a new one.
+A later save does not replace the pinned save. A schedule shows **Uses earlier save** with **Review & update** in Scheduled prompts and under its workflow in Workflows when the pinned save is behind the latest. Review shows source changes, current and proposed inputs, target and launch limit and requires a fresh preview. The schedule ID, name, enabled state, cadence, end and remaining firings stay fixed. No extra firings are granted. Cancel leaves the original pin untouched. Exhausted schedules can be deleted but not re-enabled. To change cadence, end, name or firing allowance, pause or delete the old schedule.
 
 ## Inspect runs
 
@@ -59,7 +59,7 @@ garcon-cli schedule list --json
 garcon-cli schedule history --limit 50 --json
 ```
 
-A successful workflow launch records `started-workflow` and a `workflowRunId`. Open that run in Workflows to check its outcome.
+A successful workflow launch records `started-workflow` and a `workflowRunId`. Open that run from the sidebar to check its outcome.
 
 Use the run history to distinguish started, skipped and failed attempts. Missing chats, unavailable executors, invalid models or revoked provider assignments require repair, not fallback to Local. Missed runs during controller downtime are not replayed as an unlimited backlog.
 

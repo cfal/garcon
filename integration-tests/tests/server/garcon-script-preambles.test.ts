@@ -4,7 +4,7 @@ import { isRecord } from '../../../contract/json.js';
 import type { PreamblesSnapshot, ScriptPreamblePreview } from '../../../contract/preambles.js';
 import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { withTimeout } from '../../support/deferred.js';
-import { allowWorkspaceReads, completeScript, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
+import { completeScript, waitForApproval, prepareScriptWorkspace } from '../../support/garcon-script.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -53,7 +53,7 @@ preamble(name="Second team", groups={
 
 function scenario(name: string, exercise: (fixture: IntegrationFixture) => Promise<void>) {
   return withIntegrationFixture(name, exercise, {
-    prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'ask' }, { allowWorkspaceReads: true }),
+    prepareControllerWorkspace: prepareScriptWorkspace({ add_row: 'ask' }, 'all-executors'),
   });
 }
 
@@ -292,7 +292,6 @@ async function waitForRowApproval({ client }: IntegrationFixture, chatId: string
 test('removing a selection withdraws the pending approval without appending a row', async () => {
   await scenario('script-library-deselect', async fixture => {
     const { client, fakeProviders: { openAi } } = fixture;
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const id = await save(fixture, 'Synthetic team', library);
     const chatId = fixture.newChatId();
     const content = 'Synthetic pending announcement.';
@@ -332,7 +331,6 @@ test('removing a selection withdraws the pending approval without appending a ro
 test('an approval replays the original library and the next invocation loads the edit', async () => {
   await scenario('script-library-approval', async fixture => {
     const { client } = fixture;
-    if (client.executorId !== 'local') await allowWorkspaceReads(fixture);
     const id = await save(fixture, 'Synthetic team', library);
     const chatId = fixture.newChatId();
     const run = scripts(fixture, chatId);

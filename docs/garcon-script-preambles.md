@@ -14,8 +14,8 @@ import them and reselect their roles after upgrading.
 
 ## Try a team
 
-1. Enable agent commands and Scripts, then review the [permission defaults](script-permissions.md).
-   Check script evaluation on the executor that will run each chat.
+1. Review the [Script rules](script-permissions.md) of the executor that will
+   run each chat. Check script evaluation on that executor.
 2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
    functions. In Preambles, choose **Import .py** and use **Preview groups**
    to inspect the guidance and signatures before saving.
@@ -32,11 +32,11 @@ return add_agent("review", "Review the proposed interface and report risks.")
 </garcon-script>
 ```
 
-The child gets the **member** group on launch. The example inherits script
-settings. To deny child persistence explicitly, add
+The child gets the **member** group on launch and inherits the parent's Script
+restriction. To deny child persistence explicitly, add
 `script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`
-to the example's `start_chat` call. Check that inherited workspace
-defaults for the other rules do not broaden the parent's permissions.
+to the example's `start_chat` call. A child restriction can only narrow the
+parent's effective rules and the executor rules.
 The child's assistant can call
 `message_manager("Found a missing error case")` without access to the
 parent's roster or permission to use its own `persist`. The parent can call
@@ -117,9 +117,10 @@ would travel with it. Deselecting a role leaves chat data in place.
 
 ## When a role is unavailable
 
-When Scripts are disabled, chat policy is Off or script evaluation is
-unavailable on the executor, Garcon omits script guidance at the next
-applicable boundary. Previously delivered instructions may remain visible.
+When the executor's Script preset is Off, the chat's Script restriction is
+Off or script evaluation is unavailable on the executor, Garcon omits script
+guidance at the next applicable boundary. Previously delivered instructions
+may remain visible.
 Ordinary text preambles are independent. A delegated start explicitly
 requesting a script group requires available scripts on the target. If the
 selected code uses `persist`, even through a helper, the child also needs
@@ -129,7 +130,7 @@ effective Allow for persistence before launch. A different group's use of
 Garcon checks all selected functions when loading a block. Denying
 `persist` can therefore prevent the entire block from running even if it
 never calls the affected function. Select a role without that dependency
-or review the chat's permissions.
+or review the executor's Script rules.
 
 A compile error with code `PREAMBLE_UNAVAILABLE` means Garcon could not
 resolve the selected libraries before evaluating the block. Check for a

@@ -61,7 +61,7 @@ fn chat_messages_routes(deps: &Rc<ChatMessagesRoutes>, logger: Rc<dyn Logger>) -
                     &deps.registry,
                     deps.pages.as_ref(),
                     &request,
-                    context.chat_list_access(),
+                    context.chat_read_access(),
                     CLI_REPLY_BYTES - CLI_ENVELOPE_BYTES * 2,
                     &signal,
                 )

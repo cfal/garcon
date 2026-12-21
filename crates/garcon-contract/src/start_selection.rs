@@ -80,7 +80,7 @@ pub struct RequestedStartSelection {
     pub modes: ExplicitModes,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ResolvedModelSelection {
     pub model: String,

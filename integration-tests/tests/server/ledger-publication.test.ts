@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { expect, test } from 'bun:test';
 import { parseAgentTurnReceipt } from '../../../contract/agent-turn-receipt.js';
 import type { AddChatRowResponse } from '../../../contract/chat-row-contracts.js';
@@ -94,6 +95,7 @@ function waitForSentinel(browser: GarconTestClient, { request, receipt }: Public
 
 test('an interrupted child terminal precedes its linked parent result and follow-up child idle on both browsers', async () => {
   await withIntegrationFixture('ledger-publication-delegated', async (fixture) => {
+    await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow' });
     const { client, dirs, directAgents: { openAiResponses: agent }, fakeProviders: { openAiResponses: model } } = fixture;
     const browsers = [client, await fixture.connectObserver('delegation-witness')];
     const parent = fixture.newChatId();

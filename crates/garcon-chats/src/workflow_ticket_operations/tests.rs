@@ -32,7 +32,6 @@ async fn open(path: &Path) -> TicketService {
         path,
         TicketServiceOptions {
             chat_exists: Rc::new(|_| false),
-            commands_enabled: Rc::new(|| false),
             on_invalidated: None,
             clock: Rc::new(SystemClock),
         },

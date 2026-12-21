@@ -105,6 +105,7 @@ mod tests {
     #[test]
     fn repeated_proposals_share_the_padded_files_line_and_column_index() {
         let source = WorkflowBundle {
+            run_defaults: None,
             entry: "workflow.py".into(),
             files: BTreeMap::from([(
                 "workflow.py".into(),

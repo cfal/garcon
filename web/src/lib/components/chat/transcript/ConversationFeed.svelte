@@ -7,6 +7,7 @@
 		scriptActivityStateFor,
 		scriptPolicyTargetMatchesCurrent,
 	} from './script-command-status.js';
+	import ScriptSessionGrants from '../ScriptSessionGrants.svelte';
 	import ScriptApprovalRequest from './ScriptApprovalRequest.svelte';
 	import ConversationFeedVirtualRow from './ConversationFeedVirtualRow.svelte';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -221,7 +222,7 @@
 		virtualController.finishScrollbarDrag();
 	}
 
-	const feedScrollAreaClass = 'h-full overflow-hidden relative';
+	const feedScrollAreaClass = 'relative h-full min-h-0 overflow-hidden';
 	const feedViewportClass = $derived(
 		cn(
 			'h-full overflow-y-auto overflow-x-hidden relative outline-none focus-visible:ring-2 focus-visible:ring-ring',
@@ -662,6 +663,12 @@
 		</div>
 	{/if}
 </ScrollAreaPrimitive.Root>
+
+{#if scriptPolicyTargetCurrent && scriptPolicy}
+	{#key scriptPolicy}
+		<ScriptSessionGrants session={scriptPolicy} {scrollContainer} />
+	{/key}
+{/if}
 
 <style>
 	:global([data-chat-scrollbar-auto-hide='true'] [data-chat-feed-scrollbar]) {

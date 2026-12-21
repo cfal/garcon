@@ -72,7 +72,6 @@ vi.mock('$lib/context', () => ({
 	getModelCatalog: () => testContext.current?.modelCatalog,
 	getNotifications: () => testContext.current?.notifications,
 	getProjectResolution: () => testContext.current?.projectResolution,
-	getPullRequestReviews: () => ({ confirmServerInstance: vi.fn() }),
 	getSurfaceFrames: () => testContext.current?.surfaceFrames,
 	getTerminalRegistry: () => testContext.current?.terminals,
 	getBrowserTabs: () => ({

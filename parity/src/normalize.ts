@@ -107,6 +107,10 @@ function normalizeString(value: string, { pairs, days, shield, nameUuid }: Conte
 function normalizeJson(value: Json, context: Context): Json {
   if (typeof value === 'string') return normalizeString(value, context);
   if (typeof value === 'number') {
+    if (Number.isSafeInteger(value) && value >= 1e15) {
+      const run = context.pairs.find(([id, name]) => id === String(value) && name.endsWith('.body.run.runId}}'));
+      if (run) return run[1];
+    }
     const { epochs } = context;
     if (epochs && Number.isInteger(value) && value >= FIRST_EPOCH_MILLISECOND && value < PAST_LAST_EPOCH_MILLISECOND
       && !epochs.fixed.has(value)) {

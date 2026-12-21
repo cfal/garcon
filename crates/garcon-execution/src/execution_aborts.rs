@@ -5,9 +5,8 @@ use std::{
 };
 
 use garcon_base::log::{Logger, ScopedLogger, create_logger};
-use garcon_interface::{execution::AgentExecutionHandle, resources::ExecutorCallOptions};
+use garcon_interface::execution::AgentExecutionHandle;
 use indexmap::IndexMap;
-use tokio_util::sync::CancellationToken;
 
 use crate::types::{ExecutionOperationResult, LocalExecutionFuture};
 use garcon_remote_client::directory::AgentDirectory;
@@ -18,7 +17,6 @@ pub trait ExecutionAbortDirectory {
         &self,
         agent_id: &str,
         handle: &AgentExecutionHandle,
-        options: Option<ExecutorCallOptions>,
     ) -> ExecutionOperationResult<LocalExecutionFuture<'static, bool>>;
 }
 
@@ -31,12 +29,11 @@ impl ExecutionAbortDirectory for AgentDirectory {
         &self,
         agent_id: &str,
         handle: &AgentExecutionHandle,
-        options: Option<ExecutorCallOptions>,
     ) -> ExecutionOperationResult<LocalExecutionFuture<'static, bool>> {
         let integration = self.require(agent_id, Some(&handle.scope.executor_id))?;
         let handle = handle.clone();
         Ok(Box::pin(async move {
-            integration.execution.abort(handle, options).await
+            integration.execution.abort(handle, None).await
         }))
     }
 }
@@ -82,25 +79,6 @@ impl ExecutionAborts {
         }
     }
 
-    pub(crate) async fn interrupt_exact(
-        &self,
-        agent_id: &str,
-        handle: &AgentExecutionHandle,
-    ) -> ExecutionOperationResult<bool> {
-        let signal = CancellationToken::new();
-        let _cancel = signal.clone().drop_guard();
-        self.directory
-            .abort(
-                agent_id,
-                handle,
-                Some(ExecutorCallOptions {
-                    signal: Some(signal),
-                    ..Default::default()
-                }),
-            )?
-            .await
-    }
-
     pub fn request(
         self: &Rc<Self>,
         chat_id: &str,
@@ -108,7 +86,7 @@ impl ExecutionAborts {
         handle: &AgentExecutionHandle,
         context: &str,
     ) {
-        let mut work = match self.directory.abort(agent_id, handle, None) {
+        let mut work = match self.directory.abort(agent_id, handle) {
             Ok(work) => work,
             Err(error) => {
                 self.failed(chat_id, agent_id, handle, context, error.as_ref());

@@ -29,4 +29,4 @@ Use separate Git worktrees when two agents may edit the same files. Select the i
 
 Branches, stashes, remotes, worktrees and conflicts remain repository operations. On remote machines, loss of bulk transport can affect Git reads while chat controls remain connected. Inspect the executor's connection state before treating a failed refresh as an empty diff.
 
-For connected GitHub repositories and automated review collection, see [pull request reviews](/pull-request-reviews/).
+To read the open pull requests of the same checkout, see [pull requests](/pull-requests/).

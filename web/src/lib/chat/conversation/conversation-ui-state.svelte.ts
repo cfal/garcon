@@ -107,7 +107,6 @@ export class ConversationUiState implements ConversationUiPort {
 
 	constructor(
 		private readonly onExecutionControlChanged?: (chatId: string, control: ChatExecutionControlState | null) => void,
-		private readonly onSocketInstanceConfirmed?: (serverInstanceId: string) => void,
 		private readonly onSteerNotice?: (chatId: string, kind: 'warning' | 'error', text: string) => void,
 	) {}
 
@@ -242,7 +241,6 @@ export class ConversationUiState implements ConversationUiPort {
 			this.unassignedPendingPermissionRequests = [];
 			this.unassignedPreviousPermissionMode = null;
 		}
-		this.onSocketInstanceConfirmed?.(serverInstanceId);
 		return decision.restarted ? 'restart' : 'current';
 	}
 

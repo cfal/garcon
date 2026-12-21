@@ -36,7 +36,7 @@ Authority policy: explicit controller-side, per-executor opt-in to workspace-lev
 - Keep argument parsing, stdin, cwd resolution, receipt polling, and output-file writes where the CLI runs.
 - Keep retained remote terminals usable after controller restart without changing their process-lifetime guarantee.
 
-No CLI-specific controller-worker channel, traffic scheduler, generic HTTP proxy, controller-side CLI subprocess, durable forwarding queue, new mutation ledger, result cache, or automatic agent recovery. Per-chat CLI capabilities are separate work. Existing executor-aware ticket project inference is reused. Controller-interpreted provider-output commands keep their existing path and authorization rules.
+No CLI-specific controller-worker channel, traffic scheduler, generic HTTP proxy, controller-side CLI subprocess, durable forwarding queue, new mutation ledger, result cache, or automatic agent recovery. Per-chat CLI capabilities are separate work. Existing executor-aware ticket project inference is reused. Controller-interpreted provider-output commands keep their existing path and use the executor's Script rules.
 
 <a id="existing-behavior"></a>
 
@@ -240,26 +240,32 @@ An entirely unmodified CLI is not a safe target: it would interpret the gateway 
 
 ## Delegated Authority
 
-Controller-owned CLI permissions are Off, Global, Full, or Custom, edited in
-**Settings > Permissions**. Off is the default for a new executor and disables
-executor management. Global follows the rules and scope in **Remote CLI
-defaults**. Full allows ordinary workspace operations on all executors.
-Management remains a separate switch and defaults off. Custom resolves each
-rule against the CLI defaults, offers Global, Allow, and Deny for each rule, and
-defaults to this executor only. Legacy settings migrate missing or false
-`allowControllerCli` to Off and true to Full, and an explicit saved policy takes
-precedence over that flag. Grant changes neither require idleness nor replace
-the connector. Only the controller operator may change grants, and no CLI route
-can change another executor's grants or its own. Local uses the controller's
-verified private operator CLI and has no remote policy or management switch.
+Controller-owned CLI rules are Off, Read-only, Admin or Custom. Edit them from
+a remote executor's **Permissions** link under **Settings > Server >
+Executors**. Off is the built-in default for a new executor and disables
+executor administration. **Defaults** in the same settings sets what new
+executors receive. Read-only allows chat metadata, transcripts, ticket reads and
+schedule reads. Admin allows every action. Custom sets each action to Allow or
+Deny. Each choice is combined with a scope of **This executor only**, **Direct
+access to other executors** or **All executors with shared search**, and
+Custom defaults to this executor only. On the wire the scope is `this-executor`
+or `all-executors`, and the `workspace_read` rule is allowed only for **All
+executors with shared search**. Administration remains a separate switch and
+defaults off. Legacy settings without explicit rules read a missing or false
+`allowControllerCli` as Off and true as every action allowed on all executors,
+and an explicit saved policy takes precedence over that flag. Grant changes
+neither require idleness nor replace the connector. Only the controller operator
+may change grants, and no CLI route can change another executor's grants or its
+own. Local uses the controller's verified private operator CLI and has no
+remote policy or administration switch.
 
-Chat catalog and filtered search restrict candidates before computing totals or
-coverage. Cross-executor pages require both all-executor scope and the
-Workspace-wide reads rule. Legacy unscoped transcript and schedule collections
-have the same requirement, and the call is denied otherwise. Existing-chat
-operations check the current executor binding against the authenticated origin,
-including fork sources, parents, and handoff destinations. A nested operation
-needs its own grant even when its enclosing HTTP operation is allowlisted. An
+Chat catalogs and filtered search restrict candidates before computing totals
+or coverage. Cross-executor pages require the scope **All executors with
+shared search**. Legacy unscoped transcript and schedule collections have the
+same requirement, and the call is denied otherwise. Existing-chat operations
+check the current executor binding against the authenticated origin, including
+fork sources, parents, and handoff destinations. A nested operation needs its
+own grant even when its enclosing HTTP operation is allowlisted. An
 unavailable or unconfirmed policy denies and never falls back to Local or the
 previous grant.
 
@@ -340,8 +346,9 @@ boolean patch. Broad endpoint allowlisting never replaces nested payload validat
 
 The delegated settings read returns execution defaults only. A transcript-search
 toggle returns only the resulting search setting and settings version. The full
-preamble catalog requires All Executors and Workspace Read. Turn receipts retain
-their status and correlation IDs without Transcripts, but not agent output.
+preamble catalog requires the scope **All executors with shared search**. Turn
+receipts retain their status and correlation IDs without Transcripts, but not
+agent output.
 
 For `start` and `start-async`, the executor gateway forwards the same
 `POST /api/v1/chats/start` body as the controller's private listener accepts.
@@ -414,8 +421,9 @@ Browser automation forwards exactly `GET`, `POST`, and `DELETE`
 `/api/v1/browser/tabs` plus `POST /api/v1/browser/tabs/navigate`, `/control`,
 `/dialog`, and `/automate`, with ordinary workspace CLI authority
 (`management:false`) on bulk. All seven operations require the `Execution`
-grant and use the `Targeted` check. Under `ThisExecutor`, the dispatcher
-rejects any target other than the authenticated originating executor.
+grant and use the `Targeted` check. Under the scope **This executor only**, the
+dispatcher rejects any target other than the authenticated originating
+executor.
 The list is a short-pool read. Close, control,
 and dialog are short-pool mutations with a 30-second deadline. Open, navigate,
 and automate are long-pool mutations with a 120-second deadline, because they

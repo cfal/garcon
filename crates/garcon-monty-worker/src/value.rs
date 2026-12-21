@@ -71,7 +71,7 @@ fn read(v: ObjectRef<'_>, d: u32, left: &mut usize) -> Result<J, Code> {
     *left = left.checked_sub(1).ok_or(Code::DataLimit)?;
     let bad = Code::InvalidArgument;
     Ok(match v.type_name() {
-        "NoneType" if d == 0 => J::Null,
+        "NoneType" => J::Null,
         "bool" => J::Bool(v.as_bool().ok_or(bad)?),
         "int" => v.as_int().ok_or(bad)?.into(),
         "float" => serde_json::Number::from_f64(v.as_float().ok_or(bad)?)

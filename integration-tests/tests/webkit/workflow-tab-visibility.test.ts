@@ -8,38 +8,14 @@ import { withTimeout } from '../../support/deferred.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { type IntegrationFixture, type IntegrationFixtureOptions, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { requireCurrentWebBuild } from '../../support/web-build-gate.js';
+import { importAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions } from '../../support/workflow-browser-scenarios.js';
 import {
-  captureAndLaunchRemoteWorkflow,
-  fullscreenDetachesAndRestoresSource,
-  reloadRestoresVisibleSources,
-  remoteWorkflowBrowserOptions,
-} from '../../support/workflow-browser-scenarios.js';
-import {
-  LIVE_RUN_ID,
-  REVIEW_LOOP_NODES,
-  chatComposer,
-  closeDraft,
-  contentShot,
-  editorSurface,
-  expectGraphNotPainted,
-  expectServedWebBuild,
-  hitsOutsideGraph,
-  mockWorkflowAuthoring,
-  mockWorkflowRun,
-  openLiveRunById,
-  openNewWorkflow,
-  openWorkspace,
-  paintedGraph,
-  pixelDifference,
-  regionWithin,
-  runSimulation,
-  runSurface,
-  selectTab,
-  selectedNode,
-  showSimulationPane,
-  tabFor,
-  windowIdOf,
+  REVIEW_LOOP_NODES, chatComposer, editorSurface, expectGraphNotPainted, expectServedWebBuild,
+  hitsOutsideGraph, mockWorkflowAuthoring, openLiveRunById, openNewWorkflow, openWorkflowLibrary,
+  openWorkspace, paintedGraph, runSimulation, runSurface, selectTab, selectedNode, showSimulationPane,
+  sourceContent, tabFor, typeIntoSource,
 } from '../../support/workflow-browser.js';
+import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const ARTIFACTS = join(import.meta.dir, '..', '..', 'artifacts', 'webkit', 'workflow-tab-visibility');
 
@@ -78,153 +54,153 @@ async function saveArtifact(name: string, image: Buffer): Promise<void> {
   await writeFile(join(ARTIFACTS, `${name}.png`), image);
 }
 
-test('[fixture trace] WebKit stops painting a hidden simulation graph and restores its view', async () => {
+test('WebKit restores the graph camera and selection across rapid editor switches', async () => {
   await withWebKitPage('webkit-workflow-simulation', async (page, integration) => {
     await expectServedWebBuild(integration.garcon.baseUrl);
     await mockWorkflowAuthoring(page);
-    const chatSurface = await openWorkspace(page, integration);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    await graphSurface.locator('[data-workflow-node="op-fix-1"]').click();
-    const before = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    const windowId = await windowIdOf(page, graphId);
-    const graphRegion = await regionWithin(page, graphSurface.locator('[data-workflow-graph]'), windowId);
-    const withGraph = await contentShot(page, windowId);
-
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, before, graphSurface);
-    bunExpect(await hitsOutsideGraph(page, Object.values(before.nodes), graphId)).toBe(true);
+    await openWorkspace(page, integration);
+    const id = await openNewWorkflow(page);
+    const draft = editorSurface(page, id);
+    await runSimulation(draft);
+    const [selected, point] = Object.entries((await paintedGraph(page, draft, REVIEW_LOOP_NODES)).nodes)[0]!;
+    await page.mouse.click(point.x, point.y);
+    await expect.poll(() => selectedNode(draft)).toBe(selected);
+    const before = await paintedGraph(page, draft, REVIEW_LOOP_NODES);
+    await saveArtifact('simulation-visible', await draft.screenshot());
+    const editor = draft.getByRole('tab', { name: 'Editor', exact: true });
+    await editor.click();
+    await expectGraphNotPainted(page, before, draft);
+    await expect(sourceContent(draft)).toBeVisible();
+    await saveArtifact('editor-with-hidden-graph', await draft.screenshot());
+    await showSimulationPane(draft);
+    for (let round = 0; round < 4; round += 1) {
+      await editor.click();
+      await showSimulationPane(draft);
+    }
+    await expect.poll(async () => (await paintedGraph(page, draft, REVIEW_LOOP_NODES)).transform).toBe(before.transform);
+    bunExpect(await selectedNode(draft)).toBe(selected);
+    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
+    await page.keyboard.press('Escape');
+    await expect(draft).toHaveCount(0);
+    await expectGraphNotPainted(page, before, draft);
+    bunExpect(await hitsOutsideGraph(page, Object.values(before.nodes), id)).toBe(true);
     const composer = chatComposer(page);
     await composer.click();
     await page.keyboard.type('WebKit replacement input');
     await expect(composer).toHaveValue('WebKit replacement input');
-    const withHiddenGraph = await contentShot(page, windowId);
-    bunExpect(await pixelDifference(page, withGraph, withHiddenGraph, graphRegion)).toBeGreaterThan(500);
-
-    await selectTab(page, graphId);
-    const returned = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    bunExpect(returned.transform).toBe(before.transform);
-    bunExpect(await selectedNode(graphSurface)).toBe('op-fix-1');
-    for (let round = 0; round < 4; round += 1) {
-      await tabFor(page, chatSurface).click();
-      await tabFor(page, graphId).click();
-    }
-    const rapid = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    bunExpect(rapid.transform).toBe(before.transform);
-    await expect(page.locator('[data-workflow-graph] .svelte-flow')).toHaveCount(1);
-
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, before, graphSurface);
-    const hiddenAgain = await contentShot(page, windowId);
-    await closeDraft(page, graphId);
-    const closed = await contentShot(page, windowId);
-    bunExpect(await pixelDifference(page, hiddenAgain, closed)).toBe(0);
-    await saveArtifact('simulation-visible', withGraph);
-    await saveArtifact('replacement-with-hidden-graph', hiddenAgain);
-    await saveArtifact('replacement-after-graph-closed', closed);
   });
 }, 180_000);
 
-test('[fixture trace] WebKit keeps split panes independent and hides the graph only in its own pane', async () => {
+test('WebKit resizes the simulation split and stacks the controls on phones', async () => {
   await withWebKitPage('webkit-workflow-panes', async (page, integration) => {
     await mockWorkflowAuthoring(page);
-    const chatSurface = await openWorkspace(page, integration, 1600);
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    const chatWindow = await windowIdOf(page, graphId);
-    await page.locator(`[data-workspace-window-menu-trigger="${chatWindow}"]`).click();
-    await page.locator(`[data-workspace-window-menu="${chatWindow}"] [data-workspace-window-tab-action="move-new-right"]`).click();
-    await expect.poll(() => windowIdOf(page, graphId)).not.toBe(chatWindow);
-    const graphWindow = await windowIdOf(page, graphId);
-    await selectTab(page, chatSurface);
-    await expect(tabFor(page, chatSurface)).toHaveAttribute('aria-selected', 'true');
-    await showSimulationPane(graphSurface);
-    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
-    const fitted = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    const [firstId, firstPoint] = Object.entries(fitted.nodes)[0]!;
-    await page.mouse.click(firstPoint.x, firstPoint.y);
-    await expect.poll(() => selectedNode(graphSurface)).toBe(firstId);
-    const split = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-
-    const composer = chatComposer(page);
-    await composer.click();
-    await page.keyboard.type('WebKit other pane');
-    const unfocused = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    bunExpect(unfocused.transform).toBe(split.transform);
-    const [nodeId, point] = Object.entries(unfocused.nodes).find(([id]) => id !== firstId)!;
-    await page.mouse.click(point.x, point.y);
-    await expect.poll(() => selectedNode(graphSurface)).toBe(nodeId);
-
-    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
-    await expect(page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`)).toHaveAttribute('aria-label', 'Exit fullscreen');
-    await expectGraphNotPainted(page, unfocused, graphSurface);
-    bunExpect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
-    await page.locator(`[data-workspace-window-fullscreen="${chatWindow}"]`).click();
-    const restored = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    bunExpect(restored.transform).toBe(unfocused.transform);
-    bunExpect(await selectedNode(graphSurface)).toBe(nodeId);
-
-    await graphSurface.locator('[data-workflow-simulation-status]').click();
-    const coverId = await openNewWorkflow(page);
-    bunExpect(await windowIdOf(page, coverId)).toBe(graphWindow);
-    await expectGraphNotPainted(page, unfocused, graphSurface);
-    bunExpect(await hitsOutsideGraph(page, Object.values(unfocused.nodes), graphId)).toBe(true);
-    await composer.click();
-    await page.keyboard.type(' still typing');
-    await expect(composer).toHaveValue('WebKit other pane still typing');
-    await selectTab(page, graphId);
-    await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    bunExpect(await selectedNode(graphSurface)).toBe(nodeId);
-  });
-}, 180_000);
-
-test('[fixture run] WebKit hides a live run graph with its tab and on mobile panes', async () => {
-  await withWebKitPage('webkit-workflow-live', async (page, integration) => {
-    await mockWorkflowAuthoring(page);
-    await mockWorkflowRun(page);
-    const chatSurface = await openWorkspace(page, integration);
-    bunExpect(await page.locator('[data-workflow-sidebar], [data-workflow-new], [data-workflow-from-files-open], [data-workflow-import], [data-workflow-run-link], [data-workflow-library-open]').count()).toBe(0);
-    const runId = await openLiveRunById(page, LIVE_RUN_ID);
-    const run = runSurface(page, runId);
-    await expect(run.locator('[data-workflow-stop]')).toBeVisible();
-    await run.locator('[data-workflow-node="op-review-3"]').click();
-    const live = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    await tabFor(page, chatSurface).click();
-    await expectGraphNotPainted(page, live, run);
-    bunExpect(await hitsOutsideGraph(page, Object.values(live.nodes), runId)).toBe(true);
-    await selectTab(page, runId);
-    const liveBack = await paintedGraph(page, run, REVIEW_LOOP_NODES);
-    bunExpect(liveBack.transform).toBe(live.transform);
-    bunExpect(await selectedNode(run)).toBe('op-review-3');
-
-    const graphId = await openNewWorkflow(page);
-    const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    await graphSurface.locator('[data-workflow-node="op-fix-1"]').click();
-    await expect(graphSurface.locator('[data-workflow-stop], [data-workflow-live-actions]')).toHaveCount(0);
+    await openWorkspace(page, integration, 1600);
+    const draft = editorSurface(page, await openNewWorkflow(page));
+    await runSimulation(draft);
+    await expect(draft.locator('[data-workflow-stop], [data-workflow-live-actions]')).toHaveCount(0);
+    const divider = draft.getByRole('separator');
+    const simulation = draft.locator('[data-workflow-simulation]');
+    await expect(simulation).toHaveAttribute('data-workflow-simulation-layout', 'split');
+    const graph = simulation.locator('[data-workflow-simulation-graph]');
+    const width = async () => (await graph.boundingBox())!.width;
+    const initial = await width();
+    await divider.press('ArrowLeft');
+    await expect.poll(width).toBeLessThan(initial);
     await page.setViewportSize({ width: 390, height: 844 });
-    const panes = graphSurface.getByRole('tablist', { name: 'Workflow views' });
-    await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
-    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
-    const mobile = await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES);
-    await panes.getByRole('tab', { name: 'Source', exact: true }).click();
-    await expectGraphNotPainted(page, mobile, graphSurface);
-    await panes.getByRole('tab', { name: 'Simulation', exact: true }).click();
-    bunExpect((await paintedGraph(page, graphSurface, REVIEW_LOOP_NODES)).transform).toBe(mobile.transform);
-    bunExpect(await selectedNode(graphSurface)).toBe('op-fix-1');
+    await expect(simulation).toHaveAttribute('data-workflow-simulation-layout', 'stacked');
+    await expect(divider).toBeHidden();
+    await draft.getByRole('button', { name: 'Fit graph', exact: true }).click();
+    const mobile = await paintedGraph(page, draft, REVIEW_LOOP_NODES, 1);
+    const controls = (await simulation.locator('[data-workflow-simulation-controls]').boundingBox())!;
+    const bounds = (await graph.boundingBox())!;
+    bunExpect(controls.y).toBeGreaterThanOrEqual(bounds.y + bounds.height - 1);
+    await draft.getByRole('tab', { name: 'Editor', exact: true }).click();
+    await expectGraphNotPainted(page, mobile, draft);
+    await showSimulationPane(draft);
+    await paintedGraph(page, draft, REVIEW_LOOP_NODES, 1);
+    await page.setViewportSize({ width: 1600, height: 900 });
+    await expect(divider).toBeVisible();
+    await paintedGraph(page, draft, REVIEW_LOOP_NODES);
   });
 }, 180_000);
 
-test('[fixture run] WebKit reload restores the active editor and run with visible, editable sources', async () => {
-  await withWebKitPage('webkit-workflow-reload-sources', reloadRestoresVisibleSources);
+test('WebKit hides a real waiting run with its tab and restores the pinned source after reload', async () => {
+  await withWebKitPage('webkit-workflow-live', async (page, integration) => {
+    const chat = await openWorkspace(page, integration);
+    const name = 'Synthetic WebKit review';
+    const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"]
+workflow(name="${name}", run=run)`);
+    const { client, executionDirs } = integration;
+    const started = await startWorkflowWithoutBypass(client, {
+      source: await saveWorkflowSource(client, bundle, name), budget: {}, inputs: {},
+      target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: 'shell' },
+    });
+    const detail = await waitForRunDetail(integration, started.runId, value => value.pending.length === 1);
+    const operation = detail.pending[0]!.operationId;
+    const id = await openLiveRunById(page, started.runId);
+    const run = runSurface(page, id);
+    await expect(run.locator('[data-workflow-stop]')).toBeEnabled();
+    await run.locator(`[data-workflow-node="${operation}"]`).click();
+    const live = await paintedGraph(page, run, [operation]);
+    await selectTab(page, chat);
+    await expectGraphNotPainted(page, live, run);
+    bunExpect(await hitsOutsideGraph(page, Object.values(live.nodes), id)).toBe(true);
+    await selectTab(page, id);
+    await expect.poll(async () => (await paintedGraph(page, run, [operation])).transform).toBe(live.transform);
+    bunExpect(await selectedNode(run)).toBe(operation);
+    await run.getByRole('tab', { name: 'Pinned source', exact: true }).click();
+    await expect(sourceContent(run)).toContainText(name);
+    await expectGraphNotPainted(page, live, run);
+    await page.reload();
+    await expect(tabFor(page, chat)).toHaveAttribute('aria-selected', 'true');
+    await selectTab(page, id);
+    await expect(run.getByRole('tab', { name: 'Pinned source', exact: true })).toHaveAttribute('aria-selected', 'true');
+    await expect(sourceContent(run)).toContainText(name);
+    const pinned = sourceContent(run);
+    await expect(pinned).toHaveAttribute('aria-readonly', 'true');
+    await expect(pinned.locator('.cm-line')).toHaveText(bundle.files[bundle.entry].split('\n'));
+    await pinned.click();
+    await expect(pinned).toBeFocused();
+    await pinned.press('Backspace');
+    await page.keyboard.type('unexpected edit');
+    await expect(pinned.locator('.cm-line')).toHaveText(bundle.files[bundle.entry].split('\n'));
+    await run.getByRole('tab', { name: 'Trace', exact: true }).click();
+    await expect.poll(async () => (await paintedGraph(page, run, [operation])).transform).toBe(live.transform);
+    await expect.poll(() => selectedNode(run)).toBe(operation);
+    const actions = run.locator('[data-workflow-live-actions]');
+    await actions.getByRole('radio', { name: 'yes' }).check();
+    await actions.getByRole('button', { name: 'Record decision' }).click();
+    const done = await waitForRunDetail(integration, started.runId, value => value.run.status === 'completed');
+    bunExpect(done.result).toBe('yes');
+  });
 }, 180_000);
 
-test('[fixture trace] WebKit detaches a workflow source editor behind another fullscreen pane and restores it intact', async () => {
-  await withWebKitPage('webkit-workflow-fullscreen-sources', fullscreenDetachesAndRestoresSource);
+test('WebKit keeps draft edits through maximize, library navigation and reload', async () => {
+  await withWebKitPage('webkit-workflow-reload-sources', async (page, integration) => {
+    await openWorkspace(page, integration, 1600);
+    const draft = editorSurface(page, await openNewWorkflow(page));
+    const modal = page.getByRole('dialog').filter({ has: draft });
+    const width = async () => (await modal.boundingBox())!.width;
+    const original = await width();
+    await typeIntoSource(page, draft, '\nmarker = "before maximize"');
+    await modal.getByRole('button', { name: 'Maximize dialog' }).click();
+    await expect.poll(width).toBeGreaterThan(original);
+    await typeIntoSource(page, draft, '\nsecond = "while maximized"');
+    await modal.getByRole('button', { name: 'Restore dialog' }).click();
+    await expect.poll(width).toBe(original);
+    await modal.getByRole('button', { name: 'Open Workflows library' }).click();
+    await expect(draft).toHaveCount(0);
+    await expect(page.locator('[data-workflow-library-draft]')).toBeVisible();
+    await page.reload();
+    const library = await openWorkflowLibrary(page);
+    await library.locator('[data-workflow-library-draft]').click();
+    await expect(sourceContent(draft)).toContainText('before maximize');
+    await expect(sourceContent(draft)).toContainText('while maximized');
+    await typeIntoSource(page, draft, '\nthird = "after reload"');
+  });
 }, 180_000);
 
-test('[live run] WebKit captures remote workflow files and starts the pinned draft on that worker', async () => {
-  await withWebKitPage('webkit-workflow-remote-launch', captureAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions);
+test('WebKit imports a saved workflow and starts the pinned revision on its remote executor', async () => {
+  await withWebKitPage('webkit-workflow-remote-launch', importAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions);
 }, 180_000);

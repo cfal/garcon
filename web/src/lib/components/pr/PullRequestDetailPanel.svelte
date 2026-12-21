@@ -48,7 +48,7 @@
 	{#if entry}
 		<PullRequestHeader
 			pull={entry.pull}
-			repositoryName={pullRequests.repositoryLabel(entry.repositoryId)}
+			repositoryName={pullRequests.repositoryLabel}
 			{currentTime}
 			onRefresh={() => void pullRequests.loadDetail(true)}
 			{onClose}

@@ -6,22 +6,23 @@ use std::{
 use garcon_base::{event_loop::EventLoopSteps, log::Logger};
 use garcon_contract::workflows::{
     WorkflowAction, WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowRunOrigin,
+    WorkflowSettings,
 };
 use garcon_execution::managed_operation::ManagedForkPermissionPolicy;
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     records::{
         AttemptStatus, Checkpoint, CheckpointSource, CloseIntakeRequest, CommitOutcome,
-        NewOperation, OperationRecord, RunSnapshot,
+        NewOperation, OperationOrigin, OperationRecord, RunSnapshot,
     },
 };
 use garcon_workflows::Domain;
 use tokio::sync::SemaphorePermit;
 
 use super::{
-    super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target},
+    super::launch::{LaunchBatch, MAX_PROJECT_LOOKUPS, script_target, static_executors},
     PassEnd, WorkflowDriver,
-    attempt::Prepared,
+    attempt::{Prepared, Submission},
     blocked, diagnostic,
     evaluation::{ClosableIntake, Frontier, LiveJob, LiveReply},
     ports::LaunchCheck,
@@ -34,6 +35,8 @@ pub(super) const MAX_PREPARED_PER_PASS: usize = 64;
 
 enum PrepareError {
     PlanUnavailable,
+    InvocationUnavailable(String),
+    InvocationRefused(String),
     Unavailable(String),
     Blocked(WorkflowDiagnostic),
 }
@@ -46,10 +49,13 @@ impl From<WorkflowDiagnostic> for PrepareError {
 
 pub(super) struct RunContext {
     pub(super) run_id: String,
+    pending_bypass: BTreeMap<String, WorkflowSettings>,
+    pub(super) scheduled: bool,
+    pub(super) approved_scopes: Vec<garcon_contract::workflows::WorkflowSettings>,
     pub(super) snapshot: RunSnapshot,
     pub(super) version: u64,
+    pub(super) script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub(super) fork_permissions: ManagedForkPermissionPolicy,
-    pub(super) pr_review: bool,
 }
 
 impl RunContext {
@@ -62,8 +68,18 @@ pub(super) struct Candidate {
     pub(super) operation_id: String,
     action_id: String,
     pub(super) kind: WorkflowOperationKind,
-    data: WorkflowData,
+    pub(super) data: WorkflowData,
     fork_source: Option<String>,
+}
+
+fn invocation_data(origin: OperationOrigin, data: WorkflowData) -> WorkflowData {
+    match origin {
+        OperationOrigin::Program => data,
+        OperationOrigin::RunOnly => WorkflowData::from([(
+            "data".into(),
+            serde_json::Value::Object(data.into_iter().collect()),
+        )]),
+    }
 }
 
 impl Candidate {
@@ -72,7 +88,7 @@ impl Candidate {
             operation_id: record.id,
             action_id: record.action_id,
             kind: record.kind,
-            data: record.data,
+            data: invocation_data(record.origin, record.data),
             fork_source: record.fork_source,
         }
     }
@@ -157,6 +173,7 @@ impl WorkflowDriver {
             .launch_limit
             .saturating_sub(detail.summary.budget.launches_used);
         let job = LiveJob {
+            target: Some(detail.snapshot.target.clone()),
             domain: live_domain(run_id, &detail.snapshot),
             evaluator_version: detail.snapshot.evaluator_version.clone(),
             version,
@@ -223,6 +240,9 @@ impl WorkflowDriver {
         self.clear_deferred(run_id);
         let mut version = version;
         let mut admitted = Vec::new();
+        let terminal = commit
+            .as_ref()
+            .is_some_and(|commit| commit.terminal.is_some());
         if let Some(commit) = commit {
             let proposed = commit.operations.clone();
             match self.deps.journal.commit(run_id.to_owned(), commit).await {
@@ -230,6 +250,10 @@ impl WorkflowDriver {
                     version: committed,
                     admitted: ids,
                 }) => {
+                    if terminal {
+                        self.retire_observers(run_id);
+                        return PassEnd::Done;
+                    }
                     version = committed;
                     let ids: HashSet<String> = ids.into_iter().collect();
                     admitted = proposed
@@ -258,6 +282,30 @@ impl WorkflowDriver {
         if self.sealed() {
             return PassEnd::Done;
         }
+        let mut recorded_turn = false;
+        for (id, data) in pending
+            .iter()
+            .filter(|op| op.kind == WorkflowOperationKind::GetTurn)
+            .map(|op| (&op.id, &op.data))
+            .chain(
+                admitted
+                    .iter()
+                    .filter(|op| op.kind == WorkflowOperationKind::GetTurn)
+                    .map(|op| (&op.id, &op.data)),
+            )
+        {
+            if self.sealed() {
+                return PassEnd::Done;
+            }
+            match self.read_turn(run_id, version, id, data).await {
+                Some(PassEnd::Again) => recorded_turn = true,
+                Some(end) => return end,
+                None => {}
+            }
+        }
+        if recorded_turn {
+            return PassEnd::Again;
+        }
         let workspace = pending
             .iter()
             .filter(|operation| operation.kind == WorkflowOperationKind::Workspace)
@@ -276,16 +324,24 @@ impl WorkflowDriver {
         }
         let run = Rc::new(RunContext {
             run_id: run_id.to_owned(),
+            scheduled: detail.summary.origin != WorkflowRunOrigin::Manual,
+            approved_scopes: detail.approved_scopes,
+            pending_bypass: detail.pending_bypass,
             snapshot: detail.snapshot,
             version,
+            script_profile: if detail.summary.origin == WorkflowRunOrigin::Manual {
+                garcon_contract::script_permissions::ScriptTurnProfile::Interactive
+            } else {
+                garcon_contract::script_permissions::ScriptTurnProfile::Unattended
+            },
             fork_permissions: fork_permissions(&detail.summary.origin),
-            pr_review: matches!(detail.summary.origin, WorkflowRunOrigin::PullRequest { .. }),
         });
         let candidates: Vec<Candidate> = pending
             .into_iter()
             .filter(|operation| operation.kind.launches())
             .map(Candidate::from_record)
             .chain(admitted.into_iter().filter_map(Candidate::from_admitted))
+            .filter(|candidate| !run.pending_bypass.contains_key(&candidate.operation_id))
             .filter(|candidate| {
                 !self
                     .state
@@ -396,6 +452,7 @@ impl WorkflowDriver {
         let mut batch = LaunchBatch::new(&run.snapshot);
         let mut prepared = Vec::new();
         let mut plan_unavailable = false;
+        let mut offline = BTreeSet::new();
         let mut selection = EventLoopSteps::new("workflow admission selection");
         for candidate in candidates {
             if prepared.len() == limit {
@@ -410,19 +467,58 @@ impl WorkflowDriver {
             {
                 continue;
             }
+            if candidate.kind == WorkflowOperationKind::ResumeAgent {
+                prepared.push(Submission::Resume(candidate));
+                continue;
+            }
+            let id = candidate.operation_id.clone();
             let result = self.prepare(&run, &mut batch, candidate, signals).await;
             if self.deps.admission.generation() != generation {
                 return PassEnd::Again;
             }
+            if let Some(settings) = batch.pending_bypass.take() {
+                if run
+                    .pending_bypass
+                    .values()
+                    .any(|pending| pending == &settings)
+                {
+                    continue;
+                }
+                if let Err(error) = self
+                    .deps
+                    .journal
+                    .request_bypass(run.run_id.clone(), id, settings)
+                    .await
+                {
+                    return self.commit_refused(&run.run_id, run.version, &error).await;
+                }
+                return PassEnd::Again;
+            }
             match result {
-                Ok(Some(ready)) => prepared.push(ready),
+                Ok(Some(ready)) => prepared.push(Submission::Launch(Box::new(ready))),
                 Ok(None) => return PassEnd::Done,
                 Err(PrepareError::PlanUnavailable) => {
                     plan_unavailable = true;
-                    break;
+                }
+                Err(PrepareError::InvocationUnavailable(executor)) => {
+                    offline.insert(executor);
                 }
                 Err(PrepareError::Unavailable(executor)) => {
                     waiting.insert(executor);
+                }
+                Err(PrepareError::InvocationRefused(reason)) => {
+                    if self.sealed() {
+                        return PassEnd::Done;
+                    }
+                    return match self
+                        .deps
+                        .journal
+                        .refuse_launch(run.run_id.clone(), id, super::bounded(&reason))
+                        .await
+                    {
+                        Ok(()) => PassEnd::Again,
+                        Err(error) => self.commit_refused(&run.run_id, run.version, &error).await,
+                    };
                 }
                 Err(PrepareError::Blocked(diagnostic)) => {
                     return self.block(&run.run_id, run.version, diagnostic).await;
@@ -432,7 +528,7 @@ impl WorkflowDriver {
         if self.sealed() {
             return PassEnd::Done;
         }
-        if plan_unavailable || !waiting.is_empty() {
+        if plan_unavailable || !waiting.is_empty() || !offline.is_empty() {
             if !self.wait_unfenced(&run.run_id).await {
                 return PassEnd::Done;
             }
@@ -452,20 +548,21 @@ impl WorkflowDriver {
         if self.deps.admission.generation() != generation {
             return PassEnd::Again;
         }
-        if plan_unavailable {
-            return self.defer(
-                &run.run_id,
-                run.version,
-                Retry::Plan(run.snapshot.targets.executors.clone()),
-            );
-        }
         for ready in prepared {
             self.spawn_attempt(run.clone(), ready);
         }
-        if waiting.is_empty() {
+        if !plan_unavailable && waiting.is_empty() && offline.is_empty() {
             PassEnd::Done
         } else {
-            self.defer(&run.run_id, run.version, Retry::Scripts(waiting))
+            self.defer(
+                &run.run_id,
+                run.version,
+                Retry::Targets {
+                    plan: plan_unavailable.then(|| static_executors(&run.snapshot)),
+                    scripts: waiting,
+                    offline,
+                },
+            )
         }
     }
 
@@ -518,6 +615,9 @@ impl WorkflowDriver {
             .recheck(
                 batch,
                 &LaunchCheck {
+                    data: &candidate.data,
+                    scheduled: run.scheduled,
+                    approved_scopes: &run.approved_scopes,
                     run_id: &run.run_id,
                     action,
                     fork_source: source.as_ref().map(|checkpoint| &checkpoint.capture),
@@ -526,13 +626,23 @@ impl WorkflowDriver {
             .await
             .map_err(|error| {
                 if error.code == garcon_contract::error_codes::ErrorCode::EXECUTOR_UNAVAILABLE {
-                    return PrepareError::PlanUnavailable;
+                    return batch.invocation_executor.take().map_or(
+                        PrepareError::PlanUnavailable,
+                        PrepareError::InvocationUnavailable,
+                    );
                 }
                 if error.code
                     == garcon_contract::error_codes::ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE
                     && let Some(executor) = script_target(action, &run.snapshot.target)
+                        .map(str::to_owned)
+                        .or_else(|| batch.invocation_executor.take())
                 {
-                    return PrepareError::Unavailable(executor.to_owned());
+                    return PrepareError::Unavailable(executor);
+                }
+                if error.code == garcon_contract::error_codes::ErrorCode::VALIDATION_FAILED
+                    && batch.invocation_executor.is_some()
+                {
+                    return PrepareError::InvocationRefused(error.message);
                 }
                 PrepareError::Blocked(diagnostic("workflow-admission-refused", &error.message))
             })?;
@@ -583,7 +693,13 @@ fn confirmed_source(
                         attempt.chat_confirmed
                             && reservation.executor_id == capture.executor_id
                             && reservation.chat_id.as_deref() == Some(capture.chat_id.as_str())
-                            && reservation.turn_id == capture.source_turn_id
+                            && attempt.receipt.as_ref().map_or_else(
+                                || reservation.turn_id == capture.source_turn_id,
+                                |receipt| {
+                                    receipt.turn_id == capture.source_turn_id
+                                        && receipt.chat_id == capture.chat_id
+                                },
+                            )
                     }
                     None => true,
                 }
@@ -594,4 +710,27 @@ fn confirmed_source(
         ));
     }
     Ok(checkpoint)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn manual_input_cannot_replace_a_prompt_or_destination() {
+        let input = WorkflowData::from([
+            ("prompt".into(), json!("other")),
+            ("project".into(), json!("/other")),
+            ("label".into(), json!("added")),
+        ]);
+        assert_eq!(
+            invocation_data(OperationOrigin::Program, input.clone()),
+            input
+        );
+        assert_eq!(
+            invocation_data(OperationOrigin::RunOnly, input.clone()),
+            WorkflowData::from([("data".into(), json!(input))])
+        );
+    }
 }

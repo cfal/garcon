@@ -1,5 +1,4 @@
 #!/usr/bin/env bun
-import { watch } from 'node:fs';
 const cwd = process.cwd();
 const config = await Bun.file(`${cwd}/gh-fixture.json`).json();
 const args = process.argv.slice(2);
@@ -26,8 +25,6 @@ const pulls = (config.pulls ?? [defaultPull]).map(pull => ({
   labels: [], reviewRequests: [], checks: null,
   ...pull,
 }));
-const commentsFile = `${cwd}/gh-comments.json`;
-const readComments = async () => (await Bun.file(commentsFile).exists()) ? Bun.file(commentsFile).json() : (config.comments ?? []);
 const field = (name) => {
   for (let index = 0; index < args.length - 1; index++) {
     if ((args[index] === '-f' || args[index] === '-F') && args[index + 1].startsWith(`${name}=`)) return args[index + 1].slice(name.length + 1);
@@ -37,16 +34,6 @@ const field = (name) => {
 const print = (value) => console.log(JSON.stringify(value));
 const fail = (message) => { console.error(message); process.exit(1); };
 const findPull = (number) => pulls.find(pull => pull.number === Number(number)) ?? fail('GraphQL: Could not resolve to a PullRequest with the number.');
-const holdReply = async (name) => {
-  const release = `gh-${name}-release`;
-  const released = Promise.withResolvers();
-  const watcher = watch(cwd, (_event, filename) => { if (filename === release) released.resolve(); });
-  try {
-    await Bun.write(`${cwd}/gh-${name}-started`, 'ready');
-    if (!await Bun.file(`${cwd}/${release}`).exists()) await released.promise;
-  } finally { watcher.close(); }
-};
-
 const page = (values, cursor = Number(field('endCursor') ?? 0), limit = config.pageSize ?? 100) => ({
   nodes: values.slice(cursor, cursor + limit),
   pageInfo: config.incompleteConnection ? null : { hasNextPage: cursor + limit < values.length, endCursor: String(cursor + limit) },
@@ -63,60 +50,26 @@ if (command === 'auth') print({ hosts: { [host]: [{ active: true, state: 'succes
 else if (command === 'repo') print(repo);
 else if (command === 'api' && action === 'graphql') {
   const query = field('query') ?? '';
-  if (query === 'query{viewer{id login}}' && config.holdPostingActor) {
-    await holdReply('actor');
-  }
-  if (query.startsWith('mutation')) {
-    const comments = await readComments();
-    const comment = comments.find(entry => entry.id === field('id')) ?? fail('GraphQL: Could not resolve to a node with the global id.');
-    comment.isMinimized = true;
-    await Bun.write(commentsFile, JSON.stringify(comments));
-    print({ data: { minimizeComment: { minimizedComment: { isMinimized: true } } } });
-  } else if (query.includes('node(id:')) {
-    const comment = (await readComments()).find(entry => entry.id === field('id')) ?? fail('GraphQL: Could not resolve to a node with the global id.');
-    print({ data: { viewer: actor, node: { author: comment.author ?? actor, repository: comment.repository ?? repo } } });
-  } else if (query.includes('pullRequest(number:')) {
+  if (query.includes('pullRequest(number:')) {
     const pull = findPull(field('number'));
-    const readsComments = query.includes('comments(first:');
-    const reviewTarget = readsComments ? config.reviewTarget : undefined;
     let connections;
-    if (readsComments) {
-      const comments = (await readComments()).filter(comment => comment.number === pull.number);
-      connections = { comments: page(comments.map(({ number, ...comment }) => ({ author: actor, isMinimized: false, ...comment }))) };
-    } else if (query.includes('labels(first:')) {
+    if (query.includes('labels(first:')) {
       connections = { labels: page(pull.labels.map(name => ({ name }))) };
     } else {
       connections = { reviewRequests: page(pull.reviewRequests.map(reviewer => ({ requestedReviewer: { __typename: 'User', login: reviewer } }))) };
     }
-    const pullRequest = { number: reviewTarget?.number ?? pull.number, state: pull.state, headRefOid: pull.headRefOid, ...connections };
-    print({ data: { viewer: actor, repository: { ...repo, ...reviewTarget?.repository, pullRequest } } });
+    const pullRequest = { number: pull.number, state: pull.state, headRefOid: pull.headRefOid, ...connections };
+    print({ data: { viewer: actor, repository: { ...repo, pullRequest } } });
   } else if (query.includes('requested:search')) {
     const requested = pulls.filter(pull => pull.state === 'OPEN' && (pull.teamReviewRequested || pull.reviewRequests.includes(login))).map(pull => ({ number: pull.number }));
     print({ data: { viewer: actor, requested: { ...page(requested), issueCount: requested.length } } });
   } else {
-    if (config.holdListReply) {
-      await holdReply(config.holdListReply === 'replacement' ? 'replacement-list' : 'list');
-    }
     print({ data: {
       viewer: actor,
       repository: { ...repo,
         pullRequests: page(pulls.filter(pull => pull.state === 'OPEN').map(listPull)) },
     } });
   }
-} else if (command === 'api' && args.includes('POST')) {
-  if (config.commentRejection) fail(config.commentRejection);
-  const number = Number(/issues\/(\d+)\/comments/.exec(args.find(arg => arg.includes('/issues/')) ?? '')?.[1]);
-  findPull(number);
-  const comments = await readComments();
-  const id = `comment-${comments.length + 1}`;
-  const commentActor = config.commentAuthor ?? actor;
-  const url = `https://git.example.invalid/${owner}/${repository}/pull/${number}#issuecomment-${comments.length + 1}`;
-  comments.push({ id, url, number, body: await Bun.stdin.text(), author: commentActor });
-  await Bun.write(commentsFile, JSON.stringify(comments));
-  if (config.holdCommentReply) await holdReply('comment');
-  if (config.commentFailureAfterWrite) fail(config.commentFailureAfterWrite);
-  if (config.commentResponse !== undefined) process.stdout.write(config.commentResponse);
-  else print({ node_id: id, html_url: url, user: { node_id: commentActor.id, login: commentActor.login } });
 } else if (command === 'api') {
   if (config.commentsFail) fail('HTTP 403: forbidden');
   const pages = config.commentPages ?? [[{ id: 1, path: 'example.txt', line: 1, side: 'RIGHT', body: 'synthetic comment' }]];

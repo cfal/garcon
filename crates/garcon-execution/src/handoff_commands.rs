@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 use crate::{
     agent_handoff_command::{
         AgentHandoffReplayDisposition, PrepareHandoffCommand, agent_handoff_replay_disposition,
-        assert_agent_handoff_idle, prepare_agent_handoff_command,
+        assert_direct_handoff_idle, prepare_agent_handoff_command,
     },
     agent_handoff_service::{
         AgentHandoffService, DecideHandoffWork, HandoffDecisionGuard, HandoffPreparationInput,
@@ -418,7 +418,7 @@ impl HandoffCommands {
                 deadline,
             },
             &self.service,
-            session.queue.as_ref(),
+            self.coordinator.as_ref(),
             |target| {
                 assert_attachments_supported(
                     &CatalogCapabilities::new(session.directory.clone(), session.catalog.clone()),
@@ -721,7 +721,12 @@ impl PromptlessHandoffDecision {
             return Err(LockAborted.into());
         }
         let Some(id) = &self.queue_entry else {
-            return Ok(assert_agent_handoff_idle(control, false)?);
+            return Ok(assert_direct_handoff_idle(
+                control,
+                false,
+                self.coordinator.managed_observer().as_deref(),
+                &self.chat,
+            )?);
         };
         let entry = next_queued_turn(control)
             .filter(|entry| &entry.id == id)

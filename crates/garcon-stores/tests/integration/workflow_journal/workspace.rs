@@ -2,9 +2,8 @@ use garcon_contract::{
     chat_id::ChatId,
     workflow_workspace::{
         WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID,
-        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_SEND_ACTION_ID,
-        WORKFLOW_STOP_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage,
-        WorkflowWorkspaceResult,
+        WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID,
+        WorkflowPage, WorkflowWorkspaceResult,
     },
 };
 use garcon_stores::workflows::records::{
@@ -128,12 +127,18 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
     harness.commit(vec![admission.clone()]);
     let mut reserved = reservation("admitted");
     reserved.chat_id = Some(CHAT.into());
-    harness
+    let ClaimOutcome::Claimed { attempt } = harness
         .block(harness.journal.claim(ClaimRequest {
             run_id: RUN.into(),
             operation_id: admission.id.clone(),
             reservation: reserved.clone(),
         }))
+        .unwrap()
+    else {
+        panic!("claim")
+    };
+    harness
+        .block(harness.journal.reserve_turn(attempt.clone()))
         .unwrap();
     let settle = |turn: &str, checkpoint| {
         harness.block(harness.journal.settle(SettleRequest {
@@ -142,7 +147,7 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
             attempt: 1,
             outcome: AttemptOutcome::Settled {
                 settlement: Settlement::Succeeded {
-                    result: json!({"chatId":CHAT,"turnId":turn}),
+                    result: json!({"chatId":CHAT,"turnId":turn,"delivery":"started","kind":"chat","receiptId":reserved.request_id}),
                     checkpoint,
                 },
             },
@@ -152,14 +157,6 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
         kind(settle(&reserved.turn_id, None)),
         WorkflowStoreErrorKind::Invalid
     );
-    harness
-        .block(harness.journal.confirm_link(ConfirmLinkRequest {
-            run_id: RUN.into(),
-            operation_id: admission.id.clone(),
-            attempt: 1,
-            chat_id: CHAT.into(),
-        }))
-        .unwrap();
     assert_eq!(
         kind(settle("another-turn", None)),
         WorkflowStoreErrorKind::Invalid
@@ -168,11 +165,39 @@ fn agent_admission_only_requires_an_exact_confirmed_turn() {
         kind(settle(&reserved.turn_id, Some(capture(CHAT)))),
         WorkflowStoreErrorKind::Invalid
     );
+    let before = harness.journal.revision();
+    let receipt: garcon_contract::workflows::WorkflowTurnReceipt = serde_json::from_value(json!({
+        "chatId": CHAT, "turnId": reserved.turn_id, "delivery": "started",
+        "kind": "chat", "receiptId": reserved.request_id
+    }))
+    .unwrap();
+    let mut wrong = receipt.clone();
+    wrong.turn_id = "another-turn".into();
+    assert_eq!(
+        kind(harness.block(harness.journal.confirm_turn(attempt.clone(), wrong))),
+        WorkflowStoreErrorKind::Invalid
+    );
+    assert_eq!(harness.journal.revision(), before);
+    harness
+        .block(harness.journal.confirm_turn(attempt, receipt))
+        .unwrap();
+    assert_eq!(harness.journal.revision(), before + 1);
+    let events = harness
+        .block(harness.journal.events(RUN.into(), None))
+        .unwrap()
+        .events;
+    assert!(matches!(
+        events[events.len() - 2].event,
+        JournalEventKind::TurnConfirmed { .. }
+    ));
+    assert!(matches!(
+        events.last().unwrap().event,
+        JournalEventKind::Succeeded { .. }
+    ));
     assert!(matches!(
         settle(&reserved.turn_id, None).unwrap(),
-        SettleOutcome::Recorded {
-            checkpoint_id: None,
-            ..
+        SettleOutcome::AlreadySettled {
+            status: AttemptStatus::Succeeded
         }
     ));
     let version = harness.version();
@@ -343,20 +368,22 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
     let dir = tempfile::tempdir().unwrap();
     let harness = Harness::open(dir.path());
     harness.start(1);
-    let resume = |sequence| {
+    let schedule = |sequence| {
         host(
             sequence,
-            WORKFLOW_RESUME_ACTION_ID,
-            json!({"kind":"resumeAgent", "chatId":CHAT, "prompt":"Continue."}),
+            WORKFLOW_SCHEDULE_ACTION_ID,
+            json!({"kind":"schedulePrompt", "chatId":CHAT, "schedule":{
+                "first_run":{"type":"after","minutes":5}, "busy":"skip", "body":"Follow up."
+            }}),
         )
     };
-    let (first, second) = (resume(0), resume(1));
-    let send = host(
+    let (first, second) = (schedule(0), schedule(1));
+    let listing = host(
         2,
-        WORKFLOW_SEND_ACTION_ID,
-        json!({"kind":"sendMessage", "recipients":[CHAT], "body":"Note."}),
+        WORKFLOW_LIST_CHATS_ACTION_ID,
+        json!({"kind":"listChats", "limit":1, "offset":0}),
     );
-    harness.commit(vec![first.clone(), second.clone(), send.clone()]);
+    harness.commit(vec![first.clone(), second.clone(), listing.clone()]);
     let claim = |operation: &NewOperation, expected_action_id| {
         harness.block(harness.journal.claim_workspace(
             RUN.into(),
@@ -372,9 +399,9 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
     };
     let before = page();
     for (operation, action) in [
-        (&first, WORKFLOW_SCHEDULE_ACTION_ID),
-        (&first, WORKFLOW_SEND_ACTION_ID),
-        (&send, WORKFLOW_LIST_CHATS_ACTION_ID),
+        (&first, WORKFLOW_STOP_ACTION_ID),
+        (&first, WORKFLOW_LIST_CHATS_ACTION_ID),
+        (&listing, WORKFLOW_STOP_ACTION_ID),
     ] {
         assert_eq!(
             kind(claim(operation, action)),
@@ -383,22 +410,26 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
         assert_eq!(page(), before);
     }
 
-    assert!(matches!(claim(&first, WORKFLOW_RESUME_ACTION_ID).unwrap(),
-        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1));
+    assert!(
+        matches!(claim(&first, WORKFLOW_SCHEDULE_ACTION_ID).unwrap(),
+        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1)
+    );
     assert_eq!(
-        kind(claim(&first, WORKFLOW_RESUME_ACTION_ID)),
+        kind(claim(&first, WORKFLOW_SCHEDULE_ACTION_ID)),
         WorkflowStoreErrorKind::Conflict
     );
     assert_eq!(
-        claim(&second, WORKFLOW_RESUME_ACTION_ID).unwrap(),
+        claim(&second, WORKFLOW_SCHEDULE_ACTION_ID).unwrap(),
         WorkspaceClaimOutcome::BudgetLimited
     );
     assert_eq!(
         harness.status(&second.id),
         WorkflowOperationStatus::BudgetLimited
     );
-    assert!(matches!(claim(&send, WORKFLOW_SEND_ACTION_ID).unwrap(),
-        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1));
+    assert!(
+        matches!(claim(&listing, WORKFLOW_LIST_CHATS_ACTION_ID).unwrap(),
+        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1)
+    );
     let final_page = page();
     assert_eq!(final_page.detail.summary.budget.launches_used, 1);
     let attempts: Vec<_> = final_page
@@ -427,7 +458,7 @@ fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
     harness.commit(vec![first.clone(), second.clone()]);
     let mut captured = capture(CHAT);
     captured.executor_id = "captured-executor".into();
-    let settle = |operation_id: &str, checkpoint| {
+    let settle = |harness: &Harness, operation_id: &str, checkpoint| {
         harness.block(
             harness
                 .journal
@@ -451,12 +482,12 @@ fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
         ))
         .unwrap();
     assert_eq!(
-        kind(settle(&first.id, None)),
+        kind(settle(&harness, &first.id, None)),
         WorkflowStoreErrorKind::Invalid
     );
     let id = checkpoint_id(&first.id, 1);
     assert_eq!(
-        settle(&first.id, Some(captured.clone())).unwrap(),
+        settle(&harness, &first.id, Some(captured.clone())).unwrap(),
         SettleOutcome::Recorded {
             version: harness.version(),
             checkpoint_id: Some(id.clone())
@@ -470,6 +501,10 @@ fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
             .capture,
         captured
     );
+    assert!(harness.journal.references_executor("captured-executor"));
+    assert!(harness.journal.references_chat(CHAT));
+    harness.close();
+    let harness = Harness::open(dir.path());
     assert!(harness.journal.references_executor("captured-executor"));
     assert!(harness.journal.references_chat(CHAT));
     let mut fork = operation(&[], 2, "review", WorkflowOperationKind::Fork);
@@ -489,13 +524,8 @@ fn external_point_capture_is_exact_and_stop_fences_new_checkpoints() {
         }))
         .unwrap();
     assert!(stopped.result.claimed.is_empty());
-    assert!(
-        !harness
-            .block(harness.journal.blocks_pr_trigger_claim(RUN.into()))
-            .unwrap()
-    );
     assert_eq!(
-        settle(&second.id, Some(captured)).unwrap(),
+        settle(&harness, &second.id, Some(captured)).unwrap(),
         SettleOutcome::RecordedLate
     );
     let late_id = checkpoint_id(&second.id, 1);

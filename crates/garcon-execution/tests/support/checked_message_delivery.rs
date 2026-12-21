@@ -1,5 +1,3 @@
-use std::collections::BTreeMap;
-
 use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_chats::{
@@ -7,21 +5,17 @@ use garcon_chats::{
         AgentCommandNotice, AgentCommandNotices, ServerControlDisposition, ServerControlInput,
     },
     inter_agent_message_controller::{
-        CheckedMessage, CheckedMessageGuards, CheckedMessageOrigin, InterAgentControlOffer,
-        InterAgentMessageAdoption, InterAgentMessageController, InterAgentMessageControllerOptions,
-        InterAgentMessageExecution, WorkflowMessageCheck,
+        CheckedMessage, CheckedMessageOrigin, InterAgentControlOffer, InterAgentMessageAdoption,
+        InterAgentMessageController, InterAgentMessageControllerOptions,
+        InterAgentMessageExecution,
     },
 };
 use garcon_contract::{
     chat_id::ChatId,
     script_result::{ScriptMessageEffect, ScriptMessageEffectStatus},
     transcript_notice_details::{InterAgentMessageFailureReason, InterAgentMessageResult},
-    workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult},
 };
-use garcon_execution::{
-    agent_command_ports::AgentCommandQueue, types::ChatExecutionCommands,
-    workflow_control::WorkflowControlCheck,
-};
+use garcon_execution::agent_command_ports::AgentCommandQueue;
 use garcon_interface::domain_error::as_domain_error;
 use garcon_interface::resources::ExecutorResult;
 use garcon_ledger::{
@@ -31,7 +25,6 @@ use garcon_ledger::{
         WritablePinError,
     },
 };
-use tokio::sync::Notify;
 
 use super::{
     CHAT, CancellationToken, Cell, Duration, ErrorCode, KeyedLock, LocalSet, Rc, TIME, VIEW,
@@ -45,39 +38,6 @@ fn input() -> ServerControlInput {
         created_at: TIME.into(),
         receipt: None,
     }
-}
-
-pub(crate) async fn queued_workflow_launch_check(
-    chat: &ChatId,
-    view: TranscriptViewId,
-    check: WorkflowMessageCheck,
-) -> WorkflowControlCheck {
-    let (execution, _) = fixture("checked-not-steerable");
-    let active = execution
-        .reserve_direct_turn(chat, &identity("first"))
-        .unwrap();
-    let admitted = AgentCommandQueue(execution.clone())
-        .offer_checked_message(
-            chat,
-            ServerControlInput {
-                transcript_view_id: view,
-                ..input()
-            },
-            &CancellationToken::new(),
-            1000.0,
-            CheckedMessageGuards {
-                admission: Rc::new(|| true),
-                workflow: Some(check),
-            },
-        )
-        .await
-        .unwrap();
-    assert_eq!(admitted, ServerControlDisposition::Queued);
-    let mut control = execution.read_chat_execution_control(chat).await.unwrap();
-    let guard = control.control_entries.remove(0).workflow_guard.unwrap();
-    execution.begin_shutdown();
-    execution.release_direct_turn(&active).await.unwrap();
-    guard
 }
 
 #[tokio::test]
@@ -103,7 +63,7 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
                 }
                 let disposition = tokio::time::timeout(Duration::from_secs(1),
                     adapter.offer_checked_message(CHAT, input(), &signal, 1000.0,
-                        CheckedMessageGuards { admission: Rc::new(|| true), workflow: None }))
+                        Rc::new(|| true)))
                     .await.unwrap().unwrap();
                 assert_eq!(disposition, ServerControlDisposition::Queued);
                 assert!(execution.owns_execution(CHAT));
@@ -124,153 +84,67 @@ async fn checked_send_queues_immediately_on_a_long_turn_or_manual_pause() {
 }
 
 #[tokio::test]
-async fn paused_workflow_send_waits_out_run_fence_and_only_delivers_if_still_current() {
-    LocalSet::new().run_until(async {
-        for (revoked, target_changed) in [(false, false), (true, false), (false, true)] {
-            let (execution, ports) = fixture("checked-not-steerable");
-            let chat = ChatId::parse_str("1700000000000001").unwrap();
-            let active = execution.reserve_direct_turn(&chat, &identity("first")).unwrap();
-            let transient = Rc::new(Cell::new(false));
-            let target_current = Rc::new(Cell::new(true));
-            let cancelled = CancellationToken::new();
-            let entered = Rc::new(Notify::new());
-            let released = Rc::new(Notify::new());
-            let guard = WorkflowMessageCheck::new(
-                chat.clone(),
-                transcript_view_id(VIEW).unwrap(),
-                {
-                    let cancelled = cancelled.clone();
-                    let target_current = target_current.clone();
-                    move || !cancelled.is_cancelled() && target_current.get()
-                },
-            ).with_fence_wait(Rc::new({
-                let transient = transient.clone();
-                let entered = entered.clone();
-                let released = released.clone();
-                let cancelled = cancelled.clone();
-                move || -> Option<LocalBoxFuture<'static, ()>> {
-                    if !transient.get() {
-                        return None;
-                    }
-                    let entered = entered.clone();
-                    let released = released.clone();
-                    let cancelled = cancelled.clone();
-                    Some(Box::pin(async move {
-                        entered.notify_one();
-                        tokio::select! {
-                            () = released.notified() => {},
-                            () = cancelled.cancelled() => {},
-                        }
-                    }))
-                }
-            }));
-            let adapter = AgentCommandQueue(execution.clone());
-            let signal = CancellationToken::new();
-            let offer = || adapter.offer_checked_message(&chat, input(), &signal, 1000.0, CheckedMessageGuards {
-                admission: Rc::new({
-                    let transient = transient.clone();
-                    move || !transient.get()
-                }),
-                workflow: Some(guard.clone()),
-            });
-            assert_eq!(offer().await.unwrap(), ServerControlDisposition::Queued);
-            let pause = execution.pause_chat_queue(&chat).await.unwrap().pause.unwrap();
-            execution.release_direct_turn(&active).await.unwrap();
-            transient.set(true);
-            execution.resume_chat_queue(&chat, &pause.id).await.unwrap();
-            let mut drain = Box::pin(execution.trigger_drain(&chat));
-            tokio::time::timeout(Duration::from_secs(3), async {
-                tokio::select! {
-                    result = &mut drain => panic!("The drain settled before fence resolution: {result:?}"),
-                    () = entered.notified() => {},
-                }
-                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
-                assert_eq!(pending.control_entries.len(), 1);
-                assert!(ports.effects.borrow().is_empty());
-                ports.selection_lock.run_exclusive(&format!("chat:{chat}"), || async {}, None).await.unwrap();
-                assert!(offer().await.is_err());
-                if revoked {
-                    cancelled.cancel();
-                } else {
-                    target_current.set(!target_changed);
-                    transient.set(false);
-                    released.notify_one();
-                }
-                ports.released.notify_one();
-                drain.await.unwrap();
-            }).await.unwrap();
-            assert!(execution.read_chat_execution_control(&chat).await.unwrap().control_entries.is_empty());
-            let effects = ports.effects.borrow();
-            if revoked || target_changed {
-                assert!(effects.is_empty(), "{effects:?}");
-            } else {
-                assert!(matches!(&effects[..], [receipt, delivery] if receipt[0] == "receipt" && delivery[0] == "run"));
-            }
-        }
-    }).await;
-}
-
-#[tokio::test]
-async fn guarded_queue_survives_admission_end_but_not_workflow_stop_or_target_change() {
+async fn checked_chat_message_requires_current_admission_only_until_queued() {
     LocalSet::new()
         .run_until(async {
-            for (stop, target_changed) in [(false, false), (true, false), (false, true)] {
-                let (execution, ports) = fixture("checked-not-steerable");
-                let chat = ChatId::parse_str("1700000000000001").unwrap();
-                let active = execution.reserve_direct_turn(&chat, &identity("first")).unwrap();
-                let invocation = CancellationToken::new();
-                let stopped = CancellationToken::new();
-                let target_current = Rc::new(Cell::new(true));
-                let message = input();
-                let guard = WorkflowMessageCheck::new(
-                    chat.clone(),
-                    message.transcript_view_id.clone(),
-                    {
-                        let stopped = stopped.clone();
-                        let target_current = target_current.clone();
-                        move || !stopped.is_cancelled() && target_current.get()
-                    },
-                );
-                let disposition = AgentCommandQueue(execution.clone())
-                    .offer_checked_message(
-                        &chat,
-                        message,
-                        &invocation,
-                        1000.0,
-                        CheckedMessageGuards {
-                            admission: Rc::new({
-                                let invocation = invocation.clone();
-                                move || !invocation.is_cancelled()
-                            }),
-                            workflow: Some(guard),
-                        },
-                    )
+            let (execution, ports) = fixture("checked-not-steerable");
+            let chat = super::coordinator_chat_id();
+            let active = execution
+                .reserve_direct_turn(&chat, &identity("first"))
+                .unwrap();
+            let invocation = CancellationToken::new();
+            let adapter = AgentCommandQueue(execution.clone());
+            assert!(
+                adapter
+                    .offer_checked_message(&chat, input(), &invocation, 1000.0, Rc::new(|| false))
                     .await
-                    .unwrap();
-                assert_eq!(disposition, ServerControlDisposition::Queued);
-                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
-                assert!(matches!(&pending.control_entries[..], [entry]
-                    if entry.workflow_guard.is_some() && entry.script_guard.is_none()));
-                invocation.cancel();
-                if stop {
-                    stopped.cancel();
-                }
-                if target_changed {
-                    target_current.set(false);
-                }
-                ports.released.notify_one();
-                tokio::time::timeout(Duration::from_secs(3), execution.release_direct_turn(&active))
-                    .await.unwrap().unwrap();
-                let pending = execution.read_chat_execution_control(&chat).await.unwrap();
-                assert!(pending.control_entries.is_empty());
-                let effects = ports.effects.borrow();
-                if stop || target_changed {
-                    assert!(effects.is_empty(), "{effects:?}");
-                } else {
-                    assert!(matches!(&effects[..], [receipt, run]
-                        if receipt[0] == "receipt" && run[0] == "run" && run[1] == "Synthetic check"));
-                }
-            }
+                    .is_err()
+            );
+            assert!(
+                execution
+                    .read_chat_execution_control(&chat)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .is_empty()
+            );
+            let disposition = adapter
+                .offer_checked_message(
+                    &chat,
+                    input(),
+                    &invocation,
+                    1000.0,
+                    Rc::new({
+                        let invocation = invocation.clone();
+                        move || !invocation.is_cancelled()
+                    }),
+                )
+                .await
+                .unwrap();
+            assert_eq!(disposition, ServerControlDisposition::Queued);
+            let pending = execution.read_chat_execution_control(&chat).await.unwrap();
+            assert!(
+                matches!(&pending.control_entries[..], [entry] if entry.script_guard.is_none())
+            );
+            invocation.cancel();
+            ports.released.notify_one();
+            tokio::time::timeout(
+                Duration::from_secs(3),
+                execution.release_direct_turn(&active),
+            )
+            .await
+            .unwrap()
+            .unwrap();
+            assert!(
+                execution
+                    .read_chat_execution_control(&chat)
+                    .await
+                    .unwrap()
+                    .control_entries
+                    .is_empty()
+            );
+            assert!(matches!(&ports.effects.borrow()[..], [receipt, run]
+                if receipt[0] == "receipt" && run[0] == "run" && run[1] == "Synthetic check"));
         })
         .await;
 }
@@ -404,25 +278,13 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
                 on_error: None,
                 tasks: Default::default(),
             });
-            let guards: BTreeMap<_, _> = recipients
-                .iter()
-                .map(|chat| {
-                    (
-                        chat.clone(),
-                        WorkflowMessageCheck::new(
-                            chat.clone(),
-                            transcript_view_id(VIEW).unwrap(),
-                            || true,
-                        ),
-                    )
-                })
-                .collect();
+            let sender = ChatId::parse_str("1700000000000003").unwrap();
             let results = messages
                 .send_checked(
                     CheckedMessage {
-                        origin: CheckedMessageOrigin::Workflow {
-                            run_id: "run-00000000000000000000000000000001",
-                            guards: &guards,
+                        origin: CheckedMessageOrigin::Chat {
+                            chat_id: &sender,
+                            hide_sender: false,
                         },
                         recipients: &recipients,
                         body: "Synthetic fanout",
@@ -451,18 +313,7 @@ async fn checked_fanout_preserves_unknown_steer_and_does_not_attempt_remaining_t
             assert_eq!(effects[0].reason.as_deref(), Some("delivery-unknown"));
             assert_eq!(effects[1].status, ScriptMessageEffectStatus::Rejected);
             assert_eq!(effects[1].reason.as_deref(), Some("not-attempted"));
-            let result = WorkflowWorkspaceResult::SendMessage {
-                recipients: effects,
-            };
-            assert!(result.has_uncertain_effect());
-            assert!(
-                WorkflowWorkspaceCall::SendMessage {
-                    recipients: recipients.to_vec(),
-                    body: "Synthetic fanout".into(),
-                }
-                .accepts(&result)
-            );
-            assert_eq!(views.adoptions.get(), 0);
+            assert_eq!(views.adoptions.get(), 1);
             assert_eq!(views.notices.get(), 0);
             assert_eq!(*ports.effects.borrow(), [json!(["steer"])]);
             for id in &recipients {

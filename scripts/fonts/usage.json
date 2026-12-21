@@ -1444,96 +1444,6 @@
       "text": "<span class=\"shrink-0 tabular-nums\">{reference}</span>"
     },
     {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 117,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_repository()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 118,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_executor()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 119,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_auto_review()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 120,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_reviewer()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 121,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_posting()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 122,
-      "text": "<th class=\"px-3 py-2 font-medium\">{m.pull_request_repository_column_last_scan()}</th>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 133,
-      "text": "<p class=\"break-words font-medium text-foreground\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoriesPanel.svelte",
-      "line": 244,
-      "text": "<h3 class=\"text-sm font-medium text-foreground\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoryDialog.svelte",
-      "line": 193,
-      "text": "<p class=\"truncate text-sm font-medium\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoryDialog.svelte",
-      "line": 227,
-      "text": "<p class=\"text-sm font-medium text-foreground\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoryDialog.svelte",
-      "line": 274,
-      "text": "<summary class=\"cursor-pointer text-sm font-medium\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestRepositoryDialog.svelte",
-      "line": 318,
-      "text": "<label class=\"flex items-start gap-2 text-sm font-medium text-foreground\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewChip.svelte",
-      "line": 10,
-      "text": "'inline-flex shrink-0 items-center rounded-full border px-1.5 py-px text-[11px] leading-4 font-medium',"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewTab.svelte",
-      "line": 95,
-      "text": "class=\"inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none\""
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewTab.svelte",
-      "line": 105,
-      "text": "class=\"inline-flex items-center gap-1.5 rounded-md bg-primary px-2.5 py-1.5 text-xs font-medium text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60\""
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewTab.svelte",
-      "line": 124,
-      "text": "class=\"inline-flex items-center gap-1.5 rounded-md border border-border px-2.5 py-1.5 text-xs font-medium text-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60\""
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewTab.svelte",
-      "line": 135,
-      "text": "'inline-flex items-center gap-1.5 rounded-md px-2.5 py-1.5 text-xs font-medium focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:opacity-60',"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestReviewTab.svelte",
-      "line": 220,
-      "text": "<h3 class=\"mb-1 text-xs font-medium text-muted-foreground\">"
-    },
-    {
       "file": "web/src/lib/components/pr/PullRequestThread.svelte",
       "line": 43,
       "text": "class=\"inline-flex flex-shrink-0 items-center gap-1 rounded bg-muted px-1.5 py-0.5 text-[10px] font-medium\""
@@ -1572,16 +1482,6 @@
       "file": "web/src/lib/components/pr/PullRequestsPanel.svelte",
       "line": 127,
       "text": "<h2 class=\"min-w-0 truncate text-base font-semibold text-foreground\">"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestsPanel.svelte",
-      "line": 170,
-      "text": "<p class=\"text-sm font-medium text-foreground\">{m.pull_request_inbox_empty_title()}</p>"
-    },
-    {
-      "file": "web/src/lib/components/pr/PullRequestsPanel.svelte",
-      "line": 174,
-      "text": "class=\"mt-2 rounded-md bg-primary px-3 py-1.5 text-sm font-medium text-primary-foreground hover:bg-primary/90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none\""
     },
     {
       "file": "web/src/lib/components/pr/PullRequestsPanel.svelte",
@@ -2012,11 +1912,6 @@
       "file": "web/src/lib/components/settings/GitHubCliSettingsCard.svelte",
       "line": 66,
       "text": "<div class=\"text-sm font-medium text-foreground\">{m.settings_gh_title()}</div>"
-    },
-    {
-      "file": "web/src/lib/components/settings/GitHubRepositoriesSettingsSection.svelte",
-      "line": 29,
-      "text": "<h3 id=\"github-repositories-title\" class=\"text-sm font-medium text-foreground\">"
     },
     {
       "file": "web/src/lib/components/settings/HiddenBashCommandsSettingsCard.svelte",

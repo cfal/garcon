@@ -9,7 +9,7 @@ use garcon_contract::{
     agent_execution::AgentCredentialReference,
     error_codes::ErrorCode,
     executors::ExecutorError,
-    script_permissions::{CliDefaults, CliPermissionKey, CliPermissions, EffectiveCliPermissions},
+    script_permissions::{CliDefaults, CliPermissions, EffectiveCliPermissions},
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -91,7 +91,10 @@ impl ExecutorManager {
                     config.allow_controller_cli = false;
                     config.allow_executor_management = false;
                     config.cli_permissions = CliPermissions::default();
-                    config.script_limits = Default::default();
+                    config.script =
+                        garcon_contract::script_permissions::ExecutorScriptRules::preset(|_| {
+                            garcon_contract::script_permissions::ScriptPermissionValue::Deny
+                        });
                 }
                 (config.id.clone(), config)
             })
@@ -556,10 +559,6 @@ fn effective_cli_permissions(
     manager: &ExecutorManager,
     entry: &ManagedRemote,
 ) -> Result<EffectiveCliPermissions, DomainError> {
-    let defaults = match manager.cli_settings.borrow().as_ref() {
-        Some(settings) => settings.cli_defaults().ok_or_else(cli_access_denied)?,
-        None => CliDefaults::default(),
-    };
     if !manager.config.is_durable(&entry.id) {
         return Err(cli_access_denied());
     }
@@ -577,12 +576,8 @@ fn effective_cli_permissions(
     }
     let permissions = config
         .cli_permissions
-        .resolve(&defaults, config.allow_executor_management);
-    if !permissions.allows_management
-        && !CliPermissionKey::ALL
-            .iter()
-            .any(|key| permissions.allows(*key))
-    {
+        .resolve(&CliDefaults::default(), config.allow_executor_management);
+    if !permissions.has_actions() {
         return Err(cli_access_denied());
     }
     Ok(permissions)

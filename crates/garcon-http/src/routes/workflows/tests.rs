@@ -9,10 +9,10 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        SidebarAttemptLink, WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation,
-        WorkflowRunOrigin, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowSidebarAttention,
-        WorkflowSidebarResponse, WorkflowSidebarRun, WorkflowSimulationKind,
-        WorkflowSimulationStatus,
+        SidebarAttemptLink, WorkflowBudget, WorkflowBudgetUsage, WorkflowBundle,
+        WorkflowObservation, WorkflowRunOrigin, WorkflowRunOutstanding, WorkflowRunStatus,
+        WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
+        WorkflowSimulationKind, WorkflowSimulationStatus, WorkflowTarget,
     },
 };
 use http::{Request, header::CONTENT_TYPE};
@@ -155,9 +155,17 @@ fn run(run_id: &str) -> WorkflowRun {
 
 fn sidebar_response() -> WorkflowSidebarResponse {
     WorkflowSidebarResponse {
+        orders: Default::default(),
         revision: JsSafeU64::new(12).unwrap(),
+        run_ids: Some(vec!["1783725900000123".parse().unwrap()]),
         runs: vec![WorkflowSidebarRun {
-            run_id: "run-synthetic".into(),
+            project_path: Default::default(),
+            executor_id: Default::default(),
+            is_pinned: Default::default(),
+            is_archived: Default::default(),
+            child_chat_ids: Default::default(),
+            owned_chat_ids: Vec::new(),
+            run_id: "1783725900000123".into(),
             name: "Synthetic run".into(),
             status: WorkflowRunStatus::Running,
             origin: WorkflowRunOrigin::Manual,
@@ -177,6 +185,7 @@ fn sidebar_response() -> WorkflowSidebarResponse {
                 attempt: 1,
                 chat_id: "1700000000000001".into(),
                 attempt_count: 2,
+                active: false,
             }],
             links_truncated: false,
         }],
@@ -246,6 +255,7 @@ impl WorkflowRuns for Recorder {
         Ok(WorkflowBundleResponse {
             bundle_digest: digest,
             bundle: WorkflowBundle {
+                run_defaults: None,
                 entry: "main.py".into(),
                 semantics_version: garcon_contract::workflows::WorkflowSemanticsVersion::Monty,
                 files: BTreeMap::from([("main.py".into(), source)]),
@@ -297,8 +307,14 @@ impl WorkflowRuns for Recorder {
     async fn sidebar_runs(
         &self,
         request: &WorkflowRequest,
+        offset: usize,
     ) -> ExecutorResult<WorkflowSidebarResponse> {
-        self.record(request, "sidebar".into())?;
+        let call = if offset == 0 {
+            "sidebar".into()
+        } else {
+            format!("sidebar:{offset}")
+        };
+        self.record(request, call)?;
         *self.sidebar_signal.borrow_mut() = Some(request.signal().clone());
         self.entered.notify_one();
         let gate = self.gate.borrow().clone();
@@ -323,6 +339,13 @@ impl WorkflowRuns for Recorder {
     ) -> ExecutorResult<WorkflowRunDetail> {
         self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
         Ok(WorkflowRunDetail {
+            launch_target: WorkflowTarget {
+                executor_id: "remote".into(),
+                ..Default::default()
+            },
+            launch_budget: WorkflowBudget {
+                max_launches: u32::MAX,
+            },
             run: run(&run_id),
             diagnostic: None,
             budget: WorkflowBudgetUsage {
@@ -351,9 +374,20 @@ impl WorkflowRuns for Recorder {
         intent: WorkflowIntent<WorkflowDecideRequest>,
     ) -> ExecutorResult<WorkflowRun> {
         let body = intent.body;
+        if body.approve_bypass {
+            assert_eq!(
+                body.bypass_settings
+                    .as_ref()
+                    .and_then(|settings| settings.provider_revision),
+                Some(7)
+            );
+        }
         self.record(
             request,
-            format!("decide:{}:{}", body.operation_id, body.choice),
+            format!(
+                "decide:{}:{}:{}",
+                body.operation_id, body.choice, body.approve_bypass
+            ),
         )?;
         self.entered.notify_one();
         let gate = self.gate.borrow().clone();
@@ -424,6 +458,37 @@ impl WorkflowRuns for Recorder {
             ),
         )?;
         Ok(run(&body.run_id))
+    }
+
+    async fn delete_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowDeleteRunRequest>,
+    ) -> ExecutorResult<()> {
+        let body = intent.body;
+        self.record(
+            request,
+            format!(
+                "delete_run:{}:{}:{}",
+                body.run_id,
+                body.delete_child_chats,
+                json!(body.expected_child_chat_ids)
+            ),
+        )
+    }
+
+    async fn delete_definition(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowDeleteDefinitionRequest>,
+    ) -> ExecutorResult<()> {
+        self.record(
+            request,
+            format!(
+                "delete_definition:{}:{}:{}",
+                intent.body.definition_id, intent.body.expected_head, intent.body.request_id
+            ),
+        )
     }
 
     async fn archive(
@@ -498,7 +563,7 @@ async fn call(
     (status, value)
 }
 
-const VALIDATE: &str = r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry":"main.py","files":{"main.py":"async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}}}"#;
+const VALIDATE: &str = r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}}}"#;
 
 #[tokio::test]
 async fn validates_and_simulates_for_a_browser_principal() {
@@ -519,7 +584,7 @@ async fn validates_and_simulates_for_a_browser_principal() {
     );
     let simulate = json!({
         "draftRevision": 4,
-        "bundle": {"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry": "main.py", "files": {"main.py": "async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}},
+        "bundle": {"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry": "main.py", "files": {"main.py": "async def run(wf, inputs):\n    return 1\nworkflow(name='Example', run=run)"}},
         "inputs": {"topic": "synthetic"},
         "scenario": [
             {"branchPath": [], "actionId": "write", "occurrence": 1,
@@ -632,17 +697,17 @@ async fn refuses_malformed_bodies_before_reaching_the_service() {
         (
             &authoring,
             "/api/v1/workflows/validate",
-            r#"{"draftRevision":"3","bundle":{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry":"a","files":{}}}"#,
+            r#"{"draftRevision":"3","bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}}}"#,
         ),
         (
             &authoring,
             "/api/v1/workflows/validate",
-            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry":"a","files":{}},"extra":1}"#,
+            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}},"extra":1}"#,
         ),
         (
             &authoring,
             "/api/v1/workflows/simulate",
-            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry":"a","files":{}},"inputs":{},"scenario":[{"branchPath":[],"actionId":"a","occurrence":1,"observation":{"agent":{"text":"x"},"shell":{}}}],"limits":{"maxOperations":1}}"#,
+            r#"{"draftRevision":3,"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"a","files":{}},"inputs":{},"scenario":[{"branchPath":[],"actionId":"a","occurrence":1,"observation":{"agent":{"text":"x"},"shell":{}}}],"limits":{"maxOperations":1}}"#,
         ),
         (
             &runs,
@@ -776,7 +841,7 @@ async fn reads_queries_and_wraps_run_mutations() {
     let (status, body) = call(
         &routes,
         Method::GET,
-        "/api/v1/workflows/runs?archived=true&cursor=c1&origin=pullRequest",
+        "/api/v1/workflows/runs?archived=true&cursor=c1&origin=schedule",
         None,
         browser(),
     )
@@ -794,6 +859,9 @@ async fn reads_queries_and_wraps_run_mutations() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["run"]["runId"], "run-b");
+    assert_eq!(body["launchTarget"]["executorId"], "remote");
+    assert_eq!(body["launchBudget"], json!({}));
+    assert_eq!(body["budget"]["maxLaunches"], 4);
     for (path, query) in [
         ("/api/v1/workflows/runs/detail", ""),
         ("/api/v1/workflows/runs/detail", "?runId="),
@@ -826,6 +894,17 @@ async fn reads_queries_and_wraps_run_mutations() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["run"]["runId"], "run-c");
+    for (approval, expected) in [("true", StatusCode::OK), ("1", StatusCode::BAD_REQUEST)] {
+        let (status, _) = call(
+            &routes,
+            Method::POST,
+            "/api/v1/workflows/runs/decide",
+            Some(&format!(r#"{{"requestId":"late","runId":"run-c","operationId":"op-2","choice":"","fields":{{}},"approveBypass":{approval},"bypassSettings":{{"providerRevision":7}}}}"#)),
+            browser(),
+        )
+        .await;
+        assert_eq!(status, expected);
+    }
     let (status, _) = call(
         &routes,
         Method::POST,
@@ -840,9 +919,10 @@ async fn reads_queries_and_wraps_run_mutations() {
     assert_eq!(
         *recorder.calls.borrow(),
         [
-            "runs:Some(\"c1\"):true:Some(PullRequest)",
+            "runs:Some(\"c1\"):true:Some(Schedule)",
             "detail:run-b:None",
-            "decide:op-1:approved",
+            "decide:op-1:approved:false",
+            "decide:op-2::true",
             "abandon:op-1:7",
         ]
     );
@@ -871,6 +951,8 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
             "POST /api/v1/workflows/runs/stop",
             "POST /api/v1/workflows/runs/retry",
             "POST /api/v1/workflows/runs/abandon",
+            "POST /api/v1/workflows/runs/delete",
+            "POST /api/v1/workflows/definitions/delete",
             "POST /api/v1/workflows/runs/archive",
             "POST /api/v1/workflows/runs/extend-budget",
         ]
@@ -891,7 +973,7 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
 
 fn start_body(request_id: &str, inputs: Value) -> String {
     json!({
-        "source": {"draft": {"bundle": {"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry": "main.py", "files": {"main.py": "value = 1"}}}},
+        "source":{"published":{"definitionId":"example","revision":1}},
         "target": {"executorId": "local", "projectPath": "/projects/synthetic", "agentId": "agent-a"},
         "inputs": inputs,
         "budget": {"maxLaunches": 2},
@@ -903,12 +985,40 @@ fn start_body(request_id: &str, inputs: Value) -> String {
 }
 
 #[tokio::test]
+async fn live_start_requires_a_saved_revision_and_accepts_an_omitted_limit() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    let mut body: Value = garcon_js::json::from_str(&start_body("saved", json!({}))).unwrap();
+    body["budget"] = json!({});
+    let (status, _) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/runs",
+        Some(&body.to_string()),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    body["source"] = json!({"draft":{"bundle":{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"value = 1"}}}});
+    let (status, _) = call(
+        &routes,
+        Method::POST,
+        "/api/v1/workflows/runs",
+        Some(&body.to_string()),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(recorder.intents.borrow().len(), 1);
+}
+
+#[tokio::test]
 async fn digests_each_decoded_intent_and_its_data_consistently() {
     let recorder = Rc::new(Recorder::default());
     let routes = run_routes(recorder.clone());
     for body in [
         start_body("start-1", json!({"topic": "synthetic", "count": 2})),
-        r#"{"confirmBypass":false,"previewDigest":"sha256:preview","requestId":"start-1","budget":{"maxLaunches":2},"inputs":{"count":2,"topic":"synthetic"},"target":{"agentId":"agent-a","projectPath":"/projects/synthetic","executorId":"local"},"source":{"draft":{"bundle":{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","files":{"main.py":"value = 1"},"entry":"main.py"}}}}"#.to_owned(),
+        r#"{"confirmBypass":false,"previewDigest":"sha256:preview","requestId":"start-1","budget":{"maxLaunches":2},"inputs":{"count":2,"topic":"synthetic"},"target":{"agentId":"agent-a","projectPath":"/projects/synthetic","executorId":"local"},"source":{"published":{"definitionId":"example","revision":1}}}"#.to_owned(),
         start_body("start-1", json!({"topic": "different", "count": 2})),
         start_body("start-2", json!({"topic": "synthetic", "count": 2})),
     ] {
@@ -1024,7 +1134,7 @@ async fn refuses_oversized_workflow_payloads_before_the_service() {
         (
             "/api/v1/workflows/preview",
             json!({
-                "source": {"draft": {"bundle": {"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry": "main.py", "files": {"main.py": "value = 1"}}}},
+                "source":{"published":{"definitionId":"example","revision":1}},
                 "target": {"executorId": "local", "projectPath": "/projects/synthetic", "agentId": "agent-a"},
                 "inputs": {"topic": wide},
                 "budget": {"maxLaunches": 2}
@@ -1060,3 +1170,89 @@ async fn refuses_oversized_workflow_payloads_before_the_service() {
 
 mod sidebar;
 mod transport;
+
+#[tokio::test]
+async fn large_branch_deletion_forwards_the_confirmed_membership_within_the_data_limit() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    let path = "/api/v1/workflows/runs/delete";
+    let children: Vec<_> = (0..8192)
+        .map(|index| (1_700_000_000_000_000_u64 + index).to_string())
+        .collect();
+    let body = json!({
+        "runId": "1783725900000123",
+        "requestId": "00000000-0000-4000-8000-000000000001",
+        "deleteChildChats": true,
+        "expectedChildChatIds": children,
+    })
+    .to_string();
+    assert!(body.len() > SMALL_COMMAND_BODY.bytes);
+    let (status, reply) = call(&routes, Method::POST, path, Some(&body), browser()).await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(
+        *recorder.calls.borrow(),
+        [format!(
+            "delete_run:1783725900000123:true:{}",
+            json!(children)
+        )]
+    );
+
+    let oversized = " ".repeat(DATA_COMMAND_BODY.bytes + 1);
+    let (status, reply) = call(&routes, Method::POST, path, Some(&oversized), browser()).await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(reply["errorCode"], "WORKFLOW_REQUEST_TOO_LARGE");
+    assert_eq!(recorder.calls.borrow().len(), 1);
+}
+
+#[tokio::test]
+async fn deletion_requires_an_explicit_child_disposition() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    let path = "/api/v1/workflows/runs/delete";
+    for body in [
+        r#"{"runId":"1783725900000123","requestId":"delete"}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":false,"expectedChildChatIds":[]}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":null}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":["bad"]}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":["1700000000000001","1700000000000001"]}"#,
+    ] {
+        let (status, _) = call(&routes, Method::POST, path, Some(body), browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+    }
+    assert!(recorder.calls.borrow().is_empty());
+    for body in [
+        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":false}"#,
+        r#"{"runId":"1783725900000123","requestId":"branch","deleteChildChats":true,"expectedChildChatIds":["1700000000000001","1700000000000002"]}"#,
+    ] {
+        let (status, reply) = call(&routes, Method::POST, path, Some(body), browser()).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(reply.is_null());
+    }
+    let path = "/api/v1/workflows/definitions/delete";
+    for body in [
+        r#"{"definitionId":"example"}"#,
+        r#"{"definitionId":"example","expectedHead":2}"#,
+        r#"{"definitionId":"example","requestId":"delete"}"#,
+    ] {
+        let (status, _) = call(&routes, Method::POST, path, Some(body), browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+    }
+    let (status, _) = call(
+        &routes,
+        Method::POST,
+        path,
+        Some(r#"{"definitionId":"example","expectedHead":2,"requestId":"delete"}"#),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        *recorder.calls.borrow(),
+        [
+            "delete_run:1783725900000123:false:null",
+            r#"delete_run:1783725900000123:true:["1700000000000001","1700000000000002"]"#,
+            "delete_definition:example:2:delete"
+        ]
+    );
+}

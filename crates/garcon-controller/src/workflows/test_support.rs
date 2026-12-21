@@ -31,6 +31,7 @@ pub(crate) struct FakeLaunchContext {
     pub(crate) permission_mode: RefCell<PermissionMode>,
     pub(crate) provider_revision: RefCell<i64>,
     pub(crate) generation: RefCell<AdmissionGeneration>,
+    pub(crate) ready_remote: Option<String>,
     pub(crate) folders: RefCell<BTreeMap<(String, String), Result<String, String>>>,
     pub(crate) folder_lookups: RefCell<Vec<(String, String)>>,
 }
@@ -42,6 +43,7 @@ impl FakeLaunchContext {
             permission_mode: RefCell::new(PermissionMode::Default),
             provider_revision: RefCell::new(1),
             generation: RefCell::default(),
+            ready_remote: None,
             folders: RefCell::default(),
             folder_lookups: RefCell::default(),
         }
@@ -64,7 +66,7 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     fn executor_ready(&self, executor_id: &str) -> bool {
-        executor_id == "local"
+        executor_id == "local" || self.ready_remote.as_deref() == Some(executor_id)
     }
 
     fn generation(&self) -> AdmissionGeneration {
@@ -98,13 +100,13 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
-        (executor_id == "local" && agent_id == "literal-a").then(|| vec!["bash".to_owned()])
+        (executor_id == "local" && agent_id == "shell").then(|| vec!["bash".to_owned()])
     }
 
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
         if executor_id == "local" {
             Ok(LiteralAgent {
-                agent_id: "literal-a".into(),
+                agent_id: "shell".into(),
                 command_models: vec!["bash".into()],
             })
         } else {
@@ -115,7 +117,7 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
-        if executor_id == "local" && agent_id == "literal-a" {
+        if executor_id == "local" && agent_id == "shell" {
             return Some(json!({"catalog": {
                 "agents": [{
                     "id": agent_id, "executionPolicy": "literal", "selectionLabel": "Mode",
@@ -134,7 +136,7 @@ impl LaunchContext for FakeLaunchContext {
                 "apiProviders": []
             }}));
         }
-        (executor_id == "local").then(|| {
+        self.executor_ready(executor_id).then(|| {
             json!({"catalog": {
                 "agents": [{
                     "id": agent_id, "executionPolicy": "conversation", "selectionLabel": "Model",
@@ -186,6 +188,8 @@ impl WorkflowEvaluator for FixedProgramEvaluator {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
+        _: Option<garcon_contract::workflows::WorkflowTarget>,
+        _: Option<&garcon_contract::workflows::WorkflowData>,
         _: &Interrupt,
     ) -> WorkflowValidateResponse {
         WorkflowValidateResponse {
@@ -240,7 +244,6 @@ impl ManagedExecution for RefusingManagedExecution {
         &self,
         turn: ManagedTurnKey,
         _: garcon_execution::managed_operation::ManagedSignalIntake,
-        _: Option<garcon_execution::managed_operation::observer::ManagedPermissionWatch>,
     ) -> Result<Box<dyn TurnEvents>, ManagedWatchError> {
         Err(ManagedWatchError::AlreadyWatched {
             chat_id: turn.chat_id.to_string(),
@@ -260,13 +263,6 @@ impl ManagedExecution for RefusingManagedExecution {
     }
 
     async fn stop(&self, _: &ManagedTurnKey) -> ExecutionOperationResult<ManagedStopOutcome> {
-        Ok(ManagedStopOutcome::NotCurrent)
-    }
-
-    async fn interrupt_review(
-        &self,
-        _: &ManagedTurnKey,
-    ) -> ExecutionOperationResult<ManagedStopOutcome> {
         Ok(ManagedStopOutcome::NotCurrent)
     }
 }

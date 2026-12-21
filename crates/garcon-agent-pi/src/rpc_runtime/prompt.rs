@@ -17,6 +17,7 @@ impl PiRpcRuntime {
             operation: request.operation.clone(),
             bound: false,
             stop_requested: false,
+            pending_steer_confirmations: Vec::new(),
             settlement: Settlement::Running,
             completion: Completion::Pending,
             failure_message: None,

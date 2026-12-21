@@ -34,7 +34,6 @@
 	import { installCompletionSoundUnlockListeners } from '$lib/notifications/completion-sound.js';
 	import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
 	import { createGhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
-	import { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 	import { createSidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte.js';
 	import { StartupOnboardingState } from '$lib/onboarding/startup-onboarding.js';
 	import {
@@ -55,7 +54,6 @@
 		setSidebarProjectCollapse,
 		setMinuteClock,
 		setGhCapability,
-		setPullRequestReviews,
 		setScheduledPrompts,
 		setPreambles,
 		setExecutors,
@@ -153,9 +151,7 @@
 		});
 	});
 	const ghCapability = createGhCapabilityStore(executors);
-	const pullRequestReviews = new PullRequestReviewsStore();
 	const workspaceServices = createWorkspaceServices({
-		pullRequestReviews,
 		localProjectBasePath: () => remoteSettings.snapshot?.projectBasePath ?? null,
 		executors,
 		appShell,
@@ -297,7 +293,6 @@
 	setReadReceiptOutbox(readReceiptOutbox);
 	setModelCatalog(modelCatalog);
 	setGhCapability(ghCapability);
-	setPullRequestReviews(pullRequestReviews);
 	setNotifications(notifications);
 	setSidebarSearch(sidebarSearch);
 	setSidebarProjectCollapse(sidebarProjectCollapse);
@@ -417,7 +412,6 @@
 		executors,
 		preambles,
 		preambleSelections: chatPreambleSelectionInvalidationHub,
-		pullRequestReviews,
 		remoteSettings,
 		scheduledPrompts,
 		snippets,
@@ -432,7 +426,6 @@
 		() => {
 			void transcriptSearchStatus.refresh();
 			void scheduledPrompts.refreshIfLoaded();
-			pullRequestReviews.invalidate();
 			void preambles.refreshIfLoaded();
 			void snippets.refreshIfLoaded();
 			void executors.refresh();
@@ -442,9 +435,6 @@
 			chatBoardInvalidations.publishReconnect();
 			ticketsInvalidations.publishReconnect();
 			workflowWorkspace.invalidateDefinitionCatalog();
-			if (ws.connectionStatus.lastDisconnectedAt !== null) {
-				workflowWorkspace.invalidateRunList();
-			}
 			return () => transcriptSearchStatus.cancelRefresh();
 		},
 	);

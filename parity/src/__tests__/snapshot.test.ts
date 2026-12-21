@@ -338,12 +338,9 @@ describe('scenario steps', () => {
     expect(() => valid([{ name: 'a', restart: false }])).toThrow('s.json: a: restart is true or absent');
   });
 
-  test('accept only the automatic workflow live fixture and no raw environment', () => {
-    const scenario = (server: unknown) => ({ name: 's', description: '', server, steps: [] });
-    expect(() => assertScenario(scenario({ workflowLive: 'automatic' }), 's.json')).not.toThrow();
-    expect(() => assertScenario(scenario({ workflowLive: 'manual' }), 's.json'))
-      .toThrow('s.json: server.workflowLive must be one of automatic');
-    expect(() => assertScenario(scenario({ environment: { GARCON_WORKFLOW_LIVE: '1' } }), 's.json'))
-      .toThrow('s.json: server.environment is not supported; use workflowLive');
+  test('rejects raw server environment settings', () => {
+    const server = { environment: { PATH: '/untrusted' } };
+    expect(() => assertScenario({ name: 's', description: '', server, steps: [] }, 's.json'))
+      .toThrow('s.json: server.environment is not supported');
   });
 });

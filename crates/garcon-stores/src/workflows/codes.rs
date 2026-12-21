@@ -96,6 +96,8 @@ pub(crate) fn read_operation_kind(
         &[
             WorkflowOperationKind::Agent,
             WorkflowOperationKind::StartAgent,
+            WorkflowOperationKind::ResumeAgent,
+            WorkflowOperationKind::GetTurn,
             WorkflowOperationKind::Shell,
             WorkflowOperationKind::UserDecision,
             WorkflowOperationKind::Fork,

@@ -26,7 +26,7 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{
     execution_aborts::ExecutionAborts,
-    managed_operation::{ManagedCheckpoint, ManagedStopOutcome, ManagedTurnKey},
+    managed_operation::{ManagedCheckpoint, ManagedTurnKey},
     producer_bindings::{LaunchSettledEvent, ProducerBindings, TranscriptProducerLease},
     runtime_router_errors::{dispatch_failure_detail, is_lost_launch_reply},
     session_types::require_chat_execution_config,
@@ -89,6 +89,7 @@ struct RunPublication {
 }
 
 pub(super) struct NativePointBinding {
+    pub route: Box<garcon_stores::workflows::records::CheckpointRoute>,
     pub ledger_key: LedgerKey,
     pub view_id: String,
 }
@@ -282,16 +283,14 @@ impl RuntimeSessions {
                 return None;
             }
             let chat_id = ChatId::parse_str(&run.chat_id).ok()?;
-            let agent_session_id = self
-                .chats
-                .get_chat(&run.chat_id)?
-                .agent_session_id
-                .filter(|id| !id.is_empty())?;
+            let chat = self.chats.get_chat(&run.chat_id)?;
+            let agent_session_id = chat.agent_session_id.filter(|id| !id.is_empty())?;
             Some(NativeCheckpointProof {
                 ledger_key: point.binding.ledger_key.clone(),
                 scope: origin.scope.clone(),
                 agent_session_id,
                 checkpoint: ManagedCheckpoint {
+                    route: point.binding.route.clone(),
                     source: ManagedTurnKey {
                         chat_id,
                         turn_id: run.run_id.clone(),
@@ -430,36 +429,6 @@ impl RuntimeSessions {
                 },
             );
         }
-    }
-
-    pub async fn interrupt_managed_turn(
-        &self,
-        turn: &ManagedTurnKey,
-    ) -> ExecutionOperationResult<ManagedStopOutcome> {
-        let chat_id = turn.chat_id.as_str();
-        let run_id = turn.turn_id.as_str();
-        if self.ledger.active_run_id(chat_id).as_deref() != Some(run_id) {
-            return Ok(ManagedStopOutcome::NotCurrent);
-        }
-        let execution = self
-            .executions
-            .borrow()
-            .get(chat_id)
-            .filter(|execution| execution.run_id == run_id)
-            .cloned();
-        let Some(execution) = execution else {
-            return Ok(ManagedStopOutcome::Failed);
-        };
-        self.fence_script_producer(chat_id, run_id);
-        let acknowledged = self
-            .aborts
-            .interrupt_exact(&execution.agent_id, &execution.handle)
-            .await?;
-        Ok(if acknowledged {
-            ManagedStopOutcome::InterruptRequested
-        } else {
-            ManagedStopOutcome::Failed
-        })
     }
 
     pub fn abort_session(&self, chat_id: &str) -> ExecutionOperationResult<bool> {

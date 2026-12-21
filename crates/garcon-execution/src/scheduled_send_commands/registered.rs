@@ -4,9 +4,12 @@ use async_trait::async_trait;
 use garcon_contract::{
     chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
     chat_modes::PermissionMode,
-    executors::effective_executor_id,
-    script_permissions::ScriptPermissionMode,
+    executors::{LOCAL_EXECUTOR_ID, effective_executor_id},
+    script_permissions::{
+        ExecutorScriptRules, ScriptPermissions, ScriptTurnProfile, resolve_script_policy,
+    },
     trimmed_string::NonEmptyTrimmedString,
+    workflows::workflow_json_digest,
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::OptionalNullable;
@@ -58,11 +61,8 @@ impl ScheduledSendCommands {
             .chats
             .get_chat(&target.chat_id)
             .ok_or_else(stale_workflow_prompt)?;
-        let policy = self
-            .start
-            .settings
-            .script_policy()
-            .ok_or_else(stale_workflow_prompt)?;
+        let policy_revision =
+            workflow_prompt_policy(&self.start, &target.executor_id, &chat.script_permissions)?;
         let grant = WorkflowPromptGrant {
             run_id: caller.run_id,
             operation_id: caller.operation_id,
@@ -74,7 +74,7 @@ impl ScheduledSendCommands {
             executor_id: target.executor_id.clone(),
             permission_mode: chat.permission_mode,
             script_permissions: chat.script_permissions,
-            policy_revision: policy.policy_revision,
+            policy_revision,
             api_provider_id: chat.api_provider_id.map(NonEmptyTrimmedString::into_string),
         };
         self.check_workflow_prompt(&grant, &target.executor_instance_id, fence)?;
@@ -99,6 +99,36 @@ fn stale_workflow_prompt() -> DomainError {
         409,
         false,
     )
+}
+
+fn workflow_prompt_policy(
+    start: &StartCommands,
+    executor_id: &str,
+    restriction: &ScriptPermissions,
+) -> ExecutionOperationResult<String> {
+    let rules = if executor_id == LOCAL_EXECUTOR_ID {
+        start
+            .settings
+            .script_policy()
+            .ok_or_else(stale_workflow_prompt)?
+            .local_script
+    } else {
+        let config = start
+            .manager
+            .config
+            .require(executor_id)
+            .map_err(|_| stale_workflow_prompt())?;
+        if !config.enabled {
+            return Err(stale_workflow_prompt().into());
+        }
+        config.script
+    };
+    Ok(prompt_policy_revision(&rules, restriction))
+}
+
+fn prompt_policy_revision(rules: &ExecutorScriptRules, restriction: &ScriptPermissions) -> String {
+    let effective = resolve_script_policy(rules, restriction, ScriptTurnProfile::Unattended);
+    workflow_json_digest(serde_json::json!({"scope": rules.scope, "rules": effective}))
 }
 
 fn assert_workflow_prompt(
@@ -132,12 +162,9 @@ fn assert_workflow_prompt(
             PermissionMode::ManualBypass | PermissionMode::BypassPermissions
         )
         || authority.script_permissions != grant.script_permissions
-        || authority.script_permissions.mode() != ScriptPermissionMode::Off
         || chat.api_provider_id.as_deref() != grant.api_provider_id.as_deref()
-        || start
-            .settings
-            .script_policy()
-            .is_none_or(|policy| policy.policy_revision != grant.policy_revision)
+        || workflow_prompt_policy(start, &grant.executor_id, &authority.script_permissions)?
+            != grant.policy_revision
         || start.manager.ready_instance_id(&grant.executor_id)? != instance
     {
         return Err(stale_workflow_prompt().into());
@@ -254,5 +281,45 @@ impl LockedScheduledSend for ScheduledSendCommands {
                 .await?;
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use garcon_contract::script_permissions::{
+        ExecutorScope, ScriptPermissionKey, ScriptPermissionValue,
+    };
+
+    #[test]
+    fn saved_prompt_binds_effective_unattended_rules_and_scope() {
+        let restriction = ScriptPermissions::default();
+        let mut rules = ExecutorScriptRules::standard();
+        let saved = prompt_policy_revision(&rules, &restriction);
+        let effective = resolve_script_policy(&rules, &restriction, ScriptTurnProfile::Unattended);
+        assert_eq!(
+            effective[&ScriptPermissionKey::Schedule].value,
+            ScriptPermissionValue::Deny
+        );
+        assert_eq!(
+            effective[&ScriptPermissionKey::ReadChat].value,
+            ScriptPermissionValue::Allow
+        );
+        assert_ne!(
+            saved,
+            prompt_policy_revision(&rules, &ScriptPermissions::OFF)
+        );
+        rules.scope = ExecutorScope::AllExecutors;
+        assert_ne!(saved, prompt_policy_revision(&rules, &restriction));
+        rules.scope = ExecutorScope::ThisExecutor;
+        rules
+            .rules
+            .insert(ScriptPermissionKey::Schedule, ScriptPermissionValue::Allow);
+        assert_ne!(saved, prompt_policy_revision(&rules, &restriction));
+        let denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
+        assert_eq!(
+            prompt_policy_revision(&denied, &restriction),
+            prompt_policy_revision(&denied, &ScriptPermissions::OFF)
+        );
     }
 }

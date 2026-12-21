@@ -128,7 +128,6 @@ async fn assert_startup_drop_order(unwind: bool) {
                 .bind(
                 TicketServiceOptions {
                     chat_exists: Rc::new(|_| false),
-                    commands_enabled: Rc::new(|| true),
                     on_invalidated: None,
                     clock: Rc::new(garcon_js::SystemClock),
                 },

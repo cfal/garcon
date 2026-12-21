@@ -118,7 +118,7 @@ From the controller:
 docker compose exec garcon garcon-cli executor wait <executor-id> --ready --timeout 60
 ```
 
-Assign needed API profiles and authenticate native agents on the worker. Test browsing `/projects`, then run a harmless task. Leave [CLI permissions](/executors/connect/#cli-grants) **Off** unless container processes need to control Garcon through the CLI. Executor management requires a separate grant.
+Assign needed API profiles and authenticate native agents on the worker. Test browsing `/projects`, then run a harmless task. Leave the worker's [CLI rules](/executors/connect/#cli-grants) **Off** unless container processes need to control Garcon through the CLI. **Allow executor administration** is a separate switch.
 
 ## Persist and upgrade
 

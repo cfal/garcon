@@ -61,7 +61,7 @@ impl<D, C> Worker<D, C> {
     }
 
     pub(crate) fn is_sealed(&self) -> bool {
-        self.0.is_sealed()
+        self.sealed().is_cancelled()
     }
 
     pub(crate) fn close_blocking(&self) {

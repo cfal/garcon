@@ -745,6 +745,27 @@ impl ScheduledPromptStore {
             .cloned()
     }
 
+    fn require_durable_schedules(&self) -> Result<()> {
+        if self.durability_unknown.get() {
+            return Err(ScheduledPromptDomainError::new(
+                "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE",
+                "Scheduled prompt durability is unknown. Restart the controller before changing or dispatching schedules.",
+                503,
+            ).into());
+        }
+        Ok(())
+    }
+
+    pub fn has_enabled_workflow_schedule(&self, definition_id: &str) -> Result<bool> {
+        self.require_durable_schedules()?;
+        Ok(self.file.borrow().prompts.iter().any(|prompt| {
+            prompt.enabled && matches!(
+                &prompt.target,
+                ScheduledPromptTarget::PublishedWorkflow(target) if target.definition_id == definition_id
+            )
+        }))
+    }
+
     pub fn references_workflow_executor(&self, id: &str) -> bool {
         workflow_executors(&self.file.borrow()).any(|executor| executor == id)
             || self.uncertain_workflow_executors.borrow().contains(id)
@@ -1211,32 +1232,31 @@ impl ScheduledPromptStore {
         preflight: impl FnOnce() -> Result<Option<T>>,
         change: impl FnOnce(&mut writer::ScheduledPromptsFile) -> Result<(bool, T)>,
     ) -> Result<T> {
-        self.persistence.run_exclusive(&self.lock, WRITE_LOCK, || async {
-            if self.durability_unknown.get() {
-                return Err(ScheduledPromptDomainError::new(
-                    "SCHEDULED_PROMPT_STORAGE_UNAVAILABLE",
-                    "Scheduled prompt durability is unknown. Restart the controller before changing or dispatching schedules.",
-                    503,
-                ).into());
-            }
-            if let Some(result) = preflight()? {
-                return Ok(result);
-            }
-            let mut draft = self.file.borrow().clone();
-            if expected_revision.is_some_and(|expected| expected != draft.revision) {
-                let mut error = ScheduledPromptDomainError::new(
-                    "SCHEDULED_PROMPT_REVISION_CONFLICT", "Scheduled prompts changed; refresh and try again", 409,
-                );
-                error.retryable = true;
-                return Err(error.into());
-            }
-            let (changed, result) = change(&mut draft)?;
-            if changed {
-                draft.revision = (draft.revision as f64 + 1.0) as u64;
-                self.publish(draft, inherited_executors, inherited_providers).await?;
-            }
-            Ok(result)
-        }).await?
+        self.persistence
+            .run_exclusive(&self.lock, WRITE_LOCK, || async {
+                self.require_durable_schedules()?;
+                if let Some(result) = preflight()? {
+                    return Ok(result);
+                }
+                let mut draft = self.file.borrow().clone();
+                if expected_revision.is_some_and(|expected| expected != draft.revision) {
+                    let mut error = ScheduledPromptDomainError::new(
+                        "SCHEDULED_PROMPT_REVISION_CONFLICT",
+                        "Scheduled prompts changed; refresh and try again",
+                        409,
+                    );
+                    error.retryable = true;
+                    return Err(error.into());
+                }
+                let (changed, result) = change(&mut draft)?;
+                if changed {
+                    draft.revision = (draft.revision as f64 + 1.0) as u64;
+                    self.publish(draft, inherited_executors, inherited_providers)
+                        .await?;
+                }
+                Ok(result)
+            })
+            .await?
     }
 
     pub fn retain_executors(

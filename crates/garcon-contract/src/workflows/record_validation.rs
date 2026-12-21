@@ -1,3 +1,4 @@
+use serde::Deserialize;
 use serde_json::Value;
 
 use super::{WorkflowAction, WorkflowChoice, WorkflowData, WorkflowFieldType, WorkflowSchema};
@@ -61,7 +62,7 @@ pub fn check_workflow_record(
             )
         }
         WorkflowFieldProblem::ContainsNull => {
-            format!("{subject} field {field:?} contains null, which workflow data does not support")
+            format!("{subject} field {field:?} cannot be null")
         }
         WorkflowFieldProblem::TooDeep => format!(
             "{subject} field {field:?} is nested deeper than {WORKFLOW_DATA_MAX_DEPTH} levels"
@@ -84,6 +85,9 @@ pub fn validate_workflow_decision(
 ) -> Result<(), String> {
     let choice = workflow_decision_choice(action, choice_id)
         .ok_or_else(|| format!("{choice_id:?} is not a choice of {}.", action.id))?;
+    if choice_id == super::WORKFLOW_FIELDS_CHOICE_ID {
+        return check_workflow_record(&choice.fields, fields, "The answer");
+    }
     check_workflow_record(&choice.fields, fields, &format!("The {choice_id} answer"))
 }
 
@@ -93,13 +97,17 @@ fn has_type(value: &Value, kind: WorkflowFieldType) -> bool {
         WorkflowFieldType::Number => value.is_number(),
         WorkflowFieldType::Boolean => value.is_boolean(),
         WorkflowFieldType::Json => true,
+        WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew => {
+            super::WorkflowProjectSpec::deserialize(value).is_ok()
+        }
+        WorkflowFieldType::Model => super::WorkflowModelSpec::deserialize(value).is_ok(),
     }
 }
 
 fn value_problem(value: &Value, depth: usize, max_depth: usize) -> Option<WorkflowFieldProblem> {
     let nested = |item| value_problem(item, depth + 1, max_depth);
     match value {
-        Value::Null => Some(WorkflowFieldProblem::ContainsNull),
+        Value::Null if depth == 0 => Some(WorkflowFieldProblem::ContainsNull),
         Value::Array(_) | Value::Object(_) if depth >= max_depth => {
             Some(WorkflowFieldProblem::TooDeep)
         }
@@ -109,11 +117,13 @@ fn value_problem(value: &Value, depth: usize, max_depth: usize) -> Option<Workfl
     }
 }
 
-fn field_type_name(kind: WorkflowFieldType) -> &'static str {
+pub(super) fn field_type_name(kind: WorkflowFieldType) -> &'static str {
     match kind {
         WorkflowFieldType::Text => "text",
         WorkflowFieldType::Number => "number",
         WorkflowFieldType::Boolean => "boolean",
         WorkflowFieldType::Json => "json",
+        WorkflowFieldType::Model => "model",
+        WorkflowFieldType::Project | WorkflowFieldType::ProjectAllowNew => "project",
     }
 }

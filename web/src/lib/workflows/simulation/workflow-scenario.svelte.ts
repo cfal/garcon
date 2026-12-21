@@ -2,7 +2,8 @@ import type {
 	WorkflowFixture,
 	WorkflowObservation,
 	WorkflowObservationKind,
-	WorkflowSchema,
+	WorkflowProgram,
+	WorkflowRunDefaults,
 } from '$shared/workflow-types';
 import { convertFields, type WorkflowFieldsResult } from '../fields/workflow-field-values.js';
 import { workflowPreset, type WorkflowPresetId } from './workflow-presets.js';
@@ -16,6 +17,9 @@ export interface WorkflowScenarioSnapshot {
 const OBSERVATION_KEYS = new Set([
 	'agent',
 	'agentStarted',
+	'receipt',
+	'turn',
+	'refused',
 	'shell',
 	'decision',
 	'signal',
@@ -153,8 +157,21 @@ export class WorkflowScenarioState {
 		this.#changed();
 	}
 
-	inputsFor(schema: WorkflowSchema | null): WorkflowFieldsResult {
-		return convertFields(schema, this.inputs);
+	inputValues(program: WorkflowProgram | undefined, defaults?: WorkflowRunDefaults): Record<string, string> {
+		const raw = { ...this.inputs };
+		if (!program) return raw;
+		for (const [name, type] of Object.entries(program.inputs)) {
+			if (Object.hasOwn(raw, name)) continue;
+			const saved = defaults?.inputDefaults?.[name];
+			if (saved !== undefined) raw[name] = type === 'text' || type === 'number' || type === 'boolean' ? String(saved) : JSON.stringify(saved);
+			else if (type === 'project' || typeof type === 'object') raw[name] = JSON.stringify({ kind: 'project', executorId: 'local', projectPath: '/mock' });
+			else if (type === 'model') raw[name] = JSON.stringify({ kind: 'model', executorId: 'local', agentId: 'mock', model: 'mock', apiProviderId: null, modelEndpointId: null, thinkingMode: null });
+		}
+		return raw;
+	}
+
+	inputsFor(program: WorkflowProgram | undefined, defaults?: WorkflowRunDefaults): WorkflowFieldsResult {
+		return convertFields(program?.inputs ?? null, this.inputValues(program, defaults));
 	}
 
 	snapshot(): WorkflowScenarioSnapshot {

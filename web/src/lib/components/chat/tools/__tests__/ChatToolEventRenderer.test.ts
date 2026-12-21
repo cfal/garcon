@@ -1034,7 +1034,7 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 		expect(summary?.textContent).toContain('SYNTAX');
 		expect(summary?.textContent).toContain('Line 3');
 		expect(summary?.textContent).toContain('Recorded effects: 2');
-		expect(summary?.textContent).toContain('The originating executor does not allow workspace reads.');
+		expect(summary?.textContent).toContain('The target is outside the permitted scope.');
 	});
 
 	it('shows paired child and watch updates alongside the command', () => {

@@ -17,7 +17,6 @@ use serde_json::{Map, Value};
 
 use crate::{
     carryover::segments::carry_over_revision,
-    chat_activity_status::project_chat_activity_status,
     chat_title::{extract_first_line, resolve_chat_title},
     metadata_store::{ChatMetadata, MetadataIndex},
     registry_contracts::ChatRegistryEntry,
@@ -218,10 +217,10 @@ impl ChatListProjector {
             metadata.map(|entry| entry.first_message.as_str()),
         );
         let processing_phase = (self.0.processing_phase)(chat_id);
-        let activity_status = project_chat_activity_status(
+        let activity_status = self.0.metadata.activity_status(
+            chat_id,
             processing_phase,
             (self.0.has_pending_user_action)(chat_id),
-            self.0.metadata.get_run_outcome(chat_id),
         );
         Ok(ChatSummaryProjection {
             chat: ProjectedChatSnapshot(ChatSnapshotChat {
@@ -301,9 +300,6 @@ impl ChatListProjector {
             model_endpoint_id: nullable(chat.model_endpoint_id),
             model_protocol: nullable(chat.model_protocol),
             permission_mode: chat.permission_mode,
-            script_permissions: (session.script_permissions.mode()
-                != garcon_contract::script_permissions::ScriptPermissionMode::Global)
-                .then(|| session.script_permissions.clone()),
             thinking_mode: chat.thinking_mode,
             title: chat.title,
             project_path: chat.project_path,

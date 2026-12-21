@@ -27,7 +27,7 @@ use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
 use garcon_remote_client::directory::AgentDirectory;
 use garcon_stores::{
     api_providers::endpoint_resolver::{ApiProviderEndpointResolver, ModelSelectionInput},
-    settings::{SettingsFeaturePatch, SettingsStore, sorted_pinned_project_paths},
+    settings::{SettingsStore, sorted_pinned_project_paths},
     telegram_settings_store::TelegramSettingsStore,
 };
 use serde_json::{Map, Value, json};
@@ -241,13 +241,9 @@ impl AppSettingsHost for WorkspaceSettings {
         Ok(())
     }
 
-    async fn set_search_enabled(
-        &self,
-        enabled: bool,
-        patch: SettingsFeaturePatch,
-    ) -> Result<(), SearchSettingsError> {
+    async fn set_search_enabled(&self, enabled: bool) -> Result<(), SearchSettingsError> {
         self.search
-            .set_enabled(enabled, patch)
+            .set_enabled(enabled)
             .await
             .map_err(
                 |error| match error.downcast::<TranscriptSearchSettingsError>() {

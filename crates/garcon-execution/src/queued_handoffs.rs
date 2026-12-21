@@ -40,6 +40,7 @@ use crate::{
     handoff_commands::{
         PromptlessHandoff, QueuedHandoffSuperseded, SelectionRequest, commit_promptless_handoff,
     },
+    managed_operation::observer::{ManagedTurnObserver, Watch},
     permission_review::require_review,
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
@@ -463,6 +464,15 @@ impl QueuedHandoffs {
                 else {
                     return Ok(true);
                 };
+                if let Some(watch) = queued_handoff_barrier(
+                    coordinator.managed_observer().as_deref(),
+                    &chat,
+                    target,
+                    &source,
+                ) {
+                    coordinator.resume_handoff_on_settlement(&chat, &watch);
+                    return Ok(false);
+                }
                 if coordinator.owns_execution(&chat) {
                     return Ok(true);
                 }
@@ -966,6 +976,19 @@ fn pinned_settings_differ(pinned: &AgentHandoffTarget, actual: &AgentHandoffTarg
             .agent_settings
             .as_ref()
             .is_some_and(|settings| Some(settings) != actual.agent_settings.as_ref())
+}
+
+pub(crate) fn queued_handoff_barrier(
+    observer: Option<&ManagedTurnObserver>,
+    chat: &str,
+    target: &AgentHandoffTarget,
+    source: &ChatRegistryEntry,
+) -> Option<Rc<Watch>> {
+    if destination_differs_from_chat(target, source) {
+        observer?.pending(chat)
+    } else {
+        None
+    }
 }
 
 fn destination_differs_from_chat(owner: &AgentHandoffTarget, chat: &ChatRegistryEntry) -> bool {

@@ -170,11 +170,6 @@ vi.mock('$lib/sidebar/search/sidebar-search-store.svelte.js', () => ({
 vi.mock('$lib/git/pull-requests/gh-capability.svelte.js', () => ({
 	createGhCapabilityStore: () => ({ destroy: vi.fn() }),
 }));
-vi.mock('$lib/git/pull-requests/pull-request-reviews-store.svelte.js', () => ({
-	PullRequestReviewsStore: class {
-		invalidate = vi.fn();
-	},
-}));
 vi.mock('$lib/sidebar/projects/sidebar-project-collapse.svelte.js', () => ({
 	createSidebarProjectCollapseStore: () => ({
 		forgetDeletedChat: vi.fn(),
@@ -204,7 +199,6 @@ vi.mock('$lib/context', () => ({
 	setSidebarProjectCollapse: vi.fn(),
 	setMinuteClock: vi.fn(),
 	setGhCapability: vi.fn(),
-	setPullRequestReviews: vi.fn(),
 	setScheduledPrompts: vi.fn(),
 	setPreambles: vi.fn(),
 	setExecutors: vi.fn(),

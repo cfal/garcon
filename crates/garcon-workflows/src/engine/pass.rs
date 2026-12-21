@@ -159,6 +159,12 @@ pub(super) fn load(
         let (program, bindings) = decl
             .finish()
             .map_err(|e| error(DiagnosticCode::MissingWorkflow, e, None))?;
+        if profile == Profile::Inspect
+            && let Some(inputs) = &bundle.inputs
+        {
+            check_workflow_record(&program.inputs, inputs, "the workflow inputs")
+                .map_err(|message| error(DiagnosticCode::InvalidInputs, message, None))?;
+        }
         Ok((program, bindings, last_call))
     })();
     if (profile == Profile::Inspect || result.is_err() || interrupt.is_cancelled())

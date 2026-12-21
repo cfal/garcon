@@ -1,7 +1,6 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use futures::future::LocalBoxFuture;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
@@ -413,12 +412,6 @@ impl QueueDrainer {
                 )
                 .await;
             let result = match result {
-                Err(error) if error.is::<QueuedWorkflowFenced>() => {
-                    if let Some(wait) = admission.fence_wait {
-                        wait.await;
-                    }
-                    continue;
-                }
                 Err(error) if error.is::<RecheckQueuedProject>() => continue,
                 Err(error) if error.is::<QueueDispatchHalted>() => return Ok(None),
                 Err(error) => {
@@ -533,14 +526,12 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
-        if let Some(guard) = &turn.workflow_control_guard {
-            if !guard.is_current() {
-                return Ok(DequeuedTurnAdmission::Discarded);
-            }
-            if let Some(wait) = guard.wait_for_fence() {
-                admission.fence_wait = Some(wait);
-                return Err(QueuedWorkflowFenced.into());
-            }
+        if turn
+            .workflow_control_guard
+            .as_ref()
+            .is_some_and(|guard| !guard.is_current())
+        {
+            return Ok(DequeuedTurnAdmission::Discarded);
         }
         callbacks.publish_turn_started(
             chat_id,
@@ -701,20 +692,28 @@ impl QueueDrainer {
         }
         finalization.settle(QueuedTurnFinalizationOutcome::Committed);
         attempt.mark_launching();
-        self.run_entry(chat_id, input, options, &attempt, prepared)
+        self.run_entry(chat_id, &run_id, input, options, &attempt, prepared)
             .await
     }
 
     async fn run_entry(
         &self,
         chat_id: &str,
+        run_id: &str,
         input: &DequeuedTurnInput,
         options: RunAgentTurnOptions,
         attempt: &Rc<QueueExecutionAttempt>,
         prepared: Option<PreparedTurnLedger>,
     ) -> ExecutionOperationResult<bool> {
         let result = self
-            .run_provider(chat_id, content(input), options.clone(), attempt, prepared)
+            .run_provider(
+                chat_id,
+                run_id,
+                content(input),
+                options.clone(),
+                attempt,
+                prepared,
+            )
             .await;
         let Err(error) = result else {
             return Ok(true);
@@ -741,6 +740,9 @@ impl QueueDrainer {
         if attempt.has_terminal_commit() {
             self.wait_for_terminal_enqueue(chat_id, attempt).await?;
             return Ok(false);
+        }
+        if let Some(script) = managed_reply(&options) {
+            script.dispatch_failed(run_id);
         }
         if let DequeuedTurnInput::User { entry } = input {
             self.deps
@@ -777,6 +779,7 @@ impl QueueDrainer {
     async fn run_provider(
         &self,
         chat_id: &str,
+        run_id: &str,
         content: &str,
         options: RunAgentTurnOptions,
         attempt: &Rc<QueueExecutionAttempt>,
@@ -784,6 +787,9 @@ impl QueueDrainer {
     ) -> ExecutionOperationResult<()> {
         let runner = Rc::clone(&self.deps.turn_runner);
         let mut options = options;
+        if let Some(script) = managed_reply(&options) {
+            script.launch(run_id)?;
+        }
         let text = match options.script_control_guard.as_mut() {
             Some(guard) => guard.refresh_reply()?.unwrap_or_else(|| content.to_owned()),
             None => content.to_owned(),
@@ -813,12 +819,17 @@ struct QueueAdmissionState {
     failure: Option<Box<dyn Error>>,
     validation_entry_id: Option<String>,
     project_path: Option<String>,
-    fence_wait: Option<LocalBoxFuture<'static, ()>>,
 }
 
-#[derive(Debug, thiserror::Error)]
-#[error("Queued workflow message is temporarily fenced")]
-struct QueuedWorkflowFenced;
+fn managed_reply(
+    options: &RunAgentTurnOptions,
+) -> Option<&crate::managed_operation::observer::ManagedScript> {
+    options
+        .script_control_guard
+        .as_ref()?
+        .managed_script
+        .as_deref()
+}
 
 fn options_for_turn(
     mut options: RunAgentTurnOptions,
@@ -838,7 +849,6 @@ fn options_for_turn(
     match input {
         DequeuedTurnInput::Control { entry } => {
             options.script_control_guard = entry.script_guard.clone();
-            options.workflow_control_guard = entry.workflow_guard.clone();
             options.literal_script_reply = entry.script_guard.is_some();
             if let Some(guard) = &entry.script_guard {
                 (options.script_profile, options.managed_script_origin) = guard.provenance();

@@ -1,6 +1,7 @@
 <script lang="ts">
 	import { ArchiveUndoController } from '$lib/chat/actions/archive-undo-controller.js';
 	import { onDestroy, onMount, tick, untrack, type ComponentProps } from 'svelte';
+	import { lazyRenderer } from '$lib/utils/lazy-renderer.js';
 	import { MediaQuery } from 'svelte/reactivity';
 	import { Dialog as DialogPrimitive } from 'bits-ui';
 	import * as Dialog from '$lib/components/ui/dialog';
@@ -85,6 +86,7 @@
 	const sidebarSearch = getSidebarSearch();
 	const workspace = getWorkspaceCoordinator();
 	const workflows = getWorkflowWorkspace();
+	const workflowModal = lazyRenderer(() => import('../workflows/WorkflowModal.svelte'));
 	const hoverCapability = new MediaQuery(HOVER_CAPABLE_MEDIA_QUERY);
 	const chatDrafts = new ChatDraftStore();
 	setChatDrafts(chatDrafts);
@@ -101,7 +103,6 @@
 		getSelectedRunId: activeWorkflowRunId,
 		openRun: openWorkflowRun,
 		openChat: openSidebarChat,
-		openLibrary: () => void openWorkflows(),
 	});
 	const sidebarProjection = $derived(sidebarWorkflows.projection);
 	const displayedSidebarChatIds = $derived(sidebarProjection.rowModel.visibleChatIds);
@@ -306,10 +307,6 @@
 	$effect(() => {
 		const status = ws.connectionStatus;
 		return untrack(() => wsConnectionNotifications.observe(status));
-	});
-
-	$effect(() => {
-		sidebarWorkflows.reconcile();
 	});
 
 	onMount(() => {
@@ -630,7 +627,39 @@
 		onShowUsage: () => void handleShowUsage(),
 		onShowSettings: () => appShell.openSettings(),
 	} satisfies Partial<ComponentProps<typeof Sidebar>>;
+
+	async function viewWorkflowRuns(definitionId: string): Promise<void> {
+		workflows.closeLibrary();
+		sidebarSearch.applyQuery(`workflow:id:${definitionId}`);
+		if (isMobile) {
+			appShell.setSidebarOpen(true);
+			return;
+		}
+		try {
+			const fullscreen = workspace.layout.snapshot.fullscreenWindowId;
+			if (fullscreen && hideChatList) await workspace.exitWindowFullscreen(fullscreen);
+			await revealChatListFromTrigger();
+		} catch (error) {
+			notifications.error(error instanceof Error ? error.message : m.workspace_open_failed());
+		}
+	}
 </script>
+
+{#if workflows.libraryOpen}
+	{#await workflowModal() then WorkflowModal}
+		<WorkflowModal
+			presentation={isMobile ? 'mobile' : workspace.currentWindowId}
+			onviewruns={viewWorkflowRuns}
+		/>
+	{:catch}
+		<Dialog.Root open requestClose={() => workflows.closeLibrary()}>
+			<Dialog.Content>
+				<Dialog.Title>{m.workflow_sidebar_title()}</Dialog.Title>
+				<Dialog.Description>{m.workspace_open_failed()}</Dialog.Description>
+			</Dialog.Content>
+		</Dialog.Root>
+	{/await}
+{/if}
 
 {#snippet sidebarContent(isMobile: boolean, onChatSelect: (chatId: string) => void)}
 	<Sidebar

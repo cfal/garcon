@@ -211,7 +211,17 @@ try {
     const project = 'IPC smoke project';
     const title = 'Synthetic ticket created through the worker IPC endpoint';
     assert.deepEqual((await cliJson(controllerConfig, 'controller', 'ticket', 'list', '--project', project)).items, []);
-    await api(`executors/${id}`, 'PATCH', { allowControllerCli: true });
+    const policyRoute = `script-permissions/executors/${encodeURIComponent(id)}`;
+    const policy = await api(policyRoute);
+    await api(policyRoute, 'PUT', {
+      policyRevision: policy.policyRevision,
+      script: policy.script,
+      cliPermissions: {
+        mode: 'custom', scope: 'this-executor',
+        rules: { ...policy.effectiveCliPermissions.rules, read_tickets: 'allow', write_tickets: 'allow' },
+      },
+      allowExecutorManagement: policy.allowExecutorManagement,
+    });
     const delegated = await cliJson(workerConfig, 'executor', 'ticket', 'create', '--title', title, '--project', project);
     assert.equal(delegated.ticket.title, title);
     assert.deepEqual(delegated.ticket.createdBy, { kind: 'executor', executorId: id, declaredChatId: null });

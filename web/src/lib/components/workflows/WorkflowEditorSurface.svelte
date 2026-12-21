@@ -1,76 +1,82 @@
 <script lang="ts">
-	import X from '@lucide/svelte/icons/x';
+	import { Tabs } from 'bits-ui';
 	import type { WorkflowSourceRef } from '$shared/workflow-types';
-	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { getWorkflowWorkspace } from '$lib/context';
 	import type { WorkflowEditorPane } from '$lib/workflows/drafts/workflow-draft-storage.js';
 	import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 	import * as m from '$lib/paraglide/messages.js';
+	import WorkflowEditorHeading from './WorkflowEditorHeading.svelte';
+	import WorkflowEditorStatusBar from './WorkflowEditorStatusBar.svelte';
 	import WorkflowEditorToolbar from './WorkflowEditorToolbar.svelte';
 	import WorkflowManifestPanel from './WorkflowManifestPanel.svelte';
-	import WorkflowPaneResizer from './WorkflowPaneResizer.svelte';
-	import WorkflowProblems from './WorkflowProblems.svelte';
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowSourceTools from './WorkflowSourceTools.svelte';
-	import WorkflowPaneTabs from './WorkflowPaneTabs.svelte';
-	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import { createWorkflowRenderer } from './workflow-surface-renderer.svelte.js';
 	import './workflows.css';
 
-	const WIDE_EDITOR_PX = 900;
+	const EDITOR_PANES = ['source', 'simulation'] as const satisfies readonly WorkflowEditorPane[];
+	const TAB_CLASS =
+		'flex h-11 min-w-0 flex-1 items-center justify-center border-b-2 border-transparent px-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:font-semibold data-[state=active]:text-foreground';
 
 	let {
 		surfaceId,
 		draftId,
 		presentation,
 		visible,
+		heading = 'inline',
 	}: {
 		surfaceId: string;
 		draftId: string;
 		presentation: WorkspaceWindowId | 'mobile';
 		visible: boolean;
+		heading?: 'inline' | 'external';
 	} = $props();
 	const workflows = getWorkflowWorkspace();
-	const workspace = getWorkspaceCoordinator();
 	const host = createWorkflowRenderer(() => visible);
 	const session = $derived(workflows.draft(draftId));
-	let width = $state(0);
-	let body = $state<HTMLElement | null>(null);
-	const wide = $derived(presentation !== 'mobile' && width >= WIDE_EDITOR_PX);
 	const traceId = $derived(`workflow-${presentation}-${draftId}`);
-	const problemsStale = $derived(
-		session ? !session.validation.isCurrent(session.bundle) && session.validation.result !== null : false,
-	);
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
 		session?.showSource(ref, presentation);
 	}
-
 </script>
 
 {#snippet sourcePanel(draft: NonNullable<typeof session>)}
 	{#if visible}<WorkflowSourceTools session={draft} onShowSource={showSourceRef} />{/if}
 	<div class="min-h-0 flex-1">
 		{#if draft.manifest}
-			<WorkflowManifestPanel manifest={draft.manifest}
-				onOpenFile={(path) => draft.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)} />
+			<WorkflowManifestPanel
+				manifest={draft.manifest}
+				onOpenFile={(path) =>
+					draft.showSource({ bundleDigest: '', relativeFile: path, line: 1 }, presentation)}
+			/>
 		{:else}
-			<WorkflowSourceEditor view={draft.view} {host} primary label={m.workflow_source_label()} />
+			<WorkflowSourceEditor
+				view={draft.view}
+				{host}
+				primary
+				wrapNarrow
+				label={m.workflow_source_label()}
+			/>
 		{/if}
 	</div>
-	<div class="max-h-[30%] shrink-0 overflow-auto border-t border-border">
-		<WorkflowProblems diagnostics={draft.validation.diagnostics} stale={problemsStale} onNavigate={showSourceRef} />
-	</div>
+	<WorkflowEditorStatusBar session={draft} onNavigate={showSourceRef} />
 {/snippet}
 
 {#snippet simulationPanel(draft: NonNullable<typeof session>)}
-	<WorkflowSimulationPanel session={draft} {visible} {traceId} onShowSource={showSourceRef} />
+	<WorkflowSimulationPanel
+		session={draft}
+		{visible}
+		{traceId}
+		forceStacked={presentation === 'mobile'}
+		onShowSource={showSourceRef}
+	/>
 {/snippet}
 
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
 	style:display={visible ? undefined : 'none'}
-	{@attach retainedLayoutWidth((next) => (width = next))}
 	data-workflow-editor-surface={surfaceId}
 >
 	{#if !workflows.ownerReady}
@@ -78,37 +84,53 @@
 			{m.workflow_loading()}
 		</div>
 	{:else if !session}
-		<div class="grid h-full place-items-center text-sm text-muted-foreground">
-			<div class="text-center">
-				<p>{m.workflow_draft_unavailable()}</p>
-				<button
-					type="button"
-					class="workflow-button mt-3"
-					onclick={() => void workspace.closeSurface(surfaceId)}
-				>
-					<X class="h-3.5 w-3.5" aria-hidden="true" />{m.workspace_close_view()}
-				</button>
-			</div>
-		</div>
+		<p
+			class="grid h-full place-items-center px-4 text-center text-sm text-muted-foreground"
+			role="status"
+		>
+			{m.workflow_draft_unavailable()}
+		</p>
 	{:else}
-		<WorkflowEditorToolbar {session} {presentation} {visible} />
-		{#if wide}
-			<div class="flex min-h-0 flex-1" bind:this={body}>
-				<div class="flex min-h-0 min-w-0 flex-col" style:flex-basis={`${session.sourceRatio * 100}%`}>
-					{@render sourcePanel(session)}
-				</div>
-				<WorkflowPaneResizer ratio={session.sourceRatio} container={body} onchange={(ratio) => session.setSourceRatio(ratio)} />
-				<div class="min-h-0 min-w-0 flex-1">{@render simulationPanel(session)}</div>
+		{#if heading === 'inline'}
+			<div class="shrink-0 border-b border-border px-3 py-1.5">
+				<WorkflowEditorHeading {draftId} />
 			</div>
-		{:else}
-			<WorkflowPaneTabs
-				panes={[{ id: 'source', label: m.workflow_pane_source() }, { id: 'simulation', label: m.workflow_pane_simulation() }] as const}
-				value={session.pane} onchange={(pane: WorkflowEditorPane) => session.setPane(pane)}>
-				{#snippet panel(pane)}
-					{#if pane === 'source'}{@render sourcePanel(session)}
-					{:else}{@render simulationPanel(session)}{/if}
-				{/snippet}
-			</WorkflowPaneTabs>
 		{/if}
+		<Tabs.Root
+			class="flex min-h-0 flex-1 flex-col"
+			value={session.pane}
+			onValueChange={(next) => {
+				const pane = EDITOR_PANES.find((candidate) => candidate === next);
+				if (pane) session.setPane(pane);
+			}}
+		>
+			<WorkflowEditorToolbar {session} {presentation} {visible}>
+				<Tabs.List
+					class="flex w-full shrink-0 items-center sm:order-first sm:w-56 sm:basis-auto"
+					aria-label={m.workflow_editor_tabs_label()}
+				>
+					{#each EDITOR_PANES as pane (pane)}
+						<Tabs.Trigger value={pane} class={TAB_CLASS} data-workflow-editor-tab={pane}>
+							{pane === 'source'
+								? m.workflow_editor_tab_editor()
+								: m.workflow_editor_tab_simulate()}
+						</Tabs.Trigger>
+					{/each}
+				</Tabs.List>
+			</WorkflowEditorToolbar>
+			{#each EDITOR_PANES as pane (pane)}
+				<Tabs.Content
+					value={pane}
+					class="flex min-h-0 flex-1 flex-col"
+					data-workflow-editor-pane={pane}
+				>
+					{#if session.pane === pane}
+						{#if pane === 'source'}{@render sourcePanel(session)}{:else}{@render simulationPanel(
+								session,
+							)}{/if}
+					{/if}
+				</Tabs.Content>
+			{/each}
+		</Tabs.Root>
 	{/if}
 </div>

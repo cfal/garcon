@@ -33,6 +33,8 @@ A Garcon chat has a stable chat ID, executor, directory, agent settings and a vi
 
 **Delegation** sets a parent for sidebar nesting and `parent:<id>` filters. Use `--parent` when starting a chat from the CLI or `set-parent` to change the relationship later. A script’s `start_chat` creates a fresh child by default. With `copy_history=True`, it also records a fork.
 
+A [workflow](/workflows/) run is a workspace item beside chats. It shares the sidebar, ordering and ID space, and opens in the main pane with its graph and steps. The chats a run creates sit under it.
+
 ## Three ways to organize work
 
 - **Chat Map:** follow immutable fork and handoff lineage. Changing a delegation parent leaves the map unchanged.

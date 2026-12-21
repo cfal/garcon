@@ -5,6 +5,10 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import { searchSettings, settingsSearchEntries } from '../settings-search';
 
 describe('settings search', () => {
+	it('limits GitHub settings to executor CLI status', () => {
+		const entries = settingsSearchEntries().filter((entry) => entry.tab === 'github');
+		expect(entries.map((entry) => entry.label)).toEqual(['GitHub', 'GitHub CLI']);
+	});
 	it('finds sidebar sections and excludes desktop positioning on mobile', () => {
 		expect(searchSettings(settingsSearchEntries(), 'inactivity')[0].sidebar).toBe('grouping');
 		expect(searchSettings(settingsSearchEntries(), 'collapse delegated')[0].sidebar).toBe(
@@ -76,65 +80,30 @@ describe('settings search', () => {
 			entries.length,
 		);
 	});
-	it('links permission rules, workspace reads, built-in profiles, CLI and management', () => {
+	it('routes both executor defaults labels to initial permissions', () => {
 		const entries = settingsSearchEntries();
-		expect(searchSettings(entries, 'list chats')).toContainEqual({
-			tab: 'permissions',
-			label: 'List chats',
-			section: 'Permissions',
-			permissionTarget: { section: 'scripts', ruleKey: 'list_chats' },
-		});
-		expect(searchSettings(entries, 'read chat')).toContainEqual({
-			tab: 'permissions',
-			label: 'Read chat',
-			section: 'Permissions',
-			permissionTarget: { section: 'scripts', ruleKey: 'read_chat' },
-		});
-		expect(searchSettings(entries, 'list_chats')).toContainEqual({
-			tab: 'permissions',
-			label: 'List chats',
-			section: 'Permissions',
-			permissionTarget: { section: 'scripts', ruleKey: 'list_chats' },
-		});
-		expect(searchSettings(entries, 'workspace reads')).toContainEqual({
-			tab: 'permissions',
-			label: 'Workspace reads',
-			section: 'Permissions',
-			permissionTarget: { section: 'executors' },
-		});
-		for (const profile of ['Read-only', 'User', 'Delegator', 'Admin']) {
-			expect(searchSettings(entries, profile)).toContainEqual({
-				tab: 'permissions',
-				label: profile,
-				section: 'Permissions',
-				permissionTarget: { section: 'scripts' },
+		for (const label of ['Defaults', 'Initial permissions']) {
+			expect(searchSettings(entries, label)).toContainEqual({
+				tab: 'executors',
+				label,
+				section: 'Executors',
+				permissionTarget: { section: 'defaults' },
 			});
 		}
-		expect(searchSettings(entries, 'remote cli defaults')).toContainEqual({
-			tab: 'permissions',
-			label: 'Remote CLI defaults',
-			section: 'Permissions',
-			permissionTarget: { section: 'cli' },
-		});
-		expect(searchSettings(entries, 'executor management')).toContainEqual({
-			tab: 'permissions',
-			label: 'Executor management',
-			section: 'Permissions',
-			permissionTarget: { section: 'executors' },
-		});
+		expect(searchSettings(entries, 'Remote CLI defaults')).toEqual([]);
 	});
 	it('finds executors by label and links to their permissions row', () => {
 		const entries = settingsSearchEntries({ executors: [localExecutor, remoteExecutor] });
 		expect(searchSettings(entries, 'worker')).toContainEqual({
-			tab: 'permissions',
+			tab: 'executors',
 			label: 'Worker',
-			section: 'Permissions',
+			section: 'Executors',
 			permissionTarget: { section: 'executors', executorId: remoteExecutor.id },
 		});
 		expect(searchSettings(entries, 'local')).toContainEqual({
-			tab: 'permissions',
+			tab: 'executors',
 			label: 'Local',
-			section: 'Permissions',
+			section: 'Executors',
 			permissionTarget: { section: 'executors', executorId: localExecutor.id },
 		});
 	});

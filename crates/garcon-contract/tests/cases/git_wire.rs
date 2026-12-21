@@ -33,8 +33,8 @@ fn round_trip_gh<R: DeserializeOwned + Serialize>(name: &str, original: &str) {
 #[test]
 fn git_and_gh_rpc_payloads_round_trip_bun_json() {
     let fixtures: Fixtures = from_str(include_str!("../fixtures/git-wire.json")).unwrap();
-    assert_eq!(fixtures.requests.len(), 54);
-    assert_eq!(fixtures.results.len(), 57);
+    assert_eq!(fixtures.requests.len(), 51);
+    assert_eq!(fixtures.results.len(), 54);
     let mut request_methods = HashSet::new();
     for original in fixtures.requests {
         let wire: Value = from_str(&original).unwrap();
@@ -116,22 +116,6 @@ fn git_and_gh_rpc_payloads_round_trip_bun_json() {
             "gh.getStatus" => round_trip_gh::<GhStatusResponse>(name, result),
             "gh.listPullRequests" => round_trip_gh::<PullRequestListResult>(name, result),
             "gh.getPullRequest" => round_trip_gh::<PullRequestDetail>(name, result),
-            "gh.getPullRequestReviewTarget" => {
-                round_trip_gh::<PullRequestReviewTarget>(name, result)
-            }
-            "gh.createPullRequestComment" => round_trip_gh::<PullRequestCommentRef>(name, result),
-            "gh.minimizePullRequestComment" => {
-                let typed: ExecutionGhResult<PullRequestCommentMinimized> =
-                    from_str(result).unwrap();
-                assert_wire(
-                    name,
-                    result,
-                    &ExecutionGhResults {
-                        result: GhResults::MinimizePullRequestComment(typed.result),
-                        scope: typed.scope,
-                    },
-                );
-            }
             _ if GIT_MUTATIONS
                 .iter()
                 .any(|method| method.rpc_method() == name) =>

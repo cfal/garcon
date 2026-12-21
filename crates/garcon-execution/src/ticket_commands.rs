@@ -348,7 +348,7 @@ impl AgentTicketCommands for TicketCommandController {
         let controller = self.clone();
         let address = ReplySource::Request(source.clone());
         self.replies.launch(address.clone(), move |signal| async move {
-            let identity = identity(&source, &serde_json::to_value(&command)?)?;
+            let identity = ticket_result_identity(source.view_id.as_str(), source.request_ordinal, &command)?;
             let result = match async {
                 controller.execute(&source, &address, &command, &identity, store_id?, &signal).await
             }.await {
@@ -392,13 +392,18 @@ enum PreparedCreate {
     Resolve { directory: String, executor: String },
 }
 
-fn identity(source: &AgentCommandSource, command: &Value) -> ExecutorResult<Value> {
+pub fn ticket_result_identity(
+    view_id: &str,
+    ordinal: u64,
+    command: &impl serde::Serialize,
+) -> ExecutorResult<Value> {
+    let command = serde_json::to_value(command)?;
     let payload = &command["payload"];
     let mut value = json!({"command": payload["action"]});
     if let Some(reference) = command.get("ref") {
         value["ref"] = reference.clone();
     }
-    if let Some(context) = ticket_command_context(command)? {
+    if let Some(context) = ticket_command_context(&command)? {
         value["context"] = context.as_value().clone();
     }
     if let Some(ticket_id) = payload
@@ -407,8 +412,8 @@ fn identity(source: &AgentCommandSource, command: &Value) -> ExecutorResult<Valu
     {
         value["ticketId"] = ticket_id.clone();
     }
-    value["requestViewId"] = json!(source.view_id.as_str());
-    value["requestOrdinal"] = json!(source.request_ordinal);
+    value["requestViewId"] = json!(view_id);
+    value["requestOrdinal"] = json!(ordinal);
     Ok(value)
 }
 
@@ -419,7 +424,8 @@ pub fn project_script_ticket_outcome(
 ) -> ExecutorResult<GarconTicketResult> {
     use garcon_contract::script::ScriptCallResult;
 
-    let mut result = identity(source, &serde_json::to_value(command)?)?;
+    let mut result =
+        ticket_result_identity(source.view_id.as_str(), source.request_ordinal, command)?;
     match outcome {
         Ok(ScriptCallResult::TicketWrite(receipt)) => {
             result["ticketId"] = json!(receipt.ticket_id);

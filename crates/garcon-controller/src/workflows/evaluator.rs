@@ -14,6 +14,8 @@ pub(crate) trait WorkflowEvaluator: Send + Sync {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
+        target: Option<garcon_contract::workflows::WorkflowTarget>,
+        inputs: Option<&garcon_contract::workflows::WorkflowData>,
         interrupt: &Interrupt,
     ) -> WorkflowValidateResponse;
 
@@ -30,9 +32,11 @@ impl WorkflowEvaluator for MontyWorkflowEvaluator {
     fn validate(
         &self,
         request: &WorkflowValidateRequest,
+        target: Option<garcon_contract::workflows::WorkflowTarget>,
+        inputs: Option<&garcon_contract::workflows::WorkflowData>,
         interrupt: &Interrupt,
     ) -> WorkflowValidateResponse {
-        garcon_workflows::validate(request, interrupt)
+        garcon_workflows::validate_for_target(request, target, inputs, interrupt)
     }
 
     fn simulate(

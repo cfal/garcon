@@ -29,7 +29,6 @@ use garcon_contract::{
     },
     garcon_command_results::AgentCommandOutcomeNoticeDetail,
     garcon_command_results::parse_agent_command_outcome,
-    settings::DEFAULT_REMOTE_FEATURE_SETTINGS,
     transcript_notice_details::TranscriptNoticeDetail,
 };
 use garcon_interface::resources::ExecutorResult;
@@ -212,11 +211,7 @@ fn rejection_source() -> GarconCommandRejectionSource {
 fn rejections(fixture: &Rc<Fixture>) -> AgentCommandRejections {
     AgentCommandRejections::new(
         fixture.context(),
-        Rc::new(|| {
-            let mut settings = DEFAULT_REMOTE_FEATURE_SETTINGS.agent_commands;
-            settings.tickets = false;
-            settings
-        }),
+        Rc::new(|command| !command.starts_with("ticket-")),
     )
 }
 

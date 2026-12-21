@@ -14,12 +14,9 @@ describe('workflow run deep links', () => {
 		}
 	});
 
-	it('resolves an exact schedule or pull request connection and number', () => {
+	it('resolves an exact schedule', () => {
 		const scheduled = workflowOriginHref({ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2027-01-01T09:00:00Z' });
-		const pull = workflowOriginHref({ kind: 'pullRequest', repoId: 'repo-a', prNumber: 3, triggerId: 'trigger-a', claimId: 'claim-a', observedHead: 'a'.repeat(40) });
 		expect(workflowOriginFromUrl(new URL(scheduled, 'https://example.test').searchParams)).toEqual({ kind: 'schedule', scheduleId: 'schedule-a' });
-		expect(workflowOriginFromUrl(new URL(pull, 'https://example.test').searchParams)).toEqual({ kind: 'pullRequest', connectionId: 'repo-a', number: 3 });
-		expect(workflowOriginFromUrl(new URLSearchParams('workflowPrConnection=a&workflowPrNumber=1e3'))).toBeNull();
-		expect(workflowOriginFromUrl(new URLSearchParams('workflowPrConnection=a&workflowPrNumber=1&workflowSchedule=b'))).toBeNull();
+		expect(workflowOriginFromUrl(new URLSearchParams('workflowSchedule=a&workflowSchedule=b'))).toBeNull();
 	});
 });

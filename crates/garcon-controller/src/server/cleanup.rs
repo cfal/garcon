@@ -513,8 +513,7 @@ impl ControllerResources {
             sequence.closed("workspace writes drain");
             writes.wait().await;
         }
-        if let Some(features) = self.features.take() {
-            features.close().await;
+        if self.features.take().is_some() {
             sequence.closed("features");
         }
         if let Some(workflows) = self.workflows.take() {

@@ -1,3 +1,4 @@
+import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
 import { access, writeFile } from 'node:fs/promises';
 import path from 'node:path';
@@ -37,6 +38,7 @@ describe('scripted Claude inter-agent messaging', () => {
 
     try {
       await withIntegrationFixture('claude-scripted-inter-agent-message', async (fixture) => {
+        await setExecutorScriptRules(fixture, { send_message: 'allow' });
         const targetChatId = fixture.newChatId();
         const sourceChatId = fixture.newChatId();
         const targetPrompt = marker('TARGET_PROMPT');

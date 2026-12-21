@@ -20,7 +20,6 @@ import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.j
 import type { NavigationStore } from '$lib/stores/navigation.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import { createPullRequestsStore } from '$lib/git/pull-requests/pull-requests-store.svelte.js';
-import type { PullRequestReviewsStore } from '$lib/git/pull-requests/pull-request-reviews-store.svelte.js';
 import { CommitController } from '$lib/git/commit/commit-controller.svelte.js';
 import { SingletonSurfaceRegistry } from '$lib/workspace/singleton-surfaces.svelte.js';
 import { ChatBoardController } from '$lib/chat-board/catalog/chat-board-controller.svelte.js';
@@ -67,6 +66,7 @@ import { visiblePresentationMap } from './visible-presentations.js';
 import {
 	isWorkflowSurface,
 	singletonSurfaceId,
+	workflowRunSurface,
 	type DesktopPlacement,
 	type WorkspaceWindowId,
 	type PresentationHostId,
@@ -120,7 +120,6 @@ export interface WorkspaceRootDependencies {
 	appShell: AppShellStore;
 	chatSessions: ChatSessionsStore;
 	ghCapability: GhCapabilityStore;
-	pullRequestReviews: PullRequestReviewsStore;
 	localProjectBasePath(): string | null;
 	localSettings: LocalSettingsStore;
 	modelCatalog: ModelCatalogStore;
@@ -397,10 +396,7 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 						...request,
 					}),
 			}),
-		createPullRequests: () =>
-			createPullRequestsStore({
-				onInvalidated: (listener) => deps.pullRequestReviews.onBrowserInvalidated(listener),
-			}),
+		createPullRequests: () => createPullRequestsStore({projectSelection}),
 		createGitBranchSelector,
 		gitMutations,
 		invalidationVersion: (executorId) => gitProjectInvalidations.version(executorId),
@@ -558,6 +554,17 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		},
 		onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
 		getRouteIdentity: deps.getRouteIdentity,
+	});
+	workflows.sidebar.bindRunSurfaces({
+		openRunIds: () =>
+			Object.values(layout.snapshot.surfaces).flatMap((surface) =>
+				surface.type === 'workflow-run' ? [surface.runId] : [],
+			),
+		closeRun: (runId) => {
+			void coordinator.closeSurface(workflowRunSurface(runId).id).catch((error) => {
+				deps.notifications.error(error instanceof Error ? error.message : String(error));
+			});
+		},
 	});
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);
 	placement = coordinator;

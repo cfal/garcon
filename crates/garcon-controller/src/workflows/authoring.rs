@@ -90,7 +90,7 @@ fn evaluate(
         AuthoringJob::Validate(body) => {
             let request: WorkflowValidateRequest = decode_json_body(&body, code)?;
             drop(body);
-            let response = evaluator.validate(&request, interrupt);
+            let response = evaluator.validate(&request, None, None, interrupt);
             drop(request);
             if super::evaluator::unavailable(&response.diagnostics) {
                 return Err(Unavailable.into());

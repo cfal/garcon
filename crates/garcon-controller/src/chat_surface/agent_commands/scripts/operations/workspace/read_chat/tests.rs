@@ -169,7 +169,6 @@ impl Approval {
                             ScriptPermissionKey::ReadChat,
                             EffectiveScriptRule {
                                 value: ScriptPermissionValue::Ask,
-                                global_value: ScriptPermissionValue::Ask,
                                 constraint: None,
                             },
                         )]
@@ -237,6 +236,7 @@ impl Approval {
             })
             .unwrap();
         Authorized {
+            list_executor: Some("local".into()),
             approvals: self.broker.clone(),
             operation,
             permit: RefCell::new(Some(pending.await.unwrap())),

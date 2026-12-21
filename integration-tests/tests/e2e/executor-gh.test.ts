@@ -1,30 +1,23 @@
 import { expect, test } from 'bun:test';
 import { chmod, copyFile, mkdir, readFile, symlink, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { PullRequestConnectionResponse } from '../../../contract/pull-request-browser.js';
 import { withE2eFixture } from '../../support/e2e-fixture.js';
 import { FAKE_GH_CLI, initializeFixtureRepository } from '../../support/git-fixture.js';
 import { SpaDriver } from '../../support/spa-driver.js';
 
-const PR_PATH = '/api/v1/pull-requests';
+const PR_PATH = '/api/v1/gh';
 const PULL_NUMBER = 7;
 const PULL_TITLE = 'Synthetic worker pull request';
 const WORKER_REPOSITORY = 'synthetic-worker/repository';
 const WORKER_DIFF = 'synthetic worker diff body';
 const WORKER_COMMENT = 'synthetic worker review comment';
 
-test('a connected remote repository lists its pull requests and loads a diff from its own executor', async () => {
+test('a remote project lists its pull requests and loads a diff from its own executor', async () => {
   await withE2eFixture('executor-gh-browser', async fixture => {
     const { client, executionDirs, directAgents } = fixture.integration;
     await initializeFixtureRepository(executionDirs.project);
-    const { connection } = await client.post<PullRequestConnectionResponse>(`${PR_PATH}/connections`, {
-      executorId: client.executorId, projectPath: executionDirs.project,
-    });
     expect(client.executorId).not.toBe('local');
-    expect(connection).toMatchObject({
-      executorId: client.executorId, projectPath: executionDirs.project,
-      repository: { host: 'git.example.invalid', nameWithOwner: WORKER_REPOSITORY },
-    });
+    const scope = { executorId: client.executorId, project: executionDirs.project };
     const chatId = fixture.integration.newChatId();
     const accepted = await client.startDirectChat({ chatId, projectPath: executionDirs.project, content: 'Synthetic remote pull request chat', agent: directAgents.openAi });
     await client.waitForTurnTerminal(chatId, accepted.turnId);
@@ -32,22 +25,26 @@ test('a connected remote repository lists its pull requests and loads a diff fro
     await app.setViewport(1440, 900);
     await app.openChat(chatId);
     const [listRequest] = await Promise.all([
-      fixture.page.waitForRequest(request => new URL(request.url()).pathname === `${PR_PATH}/list`),
+      fixture.page.waitForRequest(request => new URL(request.url()).pathname === `${PR_PATH}/pull-requests`),
       app.openNewWorkspaceWindow('Open Pull Requests'),
     ]);
-    expect(new URL(listRequest.url()).searchParams.get('connectionId')).toBe(connection.id);
-    const row = `[data-pr-inbox-row="${connection.id}#${PULL_NUMBER}"]`;
+    expect(listRequest.method()).toBe('GET');
+    expect(Object.fromEntries(new URL(listRequest.url()).searchParams)).toMatchObject(scope);
+    const row = `[data-pr-inbox-row$="#${PULL_NUMBER}"]`;
     await fixture.page.waitForSelector(row);
     expect(await fixture.page.$eval(row, element => element.textContent)).toContain(PULL_TITLE);
 
     const callsPath = join(executionDirs.project, 'gh-calls.jsonl');
     const callsBefore = await readFile(callsPath, 'utf8');
     const [detailRequest] = await Promise.all([
-      fixture.page.waitForRequest(request => new URL(request.url()).pathname === `${PR_PATH}/detail`),
+      fixture.page.waitForRequest(request => new URL(request.url()).pathname === `${PR_PATH}/pull-request`),
       fixture.page.$eval(row, element => (element as HTMLButtonElement).click()),
     ]);
     const detailQuery = new URL(detailRequest.url()).searchParams;
-    expect(detailQuery.get('connectionId')).toBe(connection.id);
+    expect(detailRequest.method()).toBe('GET');
+    expect(Object.fromEntries(detailQuery)).toMatchObject({
+      ...scope, repositoryHost: 'git.example.invalid', repositoryName: WORKER_REPOSITORY,
+    });
     expect(detailQuery.get('number')).toBe(String(PULL_NUMBER));
     const changesTab = '[data-pr-tab="changes"]';
     await fixture.page.waitForSelector(changesTab);
@@ -61,6 +58,8 @@ test('a connected remote repository lists its pull requests and loads a diff fro
     expect(callsAfter.startsWith(callsBefore)).toBe(true);
     const calls = callsAfter.slice(callsBefore.length).trim().split('\n').map(line => JSON.parse(line) as string[]);
     expect(calls).toContainEqual(['pr', 'diff', String(PULL_NUMBER), '--repo', `git.example.invalid/${WORKER_REPOSITORY}`]);
+    expect(calls.filter(args => args.includes('POST'))).toEqual([]);
+    expect((await client.listChats()).sessions).toHaveLength(1);
     fixture.assertNoBrowserErrors();
   }, {
     executionBackend: 'remote-controller-dials', projectRoots: 'separate',

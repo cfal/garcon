@@ -18,15 +18,6 @@ export function makeRemoteSettingsSnapshot(
 		version: 1,
 		features: {
 			transcriptSearch: { enabled: false },
-			agentCommands: {
-				enabled: true,
-				chatIdDiscovery: true,
-				sendMessage: true,
-				startAgent: true,
-				resumeAgent: true,
-				schedule: true,
-				tickets: true,
-			},
 		},
 		ui: {},
 		uiEffective: {},
@@ -94,10 +85,6 @@ export function mockRemoteSettingsUpdate(store: RemoteSettingsStore): void {
 			transcriptSearch: {
 				...current.features.transcriptSearch,
 				...(patch.features?.transcriptSearch ?? {}),
-			},
-			agentCommands: {
-				...current.features.agentCommands,
-				...(patch.features?.agentCommands ?? {}),
 			},
 		};
 		if (patch.ui?.chatTitle) {

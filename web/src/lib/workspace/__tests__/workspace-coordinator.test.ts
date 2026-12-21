@@ -266,6 +266,7 @@ function createHarness(
 		transientLayers,
 		files,
 		workflows: options.workflows ?? {
+			showLibrary: () => {},
 			needsCloseConfirmation: () => false,
 			captureDraftClose: () => null,
 			disposeSurface: () => {},
@@ -4276,6 +4277,25 @@ describe('generic terminal creation', () => {
 	});
 });
 
+it('opens one workflow modal for tab, window, command and mobile requests', async () => {
+	const { workspace: workflows } = workflowWorkspaceHarness();
+	const { coordinator, layout } = createHarness({ workflows });
+	const initial = layout.snapshot;
+	const windowId = coordinator.currentWindowId;
+	for (const open of [
+		() => coordinator.openSingletonAsTab('workflows', windowId),
+		() => coordinator.openSingletonInNewWindow('workflows', windowId),
+		() => coordinator.openSingleton('workflows'),
+		() => coordinator.focusMobileSingleton('workflows'),
+	]) {
+		await open();
+		expect(workflows.libraryOpen).toBe(true);
+		expect(layout.snapshot).toBe(initial);
+		workflows.closeLibrary();
+	}
+	workflows.destroy();
+});
+
 describe('live workflow draft close guards', () => {
 	async function setup(
 		windowId: WorkspaceWindowId = 'window-files',
@@ -4508,6 +4528,7 @@ describe.each(['tabs', 'windows'])('closing other %s with workflow drafts', (kin
 		const disposeSurface = vi.fn();
 		const { coordinator, layout } = createHarness({
 			workflows: {
+				showLibrary: () => {},
 				needsCloseConfirmation: (surface) => surface.id !== drafts[1].id,
 				captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
 				disposeSurface,

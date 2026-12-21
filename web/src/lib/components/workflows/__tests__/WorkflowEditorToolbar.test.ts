@@ -42,12 +42,14 @@ const api = vi.hoisted(() => ({
 	validateCalls: [] as WorkflowValidateRequest[],
 	previews: [] as WorkflowPreviewRequest[],
 	starts: [] as WorkflowStartRequest[],
+	listWorkflowRuns: vi.fn(),
 	detailGate: null as Promise<void> | null,
 	startGate: null as Promise<void> | null,
 	validationError: false,
 }));
 
 vi.mock('$lib/api/workflows.js', () => ({
+	listWorkflowRuns: api.listWorkflowRuns,
 	listWorkflowDefinitions: async () => ({ definitions: [] }),
 	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	getWorkflowDefinition: async (id: string, cursor: string | undefined, signal: AbortSignal) => {
@@ -95,6 +97,7 @@ vi.mock('$lib/api/workflows.js', () => ({
 			bundleDigest: 'sha256:bundle',
 			inputsDigest: 'sha256:inputs',
 			semanticsVersion: WORKFLOW_SEMANTICS,
+			controllerActions: { scope: 'workspace', capabilities: [] },
 			actions: [],
 			requiresBypassConfirmation: false,
 			budget: request.budget,
@@ -119,6 +122,10 @@ vi.mock('$lib/api/workflows.js', () => ({
 			},
 		};
 	},
+}));
+
+vi.mock('../WorkflowRunDefaults.svelte', async () => ({
+	default: (await import('./WorkflowEditorRunDefaultsStub.svelte')).default,
 }));
 
 const SAVED_DEFINITION: WorkflowDefinition = {
@@ -220,7 +227,6 @@ function createWorkspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns: never,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 		validationDelayMs: 0,
 		persistDelayMs: options.persistDelayMs ?? 0,
@@ -328,17 +334,27 @@ function openSurfaceCoordinator() {
 
 function spyRunNavigation(workspace: WorkflowWorkspace) {
 	const openRun = vi.spyOn(workspace, 'openRun');
-	const showLatestRuns = vi.spyOn(workspace, 'showLatestRuns').mockResolvedValue();
-	return { openRun, showLatestRuns };
+	return { openRun };
 }
 
-async function startLiveDraft(): Promise<void> {
-	await fireEvent.click(screen.getByRole('button', { name: 'Test draft' }));
-	await screen.findByRole('dialog', { name: 'Test draft as a live run' });
+async function openSavedLaunchDialog(): Promise<void> {
+	seedDefinition(SAVED_DEFINITION, SAVED_BUNDLE);
+	await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+	expect(await screen.findByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
+}
+
+async function startSavedLaunch(): Promise<void> {
+	await openSavedLaunchDialog();
 	await fireEvent.click(element('[data-workflow-preview]'));
 	await waitFor(() => expect(element('[data-workflow-start]')).toHaveProperty('disabled', false));
 	await fireEvent.click(element('[data-workflow-start]'));
 	await waitFor(() => expect(api.starts).toHaveLength(1));
+}
+
+async function saveAndRunThroughDialog(): Promise<void> {
+	await fireEvent.click(element('[data-workflow-run]'));
+	await screen.findByRole('dialog', { name: 'Save workflow' });
+	await fireEvent.click(element('[data-workflow-save-submit]'));
 }
 
 function revisionList(from: number, to: number): WorkflowDefinition[] {
@@ -363,6 +379,7 @@ beforeEach(() => {
 	api.validateCalls.length = 0;
 	api.previews.length = 0;
 	api.starts.length = 0;
+	api.listWorkflowRuns.mockClear();
 	api.detailGate = null;
 	api.startGate = null;
 	api.validationError = false;
@@ -396,68 +413,68 @@ describe('WorkflowEditorToolbar', () => {
 		workspace.destroy();
 	});
 
-	it('surfaces a draft that could not be saved in this browser separately from workspace saves', async () => {
-		const { workspace } = createWorkspace({ write: () => 'failed' });
-		const draft = workspace.createDraft();
+	it('disables Save for a workflow without unsaved edits and enables it after an edit', async () => {
+		const server = committingPublisher();
+		const { workspace } = createWorkspace({ publishDefinition: server.publishDefinition });
+		const draft = linkedDraft(workspace);
 		renderToolbar(workspace, draft);
-		expect(element('[data-workflow-save-status]').textContent).toContain('Not saved to workspace');
-		draft.persistNow();
-		await waitFor(() =>
-			expect(element('[data-workflow-persist-failed]').textContent).toContain('could not be saved'),
-		);
-		expect(document.querySelector('[data-workflow-draft-status]')).toBeNull();
-		workspace.destroy();
-	});
-
-	it('defers the saved-on-device label until debounced persistence completes', async () => {
-		const { workspace, drafts } = createWorkspace({ persistDelayMs: 200 });
-		const draft = workspace.createDraft();
-		renderToolbar(workspace, draft);
-		await waitFor(() =>
-			expect(element('[data-workflow-draft-status]').textContent).toContain(
-				'Draft saved on this device',
-			),
-		);
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		expect(element('[data-workflow-save]')).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-run]')).toHaveProperty('disabled', false);
 		draft.source.replaceContent('step = 2\n');
-		expect(draft.persistPending).toBe(true);
-		await waitFor(() => expect(document.querySelector('[data-workflow-draft-status]')).toBeNull());
-		expect(document.querySelector('[data-workflow-persist-failed]')).toBeNull();
-		await waitFor(
-			() =>
-				expect(element('[data-workflow-draft-status]').textContent).toContain(
-					'Draft saved on this device',
-				),
-			{ timeout: 1000 },
-		);
-		expect(draft.persistPending).toBe(false);
-		expect(drafts.get(draft.id)).toContain('step = 2');
+		await waitFor(() => expect(element('[data-workflow-save]')).toHaveProperty('disabled', false));
+		expect(element('[data-workflow-run]').textContent).toContain('Save and run');
+		expect(server.publishDefinition).not.toHaveBeenCalled();
 		workspace.destroy();
 	});
 
-	it('distinguishes local draft recovery from workspace save state', async () => {
+	it('offers Run without a save step for a workflow that matches its save', async () => {
+		seedDefinition(SAVED_DEFINITION, SAVED_BUNDLE);
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canSave).toBe(true));
-		expect(element('[data-workflow-save-status]').textContent).toContain('Saved to workspace');
-		expect(element('[data-workflow-draft-status]').textContent).toContain(
-			'Draft saved on this device',
-		);
-		draft.source.replaceContent('step = 2\n');
-		await waitFor(() =>
-			expect(element('[data-workflow-save-status]').textContent).toContain('Unsaved changes'),
-		);
-		await waitFor(() =>
-			expect(element('[data-workflow-draft-status]').textContent).toContain(
-				'Draft saved on this device',
-			),
-		);
+		const run = element('[data-workflow-run]');
+		expect(run.textContent).toContain('Run');
+		expect(run.textContent).not.toContain('Save and run');
+		expect(run.dataset.workflowRunMode).toBe('run');
+		await fireEvent.click(run);
+		expect(await screen.findByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
+		expect(screen.queryByRole('dialog', { name: 'Save workflow' })).toBeNull();
+		workspace.destroy();
+	});
+
+	it('mounts Run defaults in the editor tools for the draft executor and stores the chosen defaults', async () => {
+		const { workspace } = createWorkspace();
+		const draft = workspace.createDraft();
+		renderToolbar(workspace, draft);
+		const defaults = element('[data-workflow-editor-tools] [data-workflow-run-defaults-stub]');
+		expect(defaults.dataset.executor).toBe('local');
+		expect(JSON.parse(defaults.dataset.defaults ?? 'null')).toBeNull();
+		await fireEvent.click(defaults);
+		expect(draft.runDefaults).toEqual({ permissionMode: 'acceptEdits' });
+		workspace.destroy();
+	});
+
+	it('offers no path that starts an unsaved draft as a live run', async () => {
+		const server = committingPublisher();
+		const { workspace } = createWorkspace({ publishDefinition: server.publishDefinition });
+		const draft = workspace.createDraft();
+		renderToolbar(workspace, draft);
+		await waitFor(() => expect(draft.canLaunch).toBe(true));
+		expect(screen.queryByRole('button', { name: 'Test draft' })).toBeNull();
+		expect(document.querySelector('[data-workflow-test-draft]')).toBeNull();
+		expect(document.body.textContent).not.toContain('real effects');
+		await saveAndRunThroughDialog();
+		expect(screen.queryByRole('dialog', { name: 'Save changes before running?' })).toBeNull();
+		expect(screen.getByRole('dialog', { name: 'Save workflow' })).toBeTruthy();
+		expect(api.starts).toHaveLength(0);
 		workspace.destroy();
 	});
 });
 
-describe('WorkflowEditorToolbar capture status', () => {
-	it('reports a missing or failed capture instead of a permanent check', async () => {
+describe('WorkflowEditorToolbar save actions', () => {
+	it('keeps Save and Save and run unavailable until a failed capture is retried', async () => {
 		const capture = Promise.withResolvers<never>();
 		const { workspace } = createWorkspace({
 			manifest: {
@@ -473,27 +490,11 @@ describe('WorkflowEditorToolbar capture status', () => {
 			helpers: [],
 		});
 		renderToolbar(workspace, draft);
-		const status = document.querySelector('[data-workflow-validation-status]');
-		expect(status?.textContent?.trim()).toBe('Capturing…');
 		capture.reject(new Error('Synthetic executor offline'));
-		await waitFor(() => expect(status?.textContent?.trim()).toBe('Capture failed'));
-		expect(screen.getByRole('button', { name: 'Check' })).toHaveProperty('disabled', true);
-		expect(screen.getByRole('button', { name: 'Save' })).toHaveProperty('disabled', true);
-		workspace.destroy();
-	});
-});
-
-describe('WorkflowEditorToolbar save actions', () => {
-	it('does nothing when saving a clean linked draft', async () => {
-		const server = committingPublisher();
-		const { workspace } = createWorkspace({ publishDefinition: server.publishDefinition });
-		const draft = linkedDraft(workspace);
-		renderToolbar(workspace, draft);
-		await waitFor(() => expect(draft.canSave).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(screen.queryByRole('dialog')).toBeNull();
-		expect(server.publishDefinition).not.toHaveBeenCalled();
+		await waitFor(() => expect(draft.manifest?.failure).not.toBeNull());
+		expect(element('[data-workflow-save]')).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-run]')).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-run]').textContent).toContain('Save and run');
 		workspace.destroy();
 	});
 
@@ -513,15 +514,20 @@ describe('WorkflowEditorToolbar save actions', () => {
 		workspace.destroy();
 	});
 
-	it('opens save as copy in copy mode for a linked draft', async () => {
+	it('saves a separate copy from the Save dialog of an edited linked draft', async () => {
 		const server = committingPublisher();
 		const { workspace } = createWorkspace({ publishDefinition: server.publishDefinition });
 		const draft = dirtyDraft(workspace);
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canSave).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Save as copy' }));
+		expect(screen.queryByRole('button', { name: 'Save as copy' })).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(await screen.findByRole('dialog', { name: 'Save workflow' })).toBeTruthy();
-		expect(element('[data-workflow-save-copy]')).toHaveProperty('checked', true);
+		expect(element('[data-workflow-save-copy]')).toHaveProperty('checked', false);
+		expect(element('[data-workflow-save-scope]').textContent).not.toContain(
+			'Saves a separate copy',
+		);
+		await fireEvent.click(element('[data-workflow-save-copy]'));
 		expect(element('[data-workflow-save-scope]').textContent).toContain('Saves a separate copy');
 		workspace.destroy();
 	});
@@ -550,7 +556,7 @@ describe('WorkflowEditorToolbar save actions', () => {
 		await fireEvent.click(element('[data-workflow-save-submit]'));
 		await waitFor(() => expect(dirty.publishing).toBe(true));
 		expect(element('[data-workflow-save]')).toHaveProperty('disabled', true);
-		expect(element('[data-workflow-save-status]').textContent).toContain('Saving');
+		expect(element('[data-workflow-run]')).toHaveProperty('disabled', true);
 		server.pending[0].resolve();
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		second.workspace.destroy();
@@ -558,25 +564,19 @@ describe('WorkflowEditorToolbar save actions', () => {
 });
 
 describe('WorkflowEditorToolbar run actions', () => {
-	it('offers Save and run or Test draft for unsaved changes', async () => {
+	it('opens the Save dialog directly for unsaved changes without offering a draft launch', async () => {
 		const { workspace } = createWorkspace();
 		const draft = dirtyDraft(workspace);
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-		expect(
-			await screen.findByRole('dialog', { name: 'Save changes before running?' }),
-		).toBeTruthy();
-		expect(document.body.textContent).toContain('real effects');
-		await fireEvent.click(element('[data-workflow-run-test-draft]'));
-		expect(await screen.findByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
-		expect(element('[data-workflow-launch-context]').dataset.workflowLaunchContext).toBe('draft');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('live test');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('real effects');
-		expect(element('[data-workflow-launch-context]').textContent).toContain('draft-test run');
-		await fireEvent.click(element('[data-workflow-preview]'));
-		await waitFor(() => expect(api.previews).toHaveLength(1));
-		expect(api.previews[0].source).toEqual({ draft: { bundle: draft.bundle } });
+		const run = element('[data-workflow-run]');
+		expect(run.textContent).toContain('Save and run');
+		expect(run.dataset.workflowRunMode).toBe('save-and-run');
+		await fireEvent.click(run);
+		expect(await screen.findByRole('dialog', { name: 'Save workflow' })).toBeTruthy();
+		expect(screen.queryByRole('dialog', { name: 'Save changes before running?' })).toBeNull();
+		expect(screen.queryByRole('dialog', { name: 'Test draft as a live run' })).toBeNull();
+		expect(api.previews).toHaveLength(0);
 		workspace.destroy();
 	});
 
@@ -587,9 +587,7 @@ describe('WorkflowEditorToolbar run actions', () => {
 		draft.setTitle('Synthetic choice');
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-		await screen.findByRole('dialog', { name: 'Save changes before running?' });
-		await fireEvent.click(element('[data-workflow-run-save-and-run]'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save and run' }));
 		await screen.findByRole('dialog', { name: 'Save workflow' });
 		expect((screen.getByLabelText('Name') as HTMLInputElement).value).toBe('Synthetic choice');
 		await fireEvent.click(element('[data-workflow-save-submit]'));
@@ -621,11 +619,7 @@ describe('WorkflowEditorToolbar run actions', () => {
 		draft.setTitle('Synthetic choice');
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-		await screen.findByRole('dialog', { name: 'Save changes before running?' });
-		await fireEvent.click(element('[data-workflow-run-save-and-run]'));
-		await screen.findByRole('dialog', { name: 'Save workflow' });
-		await fireEvent.click(element('[data-workflow-save-submit]'));
+		await saveAndRunThroughDialog();
 		await waitFor(() =>
 			expect(document.querySelector('[data-workflow-run-not-current]')).not.toBeNull(),
 		);
@@ -768,24 +762,36 @@ describe('WorkflowEditorToolbar run actions', () => {
 		await waitFor(() =>
 			expect(document.querySelector('[data-workflow-stale-head]')).not.toBeNull(),
 		);
+		const known = Object.keys(workspace.drafts);
 		await fireEvent.click(element('[data-workflow-reload-latest]'));
-		await waitFor(() => expect(openWorkflowSurface).toHaveBeenCalledTimes(1));
-		expect(openWorkflowSurface.mock.calls[0][0]).toMatchObject({ type: 'workflow-editor' });
+		await waitFor(() => expect(workspace.editorDraftId).not.toBeNull());
+		const nextId = workspace.editorDraftId!;
+		expect(known).not.toContain(nextId);
+		expect(workspace.draft(nextId)?.published).toMatchObject({
+			definitionId: LATEST_DEFINITION.definitionId,
+			revision: LATEST_DEFINITION.revision,
+		});
+		expect(workspace.draft(nextId)?.source.content).toBe(LATEST_BUNDLE.files[LATEST_BUNDLE.entry]);
+		expect(openWorkflowSurface).not.toHaveBeenCalled();
 		workspace.destroy();
 	});
-});
 
-describe('WorkflowEditorToolbar draft tests', () => {
-	it('opens the live draft test without saving the draft', async () => {
-		const server = committingPublisher();
-		const { workspace } = createWorkspace({ publishDefinition: server.publishDefinition });
-		const draft = dirtyDraft(workspace);
+	it('dismisses the stale-head review without changing the draft', async () => {
+		seedDefinition(LATEST_DEFINITION, LATEST_BUNDLE, [
+			{ definition: SAVED_DEFINITION, bundle: SAVED_BUNDLE },
+		]);
+		const { workspace } = createWorkspace();
+		const draft = linkedDraft(workspace);
 		renderToolbar(workspace, draft);
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Test draft' }));
-		expect(await screen.findByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
-		expect(server.publishDefinition).not.toHaveBeenCalled();
-		expect(draft.source.content).toBe('step = 2\n');
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-stale-head]')).not.toBeNull(),
+		);
+		await fireEvent.click(element('[data-workflow-dismiss-stale]'));
+		expect(document.querySelector('[data-workflow-stale-head]')).toBeNull();
+		expect(workspace.editorDraftId).toBeNull();
+		expect(Object.keys(workspace.drafts)).toEqual([draft.id]);
 		workspace.destroy();
 	});
 });
@@ -793,14 +799,20 @@ describe('WorkflowEditorToolbar draft tests', () => {
 describe('WorkflowEditorToolbar start completion fencing', () => {
 	it('opens the run surface when the start completes for the current editor', async () => {
 		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
+		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
+		const closeLibrary = vi.spyOn(workspace, 'closeLibrary');
 		renderToolbar(workspace, draft, { coordinator });
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await startSavedLaunch();
 		await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
+		expect(closeLibrary).toHaveBeenCalledTimes(1);
+		expect(closeLibrary.mock.invocationCallOrder[0]).toBeLessThan(
+			openRun.mock.invocationCallOrder[0],
+		);
 		expect(openWorkflowSurface).toHaveBeenCalledTimes(1);
+		expect(api.listWorkflowRuns).not.toHaveBeenCalled();
 		expect(openWorkflowSurface.mock.calls[0][0]).toMatchObject({
 			type: 'workflow-run',
 			runId: 'run-synthetic',
@@ -813,12 +825,12 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const gate = Promise.withResolvers<void>();
 		api.startGate = gate.promise;
 		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
+		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, { coordinator });
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await startSavedLaunch();
 		await rendered.rerender({ workflows: workspace, session: draft, visible: false });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		gate.resolve();
@@ -832,20 +844,19 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const gate = Promise.withResolvers<void>();
 		api.startGate = gate.promise;
 		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
+		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, { coordinator });
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await startSavedLaunch();
 		await rendered.rerender({ workflows: workspace, session: draft, visible: false });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		await rendered.rerender({ workflows: workspace, session: draft, visible: true });
-		await fireEvent.click(screen.getByRole('button', { name: 'Test draft' }));
-		expect(await screen.findByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
+		await openSavedLaunchDialog();
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(screen.getByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
 		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
 		workspace.destroy();
@@ -855,21 +866,20 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const gate = Promise.withResolvers<void>();
 		api.startGate = gate.promise;
 		const { workspace } = createWorkspace();
-		const first = workspace.createDraft();
-		const second = workspace.createDraft();
+		const first = linkedDraft(workspace);
+		const second = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, first, { coordinator });
-		await waitFor(() => expect(first.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(first.canSave).toBe(true));
+		await startSavedLaunch();
 		await rendered.rerender({ workflows: workspace, session: second, visible: true });
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
-		await waitFor(() => expect(second.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Test draft' }));
-		expect(await screen.findByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
+		await waitFor(() => expect(second.canSave).toBe(true));
+		await openSavedLaunchDialog();
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(screen.getByRole('dialog', { name: 'Test draft as a live run' })).toBeTruthy();
+		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
 		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
 		workspace.destroy();
@@ -879,12 +889,12 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const gate = Promise.withResolvers<void>();
 		api.startGate = gate.promise;
 		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
+		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
 		renderToolbar(workspace, draft, { coordinator });
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await startSavedLaunch();
 		workspace.setOwner('owner-b');
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		gate.resolve();
@@ -898,15 +908,15 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const gate = Promise.withResolvers<void>();
 		api.startGate = gate.promise;
 		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
+		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
 		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, {
 			coordinator,
 			presentation: 'window-main',
 		});
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
+		await waitFor(() => expect(draft.canSave).toBe(true));
+		await startSavedLaunch();
 		await rendered.rerender({
 			workflows: workspace,
 			session: draft,
@@ -920,28 +930,37 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		workspace.destroy();
 	});
 
-	it('does not report a late surface failure after the editor is hidden', async () => {
-		const { workspace } = createWorkspace();
-		const draft = workspace.createDraft();
-		const surface = Promise.withResolvers<boolean>();
-		const openWorkflowSurface = vi.fn(() => surface.promise);
-		const coordinator = {
-			closeSurface: async () => true,
-			openWorkflowSurface,
-		} as unknown as WorkspaceCoordinator;
-		const error = vi.fn();
-		const notifications = { error } as unknown as NotificationsStore;
-		const { openRun } = spyRunNavigation(workspace);
-		const rendered = renderToolbar(workspace, draft, { coordinator, notifications });
-		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await startLiveDraft();
-		await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
-		await rendered.rerender({ workflows: workspace, session: draft, visible: false });
-		surface.reject(new Error('Synthetic open failure'));
-		await new Promise((resolve) => setTimeout(resolve, 20));
-		expect(error).not.toHaveBeenCalled();
-		workspace.destroy();
-	});
+	it.each([true, false])(
+		'reports a late surface failure only to the launching owner (same owner %s)',
+		async (sameOwner) => {
+			const { workspace } = createWorkspace();
+			const draft = linkedDraft(workspace);
+			const surface = Promise.withResolvers<boolean>();
+			const openWorkflowSurface = vi.fn(() => surface.promise);
+			const coordinator = {
+				closeSurface: async () => true,
+				openWorkflowSurface,
+			} as unknown as WorkspaceCoordinator;
+			const error = vi.fn();
+			const notifications = { error } as unknown as NotificationsStore;
+			const { openRun } = spyRunNavigation(workspace);
+			const rendered = renderToolbar(workspace, draft, { coordinator, notifications });
+			await waitFor(() => expect(draft.canSave).toBe(true));
+			await startSavedLaunch();
+			await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
+			rendered.unmount();
+			if (!sameOwner) workspace.setOwner('replacement-owner');
+			surface.reject(new Error('Synthetic open failure'));
+			await surface.promise.catch(() => {});
+			if (sameOwner) {
+				expect(error).toHaveBeenCalledTimes(1);
+				expect(error).toHaveBeenCalledWith('Started workflow run-synthetic. Failed to open view.');
+			} else {
+				expect(error).not.toHaveBeenCalled();
+			}
+			workspace.destroy();
+		},
+	);
 });
 
 describe('WorkflowEditorToolbar saved launch preparation', () => {
@@ -1034,9 +1053,7 @@ describe('WorkflowEditorToolbar saved launch preparation', () => {
 		draft.setTitle('Synthetic choice');
 		renderToolbar(workspace, draft);
 		await waitFor(() => expect(draft.canLaunch).toBe(true));
-		await fireEvent.click(screen.getByRole('button', { name: 'Run' }));
-		await screen.findByRole('dialog', { name: 'Save changes before running?' });
-		await fireEvent.click(element('[data-workflow-run-save-and-run]'));
+		await fireEvent.click(screen.getByRole('button', { name: 'Save and run' }));
 		await screen.findByRole('dialog', { name: 'Save workflow' });
 		const gate = Promise.withResolvers<void>();
 		api.detailGate = gate.promise;

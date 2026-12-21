@@ -262,7 +262,7 @@ fn shared_plain_text_summarizes_script_evidence_without_wire_payloads() {
     let expected = [
         "[Garcon Script] 2026-11-28T09:00:00.000Z\nGarcon Script request.\nSource withheld.",
         "[Tool Result] 2026-11-28T09:00:01.000Z\nGarcon Script result\nValue returned\nRecorded effects 1",
-        "[Tool Result Error] 2026-11-28T09:00:02.000Z\nGarcon Script result\nScript failed\nCode SYNTAX\nLine 9\nA script permission rule denied this operation.\nRecorded effects 3",
+        "[Tool Result Error] 2026-11-28T09:00:02.000Z\nGarcon Script result\nScript failed\nCode SYNTAX\nLine 9\nAn executor Script rule denied this operation.\nRecorded effects 3",
         "[Tool Result] 2026-11-28T09:00:03.000Z\nGarcon Script result\nScript outcome unknown\nRecorded effects 0",
         "[Script Update] 2026-11-28T09:00:04.000Z\nWatch update\nCompleted\nCount 4",
         "[Script Update] 2026-11-28T09:00:05.000Z\nChild update\nScript failed\nCode RUNTIME\nCount 2",

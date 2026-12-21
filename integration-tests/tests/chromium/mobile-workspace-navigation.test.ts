@@ -1,6 +1,5 @@
 import { expect, test } from 'bun:test';
-import type { GhStatusResponse } from '../../../contract/gh.js';
-import type { GitExecutorScope } from '../../../contract/git-execution.js';
+import type { ExecutionGhResults } from '../../../contract/git-execution.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 test('keeps the mobile shell full height across non-keyboard viewport discrepancies and resume', async () => {
@@ -76,21 +75,32 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
       agent: integration.directAgents.openAi,
     });
     await integration.client.waitForTurnTerminal(chatId, started.turnId);
-    const { executorId, instanceId } = await integration.client.get<GitExecutorScope>('/api/v1/gh/status?executorId=local');
-    const scope = { executorId, instanceId } satisfies GitExecutorScope;
-    expect(scope.executorId).toBe('local');
-    await page.route('**/api/v1/gh/status?executorId=local', (route) =>
-      route.fulfill({
-        json: {
-          ...scope,
-          available: true,
-          authenticated: true,
-          reason: 'authenticated',
-          login: 'integration-user',
-          host: 'github.com',
-        } satisfies GhStatusResponse & GitExecutorScope,
-      }),
-    );
+    const scope = { executorId: 'local', instanceId: 'mobile-navigation-instance' };
+    const status = {
+      ...scope, available: true, authenticated: true, reason: 'authenticated',
+      login: 'integration-user', host: 'github.com',
+    } satisfies ExecutionGhResults['getStatus'];
+    const repo = { nameWithOwner: 'integration-user/mobile', url: 'https://github.com/integration-user/mobile' };
+    const pull = {
+      number: 42, title: 'Keep mobile tabs compact', state: 'open', isDraft: false,
+      author: 'integration-author', authorAssociation: 'member', authorIsBot: false, authoredByViewer: false,
+      headRefName: 'compact-tabs', baseRefName: 'main', headRefOid: 'a'.repeat(40), isCrossRepository: false,
+      additions: 8, deletions: 3, changedFiles: 1, labels: ['mobile'], url: `${repo.url}/pull/42`,
+      createdAt: '2026-01-01T12:00:00Z', updatedAt: '2026-01-02T12:00:00Z',
+      reviewDecision: 'review_required', reviewRequest: 'me', checksState: 'passing',
+    } satisfies ExecutionGhResults['listPullRequests']['pulls'][number];
+    const list = {
+      ...scope, repo, viewerLogin: status.login, pulls: [pull],
+    } satisfies ExecutionGhResults['listPullRequests'];
+    await page.route('**/api/v1/gh/status?executorId=local', route => route.fulfill({ json: status }));
+    await page.route('**/api/v1/gh/pull-requests?**', route => {
+      const request = route.request();
+      expect(request.method()).toBe('GET');
+      expect(Object.fromEntries(new URL(request.url()).searchParams)).toMatchObject({
+        executorId: scope.executorId, project: integration.dirs.project,
+      });
+      return route.fulfill({ json: list });
+    });
     await page.setViewportSize({ width: 320, height: 844 });
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`, { waitUntil: 'domcontentloaded' });
     const navigation = page.getByRole('navigation', { name: 'Workspace navigation' });
@@ -152,6 +162,10 @@ test('keeps primary mobile tabs compact and opens secondary views from the chat 
           await page.getByRole('menuitem', { name: label, exact: true }).click();
           const panel = page.locator(`[data-workspace-surface-id="singleton:${kind}"]`);
           await panel.locator(selector).waitFor({ state: 'visible' });
+          if (kind === 'pull-requests') {
+            const row = panel.locator(`[data-pr-inbox-row$="#${pull.number}"]`);
+            await row.getByText(pull.title, { exact: true }).waitFor({ state: 'visible' });
+          }
           expect(await navigation.count()).toBe(0);
           const close = panel.getByRole('button', { name: 'Close view', exact: true });
           const bounds = await close.boundingBox();

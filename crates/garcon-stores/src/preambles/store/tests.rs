@@ -105,49 +105,43 @@ async fn installs_bundled_preambles_into_a_fresh_workspace_and_leaves_them_uncha
 }
 
 #[tokio::test]
-async fn script_opt_in_seed_preserves_legacy_entries_and_does_not_restore_a_retired_marker() {
-    use crate::preambles::setup::install_opt_in_script_preamble;
+async fn script_backfill_preserves_existing_entries_and_respects_marker_deletion() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
             let workspace = root.path().to_str().unwrap();
             let clock = ManualClock::new(0);
-            let store = initialize_preamble_store(workspace, &clock, None)
+            let store = PreambleStore::open(workspace).await.unwrap();
+            let mut previous = bundled::definitions().unwrap();
+            previous.retain(|entry| entry.id != bundled::SCRIPT_PREAMBLE_ID);
+            store.install_bundled(&previous, 0, None).await.unwrap();
+            let before = store.snapshot();
+            let installed = initialize_preamble_store(workspace, &clock, None)
                 .await
-                .unwrap();
-            let disabled = store.snapshot();
-            install_opt_in_script_preamble(&store, &clock, false, None)
-                .await
-                .unwrap();
-            assert_eq!(store.snapshot(), disabled);
-            install_opt_in_script_preamble(&store, &clock, true, None)
-                .await
-                .unwrap();
-            let enabled = store.snapshot();
-            assert_eq!(enabled.preambles.len(), disabled.preambles.len() + 1);
+                .unwrap()
+                .snapshot();
+            assert_eq!(installed.revision, before.revision + 1);
+            assert_eq!(installed.preambles.len(), before.preambles.len() + 1);
             assert_eq!(
-                &enabled.preambles[..disabled.preambles.len()],
-                disabled.preambles.as_slice()
+                &installed.preambles[..before.preambles.len()],
+                before.preambles.as_slice()
             );
-            let entry = enabled.preambles.last().unwrap();
-            assert_eq!(entry.id, bundled::SCRIPT_PREAMBLE_ID);
+            let entry = installed.preambles.last().unwrap();
+            assert!(bundled::is_script_marker(entry));
             assert!(!entry.definition.enabled);
             let restarted = initialize_preamble_store(workspace, &clock, None)
                 .await
                 .unwrap();
-            install_opt_in_script_preamble(&restarted, &clock, true, None)
-                .await
-                .unwrap();
-            assert_eq!(restarted.snapshot(), enabled);
+            assert_eq!(restarted.snapshot(), installed);
             restarted
-                .remove(entry.id.clone(), enabled.revision, no_references())
+                .remove(entry.id.clone(), installed.revision, no_references())
                 .await
                 .unwrap();
             let retired = restarted.snapshot();
-            install_opt_in_script_preamble(&restarted, &clock, true, None)
+            let reopened = initialize_preamble_store(workspace, &clock, None)
                 .await
                 .unwrap();
-            assert_eq!(restarted.snapshot(), retired);
+            assert_eq!(reopened.snapshot(), retired);
         })
         .await;
 }

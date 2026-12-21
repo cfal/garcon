@@ -30,13 +30,14 @@ pub(crate) enum PiTurnCompletion {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum PiTurnSettlement {
     Running,
+    AwaitingSettlement,
     Settled,
     RestartedAfterSettle,
 }
 
 impl PiTurnSettlement {
     pub(crate) fn observed(self) -> bool {
-        self != Self::Running
+        matches!(self, Self::Settled | Self::RestartedAfterSettle)
     }
 }
 
@@ -44,6 +45,7 @@ pub(crate) struct PiActiveTurn {
     pub operation: AgentRuntimeOperation,
     pub bound: bool,
     pub stop_requested: bool,
+    pub pending_steer_confirmations: Vec<oneshot::Sender<()>>,
     pub settlement: PiTurnSettlement,
     pub completion: PiTurnCompletion,
     pub failure_message: Option<String>,

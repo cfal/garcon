@@ -105,6 +105,43 @@ afterEach(() => {
 });
 
 describe('workflow draft session', () => {
+	it('keeps provider and Script defaults with the validated draft across reloads', () => {
+		const { deps } = harness();
+		const session = create(deps);
+		const revision = session.revision;
+		const defaults = {
+			inputDefaults: {
+				reviewer: {
+					kind: 'model',
+					executorId: 'local',
+					apiProviderId: null,
+					modelEndpointId: null,
+					thinkingMode: null,
+					agentId: 'example',
+					model: 'review',
+				},
+			},
+			modelSpec: {
+				kind: 'model',
+				executorId: 'local',
+				agentId: 'example',
+				model: 'example-model',
+				apiProviderId: null,
+				modelEndpointId: null,
+				thinkingMode: null,
+			},
+			permissionMode: 'plan',
+			scriptPermissions: { mode: 'off' },
+		} as const;
+		session.setRunDefaults(defaults);
+		expect(session.revision).toBeGreaterThan(revision);
+		expect(session.bundle.runDefaults).toEqual(defaults);
+		const saved = session.record();
+		expect(parsePersistedWorkflowDraft(saved.draftId, JSON.stringify(saved))?.runDefaults).toEqual(defaults);
+		session.setRunDefaults({});
+		expect(session.bundle.runDefaults).toBeUndefined();
+	});
+
 	it('sends the exact draft bundle and applies only current validation results', async () => {
 		const { deps, validations } = harness();
 		const session = create(deps);
@@ -130,6 +167,27 @@ describe('workflow draft session', () => {
 		expect(session.validation.errorCount).toBe(1);
 		expect(session.canLaunch).toBe(false);
 		expect(session.canSave).toBe(false);
+	});
+
+	it('submits the current role prefill as ordinary simulation input and pins it across edits', async () => {
+		const { deps, validations, simulations } = harness();
+		const session = create(deps);
+		const reviewer = { kind: 'model', executorId: 'local', apiProviderId: null, modelEndpointId: null, thinkingMode: null, agentId: 'example', model: 'review' };
+		session.setRunDefaults({ inputDefaults: { reviewer } });
+		await vi.waitFor(() => expect(validations).toHaveLength(1));
+		validations[0].reply.resolve(validateResponse({
+			draftRevision: session.revision,
+			program: { name: 'Review', inputs: { reviewer: 'model' }, actions: [] },
+		}));
+		await vi.waitFor(() => expect(session.validation.result).not.toBeNull());
+		const first = session.simulation.run();
+		expect(simulations[0].request.inputs).toEqual({ reviewer });
+		simulations[0].reply.resolve(simulateResponse({ draftRevision: session.revision }));
+		await first;
+		session.setRunDefaults({ inputDefaults: { reviewer: { ...reviewer, model: 'new' } } });
+		expect(session.simulation.sourceStale).toBe(true);
+		void session.simulation.run({ pinned: true });
+		expect(simulations[1].request.inputs).toEqual({ reviewer });
 	});
 
 	it('marks a simulation stale after an edit and never lets a slower older run overwrite a newer one', async () => {
@@ -598,25 +656,6 @@ describe('publish receipts', () => {
 		expect(server.publish).not.toHaveBeenCalled();
 	});
 
-	it('restores an unresolved start receipt and removes both receipts when the draft is discarded', () => {
-		const { deps, receiptStorage } = harness();
-		const session = create(deps);
-		const claim = session.startReceipt.claim('["sha256:preview",false]', null, () => ({
-			target: { executorId: 'local', projectPath: '/synthetic/', agentId: 'shell' },
-			maxLaunches: 3,
-			previewDigest: 'sha256:preview',
-			confirmBypass: false,
-		}));
-		if (!claim.ok) throw new Error('claim refused');
-		session.startReceipt.settle(claim.receipt, new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'));
-		expect(session.record()).not.toHaveProperty('receipts');
-		const restored = new WorkflowDraftSession(session.record(), deps);
-		sessions.push(restored);
-		expect(restored.startReceipt.pending).toEqual(claim.receipt);
-		restored.discard();
-		expect(receiptStorage.entries.size).toBe(0);
-	});
-
 	it('saves the first definition, reports current and refreshes the catalog', async () => {
 		const server = committingPublisher([]);
 		const onDefinitionSaved = vi.fn();
@@ -897,29 +936,6 @@ describe('publish receipts', () => {
 		expect(onDefinitionSaved).not.toHaveBeenCalled();
 	});
 
-	it('leaves an unresolved start receipt untouched by save outcomes', async () => {
-		const server = committingPublisher([new ApiError(409, 'Changed', 'WORKFLOW_CONFLICT')]);
-		const { session } = await validated(server.publish);
-		const claim = session.startReceipt.claim('["sha256:preview",false]', null, () => ({
-			target: { executorId: 'local', projectPath: '/synthetic/', agentId: 'shell' },
-			maxLaunches: 3,
-			previewDigest: 'sha256:preview',
-			confirmBypass: false,
-		}));
-		if (!claim.ok) throw new Error('claim refused');
-		session.startReceipt.settle(
-			claim.receipt,
-			new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE'),
-		);
-		const pending = session.startReceipt.pending;
-		expect(pending).not.toBeNull();
-		expect(await session.saveDefinition('Synthetic review', false)).toMatchObject({
-			ok: false,
-			conflict: true,
-		});
-		expect(session.startReceipt.pending).toEqual(pending);
-	});
-
 	it('persists local recovery without contacting the server', async () => {
 		const server = committingPublisher([]);
 		const { session, deps } = await validated(server.publish);
@@ -1088,6 +1104,10 @@ describe('publish receipts', () => {
 			expect(server.requests[0].bundle.files['flow.py']).toBe('captured text');
 			expect(session.hasUnsavedChanges).toBe(false);
 			expect(session.title).toBe('Manifest flow');
+			session.setRunDefaults({ permissionMode: 'plan' });
+			expect(session.validation.isCurrent(session.bundle)).toBe(false);
+			expect(session.hasUnsavedChanges).toBe(true);
+			expect(session.canSave).toBe(false);
 			expect(onDefinitionSaved).toHaveBeenCalledWith(result.ok ? result.definition : null);
 		});
 

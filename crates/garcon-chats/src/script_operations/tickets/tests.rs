@@ -25,7 +25,6 @@ async fn open(path: &Path) -> TicketService {
         path,
         TicketServiceOptions {
             chat_exists: Rc::new(|id| id == CHAT),
-            commands_enabled: Rc::new(|| true),
             on_invalidated: None,
             clock: Rc::new(SystemClock),
         },
@@ -46,9 +45,16 @@ async fn list(service: &TicketService) -> garcon_contract::tickets::TicketPage {
     let payload = TicketReadPayload::List {
         query: parse_ticket_list_query(&json!({})).unwrap(),
     };
-    let result = read(service, CHAT, payload, &CancellationToken::new(), || Ok(()))
-        .await
-        .unwrap();
+    let result = read(
+        service,
+        CHAT,
+        payload,
+        TicketReadFormat::Script,
+        &CancellationToken::new(),
+        || Ok(()),
+    )
+    .await
+    .unwrap();
     let ScriptCallResult::TicketList(page) = result else {
         panic!("expected a ticket list");
     };
@@ -230,9 +236,16 @@ async fn revoked_origin_and_refused_final_admission_cannot_write_or_disclose() {
             let payload = TicketReadPayload::List {
                 query: parse_ticket_list_query(&json!({})).unwrap(),
             };
-            let result = read(&service, CHAT, payload, &token, || Err(abort_error()))
-                .await
-                .unwrap_err();
+            let result = read(
+                &service,
+                CHAT,
+                payload,
+                TicketReadFormat::Script,
+                &token,
+                || Err(abort_error()),
+            )
+            .await
+            .unwrap_err();
             assert!(matches!(
                 result,
                 TicketOperationError::Refused {
@@ -361,21 +374,97 @@ async fn read_results_do_not_exceed_the_script_answer_budget() {
                 .unwrap(),
             };
             assert!(matches!(
-                read(&service, CHAT, query(true), &signal, || Ok(())).await,
+                read(
+                    &service,
+                    CHAT,
+                    query(true),
+                    TicketReadFormat::Script,
+                    &signal,
+                    || Ok(())
+                )
+                .await,
                 Err(TicketOperationError::Refused {
                     code: ErrorCode::TICKET_RESULT_TOO_LARGE,
                     ..
                 })
             ));
-            let compact = read(&service, CHAT, query(false), &signal, || Ok(()))
-                .await
-                .unwrap();
+            let compact = read(
+                &service,
+                CHAT,
+                query(false),
+                TicketReadFormat::Script,
+                &signal,
+                || Ok(()),
+            )
+            .await
+            .unwrap();
             assert!(script_fits_encoded(&compact, SCRIPT_MAX_VALUE_BYTES));
             let ScriptCallResult::TicketRead(detail) = compact else {
                 panic!("expected a ticket detail")
             };
             assert_eq!(detail.ticket.id, result.ticket_id);
             assert!(detail.ticket.description.is_none());
+            service.close().await;
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn markup_pages_escaped_comments_while_script_keeps_the_full_json_page() {
+    use garcon_contract::ticket_query::parse_ticket_read_query;
+
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let service = open(root.path()).await;
+            let signal = CancellationToken::new();
+            let submit = async |ordinal, payload| {
+                write(
+                    &service,
+                    source(ordinal, 0),
+                    None,
+                    payload,
+                    &signal,
+                    || Ok(()),
+                    || Ok(()),
+                    async || panic!("explicit project"),
+                )
+                .await
+                .unwrap()
+            };
+            let ticket = submit(1, create("Budget", Some("Project"))).await;
+            for ordinal in 2..=3 {
+                let comment = parse_markup_ticket_mutation_payload(&json!({
+                    "action":"comment", "ticketId":ticket.ticket_id, "body":"&".repeat(6000)
+                }))
+                .unwrap();
+                submit(ordinal, comment).await;
+            }
+            let query = TicketReadPayload::Read {
+                query: parse_ticket_read_query(&json!({
+                    "ticketId":ticket.ticket_id, "commentLimit":2
+                }))
+                .unwrap(),
+            };
+            let page = async |format| {
+                let result = read(&service, CHAT, query.clone(), format, &signal, || Ok(()))
+                    .await
+                    .unwrap();
+                let ScriptCallResult::TicketRead(detail) = result else {
+                    panic!("expected a ticket detail")
+                };
+                detail.comments
+            };
+            let script = page(TicketReadFormat::Script).await;
+            assert_eq!(script.items.len(), 2);
+            assert_eq!(script.next_before_sequence, None);
+            let identity = json!({
+                "command":"read", "ticketId":ticket.ticket_id,
+                "requestViewId":VIEW, "requestOrdinal":4
+            });
+            let markup = page(TicketReadFormat::Markup { identity }).await;
+            assert_eq!(markup.items, script.items[1..]);
+            assert_eq!(markup.next_before_sequence, Some(2));
             service.close().await;
         })
         .await;

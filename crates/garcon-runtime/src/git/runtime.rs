@@ -13,10 +13,8 @@ use garcon_base::path_boundary::{
 };
 use garcon_contract::executor_path::{to_executor_path, to_native_path};
 use garcon_contract::gh::{
-    CreatePullRequestCommentRequest, GetPullRequestRequest, GetPullRequestReviewTargetRequest,
-    GhMethod, GhStatusRequest, GhStatusResponse, ListPullRequestsRequest,
-    MinimizePullRequestCommentRequest, PullRequestCommentMinimized, PullRequestCommentRef,
-    PullRequestDetail, PullRequestListResult, PullRequestReviewTarget, is_gh_mutation,
+    GetPullRequestRequest, GhMethod, GhStatusRequest, GhStatusResponse, ListPullRequestsRequest,
+    PullRequestDetail, PullRequestListResult,
 };
 use garcon_contract::git::GitMethod;
 use garcon_contract::git_diagnostics::{
@@ -339,7 +337,6 @@ impl GitRuntime {
     {
         let mut input = wire_value(&request)?;
         validate_gh_request(method, &input)?;
-        let mutation = is_gh_mutation(method);
         let state = self.state.clone();
         let signal = state.abort.child_token();
         let max_timeout = gh_operation_timeout_ms(method) as f64;
@@ -353,29 +350,35 @@ impl GitRuntime {
         );
         state.available(Some(&options)).map_err(gh_service_error)?;
         let admission = state
-            .take_admission(&format!("gh.{}", method.as_str()), mutation, signal.clone())
+            .take_admission(&format!("gh.{}", method.as_str()), false, signal.clone())
             .map_err(gh_service_error)?;
-        admission.run(async move {
-            let result = state.run_scoped(mutation, Some(options), signal, async |call_options| {
-                if method != GhMethod::GetStatus {
-                    let project = state.repository(input["projectPath"].as_str().unwrap_or_default(), &call_options).await?;
-                    state.available(Some(&call_options))?;
-                    input["projectPath"] = Value::String(project);
-                }
-                let input = serde_json::from_value(input)?;
-                operation(&state.gh, input, call_options.signal.as_ref()).await
-            }).await.map_err(gh_service_error)?;
-            let response = ExecutionGhResult { result, scope: state.configuration.scope.clone() };
-            if let Err(error) = validate_gh_result(method, &wire_value(&response)?, &state.configuration.scope) {
-                if mutation {
-                    return Err(GitServiceError::new(Code::GIT_MUTATION_OUTCOME_UNKNOWN,
-                        "GitHub change could not be confirmed. Check the pull request before trying again.",
-                    ).into());
-                }
-                return Err(error.into());
-            }
-            Ok(response)
-        }).await
+        admission
+            .run(async move {
+                let result = state
+                    .run_scoped(false, Some(options), signal, async |call_options| {
+                        if method != GhMethod::GetStatus {
+                            let project = state
+                                .repository(
+                                    input["projectPath"].as_str().unwrap_or_default(),
+                                    &call_options,
+                                )
+                                .await?;
+                            state.available(Some(&call_options))?;
+                            input["projectPath"] = Value::String(project);
+                        }
+                        let input = serde_json::from_value(input)?;
+                        operation(&state.gh, input, call_options.signal.as_ref()).await
+                    })
+                    .await
+                    .map_err(gh_service_error)?;
+                let response = ExecutionGhResult {
+                    result,
+                    scope: state.configuration.scope.clone(),
+                };
+                validate_gh_result(method, &wire_value(&response)?, &state.configuration.scope)?;
+                Ok(response)
+            })
+            .await
     }
 }
 
@@ -418,48 +421,6 @@ impl ExecutionGhService for GitRuntime {
             request,
             options,
             async |gh, request, signal| gh.get_pull_request(request, signal).await,
-        )
-        .await
-    }
-
-    async fn get_pull_request_review_target(
-        &self,
-        request: GetPullRequestReviewTargetRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<PullRequestReviewTarget>> {
-        self.invoke_gh(
-            GhMethod::GetPullRequestReviewTarget,
-            request,
-            options,
-            async |gh, request, signal| gh.get_pull_request_review_target(request, signal).await,
-        )
-        .await
-    }
-
-    async fn create_pull_request_comment(
-        &self,
-        request: CreatePullRequestCommentRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<PullRequestCommentRef>> {
-        self.invoke_gh(
-            GhMethod::CreatePullRequestComment,
-            request,
-            options,
-            async |gh, request, signal| gh.create_pull_request_comment(request, signal).await,
-        )
-        .await
-    }
-
-    async fn minimize_pull_request_comment(
-        &self,
-        request: MinimizePullRequestCommentRequest,
-        options: Option<ExecutorCallOptions>,
-    ) -> ExecutorResult<ExecutionGhResult<PullRequestCommentMinimized>> {
-        self.invoke_gh(
-            GhMethod::MinimizePullRequestComment,
-            request,
-            options,
-            async |gh, request, signal| gh.minimize_pull_request_comment(request, signal).await,
         )
         .await
     }

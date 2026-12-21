@@ -25,7 +25,6 @@ use super::{
     Controller, ControllerResources, Subscription, TEST_SHUTDOWN_TIMEOUT, build_server_runtime,
     cli_endpoint, config, create_logger, workspace_write_shutdown::start_with_http_chats,
 };
-use garcon_pull_request_reviews::setup_worker::PullRequestReviewsRuntime;
 
 #[tokio::test]
 async fn shutdown_joins_the_private_cli_request_before_closing_stores() {
@@ -123,33 +122,32 @@ async fn shutdown_closes_every_resource_in_one_recorded_order() {
 struct DropObservation {
     lease_held: bool,
     shutting_down: bool,
-    store_errors: Option<[Option<ErrorCode>; 2]>,
+    ticket_error: Option<ErrorCode>,
 }
 
 fn check_lease_on_drop(
     resources: &mut ControllerResources,
     path: &Path,
 ) -> Rc<Cell<Option<DropObservation>>> {
-    let stores = Rc::new(RefCell::new(None));
-    let observe_stores = {
-        let stores = stores.clone();
-        move |tickets: Rc<TicketRuntime>, reviews: Rc<PullRequestReviewsRuntime>| {
+    let retained = Rc::new(RefCell::new(None));
+    let observe_tickets = {
+        let retained = retained.clone();
+        move |tickets: Rc<TicketRuntime>| {
             assert!(tickets.service().is_ok());
-            assert!(reviews.check_database().is_ok());
-            stores.replace(Some((tickets, reviews)));
+            retained.replace(Some(tickets));
         }
     };
-    if let (Some(tickets), Some(features)) = (&resources.tickets, &resources.features) {
-        observe_stores(tickets.runtime_for_test(), features.reviews());
+    if let Some(tickets) = &resources.tickets {
+        observe_tickets(tickets.runtime_for_test());
     } else {
-        resources.test.startup.before_listener_bind = Some(Box::new(observe_stores));
+        resources.test.startup.before_listener_bind = Some(Box::new(observe_tickets));
     }
     let shutting_down = resources.shutting_down.clone();
     let refused = Rc::new(Cell::new(None));
     let result = refused.clone();
     let path = path.to_owned();
     resources.test.last_drop_probe = Some(Subscription::new(move || {
-        let store_errors = stores.borrow().as_ref().map(|(tickets, reviews)| {
+        let ticket_error = retained.borrow().as_ref().and_then(|tickets| {
             let code = |error: Box<dyn std::error::Error>| {
                 as_domain_error(error.as_ref()).map(|error| error.code)
             };
@@ -160,12 +158,9 @@ fn check_lease_on_drop(
                     .now_or_never()
                     .and_then(Result::err),
             };
-            [
-                ticket_error
-                    .map(Box::<dyn std::error::Error>::from)
-                    .and_then(code),
-                reviews.check_database().err().and_then(code),
-            ]
+            ticket_error
+                .map(Box::<dyn std::error::Error>::from)
+                .and_then(code)
         });
         let lease_held = std::thread::spawn(move || {
             build_server_runtime()
@@ -187,7 +182,7 @@ fn check_lease_on_drop(
         result.set(Some(DropObservation {
             lease_held,
             shutting_down: shutting_down.get(),
-            store_errors,
+            ticket_error,
         }));
     }));
     refused
@@ -201,12 +196,9 @@ async fn assert_claim_after_drop(refused: Rc<Cell<Option<DropObservation>>>, wor
     );
     assert!(observed.shutting_down, "retained routes were not quiesced");
     assert_eq!(
-        observed.store_errors,
-        Some([
-            Some(ErrorCode::TICKET_STORAGE_UNAVAILABLE),
-            Some(ErrorCode::PULL_REQUEST_REVIEW_STORAGE_UNAVAILABLE),
-        ]),
-        "retained ticket and review stores did not close before lease release"
+        observed.ticket_error,
+        Some(ErrorCode::TICKET_STORAGE_UNAVAILABLE),
+        "the retained ticket store did not close before lease release"
     );
     acquire_workspace_lease(workspace, WorkspaceLeaseOptions::default())
         .await

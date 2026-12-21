@@ -7,6 +7,7 @@ use garcon_chats::{
 };
 use garcon_contract::{
     chat_id::ChatId,
+    garcon_agent_result::{AgentChildInterruptionReason, AgentChildTerminalOutcome},
     script_result::{
         ScriptChildKind, ScriptChildResult, ScriptResultStatus, ScriptUpdateKind,
         ScriptUpdateStored, parse_script_child_result_control,
@@ -60,6 +61,7 @@ pub(super) struct ChildReplies {
     ledger: Rc<TranscriptLedgerService>,
     coordinator: Rc<ChatExecutionCoordinator>,
     pub(super) turns: Rc<CommandLedger>,
+    terminals: Rc<dyn ChildTurnTerminals>,
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -72,6 +74,7 @@ impl ChildReplies {
         ledger: Rc<TranscriptLedgerService>,
         coordinator: Rc<ChatExecutionCoordinator>,
         turns: Rc<CommandLedger>,
+        terminals: Rc<dyn ChildTurnTerminals>,
         usage: Rc<ScriptUsage>,
     ) -> Self {
         Self {
@@ -79,6 +82,7 @@ impl ChildReplies {
             ledger,
             coordinator,
             turns,
+            terminals,
             admission: Arc::new(Semaphore::new(128)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -111,14 +115,10 @@ impl ChildReplies {
         }
         let binding = TurnBinding::capture(&self.scope, origin.ledger_key.chat_id(), child)?;
         let scope = self.scope.clone();
-        let disclosure: ScriptDisclosureGuard =
-            Rc::new(move || disclosure() && binding.is_current(&scope));
-        let pending = ChildTurnTerminals::wait_for_turn_terminal(
-            self.turns.as_ref(),
-            child,
-            turn,
-            signal.clone(),
-        );
+        let deleted = binding.watch_deletion(&scope.chats);
+        let pending = self
+            .terminals
+            .wait_for_turn_terminal(child, turn, signal.clone());
         let owner = self.clone();
         let at = request.invocation.at.clone();
         let invocation_id = request.invocation.invocation_id.clone();
@@ -148,6 +148,12 @@ impl ChildReplies {
                     turn_id: turn,
                     reference,
                     outcome: terminal_outcome(receipt, child),
+                };
+                let disclosure: ScriptDisclosureGuard = match &result.outcome {
+                    AgentChildTerminalOutcome::Interrupted {
+                        reason: AgentChildInterruptionReason::ChatDeleted, ..
+                    } => Rc::new(move || disclosure() && deleted()),
+                    _ => Rc::new(move || disclosure() && binding.is_current(&scope)),
                 };
                 let output = match legacy {
                     Some(legacy) => super::legacy::child_terminal(&result, legacy)
@@ -300,21 +306,21 @@ impl ChildReplies {
             token: &signal,
             reason: &reason,
         };
-        let delivered = match watch {
-            Some(render) => {
-                let guard = guard.with_reply_refresh(move || {
+        let delivered = if origin.managed && watch.is_none() {
+            self.coordinator
+                .queue_script_control_input(chat, input, guard, input_signal)
+                .await
+        } else {
+            let guard = match watch {
+                Some(render) => guard.with_reply_refresh(move || {
                     let (content, _, current) = render()?;
                     Some((content, current))
-                });
-                self.coordinator
-                    .deliver_script_control_input(chat, &origin.run_id, input, guard, input_signal)
-                    .await
-            }
-            None => {
-                self.coordinator
-                    .queue_script_control_input(chat, input, guard, input_signal)
-                    .await
-            }
+                }),
+                None => guard,
+            };
+            self.coordinator
+                .deliver_script_control_input(chat, &origin.run_id, input, guard, input_signal)
+                .await
         };
         if delivered.is_err() {
             suppress(ScriptFollowUpSuppression::Unavailable);

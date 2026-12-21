@@ -163,6 +163,15 @@ impl ScheduledPrompts {
         self.store.references_api_provider(id)
     }
 
+    pub(crate) async fn has_enabled_workflow_schedule(
+        &self,
+        definition_id: &str,
+    ) -> ExecutorResult<bool> {
+        self.scheduler
+            .has_enabled_workflow_schedule(definition_id)
+            .await
+    }
+
     pub(crate) fn references_workflow_executor(&self, id: &str) -> bool {
         self.store.references_workflow_executor(id)
     }

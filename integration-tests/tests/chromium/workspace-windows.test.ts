@@ -1178,7 +1178,7 @@ describe('Chromium workspace windows', () => {
       const tabContextMenu = fixture.page.locator('[data-workspace-window-tab-context-menu]');
       await tabContextMenu.waitFor({ state: 'visible' });
       const composer = fixture.page.locator('textarea[placeholder="Reply..."]');
-      await composer.click();
+      await composer.click({ position: { x: 10, y: 8 } });
       await tabContextMenu.waitFor({ state: 'detached' });
       expect(await composer.evaluate((element) => element === document.activeElement)).toBe(true);
 

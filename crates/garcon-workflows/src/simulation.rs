@@ -235,7 +235,15 @@ fn respond(
                     serde_json::to_string(choices).map_or(usize::MAX, |encoded| encoded.len())
                 })
         };
+        let prompt = operation
+            .request
+            .data
+            .get("prompt")
+            .and_then(serde_json::Value::as_str);
         let cost = WORKFLOW_PENDING_ENTRY_BYTES
+            .saturating_add(prompt.map_or(0, |s| {
+                serde_json::to_string(s).map_or(usize::MAX, |s| s.len())
+            }))
             .saturating_add(operation.trace.id.len())
             .saturating_add(operation.key.branch_path.iter().map(String::len).sum())
             .saturating_add(operation.request.action_id.len())
@@ -246,6 +254,8 @@ fn respond(
         }
         remaining -= cost;
         pending.push(WorkflowPendingFixture {
+            prompt: prompt.map(str::to_owned),
+            pending_bypass: None,
             operation_id: operation.trace.id.clone(),
             branch_path: operation.key.branch_path.clone(),
             action_id: operation.request.action_id.clone(),

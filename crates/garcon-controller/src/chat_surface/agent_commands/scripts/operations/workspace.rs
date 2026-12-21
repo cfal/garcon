@@ -24,7 +24,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::*;
 
-fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionKey> {
+pub(super) fn workspace_rules(function: ScriptFunction) -> Vec<ScriptPermissionKey> {
     let mut rules = vec![function.permission()];
     rules.extend(function.additional_permission());
     rules
@@ -78,7 +78,16 @@ pub(super) fn workspace_effect(
     }
 }
 
+fn list_executor(
+    scope: garcon_contract::script_permissions::ExecutorScope,
+    origin: &str,
+) -> Option<String> {
+    (scope != garcon_contract::script_permissions::ExecutorScope::AllExecutors)
+        .then(|| origin.to_owned())
+}
+
 struct Authorized {
+    list_executor: Option<String>,
     approvals: Rc<ScriptApprovalBroker>,
     operation: ScriptOperation,
     permit: RefCell<Option<ScriptAuthorization>>,
@@ -324,7 +333,7 @@ async fn run_list(
                 projector,
                 input,
                 ChatListAccess {
-                    executor_id: None,
+                    executor_id: authority.list_executor.as_deref(),
                     transcript_previews: false,
                 },
                 garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
@@ -350,7 +359,7 @@ async fn run_search(
                 (registry, projector, search.as_ref()),
                 input,
                 ChatListAccess {
-                    executor_id: None,
+                    executor_id: authority.list_executor.as_deref(),
                     transcript_previews: true,
                 },
                 garcon_contract::script::SCRIPT_MAX_VALUE_BYTES - 1024,
@@ -495,6 +504,11 @@ impl Operations {
             move || !signal.is_cancelled() && scope.is_current(&origin)
         });
         Ok(Authorized {
+            list_executor: list_executor(
+                self.executor_scope(origin)
+                    .ok_or_else(|| read_error(request.index))?,
+                &origin.scope.executor_id,
+            ),
             approvals: self.approvals.clone(),
             operation,
             permit: RefCell::new(Some(permit)),
@@ -518,10 +532,12 @@ impl Operations {
         ScriptResultError,
     > {
         let chat = request.invocation.origin.ledger_key.chat_id();
+        let rules = workspace_rules(ScriptFunction::CreateSchedule);
+        let target = self.schedule_target(request, &rules)?;
         let authority = self
-            .authorize_workspace(
+            .authorize_workspace_rules(
                 request,
-                ScriptPermissionKey::Schedule,
+                rules,
                 "Schedule a prompt in this chat",
                 vec![
                     format!("Chat {chat}"),
@@ -529,13 +545,18 @@ impl Operations {
                         .map(approval_preview)
                         .map_err(|_| schedule_error(request.index))?,
                 ],
-                digest(&(chat, schedule)).map_err(|_| schedule_error(request.index))?,
+                digest(&(chat, schedule, &target)).map_err(|_| schedule_error(request.index))?,
             )
             .await?;
         let scheduled = schedule::schedule(
             chat,
             schedule.clone(),
-            || authority.admit(),
+            || {
+                if !self.schedule_target_current(&target, &authority.operation.rules) {
+                    return Err(LockAborted.into());
+                }
+                authority.admit()
+            },
             async |target, guard| self.scheduled.schedule_script_prompt(target, guard).await,
         )
         .await;
@@ -591,9 +612,26 @@ impl Operations {
                     .map_err(|_| ticket_unavailable(request.index))?,
             )
             .await?;
-        let answer = tickets::read(service, chat, payload.clone(), request.signal, || {
-            authority.admit()
-        })
+        let origin = &request.invocation.origin;
+        let format = if origin.legacy {
+            let identity = garcon_execution::ticket_commands::ticket_result_identity(
+                origin.view_id.as_str(),
+                request.invocation.ordinal,
+                &request.call,
+            )
+            .map_err(|_| ticket_unavailable(request.index))?;
+            tickets::TicketReadFormat::Markup { identity }
+        } else {
+            tickets::TicketReadFormat::Script
+        };
+        let answer = tickets::read(
+            service,
+            chat,
+            payload.clone(),
+            format,
+            request.signal,
+            || authority.admit(),
+        )
         .await
         .map_err(|error| ticket_error(request.index, &error));
         if !(request.prior_disclosure)() {

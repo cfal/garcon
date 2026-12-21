@@ -51,6 +51,8 @@ def _g_check(x, budget, depth, measured=None, saving=False):
     elif t is int:
         if x < -9223372036854775808 or x > 9223372036854775807:
             _g_fail("persist" if saving else "invalid")
+    elif x is None and _g_workflow:
+        return
     elif t is not bool and t is not float:
         _g_fail("persist" if saving else "invalid")
     if budget[0] < 0:
@@ -59,6 +61,8 @@ def _g_check(x, budget, depth, measured=None, saving=False):
 def _g_args(kind, name, args):
     result = []
     budget = _g_program if kind == "declaration" and name != "bundled_text" else [_g_limit]
+    if kind == "operation" or (kind == "group" and name == "each"):
+        budget.append(False)
     for x in args:
         if type(x) is _g_ref:
             if not x._g_key:
@@ -77,6 +81,9 @@ def _g_args(kind, name, args):
                         x["patch"].pop(k)
             if x is not None:
                 _g_check(x, budget, 0)
+                if len(budget) == 2 and budget[1]:
+                    x = _g_project(x)
+                    budget[1] = False
             result.append(["data", x, clear])
     return result
 

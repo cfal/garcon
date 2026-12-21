@@ -1,5 +1,21 @@
 use super::*;
 
+fn pause_on_user_stop(control: &StoredChatExecutionControlState) -> bool {
+    use garcon_contract::transcript_notice_details::TranscriptNoticeDetail;
+
+    !control.entries.is_empty()
+        || control.control_entries.iter().any(|entry| {
+            !matches!(
+                entry
+                    .input
+                    .receipt
+                    .as_ref()
+                    .map(|receipt| receipt.detail.as_ref()),
+                Some(TranscriptNoticeDetail::InterAgentMessageReceived { .. })
+            )
+        })
+}
+
 pub(super) fn shutdown_reason() -> AdmissionAbortReason {
     Rc::new(Box::new(std::io::Error::other(
         "Turn interrupted because the server is shutting down",
@@ -47,12 +63,23 @@ impl ChatExecutionCoordinator {
             if owner.capture_script_stop_turn(&chat) != captured {
                 return Ok(ManagedStopOutcome::NotCurrent);
             }
-            owner.emit(CoordinatorEvent::StopRequested(&chat))?;
-            let Some(captured) = captured else {
-                return Ok(ManagedStopOutcome::AlreadyIdle);
-            };
             owner
-                .stop_exact_turn_checked(&chat, &captured, || Ok(guard.check()?))
+                .manual_stop(
+                    &chat,
+                    |_| guard.is_current() && owner.capture_script_stop_turn(&chat) == captured,
+                    async {
+                        guard.check()?;
+                        if owner.capture_script_stop_turn(&chat) != captured {
+                            return Ok(ManagedStopOutcome::NotCurrent);
+                        }
+                        let Some(turn) = &captured else {
+                            return Ok(ManagedStopOutcome::AlreadyIdle);
+                        };
+                        owner
+                            .stop_exact_turn_checked(&chat, turn, || Ok(guard.check()?))
+                            .await
+                    },
+                )
                 .await
         }))
         .await
@@ -122,6 +149,18 @@ impl ChatExecutionCoordinator {
             let chat = chat.clone();
             async move { interrupt_agent_turn(&owner.ownership, owner.as_ref(), &chat).await }
         }));
+        if !self.shutting_down.get()
+            && matches!(
+                intent,
+                ChatStopIntent::Stop | ChatStopIntent::InterruptAndSend
+            )
+            && let Some(run) = interrupted
+                .as_ref()
+                .and_then(|turn| turn.turn_id.as_deref())
+            && let Some(observer) = self.managed_observer()
+        {
+            observer.note_exact_stop(chat_id, run);
+        }
         let first = poll_once(interrupt.as_mut());
         tokio::task::spawn_local(async move {
             let stopped = match first {
@@ -248,6 +287,25 @@ impl ChatExecutionCoordinator {
         &self,
         chat_id: &str,
     ) -> ExecutionOperationResult<StopActiveTurnResult> {
+        let outcome = self
+            .manual_stop(chat_id, pause_on_user_stop, async {
+                self.request_stop(chat_id, ChatStopIntent::Stop)
+                    .wait()
+                    .await
+            })
+            .await?;
+        Ok(StopActiveTurnResult {
+            outcome,
+            control: self.read_chat_execution_control(chat_id).await?,
+        })
+    }
+
+    async fn manual_stop<T>(
+        &self,
+        chat_id: &str,
+        eligible: impl FnOnce(&StoredChatExecutionControlState) -> bool,
+        interrupt: impl std::future::Future<Output = ExecutionOperationResult<T>>,
+    ) -> ExecutionOperationResult<T> {
         self.emit(CoordinatorEvent::StopRequested(chat_id))?;
         let drain_was_active = self.ownership.is_draining(chat_id);
         self.ownership.enter_abort_suppression(chat_id);
@@ -265,15 +323,13 @@ impl ChatExecutionCoordinator {
         });
         let paused = contain_future("execution.stop.pause", async {
             test_fault::maybe_panic("execution.stop.pause");
-            self.controls.pause(chat_id).await
+            self.controls.pause_if(chat_id, eligible).await
         })
         .await;
         let outcome = match self.execution_result(paused) {
             Ok(_) => {
                 pause_completed.set(true);
-                self.request_stop(chat_id, ChatStopIntent::Stop)
-                    .wait()
-                    .await
+                interrupt.await
             }
             Err(error) => Err(error),
         };
@@ -283,9 +339,6 @@ impl ChatExecutionCoordinator {
         if self.ownership.has_drain_request(chat_id) {
             self.request_drain(chat_id, "stop suppression release")?;
         }
-        Ok(StopActiveTurnResult {
-            outcome: outcome?,
-            control: self.read_chat_execution_control(chat_id).await?,
-        })
+        outcome
     }
 }

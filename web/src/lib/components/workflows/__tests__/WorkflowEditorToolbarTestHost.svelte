@@ -1,6 +1,12 @@
 <script lang="ts">
+	import { createRemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
+	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
+	import { nativeCatalogAgent } from '../../../../test/model-catalog';
+	import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { untrack } from 'svelte';
 	import {
+		setAppShell,
+		setRemoteSettings,
 		setExecutors,
 		setModelCatalog,
 		setNotifications,
@@ -31,17 +37,20 @@
 		presentation?: WorkspaceWindowId | 'mobile';
 	} = $props();
 	untrack(() => {
+		setAppShell(createAppShellStore());
+		setRemoteSettings(createRemoteSettingsStore());
 		setExecutors({
 			executors: [{ id: 'local', label: 'Local' }],
+			get: () => undefined,
+			pathContextKey: (id: string) => id,
+			filesAvailable: () => false,
 			isReady: () => true,
 		} as unknown as Parameters<typeof setExecutors>[0]);
-		setModelCatalog({
-			forExecutor: () => ({
-				getSelectableAgents: () => ['shell'],
-				getAgentLabel: (id: string) => (id === 'shell' ? 'Shell' : id),
-				refreshIfStale: async () => {},
-			}),
-		} as unknown as Parameters<typeof setModelCatalog>[0]);
+		const catalog = new ModelCatalogStore();
+		catalog.agentModels = { claude: [{ value: 'example', label: 'Example' }] };
+		catalog.agentMetadata = { claude: nativeCatalogAgent('claude', catalog.agentModels.claude) };
+		catalog.lastValidatedAt = Date.now();
+		setModelCatalog(catalog);
 		setWorkspaceContext({
 			current: {
 				executorId: 'local',

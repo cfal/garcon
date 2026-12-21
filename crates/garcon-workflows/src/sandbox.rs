@@ -54,6 +54,8 @@ use serde_json::Value;
 pub(crate) struct Host {
     pub(crate) domain: Domain,
     pub(crate) simulated_chats: BTreeMap<SimulatedChatId, BTreeSet<String>>,
+    pub(crate) receipts: BTreeMap<String, garcon_contract::workflows::WorkflowTurnReceipt>,
+    pub(crate) selections: BTreeSet<String>,
     pub(crate) checkpoints: BTreeMap<String, Checkpoint>,
 }
 fn record(v: &Value) -> Result<WorkflowData, String> {
@@ -172,52 +174,6 @@ fn capture_workspace_read(
     call.is_valid().then_some(call).ok_or_else(invalid)
 }
 
-fn capture_send_message(
-    host: &Host,
-    recipients: &Value,
-    body: &Value,
-) -> Result<WorkspaceCall, String> {
-    let invalid =
-        || "send_message requires distinct chat IDs and a bounded nonempty message".to_owned();
-    let recipients: Vec<WorkflowChatAddress> = match recipients {
-        Value::String(_) => {
-            vec![host.chat_address(recipients).ok_or_else(invalid)?]
-        }
-        Value::Array(_) => {
-            let max_bytes = match host.domain {
-                Domain::Simulation => {
-                    garcon_contract::garcon_commands::MAX_GARCON_MESSAGE_RECIPIENTS
-                        * (SimulatedChatId::MAX_BYTES + 4)
-                }
-                Domain::Live { .. } => 1024,
-            };
-            if !garcon_contract::script::script_fits_encoded(recipients, max_bytes) {
-                return Err(invalid());
-            }
-            let ids = recipients.clone();
-            serde_json::from_value(ids).map_err(|_| invalid())?
-        }
-        _ => return Err(invalid()),
-    };
-    if !recipients
-        .iter()
-        .all(|id| host.accepts_workspace_address(id))
-    {
-        return Err(invalid());
-    }
-    let Value::String(body) = body else {
-        return Err(invalid());
-    };
-    if body.len() > garcon_contract::garcon_commands::GARCON_MESSAGE_BODY_MAX_BYTES {
-        return Err(invalid());
-    }
-    let call = WorkflowWorkspaceCall::SendMessage {
-        recipients,
-        body: body.to_string(),
-    };
-    call.is_valid().then_some(call).ok_or_else(invalid)
-}
-
 fn capture_chat_control(
     host: &Host,
     method: &str,
@@ -226,18 +182,7 @@ fn capture_chat_control(
 ) -> Result<WorkspaceCall, String> {
     let invalid = || format!("invalid {method} arguments");
     let chat_id = host.chat_address(first).ok_or_else(invalid)?;
-    let call = if method == "resume_chat" {
-        let Value::String(prompt) = second else {
-            return Err(invalid());
-        };
-        if prompt.len() > garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES {
-            return Err(invalid());
-        }
-        WorkflowWorkspaceCall::ResumeAgent {
-            chat_id,
-            prompt: prompt.to_string(),
-        }
-    } else {
+    let call = {
         let turn_id = match second {
             Value::Null => None,
             Value::String(turn) if turn.len() <= 128 => Some(turn.to_string()),
@@ -353,6 +298,121 @@ fn names(value: &Value) -> Result<Vec<String>, String> {
     Ok(names)
 }
 impl Host {
+    pub(crate) fn approve(
+        &mut self,
+        schema: &garcon_contract::workflows::WorkflowSchema,
+        values: &WorkflowData,
+    ) {
+        use garcon_contract::workflows::WorkflowFieldType::*;
+        for (key, kind) in schema {
+            if matches!(kind, Model | Project | ProjectAllowNew)
+                && let Some(v) = values.get(key)
+            {
+                self.selections
+                    .insert(garcon_contract::workflows::workflow_json_digest(v.clone()));
+            }
+        }
+    }
+
+    fn invocation(
+        &self,
+        program: &garcon_contract::workflows::WorkflowProgram,
+        index: usize,
+        mut data: WorkflowData,
+    ) -> Result<WorkflowData, String> {
+        let action = &program.actions[index];
+        let settings = &action.settings;
+        if action.kind != WorkflowActionKind::GetTurn
+            && data.get("prompt").and_then(Value::as_str).is_none_or(|s| {
+                s.trim().is_empty()
+                    || s.len() > garcon_contract::garcon_start_agent::GARCON_START_PROMPT_MAX_BYTES
+            })
+        {
+            return Err("Expected a bounded nonempty prompt".into());
+        }
+        if data.get("data").is_some_and(|v| !v.is_object()) {
+            return Err("Workflow data must be a dictionary".into());
+        }
+        for flag in ["wait", "check", "allow_steer"] {
+            if data.get(flag).is_some_and(|v| !v.is_boolean()) {
+                return Err(format!("Invalid {flag}"));
+            }
+        }
+        if action.kind == WorkflowActionKind::ResumeAgent
+            && data
+                .get("chat_id")
+                .and_then(|v| self.chat_address(v))
+                .is_none()
+        {
+            return Err("Invalid resume chat".into());
+        }
+        if action.kind == WorkflowActionKind::GetTurn {
+            let receipt = crate::records::wire(data.remove("receipt").ok_or("Missing receipt")?)?;
+            let parsed: garcon_contract::workflows::WorkflowTurnReceipt =
+                serde_json::from_value(receipt.clone()).map_err(|e| e.to_string())?;
+            if self.receipts.get(&parsed.receipt_id) != Some(&parsed) {
+                return Err("Expected an exact confirmed receipt from this run".into());
+            }
+            data.insert("receipt".into(), receipt);
+        }
+        if action.kind == WorkflowActionKind::Shell
+            && (action.script.as_deref() != data.get("prompt").and_then(Value::as_str)
+                || data
+                    .get("data")
+                    .is_some_and(|v| !script_fits_encoded(v, WORKFLOW_INPUT_JSON_MAX_BYTES)))
+        {
+            return Err("Invalid run_shell command or oversized data".into());
+        }
+        let mut executor = settings.executor_id.clone();
+        for (key, dynamic) in [
+            ("model", settings.dynamic_model),
+            ("project", settings.dynamic_project),
+        ] {
+            let Some(v) = data.get_mut(key) else {
+                if dynamic {
+                    return Err(format!("Missing {key}"));
+                }
+                continue;
+            };
+            *v = crate::records::selection(key, v)?;
+            let id = v["executorId"].as_str().ok_or("Missing executor")?;
+            if executor.as_deref().is_some_and(|e| e != id) {
+                return Err("Model and project must use the same executor".into());
+            }
+            executor = Some(id.into());
+            if key == "model"
+                && settings
+                    .agent_id
+                    .as_deref()
+                    .is_some_and(|a| v["agentId"] != a)
+            {
+                return Err("Conflicting agent".into());
+            }
+            let fixed = program.actions.iter().any(|a| {
+                let s = &a.settings;
+                s.executor_id.as_deref() == Some(id)
+                    && if key == "project" {
+                        !s.dynamic_project && s.project_path.as_deref() == v["projectPath"].as_str()
+                    } else {
+                        !s.dynamic_model
+                            && s.agent_id.as_deref() == v["agentId"].as_str()
+                            && s.model.as_deref() == v["model"].as_str()
+                            && s.api_provider_id.as_deref() == v["apiProviderId"].as_str()
+                            && s.model_endpoint_id.as_deref() == v["modelEndpointId"].as_str()
+                            && serde_json::json!(s.thinking_mode) == v["thinkingMode"]
+                    }
+            });
+            if !fixed
+                && !(dynamic
+                    && self
+                        .selections
+                        .contains(&garcon_contract::workflows::workflow_json_digest(v.clone())))
+            {
+                return Err(format!("Unapproved {key} selection"));
+            }
+        }
+        Ok(data)
+    }
     pub(crate) fn capture(
         &self,
         bindings: &crate::declarations::Bindings,
@@ -410,26 +470,44 @@ impl Host {
                 return Ok(Request::Each {
                     producer,
                     signal: signal.clone(),
-                    data: data(value)?,
+                    data: self.invocation(program, producer, data(value)?)?,
                     consumers: names(members)?,
                     source,
                 });
             }
-            ("run" | "ask" | "start_chat", [Ref { key }, Data { value }])
+            (
+                "ask"
+                | "start_chat"
+                | "start_chat_blocking"
+                | "resume_chat"
+                | "resume_chat_blocking"
+                | "get_turn",
+                [Ref { key }, Data { value }],
+            )
             | ("fork", [Ref { key }, Ref { .. }, Data { value }]) => {
                 let action = action(key)?;
-                let data = data(value)?;
+                let mut data = self.invocation(program, action, data(value)?)?;
                 let kind = match (name, program.actions[action].kind) {
-                    ("run", WorkflowActionKind::Shell)
-                        if script_fits_encoded(&data, WORKFLOW_INPUT_JSON_MAX_BYTES) =>
-                    {
+                    ("start_chat_blocking", WorkflowActionKind::Shell) => {
                         WorkflowOperationKind::Shell
                     }
-                    ("run", WorkflowActionKind::Agent) => WorkflowOperationKind::Agent,
+                    ("start_chat_blocking", WorkflowActionKind::Agent) => {
+                        WorkflowOperationKind::Agent
+                    }
+                    ("start_chat", WorkflowActionKind::Agent | WorkflowActionKind::Shell) => {
+                        WorkflowOperationKind::StartAgent
+                    }
+                    ("resume_chat" | "resume_chat_blocking", WorkflowActionKind::ResumeAgent) => {
+                        data.insert(
+                            "blocking".into(),
+                            Value::Bool(name == "resume_chat_blocking"),
+                        );
+                        WorkflowOperationKind::ResumeAgent
+                    }
+                    ("get_turn", WorkflowActionKind::GetTurn) => WorkflowOperationKind::GetTurn,
                     ("ask", WorkflowActionKind::UserDecision) => {
                         WorkflowOperationKind::UserDecision
                     }
-                    ("start_chat", WorkflowActionKind::Agent) => WorkflowOperationKind::StartAgent,
                     ("fork", WorkflowActionKind::Agent) => WorkflowOperationKind::Fork,
                     _ => return Err(invalid()),
                 };
@@ -471,11 +549,8 @@ impl Host {
             ("stop_chat", [Data { value: a }]) => {
                 capture_chat_control(self, name, a, &Value::Null)?
             }
-            ("resume_chat" | "stop_chat", [Data { value: a }, Data { value: b }]) => {
+            ("stop_chat", [Data { value: a }, Data { value: b }]) => {
                 capture_chat_control(self, name, a, b)?
-            }
-            ("send_message", [Data { value: a }, Data { value: b }]) => {
-                capture_send_message(self, a, b)?
             }
             ("schedule", [Data { value: a }, Data { value: b }]) => capture_schedule(self, a, b)?,
             (verb, [Data { value }]) if verb.starts_with("tickets.") => {

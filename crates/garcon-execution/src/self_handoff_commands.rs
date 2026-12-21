@@ -312,8 +312,7 @@ impl DirectInputPreparation for ContinuationPreparation {
             }
             if let Err(error) = self.registry.flush().await {
                 self.registry
-                    .remove_chat_prepared(&self.chat, ChatRemovalReason::StartCompensation)
-                    .await?;
+                    .remove_chat(&self.chat, ChatRemovalReason::StartCompensation)?;
                 self.registry.flush().await?;
                 return Err(error.into());
             }

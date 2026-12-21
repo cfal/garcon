@@ -340,6 +340,29 @@ mod tests {
     }
 
     #[test]
+    fn start_chat_preserves_independent_provider_and_script_modes() {
+        let request = interactive();
+        let shape = ScriptReplyShape::for_request(&request);
+        let mut reply = json!({"kind":"need","index":0,"call":{
+            "kind":"start_chat","prompt":"Example","permission_mode":"bypassPermissions",
+            "script_permissions":{"mode":"off"}
+        }});
+        let decode = |value: &Value| shape.decode(&Opaque::from_value(json!(value.to_string())));
+        for mode in ["off", "executor"] {
+            reply["call"]["script_permissions"]["mode"] = json!(mode);
+            let encoded = encode_reply(&decode(&reply).unwrap()).unwrap();
+            let wire: Value = super::decode(&encoded).unwrap();
+            assert_eq!(wire["call"]["permission_mode"], "bypassPermissions");
+            assert_eq!(wire["call"]["script_permissions"]["mode"], mode);
+        }
+        reply["call"]["script_permissions"]["mode"] = json!("bypassPermissions");
+        assert!(decode(&reply).is_err());
+        reply["call"]["script_permissions"]["mode"] = json!("off");
+        reply["call"]["permission_mode"] = json!("off");
+        assert!(decode(&reply).is_err());
+    }
+
+    #[test]
     fn need_checks_each_call_before_host_lookup() {
         use garcon_contract::{
             garcon_commands::{GARCON_MESSAGE_BODY_MAX_BYTES, MAX_GARCON_MESSAGE_RECIPIENTS},

@@ -11,11 +11,15 @@
 	import WorkflowBundleDiff from './WorkflowBundleDiff.svelte';
 
 	let {
+		action,
+		defaultsEditor,
 		session,
 		asCopy: initialAsCopy = false,
 		onclose,
 		onsaved,
 	}: {
+		action?: 'import' | 'duplicate' | 'defaults';
+		defaultsEditor?: import('svelte').Snippet;
 		session: WorkflowDraftSession;
 		asCopy?: boolean;
 		onclose: () => void;
@@ -48,6 +52,13 @@
 	const outcomeUnknown = $derived(session.publishReceipt.pending !== null);
 	const recovery = $derived(session.publishRecovery(name.trim(), asCopy));
 	const conflictActive = $derived(conflict && !asCopy);
+	const actionLabel = $derived(
+		action === 'duplicate'
+			? m.workflow_library_duplicate()
+			: action === 'import'
+				? m.workflow_library_action_import()
+				: null,
+	);
 	const scope = $derived.by(() => {
 		if (!session.published) return m.workflow_save_dialog_first_save();
 		if (asCopy) return m.workflow_save_dialog_copy_scope();
@@ -186,14 +197,20 @@
 
 <Dialog.Root
 	open
-	onOpenChange={(open) => {
-		if (!open && !session.publishing) onclose();
+	requestClose={() => {
+		if (!session.publishing) onclose();
 	}}
 >
 	<Dialog.Content class="max-h-[90dvh] overflow-auto sm:max-w-2xl">
 		<Dialog.Header>
-			<Dialog.Title>{m.workflow_save_dialog_title()}</Dialog.Title>
-			<Dialog.Description>{m.workflow_save_dialog_description()}</Dialog.Description>
+			<Dialog.Title>{actionLabel ?? m.workflow_save_dialog_title()}</Dialog.Title>
+			<Dialog.Description
+				>{action === 'duplicate'
+					? m.workflow_library_duplicate_scope()
+					: action === 'import'
+						? m.workflow_library_import_scope()
+						: m.workflow_save_dialog_description()}</Dialog.Description
+			>
 		</Dialog.Header>
 		<form
 			class="space-y-3 text-xs"
@@ -211,10 +228,23 @@
 					required
 				/>
 			</label>
+			{@render defaultsEditor?.()}
 			{#if !name.trim()}
 				<p class="text-muted-foreground" data-workflow-save-name-required>
 					{m.workflow_save_dialog_name_required()}
 				</p>
+			{/if}
+			{#if action && session.validation.status === 'pending'}
+				<p role="status">{m.workflow_validation_checking()}</p>
+			{:else if action && session.validation.error}
+				<p role="alert">{session.validation.error}</p>
+				<button class="workflow-button" type="button" onclick={() => session.checkNow()}
+					>{m.workflow_retry()}</button
+				>
+			{:else if action && session.validation.errorCount}
+				{#each session.validation.diagnostics.filter((d) => d.severity === 'error') as diagnostic (diagnostic)}
+					<p role="alert">{diagnostic.message}</p>
+				{/each}
 			{/if}
 			{#if session.published}
 				<label class="flex items-center gap-2">
@@ -327,7 +357,9 @@
 						conflictActive}
 					data-workflow-save-submit
 				>
-					{recovery === 'retry' ? m.workflow_save_dialog_retry() : m.workflow_save_dialog_save()}
+					{recovery === 'retry'
+						? m.workflow_save_dialog_retry()
+						: (actionLabel ?? m.workflow_save_dialog_save())}
 				</button>
 			</Dialog.Footer>
 		</form>

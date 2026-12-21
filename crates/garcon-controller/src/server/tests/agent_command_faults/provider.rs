@@ -81,6 +81,7 @@ pub(in crate::server::tests) struct Local {
     base: Option<String>,
     completed_disposals: Option<Cell<usize>>,
     project_delay: Rc<Cell<std::time::Duration>>,
+    project_barrier: Rc<Cell<Option<Barrier>>>,
     project_resolutions: Rc<RefCell<VecDeque<String>>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     project_inspect: Option<Rc<dyn Fn()>>,
@@ -99,6 +100,7 @@ impl Local {
             base: Some(base),
             completed_disposals: None,
             project_delay: provider.project_delay.clone(),
+            project_barrier: provider.project_barrier.clone(),
             project_resolutions: provider.project_resolutions.clone(),
             file_mention_failure: provider.file_mention_failure.clone(),
             project_inspect: None,
@@ -113,6 +115,7 @@ impl Local {
             base: project_base_path.map(str::to_owned),
             completed_disposals: Some(Cell::default()),
             project_delay: Rc::default(),
+            project_barrier: Rc::default(),
             project_resolutions: Rc::default(),
             file_mention_failure: Rc::default(),
             project_inspect: None,
@@ -311,6 +314,7 @@ impl ExecutionRuntimeApi for Local {
     ) -> ExecutorResult<Rc<dyn ExecutionProjectService>> {
         Ok(Rc::new(Project {
             delay: self.project_delay.take(),
+            project_barrier: self.project_barrier.clone(),
             project_resolutions: self.project_resolutions.clone(),
             file_mention_failure: self.file_mention_failure.clone(),
             before_inspect: self.project_inspect.clone(),
@@ -378,6 +382,7 @@ type TicketDefault =
 
 struct Project {
     delay: std::time::Duration,
+    project_barrier: Rc<Cell<Option<Barrier>>>,
     project_resolutions: Rc<RefCell<VecDeque<String>>>,
     file_mention_failure: Rc<Cell<Option<&'static str>>>,
     before_inspect: Option<Rc<dyn Fn()>>,
@@ -404,6 +409,10 @@ impl ExecutionProjectService for Project {
     ) -> ExecutorResult<ExecutionProjectInspectResponse> {
         if !self.delay.is_zero() {
             tokio::time::sleep(self.delay).await;
+        }
+        if let Some((entered, release)) = self.project_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
         }
         if let Some(before_inspect) = &self.before_inspect {
             before_inspect();
@@ -443,6 +452,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) validated_endpoints: RefCell<Vec<(AgentEndpointSelection, Option<f64>)>>,
     agent_id: OnceCell<String>,
     pub(super) project_delay: Rc<Cell<std::time::Duration>>,
+    pub(super) project_barrier: Rc<Cell<Option<Barrier>>>,
     pub(super) project_resolutions: Rc<RefCell<VecDeque<String>>>,
     pub(super) file_mention_failure: Rc<Cell<Option<&'static str>>>,
     pub(super) ticket_default: Rc<RefCell<Option<Rc<TicketDefault>>>>,
@@ -450,6 +460,7 @@ pub(in crate::server::tests) struct Provider {
     pub(super) before_permission_response: Cell<Option<PermissionResponseObserver>>,
     pub(super) decisions: RefCell<Vec<AgentPermissionRespondRequest>>,
     pub(super) forking_enabled: Cell<bool>,
+    pub(super) materialized_fork_barrier: Cell<Option<Barrier>>,
     pub(super) fork_delay: Cell<std::time::Duration>,
     pub(super) forks: RefCell<Vec<AgentNativeForkRequest>>,
     pub(super) steering_enabled: Cell<bool>,
@@ -465,7 +476,6 @@ pub(in crate::server::tests) struct Provider {
     pub(super) catalog_model: Cell<Option<(&'static str, bool)>>,
     listeners: Rc<ListenerSet<Listener>>,
     pub(super) start: Cell<Option<oneshot::Sender<Launch>>>,
-    pub(super) started_review: Cell<Option<oneshot::Sender<HeldRun>>>,
     pub(super) start_release: Cell<Option<oneshot::Receiver<()>>>,
     pub(super) start_count: Cell<usize>,
     pub(super) resumed: RefCell<Vec<String>>,
@@ -510,49 +520,6 @@ pub(super) struct HeldRun {
 }
 
 impl HeldRun {
-    pub(super) fn chat_id(&self) -> &str {
-        &self.context.chat_id
-    }
-
-    pub(super) fn run_id(&self) -> &str {
-        &self.context.run_id
-    }
-
-    pub(super) fn permission(&self, permission: AgentProducerPermission) -> ExecutorResult<()> {
-        publish(
-            &self.listeners,
-            &self.context,
-            AgentProducerNotificationEvent::Provider(AgentProducerEvent::Permission {
-                run_id: self.context.run_id.clone(),
-                permission,
-            }),
-        )
-    }
-
-    pub(super) fn request_permission(&self, occurrence: &str) -> ExecutorResult<()> {
-        self.permission(AgentProducerPermission::Requested {
-            lifecycle: AgentRequestedPermission::Requested {
-                permission_occurrence_id: occurrence.into(),
-                requested_tool: Box::new(ToolUseChatMessage::Bash {
-                    timestamp: super::AT.into(),
-                    tool_id: "synthetic-tool".into(),
-                    command: "printf synthetic".into(),
-                    description: None,
-                }),
-                options: vec![],
-                reason: None,
-            },
-            decision: AgentPermissionResponseCapability {
-                permission_occurrence_id: occurrence.into(),
-                response: create_agent_resource_ref(
-                    self.context.producer_binding.scope.clone(),
-                    AgentPermissionResponseKind::PermissionResponse,
-                    || "synthetic-permission-handle".into(),
-                ),
-            },
-        })
-    }
-
     pub(super) fn steerable(&self) -> ExecutorResult<()> {
         publish(
             &self.listeners,
@@ -753,17 +720,7 @@ impl AgentExecution for Provider {
             )?;
             reply.await??;
         }
-        let handle = handle(&context);
-        if let Some(started) = self.started_review.take() {
-            started
-                .send(HeldRun {
-                    context,
-                    listeners: self.listeners.clone(),
-                })
-                .ok()
-                .unwrap();
-        }
-        Ok(handle)
+        Ok(handle(&context))
     }
 
     async fn resume(
@@ -1013,6 +970,17 @@ impl AgentNativeFork for Provider {
             assert!(!request.signal.is_cancelled());
         }
         self.forks.borrow_mut().push(request);
+        if let Some((entered, release)) = self.materialized_fork_barrier.take() {
+            entered.send(()).unwrap();
+            release.await?;
+            return Ok(AgentNativeForkOutcome::Materialized {
+                session: AgentEstablishedSession {
+                    agent_session_id: "synthetic-fork-session".into(),
+                    native_session: None,
+                    native_seed_receipt: None,
+                },
+            });
+        }
         Ok(AgentNativeForkOutcome::Unmaterialized)
     }
 

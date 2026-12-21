@@ -28,4 +28,4 @@ Choose **Task completion sound** in **Settings > App > Behavior**. Theme setting
 
 ## Operational limits
 
-Notifications are best-effort attention signals, not durable task receipts. A missing notification does not prove failure, and a delivered notification does not prove the code is correct. Use the chat, PR review record or CLI's exact-turn result for authoritative status.
+Notifications are best-effort attention signals, not durable task receipts. A missing notification does not prove failure, and a delivered notification does not prove the code is correct. Use the chat or the CLI's exact-turn result for authoritative status.

@@ -1,3 +1,4 @@
+import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sidebarFallbackDropInstruction, sidebarPointDropContext } from '../sidebar-drop-targets';
 import { getSidebarChatDragData, type SidebarDropInstruction } from '../sidebar-pragmatic-dnd';
@@ -54,9 +55,16 @@ describe('branch drop fallback', () => {
 		hasUnresolvedAttempts: false,
 		links: [],
 		linksTruncated: false,
+		projectPath: '/workspace',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 	};
 	const workflowRow: SidebarVirtualWorkflowRunRow = {
 		type: 'workflow-run',
+		sortable: sortableRun(run),
 		key: 'run:run-a',
 		depth: 0,
 		run,
@@ -71,11 +79,15 @@ describe('branch drop fallback', () => {
 	it.each(['context', 'cycle'])('blocks ineligible same-scope %s rows', (kind) => {
 		const chats = [
 			kind === 'cycle' ? delegated('a', 'a') : chat('a'),
-			delegated('a1', 'a'), chat('b'), chat('c'),
+			delegated('a1', 'a'),
+			chat('b'),
+			chat('c'),
 		];
-		const projected = buildSidebarRowModel(projectionInput(chats, {
-			matchingChatIds: kind === 'context' ? new Set(['a1', 'b', 'c']) : undefined,
-		})).rows;
+		const projected = buildSidebarRowModel(
+			projectionInput(chats, {
+				matchingChatIds: kind === 'context' ? new Set(['a1', 'b', 'c']) : undefined,
+			}),
+		).rows;
 		expect(pointAt('a', source, projected)).toEqual({ kind: 'blocked-row' });
 	});
 	it('resolves a descendant under the pointer to the end of its peer branch', () => {
@@ -103,11 +115,7 @@ describe('branch drop fallback', () => {
 	);
 	it('rejects an obsolete source', () => {
 		expect(
-			sidebarFallbackDropInstruction(
-				source,
-				{ kind: 'empty' },
-				{ ...previous, sourceChatId: 'c' },
-			),
+			sidebarFallbackDropInstruction(source, { kind: 'empty' }, { ...previous, sourceChatId: 'c' }),
 		).toBeNull();
 	});
 	it('blocks workflow rows without a chat row attribute', () => {

@@ -1,13 +1,11 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
-import type { ChatScriptPolicySnapshot, SetChatScriptPermissionsRequest } from '../../../contract/script-permissions.js';
 import type { WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse } from '../../../contract/workflow-types.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { waitForStableState } from '../../support/wait-for-stable-state.js';
-import { waitForRunDetail } from '../../support/workflow-runs.js';
+import { disableExecutorScripts, saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const body = 'Synthetic workflow schedule note.';
-const serverEnvironment = { GARCON_WORKFLOW_LIVE: '1' };
 
 async function seedShell(fixture: IntegrationFixture, model: 'notes' | 'sh') {
   const { client } = fixture;
@@ -20,24 +18,19 @@ async function seedShell(fixture: IntegrationFixture, model: 'notes' | 'sh') {
   });
   expect((await client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
   await client.waitForProcessing(chatId, false);
-  const route = '/api/v1/chats/script-permissions';
-  const { transcriptViewId, agentOwnershipEpoch, policyRevision } =
-    await client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-  await client.put(route, {
-    chatId, transcriptViewId, agentOwnershipEpoch, policyRevision, scriptPermissions: { mode: 'off' },
-  } satisfies SetChatScriptPermissionsRequest);
+  await disableExecutorScripts(fixture);
   return chatId;
 }
 
 async function schedule(fixture: IntegrationFixture, recipient: string, slot: string) {
   const { client } = fixture;
   const intent: WorkflowPreviewRequest = {
-    source: { draft: { bundle: {
+    source: await saveWorkflowSource(fixture.client, {
       entry: 'main.py', semanticsVersion: WORKFLOW_SEMANTICS,
       files: { 'main.py': `async def run(wf, inputs):
     return await wf.schedule(inputs["recipient"], {"at": inputs["slot"], "busy": "skip", "body": "${body}"})
 workflow(name="Synthetic schedule target", inputs={"recipient": "text","slot": "text"}, run=run)` },
-    } } },
+    }),
     inputs: { recipient, slot }, budget: { maxLaunches: 1 },
     target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'shell' },
   };
@@ -57,7 +50,7 @@ test('a workflow cannot save a prompt for an existing literal command model', as
     const detail = await schedule(fixture, commandChat, slot);
     expect(detail.trace.find(operation => operation.actionId === 'workspace:schedule')?.status).toBe('failed');
     expect((await fixture.client.getScheduledPrompts()).prompts).toHaveLength(0);
-  }, { serverEnvironment });
+  });
 }, 60_000);
 
 test('workflow prompt firing admits unchanged notes but never sends to a target switched to a command model', async () => {
@@ -91,5 +84,5 @@ test('workflow prompt firing admits unchanged notes but never sends to a target 
     const history = await client.getMessages(changedToCommand);
     const inputs = history.messages.map(row => row.message).filter(message => message.type === 'user-message');
     expect(inputs.map(message => message.content)).toEqual(['true']);
-  }, { serverEnvironment });
+  });
 }, 135_000);

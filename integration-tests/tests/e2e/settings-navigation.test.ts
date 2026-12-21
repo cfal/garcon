@@ -92,11 +92,14 @@ test('one settings dialog holds app and server tabs and executor-owned sections 
     await app.clickMenuItem('Settings');
     await app.waitForText('Max chat width');
     expect(await fixture.page.$eval('[role="dialog"] [role="tablist"]', element => element.getAttribute('aria-orientation'))).toBe('vertical');
-    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors', 'Permissions', 'Browser']);
+    expect(await fixture.page.$$eval('[role="dialog"] [role="tab"]', tabs => tabs.map(tab => tab.getAttribute('aria-label')))).toEqual(['Appearance', 'Behavior', 'Shortcuts', 'Providers', 'Other Agents', 'Authentication', 'General', 'Automation', 'Notifications', 'GitHub', 'Executors', 'Browser']);
     await app.clickButton('Shortcuts');
     await app.waitForText('Send by Shift+Enter');
     await app.clickButton('Executors');
     await app.waitForButtonEnabled('Add Executor');
+    await app.waitForButtonEnabled('Defaults');
+    await app.waitForButtonEnabled('Permissions for Local');
+    await app.waitForButtonEnabled('Permissions for Integration worker');
     await app.clickButton('Providers');
     await app.waitForText('Native Providers');
     await app.waitForText('Custom Providers');

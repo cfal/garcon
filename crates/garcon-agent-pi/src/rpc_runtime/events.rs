@@ -75,6 +75,18 @@ impl PiRpcRuntime {
                     self.publish_messages(session, &turn, [ChatMessage::Compaction(message)]);
                 }
             }
+            Some("agent_end") => {
+                if let Some(turn) = &session.borrow().turn {
+                    let mut turn = turn.borrow_mut();
+                    if turn.settlement == Settlement::Running {
+                        turn.settlement = Settlement::AwaitingSettlement;
+                    }
+                }
+            }
+            Some("turn_start") => Self::resume_steering(session),
+            Some("message_start") if event["message"]["role"] == "assistant" => {
+                Self::resume_steering(session)
+            }
             Some("message_end") => {
                 self.route_message_end(session, &event["message"], &timestamp)?
             }
@@ -94,6 +106,18 @@ impl PiRpcRuntime {
             _ => {}
         }
         Ok(())
+    }
+
+    fn resume_steering(session: &Session) {
+        if let Some(turn) = &session.borrow().turn {
+            let mut turn = turn.borrow_mut();
+            if turn.settlement == Settlement::AwaitingSettlement {
+                turn.settlement = Settlement::Running;
+                for confirmation in turn.pending_steer_confirmations.drain(..) {
+                    let _ = confirmation.send(());
+                }
+            }
+        }
     }
 
     fn route_message_end(
@@ -120,6 +144,13 @@ impl PiRpcRuntime {
         if role == Some("assistant") {
             let mut turn = turn.borrow_mut();
             turn.final_response = pi_final_response(raw);
+            if matches!(raw["stopReason"].as_str(), Some("error" | "aborted"))
+                || !raw["content"]
+                    .as_array()
+                    .is_some_and(|parts| parts.iter().any(|part| part["type"] == "toolCall"))
+            {
+                turn.settlement = Settlement::AwaitingSettlement;
+            }
             turn.failure_message = None;
         }
         if role == Some("user") {
@@ -159,7 +190,11 @@ impl PiRpcRuntime {
             let Some(turn) = &session.turn else {
                 return;
             };
-            turn.borrow_mut().settlement = Settlement::Settled;
+            {
+                let mut turn = turn.borrow_mut();
+                turn.settlement = Settlement::Settled;
+                turn.pending_steer_confirmations.clear();
+            }
             session.last_activity_at = self.now();
             if session.delivery_reservations > 0 {
                 session.pending_finish = true;
@@ -260,6 +295,7 @@ impl PiRpcRuntime {
             if turn.completion != Completion::Pending {
                 return;
             }
+            turn.pending_steer_confirmations.clear();
             turn.completion = outcome;
             turn.failure_message.clone_from(&failure_message);
             (

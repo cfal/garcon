@@ -152,7 +152,7 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
 
   test(`set-tags replaces loaded non-canonical tags directly and through the gateway (${backend})`, async () => {
     await withIntegrationFixture(`execution-cli-stored-tags-${backend}`, async (fixture) => {
-      await fixture.client.patch(`/api/v1/executors/${fixture.client.executorId}`, { allowControllerCli: true });
+      await setExecutorCliPolicy(fixture.client, fixture.client.executorId, { mode: 'full' });
       const agent = fixture.directAgents.openAi;
       const cases = [
         { stored: ['ready', 'ready'], tags: ['ready'] },

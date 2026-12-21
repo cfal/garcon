@@ -19,7 +19,6 @@ const MINUTE_MS = 60_000;
 const workflowSchedulePath = '/api/v1/scheduled-prompts/workflows';
 const workflowSchedulePreviewPath = `${workflowSchedulePath}/preview`;
 const workflowScheduleUpdatePreviewPath = `${workflowSchedulePath}/update-preview`;
-const serverEnvironment = { GARCON_WORKFLOW_LIVE: '1', GARCON_WORKFLOW_AUTOMATIC: '1' };
 
 function minuteAfter(minutes: number): string {
   return new Date(Math.ceil((Date.now() + minutes * MINUTE_MS) / MINUTE_MS) * MINUTE_MS).toISOString();
@@ -303,7 +302,7 @@ test('workflow schedule updates replace the pinned save with fresh consent while
       target: { type: 'published-workflow', definitionId, revision: fourth.revision, remainingFirings: 2 },
     });
     expect(fourthUpdated.snapshot.revision).toBe(thirdUpdated.snapshot.revision + 1);
-  }, { projectRoots: 'separate', serverEnvironment });
+  }, { projectRoots: 'separate' });
 }, 90_000);
 
 test('a schedule update rejects a proposed save superseded by a newer identical save', async () => {
@@ -417,7 +416,7 @@ test('a schedule update rejects a proposed save superseded by a newer identical 
     expect(updated.snapshot.prompts).toEqual([updated.scheduledPrompt]);
     expect(updated.snapshot.runLog).toEqual(createdSnapshot.runLog);
     expect(await client.getScheduledPrompts()).toEqual(updated.snapshot);
-  }, { projectRoots: 'separate', serverEnvironment });
+  }, { projectRoots: 'separate' });
 }, 60_000);
 
 test('workflow schedule updates require browser authority, fresh update consent and a current approver grant', async () => {
@@ -559,7 +558,7 @@ test('workflow schedule updates require browser authority, fresh update consent 
     });
     expect(retainedResponse.status).toBe(200);
     expect(await retainedResponse.json()).toEqual(updated.snapshot);
-  }, { projectRoots: 'separate', serverEnvironment });
+  }, { projectRoots: 'separate' });
 }, 60_000);
 
 test('a paused workflow schedule keeps its past anchor when updated while creation rejects the same anchor', async () => {
@@ -643,5 +642,5 @@ test('a paused workflow schedule keeps its past anchor when updated while creati
         type: 'published-workflow', definitionId, revision: second.revision, remainingFirings: 2,
       },
     }]);
-  }, { projectRoots: 'separate', serverEnvironment });
+  }, { projectRoots: 'separate' });
 }, 165_000);

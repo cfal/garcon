@@ -33,8 +33,6 @@ pub(super) fn settlement(
             WorkflowWorkspaceResult::ListChats { .. }
             | WorkflowWorkspaceResult::SearchTranscripts { .. }
             | WorkflowWorkspaceResult::ReadChat { .. }
-            | WorkflowWorkspaceResult::SendMessage { .. }
-            | WorkflowWorkspaceResult::ResumeAgent { .. }
             | WorkflowWorkspaceResult::StopAgent { .. }
             | WorkflowWorkspaceResult::TicketRead { .. }
             | WorkflowWorkspaceResult::TicketWrite { .. }

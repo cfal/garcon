@@ -112,7 +112,6 @@
     {"type": "chat-list-refresh-requested", "reason": "tags-updated", "chatId": "c-1"},
     {"type": "chat-boards-invalidated", "revision": 1, "reason": "reordered"},
     {"type": "tickets-invalidated", "revision": 1},
-    {"type": "pull-request-reviews-invalidated", "revision": 1},
     {"type": "workflows-invalidated", "revision": 1},
     {"type": "settings-changed", "settings": {"version": 2, "features": {"transcriptSearch": {"enabled": false}, "agentCommands": {"enabled": true}}, "ui": {}, "uiEffective": {}, "paths": {"pinnedProjectPaths": [], "browseStartPath": "", "recentProjectPaths": []}, "pinnedChatIds": [], "recentAgentSettings": [], "executionDefaults": {"global": {"permissionMode": "default", "thinkingMode": "none", "agentSettingsById": {}}, "byAgent": {}}, "projectBasePath": "/workspace", "telegram": {"botTokenAvailable": false, "botUsername": null, "botFirstName": null, "recipientUsername": null, "recipientDisplayName": null, "recipientLinked": false, "pendingLink": false, "linkUrl": null}}},
     {"type": "api-providers-invalidated"},

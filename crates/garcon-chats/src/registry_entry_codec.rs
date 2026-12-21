@@ -108,6 +108,50 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
         }
         parsed.sessions.insert(id, stored.into());
     }
+    if let Some(runs) = object.get("workflowRuns") {
+        parsed.workflow_runs = serde_json::from_value(runs.clone())
+            .map_err(|error| invalid(format!("Invalid workflow runs: {error}")))?;
+        if parsed.workflow_runs.iter().any(|(id, run)| {
+            sessions.contains_key(id.as_str())
+                || run.definition_id.is_empty()
+                || (!run.project_path.is_empty() && run.executor_id.is_empty())
+        }) {
+            return Err(invalid("Invalid workflow run identity"));
+        }
+    }
+    if let Some(parents) = object.get("workflowParents") {
+        parsed.workflow_parents = serde_json::from_value(parents.clone())
+            .map_err(|error| invalid(format!("Invalid workflow parents: {error}")))?;
+        if parsed.workflow_parents.iter().any(|(child, run)| {
+            !parsed.sessions.contains_key(child) || !parsed.workflow_runs.contains_key(run)
+        }) {
+            return Err(invalid("Invalid workflow child binding"));
+        }
+    }
+    if let Some(descendants) = object.get("workflowDescendants") {
+        parsed.workflow_descendants = serde_json::from_value(descendants.clone())
+            .map_err(|error| invalid(format!("Invalid workflow descendants: {error}")))?;
+        if parsed.workflow_descendants.iter().any(|(child, run)| {
+            !parsed.sessions.contains_key(child)
+                || !parsed.workflow_runs.contains_key(run)
+                || parsed.workflow_parents.contains_key(child)
+        }) {
+            return Err(invalid("Invalid workflow descendant binding"));
+        }
+    }
+    parsed.highest_id = parsed.workflow_runs.keys().max().cloned();
+    if let Some(high) = object.get("allocationHighWater") {
+        let id: ChatId = serde_json::from_value(high.clone())
+            .map_err(|error| invalid(format!("Invalid allocation high water: {error}")))?;
+        if parsed
+            .highest_id
+            .as_ref()
+            .is_none_or(|highest| &id > highest)
+        {
+            parsed.highest_id = Some(id.clone());
+            parsed.allocation_high_water = Some(id);
+        }
+    }
     Ok(parsed)
 }
 
@@ -219,7 +263,7 @@ pub fn normalize_chat_registry_entry(
     )?;
     assert_seed_receipt_binding(agent_session_id.as_deref(), native_seed_receipt.as_ref())?;
     let (permission_mode, thinking_mode) = normalize_registry_modes(raw);
-    let script_permissions = raw.get("scriptPermissions").map_or_else(
+    let script_permissions = raw.get("launchScriptRestriction").map_or_else(
         garcon_contract::script_permissions::ScriptPermissions::default,
         |value| {
             serde_json::from_value(value.clone())

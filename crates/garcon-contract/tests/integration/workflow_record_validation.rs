@@ -60,25 +60,15 @@ fn accepts_false_zero_empty_text_and_empty_json_containers() {
 }
 
 #[test]
-fn rejects_null_at_the_root_and_inside_arrays_and_objects() {
+fn preserves_nested_nulls_and_rejects_null_fields() {
     let fields = schema(&[("data", WorkflowFieldType::Json)]);
-    for value in [
-        json!(null),
-        json!([1, null]),
-        json!({"a": {"b": null}}),
-        json!([{"a": [false, null]}]),
-    ] {
-        let values = record(json!({ "data": value }));
-        assert_eq!(
-            problems(&fields, &values, WORKFLOW_DATA_MAX_DEPTH),
-            [("data".to_owned(), WorkflowFieldProblem::ContainsNull)],
-            "{value}"
-        );
-        assert_eq!(
-            check_workflow_record(&fields, &values, "Inputs").unwrap_err(),
-            "Inputs field \"data\" contains null, which workflow data does not support"
-        );
-    }
+    let values = record(json!({"data":[null,{"key":null}]}));
+    assert_eq!(check_workflow_record(&fields, &values, "Inputs"), Ok(()));
+    let values = record(json!({"data":null}));
+    assert_eq!(
+        check_workflow_record(&fields, &values, "Inputs").unwrap_err(),
+        r#"Inputs field "data" cannot be null"#
+    );
 }
 
 #[test]
@@ -137,7 +127,7 @@ fn applies_a_low_depth_limit_to_every_container_shape() {
         (json!([1, "x", false]), None),
         (json!({"a": {}}), Some(WorkflowFieldProblem::TooDeep)),
         (json!([[]]), Some(WorkflowFieldProblem::TooDeep)),
-        (json!([null, []]), Some(WorkflowFieldProblem::ContainsNull)),
+        (json!([null, []]), Some(WorkflowFieldProblem::TooDeep)),
     ] {
         let values = record(json!({ "data": value }));
         assert_eq!(
@@ -173,7 +163,6 @@ fn reports_every_field_in_schema_order_then_undeclared_fields() {
                 "count".to_owned(),
                 WorkflowFieldProblem::WrongType(WorkflowFieldType::Number)
             ),
-            ("data".to_owned(), WorkflowFieldProblem::ContainsNull),
             ("done".to_owned(), WorkflowFieldProblem::Missing),
             ("alpha".to_owned(), WorkflowFieldProblem::Undeclared),
             ("zeta".to_owned(), WorkflowFieldProblem::Undeclared),
@@ -253,9 +242,8 @@ fn validates_a_decision_against_its_declared_choice() {
             &action,
             "revise",
             &record(json!({"note": "x", "extra": [null]}))
-        )
-        .unwrap_err(),
-        "The revise answer field \"extra\" contains null, which workflow data does not support"
+        ),
+        Ok(())
     );
     assert_eq!(
         validate_workflow_decision(
@@ -266,4 +254,216 @@ fn validates_a_decision_against_its_declared_choice() {
         .unwrap_err(),
         "The revise answer field \"extra\" is nested deeper than 32 levels"
     );
+}
+
+#[test]
+fn selections_are_executor_qualified_and_retain_explicit_nulls() {
+    use garcon_contract::workflows::WorkflowRunDefaults;
+    let fields:WorkflowSchema=serde_json::from_value(json!({"reviewer":"model","checkout":"project","destination":{"type":"project","allowNew":true}})).unwrap();
+    assert_eq!(fields["destination"], WorkflowFieldType::ProjectAllowNew);
+    let project = json!({"kind":"project","executorId":"remote","projectPath":"/repo"});
+    let model = json!({"kind":"model","executorId":"remote","agentId":"a","model":"m","apiProviderId":null,"modelEndpointId":null,"thinkingMode":null});
+    let inputs = json!({"reviewer":model,"checkout":project,"destination":project});
+    let defaults = json!({"inputDefaults":inputs,"modelSpec":model,"projectSpec":project});
+    let saved: WorkflowRunDefaults = serde_json::from_value(defaults.clone()).unwrap();
+    assert_eq!(json!(saved), defaults);
+    for (key, value) in [
+        ("executorId", "remote"),
+        ("agentId", "a"),
+        ("model", "m"),
+        ("apiProviderId", "provider"),
+        ("modelEndpointId", "endpoint"),
+        ("thinkingMode", "high"),
+    ] {
+        let invalid = json!({(key):value});
+        assert!(
+            serde_json::from_value::<WorkflowRunDefaults>(invalid).is_err(),
+            "{key}"
+        );
+    }
+    let mut blank = defaults.clone();
+    blank["modelSpec"]["model"] = json!(" ");
+    assert!(serde_json::from_value::<WorkflowRunDefaults>(blank).is_err());
+    check_workflow_record(&fields, &record(inputs.clone()), "inputs").unwrap();
+    for (key, bad) in [
+        ("executorId", json!(" ")),
+        ("kind", json!("project")),
+        ("agentId", json!(null)),
+        ("modelEndpointId", json!("endpoint")),
+        ("permissionMode", json!("plan")),
+        ("thinkingMode", json!("invalid")),
+    ] {
+        let mut invalid = inputs.clone();
+        invalid["reviewer"][key] = bad;
+        assert!(check_workflow_record(&fields, &record(invalid), "inputs").is_err());
+    }
+    let mut missing = inputs;
+    missing["reviewer"]
+        .as_object_mut()
+        .unwrap()
+        .remove("thinkingMode");
+    assert!(check_workflow_record(&fields, &record(missing), "inputs").is_err());
+    assert!(check_workflow_record(&fields, &WorkflowData::new(), "inputs").is_err());
+}
+
+#[test]
+fn turn_records_are_exact_and_kind_specific() {
+    use garcon_contract::workflows::{
+        WorkflowObservation, WorkflowTurnReceipt, WorkflowTurnResult,
+    };
+    for kind in ["chat", "shell"] {
+        let mut receipt =
+            json!({"kind":kind,"receiptId":"r","chatId":"c","turnId":"t","delivery":"started"});
+        let typed: WorkflowTurnReceipt = serde_json::from_value(receipt.clone()).unwrap();
+        assert_eq!(json!(typed), receipt);
+        receipt["delivery"] = json!("steered");
+        assert_eq!(
+            serde_json::from_value::<WorkflowTurnReceipt>(receipt.clone()).is_ok(),
+            kind == "chat"
+        );
+        receipt["extra"] = json!(false);
+        assert!(serde_json::from_value::<WorkflowTurnReceipt>(receipt).is_err());
+        let result = if kind == "chat" {
+            json!({"kind":"chat","chatId":"c","turnId":"t","delivery":"started","status":"completed","error":null,"text":"","checkpoint":null})
+        } else {
+            json!({"kind":"shell","chatId":"c","turnId":"t","delivery":"started","status":"completed","error":null,"exitCode":0,"output":"","complete":true})
+        };
+        let parsed: WorkflowTurnResult = serde_json::from_value(result.clone()).unwrap();
+        assert!(parsed.matches_receipt(&typed));
+        assert_eq!(json!(parsed), result);
+        let mock = json!({"turn":{"result":result}});
+        let observation: WorkflowObservation = serde_json::from_value(mock.clone()).unwrap();
+        assert_eq!(json!(observation), mock);
+        for key in result.as_object().unwrap().keys() {
+            let mut malformed = result.clone();
+            malformed.as_object_mut().unwrap().remove(key);
+            assert!(
+                serde_json::from_value::<WorkflowTurnResult>(malformed).is_err(),
+                "{key}"
+            );
+        }
+        for (key, value) in [
+            ("kind", json!("other")),
+            ("status", json!("running")),
+            ("error", json!("bad")),
+            ("extra", json!(null)),
+            ("complete", json!(false)),
+        ] {
+            let mut malformed = result.clone();
+            malformed[key] = value;
+            assert!(
+                serde_json::from_value::<WorkflowTurnResult>(malformed).is_err(),
+                "{key}"
+            );
+        }
+    }
+}
+
+#[test]
+fn late_approval_echoes_the_pending_scope() {
+    use garcon_contract::{
+        strict_json::decode,
+        workflows::{WorkflowDecideRequest, WorkflowPendingFixture},
+    };
+    let settings = json!({"executorId":"remote","projectPath":"/repo","agentId":"a","model":"m","providerRevision":42});
+    let pending = json!({"pendingBypass":settings,"operationId":"op","actionId":"site","branchPath":[],"occurrence":1,"kind":"agent","choices":[],"accepts":[]});
+    let fixture: WorkflowPendingFixture = serde_json::from_value(pending).unwrap();
+    let mut body =
+        json!({"operationId":"op","requestId":"request","runId":"run","choice":"","fields":{}});
+    let ordinary: WorkflowDecideRequest = decode(&body).unwrap();
+    assert!(!ordinary.approve_bypass);
+    assert_eq!(ordinary.bypass_settings, None);
+    body["approveBypass"] = json!(true);
+    body["bypassSettings"] = settings;
+    let approval: WorkflowDecideRequest = decode(&body).unwrap();
+    assert!(approval.approve_bypass);
+    assert_eq!(approval.bypass_settings, fixture.pending_bypass);
+    assert_eq!(json!(approval), body);
+    body["bypassSettings"]["unrecognized"] = json!(true);
+    assert!(decode::<WorkflowDecideRequest>(&body).is_err());
+}
+
+#[test]
+fn workspace_messaging_is_no_longer_a_workflow_operation() {
+    use garcon_contract::workflow_workspace::{WorkflowWorkspaceCall, WorkflowWorkspaceResult};
+    assert!(
+        serde_json::from_value::<WorkflowWorkspaceCall>(
+            json!({"kind":"sendMessage","recipients":[],"body":"test"})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<WorkflowWorkspaceResult>(
+            json!({"kind":"sendMessage","recipients":[]})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn fields_question_accepts_only_its_exact_fields() {
+    use garcon_contract::workflows::WORKFLOW_FIELDS_CHOICE_ID;
+    let mut action = decision();
+    action.choices = vec![WorkflowChoice {
+        id: WORKFLOW_FIELDS_CHOICE_ID.to_owned(),
+        fields: schema(&[("note", WorkflowFieldType::Text)]),
+    }];
+    let answer = record(json!({"note":"line one\nline two"}));
+    validate_workflow_decision(&action, "", &answer).unwrap();
+    assert!(validate_workflow_decision(&action, "approve", &answer).is_err());
+    assert!(
+        validate_workflow_decision(&action, "", &record(json!({"note":"","choice":"approve"})))
+            .is_err()
+    );
+    assert!(validate_workflow_decision(&action, "", &WorkflowData::new()).is_err());
+}
+
+#[test]
+fn inheritance_is_explicit_even_when_literal_selections_match_defaults() {
+    let literal = json!({"model":"same","projectPath":"/same"});
+    let settings: WorkflowSettings = serde_json::from_value(literal.clone()).unwrap();
+    assert!(!settings.inherits_model && !settings.inherits_project);
+    for key in ["inheritsModel", "inheritsProject"] {
+        let mut wire = literal.clone();
+        wire[key] = json!(true);
+        let inherited: WorkflowSettings = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(inherited.inherits_model, key == "inheritsModel");
+        assert_eq!(inherited.inherits_project, key == "inheritsProject");
+        assert_eq!(json!(inherited), wire);
+        wire[key] = json!(false);
+        let explicit: WorkflowSettings = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(json!(explicit), literal);
+        for invalid in [json!(null), json!("true"), json!(1)] {
+            wire[key] = invalid;
+            assert!(serde_json::from_value::<WorkflowSettings>(wire.clone()).is_err());
+        }
+    }
+}
+
+#[test]
+fn recovery_requires_explicit_attempt_capabilities_independent_of_status() {
+    use garcon_contract::workflows::WorkflowTraceAttempt;
+
+    for status in ["failed", "unknown", "completed"] {
+        let wire = json!({"number":1, "status":status, "outstandingUnknown":true});
+        let attempt: WorkflowTraceAttempt = serde_json::from_value(wire.clone()).unwrap();
+        assert!(!attempt.can_retry && !attempt.can_abandon);
+        assert_eq!(json!(attempt), wire);
+    }
+    for (status, capability) in [
+        ("failed", "canRetry"),
+        ("failed", "canAbandon"),
+        ("completed", "canAbandon"),
+    ] {
+        let mut wire = json!({"number":1, "status":status});
+        wire[capability] = json!(true);
+        let attempt: WorkflowTraceAttempt = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(attempt.can_retry, capability == "canRetry");
+        assert_eq!(attempt.can_abandon, capability == "canAbandon");
+        assert_eq!(json!(attempt), wire);
+        for invalid in [json!("true"), json!(1), json!(null)] {
+            wire[capability] = invalid;
+            assert!(serde_json::from_value::<WorkflowTraceAttempt>(wire.clone()).is_err());
+        }
+    }
 }

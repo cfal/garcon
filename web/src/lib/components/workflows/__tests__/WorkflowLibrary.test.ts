@@ -5,21 +5,19 @@ import type {
 	WorkflowDefinitionResponse,
 	WorkflowDefinitionsResponse,
 	WorkflowBundleResponse,
+	WorkflowPublishRequest,
 	WorkflowPreviewRequest,
 	WorkflowPreviewResponse,
 	WorkflowRun,
-	WorkflowRunOriginKind,
-	WorkflowRunsResponse,
 	WorkflowValidateResponse,
 } from '$shared/workflow-types';
 import type { ScheduledPrompt } from '$shared/scheduled-prompts';
-import type { WorkflowCaptureRequest, WorkflowCaptureResponse } from '$shared/workflow-capture';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
-import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
+import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ExecutorSnapshot } from '$shared/executors';
 import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
 import { NotificationsStore } from '$lib/stores/notifications.svelte.js';
@@ -30,8 +28,10 @@ import {
 	parsePersistedWorkflowDraft,
 	type WorkflowDraftStorage,
 } from '$lib/workflows/drafts/workflow-draft-storage.js';
-import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
-import type { WorkflowManifestDeps } from '$lib/workflows/manifest/workflow-manifest.svelte.js';
+import {
+	WorkflowWorkspace,
+	type WorkflowWorkspaceDeps,
+} from '$lib/workflows/workflow-workspace.svelte.js';
 import { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 import WorkflowLibraryTestHost from './WorkflowLibraryTestHost.svelte';
@@ -45,6 +45,7 @@ const definitionApi = vi.hoisted(() => ({
 }));
 
 const workflowApi = vi.hoisted(() => ({
+	deleteWorkflowDefinition: vi.fn(),
 	previewWorkflow: vi.fn(),
 	startWorkflow: vi.fn(),
 }));
@@ -55,12 +56,13 @@ vi.mock('$lib/workflows/definitions/workflow-definition-api.js', () => ({
 
 vi.mock('$lib/api/workflows.js', async (original) => ({
 	...(await original<typeof import('$lib/api/workflows.js')>()),
+	deleteWorkflowDefinition: workflowApi.deleteWorkflowDefinition,
 	previewWorkflow: workflowApi.previewWorkflow,
 	startWorkflow: workflowApi.startWorkflow,
 }));
 
 vi.mock(
-	'../WorkflowScheduleDialog.svelte',
+	'../WorkflowScheduleUpdateDialog.svelte',
 	async () => import('./WorkflowScheduleReviewDialogStub.svelte'),
 );
 
@@ -126,54 +128,20 @@ function createDraftStorage() {
 }
 
 function createWorkspace(
-	options: {
-		runs?: WorkflowRun[];
-		capture?: WorkflowManifestDeps['capture'];
-		owner?: string | null;
-	} = {},
+	options: { owner?: string | null; validate?: WorkflowWorkspaceDeps['validate'] } = {},
 ) {
-	const runs = options.runs ?? [];
 	const never = () => new Promise<never>(() => undefined);
-	const listRuns = vi.fn(
-		async (
-			cursor: string | undefined,
-			_signal: AbortSignal,
-			_origin?: WorkflowRunOriginKind,
-		): Promise<WorkflowRunsResponse> => {
-			const after = cursor === undefined ? -1 : runs.findIndex((run) => run.runId === cursor);
-			const older = runs.filter((run, index) => index > after && !run.archived);
-			const page = older.slice(0, 100);
-			return { runs: page, ...(older.length > 100 ? { nextCursor: page[99].runId } : {}) };
-		},
-	);
-	const capture =
-		options.capture ??
-		vi.fn(async (request: WorkflowCaptureRequest): Promise<WorkflowCaptureResponse> => ({
-			executorId: request.executorId,
-			rootPath: request.projectPath,
-			bundleDigest: 'sha256:captured',
-			bundle: {
-				semanticsVersion: WORKFLOW_SEMANTICS,
-				entry: request.entry,
-				files: { [request.entry]: 'return {}' },
-			},
-			files: request.files.map((file) => ({
-				path: file.path,
-				revision: 'rev-1',
-				origin: 'file' as const,
-			})),
-		}));
 	const draftStorage = createDraftStorage();
+	const publishDefinition = vi.fn(async (request: WorkflowPublishRequest) => ({
+		...definition(request.definitionId, 1, request.name),
+		bundleDigest: 'sha256:any',
+	}));
 	const workspace = new WorkflowWorkspace({
-		validate: never,
+		publishDefinition,
+		validate:
+			options.validate ?? (async ({ draftRevision }) => ({ ...validationResponse(), draftRevision })),
 		simulate: never,
 		loadEditorRuntime: never,
-		manifest: {
-			capture,
-			resolveRoot: async (_executorId, _projectPath, relativePath) =>
-				`/synthetic/root/${relativePath}`,
-			documents: () => [],
-		},
 		draftStorage: draftStorage.storage,
 		receiptStorage: new MemoryIntentReceiptStorage(),
 		runReceiptStorage: memoryRunReceiptStorage(),
@@ -196,11 +164,10 @@ function createWorkspace(
 			previewBudget: never,
 			extendBudget: never,
 		},
-		listRuns,
 		editorSettings: () => ({ wordWrap: false, showLineNumbers: true, fontSize: 12 }),
 	});
 	if (options.owner !== null) workspace.setOwner(options.owner ?? 'owner-a');
-	return { workspace, listRuns, capture: vi.mocked(capture), draftStorage };
+	return { workspace, publishDefinition };
 }
 
 function createExecutors(snapshots: readonly ExecutorSnapshot[]): ExecutorsStore {
@@ -241,6 +208,7 @@ function createWorkspaceContext(
 
 function mountLibrary(
 	options: {
+		modal?: boolean;
 		workspace: WorkflowWorkspace;
 		prompts?: ScheduledPrompt[];
 		schedules?: ScheduledPromptsStore;
@@ -270,6 +238,8 @@ function mountLibrary(
 	const workspaceContext = options.workspaceContext ?? createWorkspaceContext().context;
 	const openWorkflowSurface = vi.fn(async () => undefined);
 	const hostProps = {
+		modal: options.modal,
+		onviewruns: vi.fn(),
 		workflows: options.workspace,
 		workspace: { openWorkflowSurface },
 		notifications,
@@ -310,8 +280,9 @@ function previewResponse(request: WorkflowPreviewRequest): WorkflowPreviewRespon
 		previewDigest: 'sha256:preview',
 		bundleDigest: 'sha256:saved-a-2',
 		inputsDigest: 'sha256:inputs',
-		semanticsVersion: 'garcon-workflows/3 monty-1.7.0',
+		semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 		actions: [],
+		controllerActions: { scope: 'workspace', capabilities: [] },
 		requiresBypassConfirmation: false,
 		budget: request.budget,
 		diagnostics: [],
@@ -374,7 +345,7 @@ async function beginPendingStart(reply: PromiseWithResolvers<{ run: WorkflowRun 
 	await waitFor(() =>
 		expect(document.querySelector('[data-workflow-preview-summary]')).not.toBeNull(),
 	);
-	const start = screen.getByRole('button', { name: 'Start live run' });
+	const start = within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' });
 	await waitFor(() => expect(start).toHaveProperty('disabled', false));
 	await fireEvent.click(start);
 	await waitFor(() => expect(workflowApi.startWorkflow).toHaveBeenCalledTimes(1));
@@ -408,152 +379,268 @@ afterEach(() => {
 	vi.clearAllMocks();
 });
 
-describe('WorkflowLibrary runs', () => {
-	it('reaches and opens an active run older than the newest 100 and returns to newer runs', async () => {
-		const runs = Array.from({ length: 150 }, (_, index) =>
-			listedRun(index, index === 120 ? { status: 'running' } : {}),
-		);
-		const { workspace } = createWorkspace({ runs });
-		const { openWorkflowSurface } = mountLibrary({ workspace });
-		await waitFor(() =>
-			expect(document.querySelectorAll('[data-workflow-library-run]')).toHaveLength(100),
-		);
-		expect(document.querySelector('[data-workflow-library-run="run-120"]')).toBeNull();
-		expect(screen.queryByRole('button', { name: 'Newer runs' })).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'Older runs' }));
-		await waitFor(() =>
-			expect(document.querySelector('[data-workflow-library-run="run-120"]')).not.toBeNull(),
-		);
-		expect(screen.queryByRole('button', { name: 'Older runs' })).toBeNull();
-		await fireEvent.click(
-			document.querySelector('[data-workflow-library-run="run-120"]') as HTMLElement,
-		);
-		expect(workspace.run('run-120')).not.toBeNull();
-		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface('run-120'), 'window-1');
-		await fireEvent.click(screen.getByRole('button', { name: 'Newer runs' }));
-		await waitFor(() =>
-			expect(document.querySelector('[data-workflow-library-run="run-000"]')).not.toBeNull(),
-		);
-		expect(screen.queryByRole('button', { name: 'Newer runs' })).toBeNull();
+describe('WorkflowLibrary navigation', () => {
+	it('maximizes the library and returns from editing to the stored draft', async () => {
+		const { workspace } = createWorkspace();
+		workspace.showLibrary();
+		mountLibrary({ workspace, modal: true });
+		await fireEvent.click(await screen.findByRole('button', { name: 'Maximize dialog' }));
+		expect(screen.getByRole('button', { name: 'Restore dialog' })).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'New' }));
+		expect(workspace.editorDraftId).not.toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: /Open Workflows/i }));
+		expect(workspace.editorDraftId).toBeNull();
+		expect(workspace.storedDrafts).toHaveLength(1);
 		workspace.destroy();
 	});
 
-	it('explains an emptied older page and keeps the way back to newer runs', async () => {
-		const runs = Array.from({ length: 101 }, (_, index) => listedRun(index));
-		const { workspace } = createWorkspace({ runs });
+	it('suspends editor navigation and naming while keeping local close available', async () => {
+		const { workspace } = createWorkspace();
+		const draft = workspace.createDraft();
+		workspace.showEditor(draft.id);
+		mountLibrary({ workspace, modal: true });
+		const name = { name: 'Workflow name' };
+		const back = { name: 'Open Workflows library' };
+		await fireEvent.input(await screen.findByRole('textbox', name), {
+			target: { value: 'Local edits' },
+		});
+
+		workspace.setOwner(null);
+		await waitFor(() => expect(screen.queryByRole('textbox', name)).toBeNull());
+		expect(screen.queryByRole('button', back)).toBeNull();
+		expect(workspace.editorDraftId).toBe(draft.id);
+
+		workspace.setOwner('owner-a');
+		expect(await screen.findByRole('textbox', name)).toHaveProperty('value', 'Local edits');
+		expect(screen.getByRole('button', back)).toBeTruthy();
+		expect(workspace.draft(draft.id)).toBe(draft);
+
+		workspace.setOwner(null);
+		await waitFor(() => expect(screen.queryByRole('button', back)).toBeNull());
+		await fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+		expect(workspace.libraryOpen).toBe(false);
+		workspace.setOwner('owner-a');
+		expect(workspace.openDraft(draft.id)?.title).toBe('Local edits');
+		workspace.destroy();
+	});
+
+	it('edits the mobile draft name in one labelled dialog header and persists it on close', async () => {
+		const { workspace } = createWorkspace();
+		workspace.showLibrary();
+		mountLibrary({ workspace, modal: true, presentation: 'mobile' });
+		await fireEvent.click(await screen.findByRole('button', { name: 'New' }));
+		const dialog = screen.getByRole('dialog', { name: 'Workflows' });
+		const name = within(dialog).getByRole('textbox', { name: 'Workflow name' });
+		const header = name.closest('[data-slot="dialog-header"]');
+		expect(header?.querySelector('[data-workflow-save-status]')).toBeTruthy();
+		expect(dialog.querySelectorAll('[data-workflow-editor-heading]')).toHaveLength(1);
+		expect(dialog.querySelector('[data-workflow-editor-surface]')).toBeTruthy();
+		const title = 'A long workflow name for a narrow phone screen';
+		await fireEvent.input(name, { target: { value: title } });
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Close' }));
+		expect(workspace.libraryOpen).toBe(false);
+		expect(workspace.storedDrafts[0]?.title).toBe(title);
+		workspace.destroy();
+	});
+
+	it('publishes a new identity with the original source and defaults only', async () => {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		const bundle = {
+			...bundleFor(head.bundleDigest),
+			runDefaults: { permissionMode: 'plan' as const },
+		};
+		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		definitionApi.bundle.mockResolvedValue({ bundleDigest: head.bundleDigest, bundle });
+		const { workspace, publishDefinition } = createWorkspace();
 		mountLibrary({ workspace });
-		await waitFor(() => expect(screen.getByRole('button', { name: 'Older runs' })).toBeTruthy());
-		await fireEvent.click(screen.getByRole('button', { name: 'Older runs' }));
-		await waitFor(() =>
-			expect(document.querySelector('[data-workflow-library-run="run-100"]')).not.toBeNull(),
+		await fireEvent.click(
+			await screen.findByRole('button', { name: /More actions for Synthetic/ }),
 		);
-		runs[100] = { ...runs[100], archived: true };
-		await workspace.refreshRunList();
-		await waitFor(() => expect(screen.getByText('No runs on this page.')).toBeTruthy());
-		expect(screen.getByRole('button', { name: 'Newer runs' })).toBeTruthy();
+		const duplicate = await screen.findByRole('menuitem', { name: 'Duplicate' });
+		expect(screen.getAllByRole('menuitem')).toHaveLength(3);
+		await fireEvent.click(duplicate);
+		const dialog = await screen.findByRole('dialog');
+		const submit = within(dialog).getByRole('button', { name: 'Duplicate' });
+		await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(workspace.draftCount).toBe(0));
+		const [request] = publishDefinition.mock.calls[0];
+		expect(request.definitionId).not.toBe(head.definitionId);
+		expect(request.expectedRevision).toBeUndefined();
+		expect(request.bundle).toEqual(bundle);
+		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
 		workspace.destroy();
 	});
 
-	it('filters runs by search and origin and opens recent outcomes from saved workflows', async () => {
+	async function editSavedDefaults(validate?: WorkflowWorkspaceDeps['validate']) {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		const { workspace, publishDefinition } = createWorkspace({ validate });
+		mountLibrary({ workspace });
+		await fireEvent.click(
+			await screen.findByRole('button', { name: /More actions for Synthetic/ }),
+		);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Run defaults' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Save workflow' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run defaults' }));
+		await fireEvent.change(await screen.findByLabelText(/Garcon Script restriction/), {
+			target: { value: 'off' },
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		const submit = (await dialog.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+		return { head, workspace, publishDefinition, submit, dialog };
+	}
+
+	it('shows the validation diagnostic when edited defaults cannot be saved', async () => {
+		const message = 'Model and project must use the same executor';
+		const { workspace, publishDefinition, submit, dialog } = await editSavedDefaults(
+			async ({ bundle, draftRevision }) => ({
+				...validationResponse(),
+				draftRevision,
+				diagnostics: bundle.runDefaults?.scriptPermissions?.mode === 'off'
+					? [{ severity: 'error', code: 'executor-mismatch', message }]
+					: [],
+			}),
+		);
+		expect((await dialog.findByRole('alert')).textContent).toContain(message);
+		expect(submit.disabled).toBe(true);
+		expect(publishDefinition).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('retries validation without losing edited defaults and re-enables Save', async () => {
+		const validation = Promise.withResolvers<WorkflowValidateResponse>();
+		let attempts = 0;
+		const { workspace, submit, dialog } = await editSavedDefaults(async ({ bundle, draftRevision }) => {
+			if (bundle.runDefaults?.scriptPermissions?.mode === 'off') {
+				attempts += 1;
+				if (attempts === 1) return validation.promise;
+			}
+			return { ...validationResponse(), draftRevision };
+		});
+		await waitFor(() => expect(attempts).toBe(1));
+		expect(dialog.getByText('Checking…')).toBeTruthy();
+		expect(submit.disabled).toBe(true);
+		validation.reject(new Error('Validation temporarily unavailable'));
+		expect((await dialog.findByRole('alert')).textContent).toContain(
+			'Validation temporarily unavailable',
+		);
+		expect(submit.disabled).toBe(true);
+		await fireEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		expect(attempts).toBe(2);
+		expect(dialog.queryByText('Validation temporarily unavailable')).toBeNull();
+		workspace.destroy();
+	});
+
+	it('saves defaults against the selected revision without starting it', async () => {
+		const { head, workspace, publishDefinition, submit } = await editSavedDefaults();
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(publishDefinition).toHaveBeenCalledTimes(1));
+		expect(publishDefinition.mock.calls[0][0]).toMatchObject({
+			definitionId: head.definitionId,
+			expectedRevision: 2,
+			bundle: { runDefaults: { scriptPermissions: { mode: 'off' } } },
+		});
+		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('sets the first declared role default from the saved workflow menu and reopens it', async () => {
+		let head = definition('saved-a', 2);
+		let bundle = bundleFor(head.bundleDigest);
+		definitionApi.list.mockImplementation(async () => ({ definitions: [head] }));
+		definitionApi.detail.mockImplementation(async () => ({ definition: head, revisions: [head] }));
+		definitionApi.bundle.mockImplementation(async () => ({ bundleDigest: head.bundleDigest, bundle }));
+		definitionApi.validate.mockResolvedValue({
+			...validationResponse(),
+			program: {
+				name: 'Review',
+				inputs: { reviewer: 'model' },
+				actions: [{
+					id: 'review', kind: 'agent',
+					settings: { dynamicModel: true }, choices: [], signals: {},
+				}],
+			},
+		} satisfies WorkflowValidateResponse);
+		const { workspace, publishDefinition } = createWorkspace();
+		publishDefinition.mockImplementation(async (request) => {
+			bundle = request.bundle;
+			head = definition(head.definitionId, head.revision + 1);
+			return head;
+		});
+		const modelCatalog = launchModelCatalog();
+		modelCatalog.agentModels = { claude: [{ value: 'example', label: 'Example' }] };
+		modelCatalog.agentMetadata = { claude: nativeCatalogAgent('claude', modelCatalog.agentModels.claude) };
+		mountLibrary({ workspace, modelCatalog });
+		async function openDefaults() {
+			await fireEvent.click(await screen.findByRole('button', { name: /More actions for Synthetic/ }));
+			await fireEvent.click(await screen.findByRole('menuitem', { name: 'Run defaults' }));
+			await fireEvent.click(await screen.findByRole('button', { name: 'Run defaults' }));
+			return within(await screen.findByRole('group', { name: 'reviewer' }));
+		}
+		const role = await openDefaults();
+		await fireEvent.click(role.getByRole('button', { name: 'Choose a model' }));
+		await fireEvent.click(await screen.findByRole('option', { name: /Example/ }));
+		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
+		const submit = document.querySelector('[data-workflow-save-submit]') as HTMLButtonElement;
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(submit.isConnected).toBe(false));
+		expect(publishDefinition.mock.calls[0][0]).toMatchObject({
+			expectedRevision: 2,
+			bundle: { runDefaults: { inputDefaults: { reviewer: { agentId: 'claude', model: 'example' } } } },
+		});
+		expect((await openDefaults()).getByRole('button', { name: /Example/ })).toBeTruthy();
+		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('keeps a failed deletion open for retry and removes only the selected definition', async () => {
+		const head = definition('saved-a', 2, 'Synthetic saved');
+		definitionApi.list.mockResolvedValue({ definitions: [head] });
+		const pending = Promise.withResolvers<void>();
+		workflowApi.deleteWorkflowDefinition
+			.mockReturnValueOnce(pending.promise)
+			.mockResolvedValueOnce(undefined);
+		const { workspace } = createWorkspace();
+		const { notifications } = mountLibrary({ workspace });
+		await fireEvent.click(
+			await screen.findByRole('button', { name: /More actions for Synthetic/ }),
+		);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Delete workflow' }));
+		const confirm = await screen.findByRole('button', { name: 'Delete workflow' });
+		await fireEvent.click(confirm);
+		expect(confirm).toHaveProperty('disabled', true);
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		pending.reject(new Error('Unavailable'));
+		await waitFor(() => expect(notifications.items.at(-1)?.message).toBe('Unavailable'));
+		definitionApi.list.mockResolvedValue({ definitions: [] });
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete workflow' }));
+		const deletion = workflowApi.deleteWorkflowDefinition.mock.calls[0][0];
+		expect(deletion).toEqual({
+			definitionId: head.definitionId,
+			expectedHead: 2,
+			requestId: expect.stringMatching(/.+/),
+		});
+		expect(workflowApi.deleteWorkflowDefinition.mock.calls).toEqual([[deletion], [deletion]]);
+		await waitFor(() => expect(screen.queryByRole('button', { name: head.name })).toBeNull());
+		workspace.destroy();
+	});
+
+	it('filters the sidebar by definition identity and edits the published revision', async () => {
 		definitionApi.list.mockResolvedValue({
 			definitions: [definition('saved-a', 2, 'Synthetic saved')],
-		} satisfies WorkflowDefinitionsResponse);
-		const runs = [
-			listedRun(0, {
-				name: 'Synthetic manual run',
-				published: { definitionId: 'saved-a', revision: 2 },
-			}),
-			listedRun(1, {
-				name: 'Synthetic scheduled run',
-				origin: {
-					kind: 'schedule',
-					scheduleId: 'schedule-synthetic',
-					slotUtc: '2026-12-11T00:00:00Z',
-				},
-				published: { definitionId: 'saved-a', revision: 2 },
-			}),
-		];
-		const { workspace, listRuns } = createWorkspace({ runs });
-		const { openWorkflowSurface } = mountLibrary({ workspace });
-		await waitFor(() =>
-			expect(document.querySelector('[data-workflow-library-definition="saved-a"]')).not.toBeNull(),
-		);
-		const recent = await screen.findByRole('button', { name: /Recent run: Completed/ });
-		await fireEvent.click(recent);
-		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface('run-000'), 'window-1');
-		const search = screen.getByRole('searchbox', { name: 'Search workflows' });
-		await fireEvent.input(search, { target: { value: 'scheduled' } });
-		await waitFor(() =>
-			expect(document.querySelectorAll('[data-workflow-library-run]')).toHaveLength(1),
-		);
-		expect(document.querySelector('[data-workflow-library-run="run-001"]')).not.toBeNull();
-		const filter = screen.getByRole('combobox', { name: 'Run origin' });
-		await fireEvent.change(filter, { target: { value: 'schedule' } });
-		await waitFor(() =>
-			expect(listRuns).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal), 'schedule'),
-		);
-		workspace.destroy();
-	});
-
-	it('reports Library visibility to the owner lifecycle and cleans up on hide and destroy', async () => {
+		});
 		const { workspace } = createWorkspace();
-		const setLibraryVisible = vi.spyOn(workspace, 'setLibraryVisible');
-		const { view, hostProps } = mountLibrary({ workspace, visible: true });
-		await waitFor(() => expect(setLibraryVisible).toHaveBeenCalledWith(true));
-		await view.rerender({ ...hostProps, visible: false });
-		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(false));
-		await view.rerender({ ...hostProps, visible: true });
-		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(true));
-		view.unmount();
-		await waitFor(() => expect(setLibraryVisible).toHaveBeenLastCalledWith(false));
-		workspace.destroy();
-	});
-
-	it('refreshes the visible current page once on reveal and keeps cursor and origin on invalidation', async () => {
-		const runs = Array.from({ length: 150 }, (_, index) =>
-			listedRun(index, index === 120 ? { status: 'running' } : {}),
-		);
-		const { workspace, listRuns } = createWorkspace({ runs });
-		const { view, hostProps } = mountLibrary({ workspace, visible: false });
-		expect(listRuns).not.toHaveBeenCalled();
-
-		workspace.invalidate(2);
-		await new Promise((resolve) => setTimeout(resolve, 120));
-		expect(listRuns).not.toHaveBeenCalled();
-
-		await view.rerender({ ...hostProps, visible: true });
-		await waitFor(() =>
-			expect(document.querySelectorAll('[data-workflow-library-run]')).toHaveLength(100),
-		);
-		await new Promise((resolve) => setTimeout(resolve, 120));
-		expect(listRuns).toHaveBeenCalledTimes(1);
-
-		const origin = screen.getByRole('combobox', { name: 'Run origin' });
-		await fireEvent.change(origin, { target: { value: 'schedule' } });
-		await waitFor(() =>
-			expect(listRuns).toHaveBeenLastCalledWith(undefined, expect.any(AbortSignal), 'schedule'),
-		);
-		await fireEvent.click(screen.getByRole('button', { name: 'Older runs' }));
-		await waitFor(() =>
-			expect(document.querySelector('[data-workflow-library-run="run-120"]')).not.toBeNull(),
-		);
-		expect(listRuns.mock.calls.at(-1)?.[0]).toBe('run-099');
-		expect(listRuns.mock.calls.at(-1)?.[2]).toBe('schedule');
-		expect(workspace.hasNewerRuns).toBe(true);
-		const definitionLists = definitionApi.list.mock.calls.length;
-		const saveEpoch = workspace.saveEpoch;
-		listRuns.mockClear();
-
-		workspace.invalidate(5);
-		await waitFor(() => expect(listRuns).toHaveBeenCalledTimes(1));
-		expect(listRuns.mock.calls[0]?.[0]).toBe('run-099');
-		expect(listRuns.mock.calls[0]?.[2]).toBe('schedule');
-		expect(workspace.runOrigin).toBe('schedule');
-		expect(workspace.hasNewerRuns).toBe(true);
-		expect(document.querySelector('[data-workflow-library-run="run-120"]')).not.toBeNull();
-		expect(document.querySelector('[data-workflow-library-run="run-000"]')).toBeNull();
-		expect(definitionApi.list).toHaveBeenCalledTimes(definitionLists);
-		expect(workspace.saveEpoch).toBe(saveEpoch);
+		const { hostProps } = mountLibrary({ workspace });
+		await fireEvent.click(await screen.findByRole('button', { name: 'View runs' }));
+		expect(hostProps.onviewruns).toHaveBeenCalledWith('saved-a');
+		expect(document.querySelector('[data-workflow-library-run]')).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Edit' }));
+		await waitFor(() => expect(workspace.editorDraftId).not.toBeNull());
+		expect(workspace.draft(workspace.editorDraftId!)?.published?.definitionId).toBe('saved-a');
 		workspace.destroy();
 	});
 
@@ -591,9 +678,7 @@ describe('WorkflowLibrary runs', () => {
 		const saveEpoch = workspace.saveEpoch;
 
 		workspace.invalidate(3);
-		await waitFor(() =>
-			expect(screen.getByText("Couldn't check the latest save")).toBeTruthy(),
-		);
+		await waitFor(() => expect(screen.getByText("Couldn't check the latest save")).toBeTruthy());
 		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 		expect(definitionApi.detail).toHaveBeenCalledTimes(detailCalls);
 		expect(definitionApi.list).toHaveBeenCalledTimes(definitionLists);
@@ -614,7 +699,7 @@ describe('WorkflowLibrary catalog and details', () => {
 		} satisfies WorkflowDefinitionsResponse);
 		const { workspace } = createWorkspace();
 		mountLibrary({ workspace });
-		const row = await screen.findByRole('button', { name: 'Synthetic saved' });
+		const row = await screen.findByRole('button', { name: /Revision 2/ });
 		expect(definitionApi.list).toHaveBeenCalledTimes(1);
 		await fireEvent.click(row);
 		await waitFor(() =>
@@ -762,15 +847,11 @@ describe('WorkflowLibrary catalog and details', () => {
 });
 
 describe('WorkflowLibrary actions', () => {
-	it('creates drafts from header and template actions only while the owner is ready', async () => {
+	it('creates drafts from the header only while the owner is ready', async () => {
 		const { workspace } = createWorkspace({ owner: null });
 		const { openWorkflowSurface } = mountLibrary({ workspace });
 		const newButton = screen.getByRole('button', { name: 'New' }) as HTMLButtonElement;
 		expect(newButton.disabled).toBe(true);
-		expect(
-			(screen.getByRole('button', { name: 'Use Auto-review template' }) as HTMLButtonElement)
-				.disabled,
-		).toBe(true);
 		await fireEvent.click(newButton);
 		expect(Object.keys(workspace.drafts)).toHaveLength(0);
 		workspace.setOwner('owner-a');
@@ -778,17 +859,16 @@ describe('WorkflowLibrary actions', () => {
 		await fireEvent.click(newButton);
 		expect(Object.keys(workspace.drafts)).toHaveLength(1);
 		const firstId = Object.keys(workspace.drafts)[0];
-		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowEditorSurface(firstId), 'window-1');
-		await fireEvent.click(screen.getByRole('button', { name: 'Use Auto-review template' }));
-		expect(Object.keys(workspace.drafts)).toHaveLength(2);
+		expect(workspace.editorDraftId).toBe(firstId);
+		expect(openWorkflowSurface).not.toHaveBeenCalled();
 		workspace.setOwner(null);
 		await waitFor(() => expect(newButton.disabled).toBe(true));
-		expect(Object.keys(workspace.drafts)).toHaveLength(2);
+		expect(Object.keys(workspace.drafts)).toHaveLength(1);
 		await fireEvent.click(newButton);
-		expect(Object.keys(workspace.drafts)).toHaveLength(2);
+		expect(Object.keys(workspace.drafts)).toHaveLength(1);
 		workspace.setOwner('owner-a');
 		await waitFor(() => expect(newButton.disabled).toBe(false));
-		expect(Object.keys(workspace.drafts)).toHaveLength(2);
+		expect(Object.keys(workspace.drafts)).toHaveLength(1);
 		workspace.destroy();
 	});
 
@@ -798,7 +878,7 @@ describe('WorkflowLibrary actions', () => {
 		await fireEvent.click(screen.getByRole('button', { name: 'New' }));
 		const originalId = Object.keys(workspace.drafts)[0];
 		await fireEvent.click(screen.getByRole('button', { name: 'Duplicate draft' }));
-		expect(Object.keys(workspace.drafts)).toHaveLength(2);
+		expect(Object.keys(workspace.drafts)).toHaveLength(1);
 		const copy = Object.values(workspace.drafts).find((draft) => draft.id !== originalId);
 		expect(copy).toBeTruthy();
 		workspace.disposeSurface(workflowEditorSurface(originalId));
@@ -812,6 +892,30 @@ describe('WorkflowLibrary actions', () => {
 			expect(document.querySelector(`[data-workflow-library-draft="${originalId}"]`)).toBeNull(),
 		);
 		expect(workspace.storedDrafts).toHaveLength(0);
+		workspace.destroy();
+	});
+
+	it('publishes an imported bundle only after naming and confirming it', async () => {
+		const { workspace, publishDefinition } = createWorkspace();
+		mountLibrary({ workspace });
+		const bundle = bundleFor('synthetic');
+		const input = document.querySelector('[data-workflow-import-input]') as HTMLInputElement;
+		await fireEvent.change(input, {
+			target: { files: [new File([JSON.stringify(bundle)], 'example.json')] },
+		});
+		const dialog = await screen.findByRole('dialog');
+		expect(publishDefinition).not.toHaveBeenCalled();
+		await fireEvent.input(within(dialog).getByRole('textbox'), {
+			target: { value: 'Example copy' },
+		});
+		const submit = within(dialog).getByRole('button', { name: 'Import' });
+		await waitFor(() => expect(submit).toHaveProperty('disabled', false));
+		await fireEvent.click(submit);
+		await waitFor(() => expect(workspace.draftCount).toBe(0));
+		expect(publishDefinition).toHaveBeenCalledWith(
+			expect.objectContaining({ name: 'Example copy', bundle }),
+		);
+		expect(workflowApi.startWorkflow).not.toHaveBeenCalled();
 		workspace.destroy();
 	});
 
@@ -838,7 +942,9 @@ describe('WorkflowLibrary actions', () => {
 		const draftId = Object.keys(workspace.drafts)[0];
 		expect(workspace.drafts[draftId].published).toBeNull();
 		expect(workspace.drafts[draftId].source.content).toContain('Synthetic import');
-		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowEditorSurface(draftId), 'window-1');
+		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(await screen.findByRole('dialog')).toBeTruthy();
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 
 		await fireEvent.change(input, {
 			target: { files: [new File(['{'], 'broken.json', { type: 'application/json' })] },
@@ -846,7 +952,7 @@ describe('WorkflowLibrary actions', () => {
 		await waitFor(() =>
 			expect(notifications.items.at(-1)?.message).toContain('it is not valid JSON'),
 		);
-		expect(Object.keys(workspace.drafts)).toHaveLength(1);
+		expect(Object.keys(workspace.drafts)).toHaveLength(0);
 		expect(input.value).toBe('');
 
 		const unreadable = new File(['ignored'], 'unreadable.json', { type: 'application/json' });
@@ -857,7 +963,7 @@ describe('WorkflowLibrary actions', () => {
 		await waitFor(() =>
 			expect(notifications.items.at(-1)?.message).toBe('This file could not be read.'),
 		);
-		expect(Object.keys(workspace.drafts)).toHaveLength(1);
+		expect(Object.keys(workspace.drafts)).toHaveLength(0);
 
 		const large = new File(['x'], 'large.json', { type: 'application/json' });
 		Object.defineProperty(large, 'size', { value: 64 * 1024 * 1024 + 1 });
@@ -991,118 +1097,6 @@ describe('WorkflowLibrary actions', () => {
 		workspace.destroy();
 	});
 
-	it('initializes from files once, preserves a missing remote executor and revalidates readiness', async () => {
-		const remoteReady = {
-			...remoteExecutor,
-			executorServices: { ...remoteExecutor.executorServices, files: true },
-		} satisfies ExecutorSnapshot;
-		const remoteContext = createWorkspaceContext(
-			[
-				{ id: 'chat-remote', executorId: remoteExecutor.id, projectPath: '/synthetic/remote' },
-				{ id: 'chat-local', executorId: 'local', projectPath: '/synthetic/local' },
-			],
-			'chat-remote',
-		);
-		const executors = createExecutors([localExecutor, remoteReady]);
-		const { workspace, capture } = createWorkspace();
-		mountLibrary({
-			workspace,
-			executors,
-			workspaceContext: remoteContext.context,
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'From files' }));
-		const form = document.querySelector('[data-workflow-from-files]') as HTMLElement;
-		expect(form).not.toBeNull();
-		const executorSelect = within(form).getByRole('combobox', {
-			name: 'Executor',
-		}) as HTMLSelectElement;
-		expect(executorSelect.value).toBe(remoteExecutor.id);
-		expect((within(form).getByLabelText('Folder') as HTMLInputElement).value).toBe(
-			'/synthetic/remote',
-		);
-		remoteContext.sessions.setSelectedChatId('chat-local');
-		await Promise.resolve();
-		expect(executorSelect.value).toBe(remoteExecutor.id);
-		expect((within(form).getByLabelText('Folder') as HTMLInputElement).value).toBe(
-			'/synthetic/remote',
-		);
-		await fireEvent.input(within(form).getByLabelText('Entry file'), {
-			target: { value: 'flows/main.py' },
-		});
-		await fireEvent.input(within(form).getByLabelText('Helper files (one per line)'), {
-			target: { value: 'lib/helper.py\n' },
-		});
-		executors.applySnapshot([localExecutor, { ...remoteReady, availability: 'offline' }]);
-		await waitFor(() =>
-			expect(within(form).getByRole('button', { name: 'Create' })).toHaveProperty('disabled', true),
-		);
-		await fireEvent.submit(form);
-		expect(
-			await within(form).findByText('Choose an available executor that can read workflow files.'),
-		).toBeTruthy();
-		expect(capture).not.toHaveBeenCalled();
-		executors.applySnapshot([localExecutor, remoteReady]);
-		await waitFor(() =>
-			expect(within(form).getByRole('button', { name: 'Create' })).toHaveProperty(
-				'disabled',
-				false,
-			),
-		);
-		await fireEvent.click(within(form).getByRole('button', { name: 'Create' }));
-		await waitFor(() => expect(capture).toHaveBeenCalledTimes(1));
-		expect(capture).toHaveBeenCalledWith(
-			{
-				executorId: remoteExecutor.id,
-				projectPath: '/synthetic/remote',
-				entry: 'flows/main.py',
-				files: [{ path: 'flows/main.py' }, { path: 'lib/helper.py' }],
-			},
-			expect.any(AbortSignal),
-		);
-		expect(Object.keys(workspace.drafts)).toHaveLength(1);
-		const draft = Object.values(workspace.drafts)[0];
-		expect(draft.manifest?.executorId).toBe(remoteExecutor.id);
-		expect(draft.manifest?.projectPath).toBe('/synthetic/remote');
-		workspace.destroy();
-	});
-
-	it('preserves an explicit remote executor missing from the executor list', async () => {
-		const remoteContext = createWorkspaceContext(
-			[
-				{
-					id: 'chat-remote',
-					executorId: remoteExecutor.id,
-					projectPath: '/synthetic/remote',
-				},
-			],
-			'chat-remote',
-		);
-		const { workspace } = createWorkspace();
-		mountLibrary({
-			workspace,
-			executors: createExecutors([localExecutor]),
-			workspaceContext: remoteContext.context,
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'From files' }));
-		const form = document.querySelector('[data-workflow-from-files]') as HTMLElement;
-		const executorSelect = within(form).getByRole('combobox', {
-			name: 'Executor',
-		}) as HTMLSelectElement;
-		expect(executorSelect.value).toBe(remoteExecutor.id);
-		expect(
-			(within(executorSelect).getByRole('option', { name: remoteExecutor.id }) as HTMLOptionElement)
-				.disabled,
-		).toBe(true);
-		expect(within(form).getByText('Executor unavailable')).toBeTruthy();
-		await fireEvent.input(within(form).getByLabelText('Entry file'), {
-			target: { value: 'flows/main.py' },
-		});
-		expect(within(form).getByRole('button', { name: 'Create' })).toHaveProperty('disabled', true);
-		workspace.destroy();
-	});
-});
-
-describe('WorkflowLibrary saved actions', () => {
 	it('runs latest and earlier saves, opens linked or copied drafts and restores into a dirty draft', async () => {
 		const head = definition('saved-a', 2, 'Synthetic choice');
 		const older = definition('saved-a', 1, 'Synthetic choice');
@@ -1145,12 +1139,14 @@ describe('WorkflowLibrary saved actions', () => {
 				.querySelector('[data-workflow-launch-context]')
 				?.getAttribute('data-workflow-launch-context'),
 		).toBe('saved');
-		expect(screen.getByRole('button', { name: 'Start live run' })).toBeTruthy();
+		expect(within(screen.getByRole('dialog')).getByRole('button', { name: 'Run' })).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 		await openSaved();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);
@@ -1165,12 +1161,16 @@ describe('WorkflowLibrary saved actions', () => {
 				.querySelector('[data-workflow-launch-context]')
 				?.getAttribute('data-workflow-launch-context'),
 		).toBe('earlier');
-		expect(screen.getByRole('button', { name: 'Start earlier save' })).toBeTruthy();
+		expect(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'Start earlier save' }),
+		).toBeTruthy();
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 
 		await openSaved();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);
@@ -1181,11 +1181,11 @@ describe('WorkflowLibrary saved actions', () => {
 		const copy = Object.values(workspace.drafts)[0];
 		expect(copy.published).toBeNull();
 		expect(copy.source.content).toContain('sha256:saved-a-1');
-		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowEditorSurface(copy.id), 'window-1');
+		expect(workspace.editorDraftId).toBe(copy.id);
 
 		await openSaved();
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit latest save' }));
-		await waitFor(() => expect(Object.keys(workspace.drafts)).toHaveLength(2));
+		await waitFor(() => expect(workspace.editorDraftId).not.toBe(copy.id));
 		const linked = Object.values(workspace.drafts).find((draft) => draft.id !== copy.id)!;
 		expect(linked.published).toEqual({
 			definitionId: 'saved-a',
@@ -1194,7 +1194,9 @@ describe('WorkflowLibrary saved actions', () => {
 		});
 
 		await openSaved();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);
@@ -1204,7 +1206,7 @@ describe('WorkflowLibrary saved actions', () => {
 		const confirm = await screen.findByRole('button', { name: 'Restore into draft' });
 		await waitFor(() => expect(confirm).toHaveProperty('disabled', false));
 		await fireEvent.click(confirm);
-		await waitFor(() => expect(Object.keys(workspace.drafts)).toHaveLength(3));
+		await waitFor(() => expect(workspace.editorDraftId).not.toBe(linked.id));
 		const restored = Object.values(workspace.drafts).find(
 			(draft) => draft.id !== copy.id && draft.id !== linked.id,
 		)!;
@@ -1215,10 +1217,8 @@ describe('WorkflowLibrary saved actions', () => {
 		});
 		expect(restored.source.content).toBe('# sha256:saved-a-1');
 		expect(restored.dirty).toBe(true);
-		expect(openWorkflowSurface).toHaveBeenCalledWith(
-			workflowEditorSurface(restored.id),
-			'window-1',
-		);
+		expect(workspace.editorDraftId).toBe(restored.id);
+		expect(openWorkflowSurface).not.toHaveBeenCalled();
 		workspace.destroy();
 	});
 });
@@ -1230,12 +1230,9 @@ describe('WorkflowLibrary dialog fencing', () => {
 		} satisfies WorkflowDefinitionsResponse);
 		const { workspace } = createWorkspace();
 		mountLibrary({ workspace });
-		await fireEvent.click(screen.getByRole('button', { name: 'From files' }));
-		expect(document.querySelector('[data-workflow-from-files]')).not.toBeNull();
-		workspace.setOwner('owner-b');
-		await waitFor(() => expect(document.querySelector('[data-workflow-from-files]')).toBeNull());
+
 		await openSavedLaunch();
-		workspace.setOwner('owner-a');
+		workspace.setOwner('owner-b');
 		await waitFor(() => expect(document.querySelector('[data-workflow-launch]')).toBeNull());
 		workspace.destroy();
 	});
@@ -1339,38 +1336,46 @@ describe('WorkflowLibrary dialog fencing', () => {
 		workspace.destroy();
 	});
 
-	it('does not navigate when the library hides while a start refreshes the run list', async () => {
-		const head = definition('saved-a', 2, 'Synthetic choice');
-		definitionApi.list.mockResolvedValue({
-			definitions: [head],
-		} satisfies WorkflowDefinitionsResponse);
-		const { workspace } = createWorkspace();
-		const workspaceContext = createWorkspaceContext(
-			[{ id: 'chat-local', executorId: 'local', projectPath: '/synthetic/project' }],
-			'chat-local',
-		).context;
-		const { view, hostProps, openWorkflowSurface } = mountLibrary({
-			workspace,
-			workspaceContext,
-			modelCatalog: launchModelCatalog(),
-		});
-		const reply = Promise.withResolvers<{ run: WorkflowRun }>();
-		await openSavedLaunch();
-		await beginPendingStart(reply);
-		const latestRuns = Promise.withResolvers<void>();
-		const showLatestRuns = vi
-			.spyOn(workspace, 'showLatestRuns')
-			.mockReturnValue(latestRuns.promise);
-		reply.resolve({ run: listedRun(902, { runId: 'run-hidden-start' }) });
-		await waitFor(() => expect(showLatestRuns).toHaveBeenCalled());
-		await view.rerender({ ...hostProps, visible: false });
-		latestRuns.resolve();
-		await flushMicrotasks();
-		expect(openWorkflowSurface).not.toHaveBeenCalled();
-		expect(workspace.run('run-hidden-start')).toBeNull();
-		showLatestRuns.mockRestore();
-		workspace.destroy();
-	});
+	it.each([true, false])(
+		'closes the modal and opens a saved run (surface succeeds %s)',
+		async (opens) => {
+			const head = definition('saved-a', 2, 'Synthetic choice');
+			definitionApi.list.mockResolvedValue({
+				definitions: [head],
+			} satisfies WorkflowDefinitionsResponse);
+			const { workspace } = createWorkspace();
+			const workspaceContext = createWorkspaceContext(
+				[{ id: 'chat-local', executorId: 'local', projectPath: '/synthetic/project' }],
+				'chat-local',
+			).context;
+			workspace.showLibrary();
+			const { openWorkflowSurface, view, notifications } = mountLibrary({
+				workspace,
+				workspaceContext,
+				modelCatalog: launchModelCatalog(),
+			});
+			const surface = Promise.withResolvers<undefined>();
+			openWorkflowSurface.mockReturnValueOnce(surface.promise);
+			const reply = Promise.withResolvers<{ run: WorkflowRun }>();
+			await openSavedLaunch();
+			await beginPendingStart(reply);
+			const runId = '1730000000000000';
+			reply.resolve({ run: listedRun(902, { runId }) });
+			await waitFor(() =>
+				expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface(runId), 'window-1'),
+			);
+			expect(workspace.libraryOpen).toBe(false);
+			view.unmount();
+			if (opens) surface.resolve(undefined);
+			else surface.reject(new Error('Synthetic open failure'));
+			await surface.promise.catch(() => {});
+			expect(notifications.items.map((item) => item.message)).toEqual(
+				opens ? [] : [`Started workflow ${runId}. Failed to open view.`],
+			);
+			expect(workflowApi.startWorkflow).toHaveBeenCalledTimes(1);
+			workspace.destroy();
+		},
+	);
 });
 
 describe('WorkflowLibrary refresh stability', () => {
@@ -1387,7 +1392,9 @@ describe('WorkflowLibrary refresh stability', () => {
 		const { workspace } = createWorkspace();
 		mountLibrary({ workspace });
 		await openSavedDetails();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);
@@ -1455,7 +1462,9 @@ describe('WorkflowLibrary refresh stability', () => {
 		const { workspace } = createWorkspace();
 		mountLibrary({ workspace });
 		await openSavedDetails();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);
@@ -1558,7 +1567,9 @@ describe('WorkflowLibrary refresh stability', () => {
 		const { workspace } = createWorkspace();
 		mountLibrary({ workspace });
 		await openSavedDetails();
-		await fireEvent.click(screen.getByRole('button', { name: 'History' }));
+		await fireEvent.click(
+			within(screen.getByRole('dialog')).getByRole('button', { name: 'History' }),
+		);
 		await fireEvent.click(
 			document.querySelector('[data-workflow-revision="1"]') as HTMLInputElement,
 		);

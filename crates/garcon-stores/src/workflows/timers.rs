@@ -94,7 +94,7 @@ pub(super) fn fire(
     let pending = db
         .prepare_cached(
             "SELECT 1 FROM workflow_pending_timers AS timer
-         JOIN workflow_runs AS run ON run.id = timer.run_id
+         JOIN execution_state AS run ON run.id = timer.run_id
          JOIN workflow_operations AS operation
            ON operation.run_id = timer.run_id AND operation.id = timer.operation_id
          WHERE timer.run_id = ? AND timer.operation_id = ? AND timer.due_at_ms = ?

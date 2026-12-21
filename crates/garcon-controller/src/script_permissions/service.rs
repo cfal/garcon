@@ -1,19 +1,16 @@
 use std::{rc::Rc, time::Duration};
 
 use async_trait::async_trait;
-use garcon_base::{KeyedLock, subscription::Subscription};
-use garcon_chats::store::{
-    ChatRegistry, RegistryDurability, RegistryError, RegistryEvent, ScriptChatAuthority,
-};
+use garcon_base::subscription::Subscription;
+use garcon_chats::store::{ChatRegistry, RegistryEvent, ScriptChatAuthority};
 use garcon_contract::{
     chat_id::ChatId,
     error_codes::ErrorCode,
     executors::LOCAL_EXECUTOR_ID,
     script_permissions::{
-        ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptLimits,
-        ExecutorScriptPolicySnapshot, RevokeScriptGrantRequest, ScriptActivityPhase,
-        ScriptTurnProfile, SetChatScriptPermissionsRequest, SetExecutorScriptPermissionsRequest,
-        SetScriptPermissionProfileRequest, SetWorkspaceScriptPermissionsRequest,
+        ChatScriptPolicySnapshot, DecideScriptApprovalRequest, ExecutorScriptPolicySnapshot,
+        ExecutorScriptRules, RevokeScriptGrantRequest, ScriptActivityPhase, ScriptTurnProfile,
+        SetExecutorScriptPermissionsRequest, SetWorkspaceScriptPermissionsRequest,
         WorkspaceScriptPolicyEditor, WorkspaceScriptPolicySnapshot, resolve_script_policy,
     },
 };
@@ -51,7 +48,6 @@ pub(crate) struct ScriptPermissionService {
     authority: Rc<Authority>,
     pub(crate) broker: Rc<ScriptApprovalBroker>,
     activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
-    chat_lock: Rc<KeyedLock>,
     editor_epoch: String,
     _subscriptions: [Subscription; 5],
 }
@@ -63,7 +59,6 @@ pub(crate) struct ScriptPermissionServiceDeps<'a> {
     pub transcripts: Rc<TranscriptLedgerStore>,
     pub ledger: &'a Rc<TranscriptLedgerService>,
     pub wiring: &'a Rc<ServerEventWiring>,
-    pub chat_lock: Rc<KeyedLock>,
     pub clock: Rc<dyn Clock>,
     pub activities: Rc<garcon_chats::script_activities::ScriptActivityStore>,
 }
@@ -77,7 +72,6 @@ impl ScriptPermissionService {
             transcripts,
             ledger,
             wiring,
-            chat_lock,
             clock,
             activities,
         } = deps;
@@ -103,28 +97,24 @@ impl ScriptPermissionService {
             clock,
             activities.clone(),
         ));
+        wiring.bind_pending_script_approval({
+            let broker = Rc::downgrade(&broker);
+            move |chat| {
+                broker
+                    .upgrade()
+                    .is_some_and(|broker| broker.has_pending_approval(chat))
+            }
+        });
         let registry_changes = authority.chats.subscribe(Rc::new({
             let broker = Rc::downgrade(&broker);
-            let wiring = Rc::downgrade(wiring);
             move |event| {
-                match event {
-                    RegistryEvent::ChatRemoved(chat, _)
-                    | RegistryEvent::ChatScriptLaunchRevoked(chat)
-                    | RegistryEvent::ChatParentUpdated(chat)
-                    | RegistryEvent::ChatScriptAuthorityUpdated(chat) => {
-                        if let Some(broker) = broker.upgrade() {
-                            broker.invalidate_chat(chat);
-                        }
-                    }
-                    RegistryEvent::ChatScriptPermissionsUpdated(chat) => {
-                        if let Some(broker) = broker.upgrade() {
-                            broker.invalidate_chat(chat);
-                        }
-                        if let Some(wiring) = wiring.upgrade() {
-                            wiring.notify_chat_settings_updated(chat, Rc::new(|_| {}));
-                        }
-                    }
-                    _ => {}
+                if let RegistryEvent::ChatRemoved(chat, _)
+                | RegistryEvent::ChatScriptLaunchRevoked(chat)
+                | RegistryEvent::ChatParentUpdated(chat)
+                | RegistryEvent::ChatScriptAuthorityUpdated(chat) = event
+                    && let Some(broker) = broker.upgrade()
+                {
+                    broker.invalidate_chat(chat);
                 }
                 Ok(())
             }
@@ -171,7 +161,6 @@ impl ScriptPermissionService {
             authority,
             broker,
             activities,
-            chat_lock,
             editor_epoch: uuid::Uuid::new_v4().to_string(),
             _subscriptions: [
                 registry_changes,
@@ -230,7 +219,7 @@ impl ScriptPermissionService {
             executor_id: chat.executor_id.clone(),
             turn_id: String::new(),
             profile: ScriptTurnProfile::Interactive,
-            legacy: !workspace.uses_legacy_categories_for(chat.script_permissions.mode()),
+            legacy: false,
         };
         let policy = self
             .authority
@@ -271,7 +260,6 @@ impl ScriptPermissionService {
             transcript_view_id: view.map(|_| origin.transcript_view_id),
             agent_ownership_epoch: chat.agent_ownership_epoch,
             policy_revision,
-            script_permissions: chat.script_permissions,
             effective: policy.effective,
             approval,
             session_grants,
@@ -296,12 +284,20 @@ impl Authority {
         editor_epoch: &str,
         chat: &ScriptChatAuthority,
     ) -> Option<String> {
-        let workspace_generation = self.settings.script_authority_generation()?;
+        let workspace_generation = self.local_generation(&chat.executor_id)?;
         let executor_generation = self.chat_editor_executor_generation(&chat.executor_id);
         Some(format!(
             "{editor_epoch}:{workspace_generation}:{executor_generation}:{}",
             chat.revision
         ))
+    }
+
+    fn local_generation(&self, id: &str) -> Option<String> {
+        if id == LOCAL_EXECUTOR_ID {
+            self.settings.script_authority_generation()
+        } else {
+            Some(String::new())
+        }
     }
 
     fn chat_editor_executor_generation(&self, executor_id: &str) -> String {
@@ -347,23 +343,31 @@ impl Authority {
         let (limits, executor_generation) =
             match super::executor_policy(&self.executors, &workspace, &chat.executor_id) {
                 Some(policy) => policy,
-                None if !for_execution => (ExecutorScriptLimits::default(), String::new()),
+                None if !for_execution => {
+                    let rules = self
+                        .executors
+                        .config
+                        .require(&chat.executor_id)
+                        .map_or_else(
+                            |_| {
+                                ExecutorScriptRules::preset(|_| {
+                                    garcon_contract::script_permissions::ScriptPermissionValue::Deny
+                                })
+                            },
+                            |config| config.script,
+                        );
+                    (rules, String::new())
+                }
                 None => return None,
             };
         if for_execution && instance.is_err() {
             return None;
         }
         let executor_generation = format!("{}:{executor_generation}", instance.unwrap_or_default());
-        let effective = resolve_script_policy(
-            workspace.master_enabled && (workspace.scripts_enabled || origin.legacy),
-            &workspace.script_defaults,
-            &chat.script_permissions,
-            limits,
-            origin.profile,
-        );
+        let effective = resolve_script_policy(&limits, &chat.script_permissions, origin.profile);
         Some(CurrentScriptPolicy {
             stamp: ScriptPolicyStamp {
-                workspace_generation: self.settings.script_authority_generation()?,
+                workspace_generation: self.local_generation(&chat.executor_id)?,
                 executor_generation,
                 chat_generation: chat.revision,
             },
@@ -393,25 +397,9 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
             .await?)
     }
 
-    async fn set_profile(
-        &self,
-        request: SetScriptPermissionProfileRequest,
-    ) -> ExecutorResult<WorkspaceScriptPolicyEditor> {
-        Ok(self
-            .authority
-            .settings
-            .set_script_permission_profile(request)
-            .await?)
-    }
-
     fn executor(&self, id: &str) -> ExecutorResult<ExecutorScriptPolicySnapshot> {
-        let defaults = self
-            .authority
-            .settings
-            .cli_defaults()
-            .ok_or_else(unavailable)?;
         let config = self.authority.executors.config.require(id)?;
-        Ok(config.into_script_policy(&defaults))
+        Ok(config.into_script_policy())
     }
 
     async fn set_executor(
@@ -434,58 +422,6 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
         self.chat_snapshot(id)
     }
 
-    async fn set_chat(
-        &self,
-        request: SetChatScriptPermissionsRequest,
-    ) -> ExecutorResult<ChatScriptPolicySnapshot> {
-        let id = &request.chat_id;
-        self.chat_lock
-            .run_exclusive(
-                &format!("chat:{id}"),
-                || async {
-                    self.ensure_view(id, &CancellationToken::new()).await?;
-                    let current = self.chat_snapshot(id)?;
-                    if request.transcript_view_id != current.transcript_view_id {
-                        return Err(DomainError::new(
-                            ErrorCode::STALE_TRANSCRIPT_VIEW,
-                            "Chat transcript changed",
-                            409,
-                            false,
-                        )
-                        .into());
-                    }
-                    if request.agent_ownership_epoch != current.agent_ownership_epoch {
-                        return Err(DomainError::new(
-                            ErrorCode::STALE_CHAT_OWNERSHIP,
-                            "Chat ownership changed",
-                            409,
-                            false,
-                        )
-                        .into());
-                    }
-                    if request.policy_revision != current.policy_revision {
-                        return Err(policy_changed().into());
-                    }
-                    let revision = self.authority.chat(id)?.revision;
-                    let updated = self
-                        .authority
-                        .chats
-                        .set_script_permissions(id, revision, request.script_permissions)
-                        .await
-                        .map_err(chat_write_error)?
-                        .ok_or_else(chat_missing)?;
-                    if updated.durability != RegistryDurability::Durable {
-                        self.broker.invalidate_chat(id);
-                        return Err(unavailable().into());
-                    }
-                    self.chat_snapshot(id)
-                },
-                None,
-            )
-            .await
-            .map_err(|_| unavailable())?
-    }
-
     async fn decide(
         &self,
         request: DecideScriptApprovalRequest,
@@ -503,15 +439,6 @@ impl ScriptPermissionRoutes for ScriptPermissionService {
         self.broker.revoke(request).map_err(approval_error)?;
         self.chat_snapshot(&id)
     }
-}
-
-fn policy_changed() -> DomainError {
-    DomainError::new(
-        ErrorCode::SCRIPT_POLICY_CHANGED,
-        "Script policy changed",
-        409,
-        false,
-    )
 }
 
 fn unavailable() -> DomainError {
@@ -534,12 +461,4 @@ fn approval_error(error: ScriptPolicyError) -> DomainError {
         409,
         false,
     )
-}
-
-fn chat_write_error(error: RegistryError) -> Box<dyn std::error::Error> {
-    match error {
-        RegistryError::Domain(error) => error.into(),
-        RegistryError::DurabilityUnknown(_) => unavailable().into(),
-        error => error.into(),
-    }
 }

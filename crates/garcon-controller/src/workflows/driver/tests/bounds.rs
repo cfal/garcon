@@ -16,10 +16,9 @@ pub(super) fn parallel_writers(count: usize) -> String {
         .join(", ");
     format!(
         r#"
-write = agent(name="write", prompt="Draft.")
 async def run(wf, inputs):
     async def member(branch):
-        return (await branch.run(write, {{}}))["text"]
+        return (await branch.start_chat_blocking("Draft.", name="write"))["text"]
     return await wf.parallel({{{members}}})
 
 workflow(name="Wide", run=run)
@@ -39,6 +38,7 @@ workflow(name="Endless", run=run)
 #[test]
 fn changing_pinned_source_blocks_live_evaluation() {
     let mut bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "main.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("main.py".into(), ONE_AGENT.into())]),
@@ -52,6 +52,7 @@ fn changing_pinned_source_blocks_live_evaluation() {
     for bundle_digest in [&pinned_digest, &changed_digest] {
         let reply = evaluate_live(
             LiveJob {
+                target: None,
                 domain: Domain::Live {
                     run_id: RUN.into(),
                     launch_digest: "synthetic-launch".into(),
@@ -84,12 +85,14 @@ fn changing_pinned_source_blocks_live_evaluation() {
 #[test]
 fn an_unknown_snapshot_tag_blocks_before_replay() {
     let bundle = WorkflowBundle {
+        run_defaults: None,
         entry: "workflow.py".into(),
         semantics_version: WorkflowSemanticsVersion::Monty,
         files: BTreeMap::from([("workflow.py".into(), ONE_AGENT.into())]),
     };
     let reply = evaluate_live(
         LiveJob {
+            target: None,
             domain: Domain::Live {
                 run_id: RUN.into(),
                 launch_digest: "synthetic-launch".into(),
@@ -261,18 +264,12 @@ fn an_admission_change_discards_the_entire_batch_before_claiming() {
 #[test]
 fn a_funded_wide_frontier_launches_the_remainder_only_after_settlement() {
     on_local(async {
-        let harness = Harness::open().await;
+        let harness = Harness::open_wide().await;
         let width = MAX_PREPARED_PER_PASS + 1;
         let budget = u32::try_from(width).unwrap();
         harness.start(&parallel_writers(width), budget).await;
         harness.driver.wake(RUN);
-        harness.until_dispatched(MAX_PREPARED_PER_PASS).await;
-        harness
-            .until_attempts("the first batch is confirmed", |attempts| {
-                attempts.len() == MAX_PREPARED_PER_PASS
-                    && attempts.iter().all(|attempt| attempt.chat_confirmed)
-            })
-            .await;
+        harness.until_wave(MAX_PREPARED_PER_PASS, None).await;
         until("the first admission pass is idle", || {
             harness.driver.state.borrow().passes.is_empty()
         })
@@ -288,23 +285,18 @@ fn a_funded_wide_frontier_launches_the_remainder_only_after_settlement() {
         assert_eq!(harness.admission.calls.get(), 2 * MAX_PREPARED_PER_PASS);
         assert_eq!(harness.run().await.summary.budget.launches_used, budget - 1);
 
-        harness
-            .managed
-            .succeed(&harness.managed.dispatched(0).turn, "Draft");
-        harness.until_dispatched(width).await;
+        let first = harness.managed.dispatched(0).turn;
+        harness.managed.succeed(&first, "Draft");
+        let attempts = harness.until_wave(width, Some(&first)).await;
         let last = harness.managed.dispatched(MAX_PREPARED_PER_PASS).turn;
-        harness
-            .until_attempts("the last operation is confirmed", |attempts| {
-                attempts.iter().any(|attempt| {
-                    attempt.operation_id == last_operation.id
-                        && attempt.chat_confirmed
-                        && attempt
-                            .reservation
-                            .as_ref()
-                            .is_some_and(|reservation| reservation.turn_id == last.turn_id)
-                })
-            })
-            .await;
+        assert!(attempts.iter().any(|attempt| {
+            attempt.operation_id == last_operation.id
+                && attempt.chat_confirmed
+                && attempt
+                    .reservation
+                    .as_ref()
+                    .is_some_and(|reservation| reservation.turn_id == last.turn_id)
+        }));
         for index in 1..width {
             harness
                 .managed
@@ -344,6 +336,7 @@ fn an_extension_before_an_exhausted_probe_only_charges_the_real_dispatch() {
             .bundle;
         let LiveReply::Frontier(frontier) = evaluate_live(
             LiveJob {
+                target: None,
                 domain: live_domain(RUN, &snapshot),
                 approved_program: snapshot.program,
                 evaluator_version: snapshot.evaluator_version,

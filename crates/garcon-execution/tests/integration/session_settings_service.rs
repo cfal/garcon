@@ -216,7 +216,6 @@ impl Host {
             state.control_entries.push(StoredControlInputEntry {
                 id: "pending".into(),
                 script_guard: None,
-                workflow_guard: None,
                 input: StoredControlInput {
                     content: "input".into(),
                     transcript_view_id: "view".into(),

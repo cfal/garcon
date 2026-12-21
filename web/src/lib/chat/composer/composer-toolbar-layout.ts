@@ -10,7 +10,6 @@ export type ComposerSettingId =
 	| 'model'
 	| 'effort'
 	| 'permission'
-	| 'script-permission'
 	| `agent:${string}`;
 export type ComposerControlId = PromptActionId | ComposerSettingId;
 export type ComposerControlPlacement = 'inline' | 'hidden' | 'menu';
@@ -22,7 +21,6 @@ export interface ComposerToolbarControls {
 	send: boolean;
 	refining: boolean;
 	bypass: boolean;
-	scriptBypass?: boolean;
 	explainUnavailableImage?: boolean;
 }
 
@@ -37,8 +35,6 @@ function retention(id: ComposerControlId, controls: ComposerToolbarControls): nu
 			return 1;
 		case 'permission':
 			return controls.bypass ? 9 : 3;
-		case 'script-permission':
-			return controls.scriptBypass ? 9 : 3;
 		case 'refine':
 			return controls.refining ? 10 : 4;
 		case 'expand':

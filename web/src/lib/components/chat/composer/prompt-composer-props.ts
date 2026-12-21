@@ -5,7 +5,6 @@ import type { JsonValue } from '$shared/json';
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 import type { ModelSelectorChange } from '$lib/components/model-selector/model-selector-types';
 import type { RecallPrompt } from '$lib/chat/composer/prompt-recall';
-import type { ComposerToolbarSettings } from './composer-toolbar-types';
 
 export interface PromptComposerProps {
 	onsubmit: () => void;
@@ -13,7 +12,6 @@ export interface PromptComposerProps {
 	onModelChange?: (selection: ModelSelectorChange) => void;
 	onExecutorChange?: (executorId: string) => void;
 	onPermissionModeChange?: (mode: PermissionMode) => void;
-	scriptPermission?: ComposerToolbarSettings['scriptPermission'];
 	onThinkingModeChange?: (mode: ThinkingMode) => void;
 	onAgentSettingChange?: (descriptor: AgentSettingDescriptor, value: JsonValue) => void;
 	resendCandidates?: readonly ResendCandidate[];

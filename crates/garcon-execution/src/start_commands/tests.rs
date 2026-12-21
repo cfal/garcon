@@ -36,6 +36,58 @@ fn a_missing_settings_envelope_is_absent_from_replay_intent() {
 
 #[tokio::test]
 async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compensated_on_failure() {
+    check_start_registration(None, ChatStartOrigin::Scheduled).await;
+}
+
+#[tokio::test]
+async fn managed_start_claims_only_its_own_workflow_child_and_compensates_membership() {
+    check_start_registration(Some(workflow_id()), ChatStartOrigin::Scheduled).await;
+}
+
+#[tokio::test]
+async fn delegated_start_inherits_workflow_ownership_until_compensation() {
+    check_start_registration(None, ChatStartOrigin::AgentCommand).await;
+}
+
+fn workflow_id() -> ChatId {
+    ChatId::parse_str("1783725899999999").unwrap()
+}
+
+async fn register_run(chats: &Rc<ChatRegistry>, run: &ChatId) {
+    chats
+        .register_workflow_run(
+            run.clone(),
+            garcon_chats::registry_contracts::WorkflowRunEntry {
+                definition_id: "example".into(),
+                project_path: "/real/project".into(),
+                executor_id: "local".into(),
+                title: "Example".into(),
+            },
+        )
+        .await
+        .unwrap();
+}
+
+async fn workflow_parent(chats: &Rc<ChatRegistry>) -> ChatId {
+    let run = workflow_id();
+    register_run(chats, &run).await;
+    let parent = ChatId::parse_str("1783725899999998").unwrap();
+    let reservation = chats.reserve_workflow_child(parent.clone(), &run).unwrap();
+    let entry = NewChatRegistryEntry::new(
+        parent.clone(),
+        "synthetic".into(),
+        "synthetic-model".into(),
+        "/real/project".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    chats.register_chat(entry, Some(&reservation)).unwrap();
+    parent
+}
+
+async fn check_start_registration(parent: Option<ChatId>, origin: ChatStartOrigin) {
     tokio::task::LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -50,7 +102,15 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             ).await;
             let id = garcon_contract::chat_id::parse_chat_id(&json!("1783725900000000")).unwrap();
             let target = transcripts.reserve_prospective_chat(&id).await.unwrap();
-            let preparation = StartPreparation {
+            let fence = if let Some(run) = &parent {
+                register_run(&chats, run).await;
+                let fence = ManagedAttemptFence::new();
+                fence.bind_child(chats.reserve_workflow_child(id.clone(), run).unwrap()).unwrap();
+                Some(fence)
+            } else {
+                None
+            };
+            let mut preparation = StartPreparation {
                 chats: chats.clone(),
                 remove_failed_start: Rc::new({
                     let chats = chats.clone();
@@ -73,13 +133,13 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                     ChatPreambleSelection { revision: 0, ordered_preamble_ids: vec![] },
                 ),
                 title: Some("Synthetic title".into()),
-                origin: ChatStartOrigin::Scheduled,
+                origin,
                 command: "synthetic prompt".into(),
                 snapshot: None,
                 target,
                 signal: None,
                 script_guard: None,
-                fence: None,
+                fence,
                 project_check: None,
                 authority: None,
                 registered: Cell::new(false),
@@ -87,11 +147,18 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
                 title_owned: Cell::new(false),
                 compensated: Cell::new(false),
             };
+            if origin == ChatStartOrigin::AgentCommand {
+                preparation.entry.entry.parent_chat_id = Some(workflow_parent(&chats).await);
+            }
             preparation.prepare(DirectInputPreparationContext {
                 signal: &CancellationToken::new(),
                 assert_admission_active: &|| Ok(()),
             }).await.unwrap();
             let persisted = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(persisted.snapshot().workflow_parents.get(&id), parent.as_ref());
+            if let Some(source) = &preparation.entry.entry.parent_chat_id {
+                assert_eq!(persisted.workflow_owned_branch(&workflow_id()), [source.clone(), id.clone()]);
+            }
             let chat = persisted.get_chat(&id).unwrap();
             assert_eq!(chat.project_path, "/real/project");
             assert_eq!(chat.agent_ownership_epoch, "synthetic-owner");
@@ -117,6 +184,8 @@ async fn scheduled_title_and_registration_are_durable_before_dispatch_and_compen
             let persisted = ChatRegistry::open(root.path()).await.unwrap();
             let written = SettingsStore::open(workspace, Default::default()).await.unwrap();
             assert!(!persisted.has_chat(&id));
+            assert!(!persisted.snapshot().workflow_parents.contains_key(&id));
+            assert!(!persisted.workflow_owned_branch(&workflow_id()).contains(&id));
             assert!(written.chat_name(&id).is_none());
             assert!(written.snapshot().normal_chat_ids.is_empty());
             assert!(!root.path().join(id.as_ref()).join("ledger-v4.sqlite").exists());
@@ -155,7 +224,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
             let id = ChatId::parse_str("1783725900000001").unwrap();
             let target = store.reserve_prospective_chat(&id).await.unwrap();
             let key = target.key().clone();
-            let preparation = StartPreparation {
+            let mut preparation = StartPreparation {
                 chats: chats.clone(),
                 remove_failed_start: Rc::new(|_| unreachable!("Unregistered seed rollback")),
                 settings,
@@ -183,6 +252,8 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
                 title_owned: Cell::new(false),
                 compensated: Cell::new(false),
             };
+            let source = workflow_parent(&chats).await;
+            preparation.entry.entry.parent_chat_id = Some(source.clone());
             let signal = CancellationToken::new();
             let database = ledger_root.join(id.as_str()).join("ledger-v4.sqlite");
             let entered = Cell::new(false);
@@ -205,6 +276,7 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
             ).await;
             assert!(entered.get(), "The seed must be committed before the admission check.");
             if cancelled {
+                assert_eq!(chats.workflow_owned_branch(&workflow_id()), [source]);
                 assert!(result.unwrap_err().is::<garcon_base::keyed_lock::LockAborted>());
                 assert!(!chats.has_chat(&id));
                 preparation.compensate().await.unwrap();
@@ -214,6 +286,9 @@ async fn snapshot_start_promotes_the_seed_and_compensates_cancelled_registration
             } else {
                 result.unwrap();
                 drop(preparation);
+                chats.flush().await.unwrap();
+                let persisted = ChatRegistry::open(root.path()).await.unwrap();
+                assert_eq!(persisted.workflow_owned_branch(&workflow_id()), [source, id.clone()]);
                 assert!(chats.has_chat(&id));
                 assert!(store.capture_chat_key(&id).unwrap() == key);
                 let pin = store.pin_installed(&key).unwrap();

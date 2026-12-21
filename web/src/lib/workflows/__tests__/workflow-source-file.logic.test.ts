@@ -43,7 +43,7 @@ describe('workflow source files', () => {
 	});
 
 	it('round-trips an explicit bundle semantics pin and rejects unknown pins', () => {
-		const pinned: WorkflowBundle = { ...BUNDLE, semanticsVersion: 'garcon-workflows/3 monty-1.7.0' };
+		const pinned: WorkflowBundle = { ...BUNDLE, semanticsVersion: 'garcon-workflows/4 monty-1.7.0' };
 		expect(parseWorkflowSourceFile(workflowSourceFileText(pinned))).toStrictEqual({ ok: true, bundle: pinned });
 		expect(problem(JSON.stringify({ ...BUNDLE, semanticsVersion: 'unknown' }))).toEqual({ kind: 'not-bundle' });
 	});
@@ -91,7 +91,7 @@ describe('workflow source files', () => {
 			kind: 'not-text',
 			path: 'main.py',
 		});
-		expect(problem('{"semanticsVersion":"garcon-workflows/3 monty-1.7.0","entry":"main.py","files":{"main.py":"\\ud800"}}')).toEqual({
+		expect(problem('{"semanticsVersion":"garcon-workflows/4 monty-1.7.0","entry":"main.py","files":{"main.py":"\\ud800"}}')).toEqual({
 			kind: 'not-text',
 			path: 'main.py',
 		});
@@ -131,4 +131,15 @@ describe('workflow source files', () => {
 		expect(workflowSourceFileName('../../etc')).toBe('etc.workflow.json');
 		expect(workflowSourceFileName('')).toBe('workflow.workflow.json');
 	});
+});
+
+it('round-trips named models without importing policy or executor settings', () => {
+	const reviewer = { kind: 'model', executorId: 'local', thinkingMode: null, agentId: 'example', model: 'review', apiProviderId: 'provider', modelEndpointId: 'endpoint' };
+	const inputDefaults = { reviewer };
+	const text = workflowSourceFileText({ ...BUNDLE, runDefaults: { inputDefaults, permissionMode: 'plan' } });
+	expect(parseWorkflowSourceFile(text)).toEqual({ ok: true, bundle: { ...BUNDLE, runDefaults: { inputDefaults } } });
+	for (const invalid of [null, [], 'invalid']) {
+		expect(problem(JSON.stringify({ ...BUNDLE, runDefaults: { inputDefaults: invalid } })))
+			.toEqual({ kind: 'not-bundle' });
+	}
 });

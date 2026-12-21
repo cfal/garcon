@@ -13,6 +13,34 @@ function nested(levels: number): JsonValue {
 }
 
 describe('workflow field values', () => {
+	it('submits model roles as validated JSON objects', () => {
+		const reviewer = {
+			kind: 'model', executorId: 'local', agentId: 'agent', model: 'example', apiProviderId: 'provider',
+			modelEndpointId: 'endpoint', thinkingMode: 'high',
+		};
+		const convert = (raw: string) => convertFields({ reviewer: 'model' }, { reviewer: raw });
+		expect(convert(JSON.stringify(reviewer))).toEqual({ ok: true, value: { reviewer } });
+		for (const raw of [
+			'', '{', 'null', '[]', '"model"', '{}',
+			...[
+				{ agentId: ' ' }, { model: null }, { thinkingMode: 'unknown' },
+				{ apiProviderId: undefined }, { modelEndpointId: undefined },
+				{ permissionMode: 'default' }, { executorId: '' },
+			].map((patch) => JSON.stringify({ ...reviewer, ...patch })),
+		]) {
+			expect(convert(raw)).toEqual({ ok: false, field: 'reviewer' });
+		}
+	});
+
+	it('requires executor-qualified projects for existing and future folders', () => {
+		const project = { kind: 'project', executorId: 'worker', projectPath: '/checkout' };
+		for (const field of ['project', { type: 'project', allowNew: true }] as const) {
+			const convert = (value: unknown) => convertFields({ folder: field }, { folder: JSON.stringify(value) });
+			expect(convert(project)).toEqual({ ok: true, value: { folder: project } });
+			expect(convert({ ...project, executorId: '' })).toEqual({ ok: false, field: 'folder' });
+		}
+	});
+
 	it('converts each declared field by its type', () => {
 		expect(
 			convertFields(
@@ -33,9 +61,16 @@ describe('workflow field values', () => {
 		expect(convertFields({ payload: 'json' }, { payload: '{' })).toEqual({ ok: false, field: 'payload' });
 	});
 
-	it('rejects null anywhere in a JSON field, as the server does', () => {
-		for (const raw of ['null', '{"a":null}', '[1,[null]]', '{"a":{"b":[{"c":null}]}}']) {
-			expect(convertFields({ payload: 'json' }, { payload: raw })).toEqual({ ok: false, field: 'payload' });
+	it('rejects null as the entire value of a required JSON field', () => {
+		expect(isWorkflowData(null)).toBe(false);
+		for (const payload of ['null', '  null\n']) {
+			expect(convertFields({ payload: 'json' }, { payload })).toEqual({ ok: false, field: 'payload' });
+		}
+	});
+
+	it('preserves nested nulls and the JSON string "null"', () => {
+		for (const raw of ['"null"', '{"a":null}', '[1,[null]]', '{"a":{"b":[{"c":null}]}}']) {
+			expect(convertFields({ payload: 'json' }, { payload: raw })).toEqual({ ok: true, value: { payload: JSON.parse(raw) } });
 		}
 	});
 

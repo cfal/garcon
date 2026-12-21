@@ -13,10 +13,9 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 	return {
 		...target,
 		policyRevision,
-		scriptPermissions: { mode: 'global' },
 		effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
 			const value = SCRIPT_PERMISSION_BUILT_INS[key];
-			return [key, { value, globalValue: value }];
+			return [key, { value }];
 		})) as ChatScriptPolicySnapshot['effective'],
 		approval: approvalId ? {
 			approvalId,
@@ -130,4 +129,35 @@ it('sends the exact current decision once and keeps an uncertain approval blocke
 	expect(session.canDecide('old')).toBe(false);
 	await session.decide('old', 'allow-once', send);
 	expect(send).toHaveBeenCalledOnce();
+});
+
+it('only revokes a present grant in a fresh active view and serializes with approval writes', async () => {
+	const grant = { grantId: 'synthetic-grant', operation: { summary: 'Send message', details: [] } };
+	const loaded = { ...snapshot('1', 'current'), sessionGrants: [grant] };
+	let active = true;
+	const session = new ScriptPolicySession(
+		target,
+		async () => loaded,
+		() => active,
+	);
+	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const send = vi.fn(() => reply.promise);
+	session.setConnected(true);
+	await Promise.resolve();
+	await session.revoke('absent', send);
+	active = false;
+	await session.revoke(grant.grantId, send);
+	active = true;
+	session.setConnected(false);
+	await session.revoke(grant.grantId, send);
+	expect(send).not.toHaveBeenCalled();
+	session.setConnected(true);
+	await Promise.resolve();
+	const pending = session.revoke(grant.grantId, send);
+	expect(session.canDecide('current')).toBe(false);
+	await session.revoke(grant.grantId, send);
+	expect(send).toHaveBeenCalledOnce();
+	reply.resolve({ ...loaded, transcriptViewId: 'another-view' });
+	await expect(pending).rejects.toThrow(/The chat changed/);
+	expect(session.snapshot?.transcriptViewId).not.toBe('another-view');
 });

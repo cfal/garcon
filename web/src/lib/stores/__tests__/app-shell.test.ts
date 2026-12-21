@@ -191,14 +191,14 @@ describe('AppShellStore', () => {
 		it('queues one-shot permission targets scoped to settings', () => {
 			const store = new AppShellStore();
 			expect(store.permissionTarget).toBeNull();
-			store.openSettings('permissions', { section: 'executors', executorId: 'local' });
+			store.openSettings('executors', { section: 'executors', executorId: 'local' });
 			expect(store.showSettings).toBe(true);
-			expect(store.settingsTab).toBe('permissions');
+			expect(store.settingsTab).toBe('executors');
 			const first = store.permissionTarget;
 			expect(first).toMatchObject({ section: 'executors', executorId: 'local' });
 			expect(first?.token).toBeTypeOf('number');
 
-			store.openSettings('permissions', { section: 'scripts', ruleKey: 'list_chats' });
+			store.openSettings('executors', { section: 'scripts', ruleKey: 'list_chats' });
 			const second = store.permissionTarget;
 			expect(second).toMatchObject({ section: 'scripts', ruleKey: 'list_chats' });
 			expect(second?.token).not.toBe(first?.token);
@@ -209,32 +209,32 @@ describe('AppShellStore', () => {
 			store.consumePermissionTarget(second!.token);
 			expect(store.permissionTarget).toBeNull();
 
-			store.openSettings('permissions', { section: 'cli' });
+			store.openSettings('executors', { section: 'defaults' });
 			expect(store.permissionTarget).not.toBeNull();
-			store.setSettingsTab('permissions');
+			store.setSettingsTab('executors');
 			expect(store.permissionTarget).toBeNull();
 
-			store.openSettings('permissions', { section: 'cli' });
+			store.openSettings('executors', { section: 'defaults' });
 			store.closeSettings();
 			expect(store.showSettings).toBe(false);
 			expect(store.permissionTarget).toBeNull();
 
-			store.openSettings('permissions', { section: 'cli' });
+			store.openSettings('executors', { section: 'defaults' });
 			store.openSnippets();
 			expect(store.permissionTarget).toBeNull();
 
-			store.openSettings('permissions', { section: 'cli' });
+			store.openSettings('executors', { section: 'defaults' });
 			store.openSettings('general');
 			expect(store.permissionTarget).toBeNull();
 
-			store.openSettings('permissions');
-			expect(store.settingsTab).toBe('permissions');
+			store.openSettings('executors');
+			expect(store.settingsTab).toBe('executors');
 			expect(store.permissionTarget).toBeNull();
 		});
 
-		it('guards dirty permission exits while preserving same-section focus', () => {
+		it('guards dirty permission exits and target changes', () => {
 			const store = new AppShellStore();
-			store.openSettings('permissions', { section: 'scripts' });
+			store.openSettings('executors', { section: 'scripts' });
 			store.setPermissionsDraftDirty(true);
 			store.closeSettings();
 			expect(store.showSettings).toBe(true);
@@ -244,17 +244,18 @@ describe('AppShellStore', () => {
 			expect(store.showSettings).toBe(true);
 			expect(store.pendingSettingsDiscard).toBeNull();
 
-			store.openSettings('permissions', { section: 'scripts', ruleKey: 'list_chats' });
-			expect(store.pendingSettingsDiscard).toBeNull();
-			expect(store.permissionTarget).toMatchObject({ section: 'scripts', ruleKey: 'list_chats' });
+			store.openSettings('executors', { section: 'scripts', ruleKey: 'list_chats' });
+			expect(store.pendingSettingsDiscard).not.toBeNull();
+			store.cancelSettingsDiscard(store.pendingSettingsDiscard!.id);
+			expect(store.permissionTarget?.ruleKey).toBeUndefined();
 
 			store.setSettingsTab('general');
-			expect(store.settingsTab).toBe('permissions');
+			expect(store.settingsTab).toBe('executors');
 			expect(store.pendingSettingsDiscard).not.toBeNull();
 			store.confirmSettingsDiscard(store.pendingSettingsDiscard!.id);
 			expect(store.settingsTab).toBe('general');
 
-			store.openSettings('permissions');
+			store.openSettings('executors');
 			store.setPermissionsDraftDirty(true);
 			store.openSnippets();
 			expect(store.showSnippets).toBe(false);
@@ -263,7 +264,7 @@ describe('AppShellStore', () => {
 			expect(store.showSnippets).toBe(true);
 			expect(store.showSettings).toBe(false);
 
-			store.openSettings('permissions');
+			store.openSettings('executors');
 			store.setPermissionsDraftDirty(true);
 			store.openPreambles();
 			expect(store.pendingSettingsDiscard).not.toBeNull();
