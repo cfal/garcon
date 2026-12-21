@@ -139,12 +139,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             return Err(invalid("Invalid workflow descendant binding"));
         }
     }
-    parsed.highest_id = parsed
-        .sessions
-        .keys()
-        .chain(parsed.workflow_runs.keys())
-        .max()
-        .cloned();
+    parsed.highest_id = parsed.workflow_runs.keys().max().cloned();
     if let Some(high) = object.get("allocationHighWater") {
         let id: ChatId = serde_json::from_value(high.clone())
             .map_err(|error| invalid(format!("Invalid allocation high water: {error}")))?;
@@ -154,7 +149,7 @@ pub fn parse_registry(value: &Value) -> Result<ChatRegistrySnapshot, RegistryCod
             .is_none_or(|highest| &id > highest)
         {
             parsed.highest_id = Some(id.clone());
-            parsed.retired_high = Some(id);
+            parsed.allocation_high_water = Some(id);
         }
     }
     Ok(parsed)

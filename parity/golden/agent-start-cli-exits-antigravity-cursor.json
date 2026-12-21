@@ -193,7 +193,6 @@
             "kind": "json",
             "mode": "0600",
             "value": {
-              "allocationHighWater": "1000000000000002",
               "sessions": {},
               "version": 6
             }

@@ -493,7 +493,43 @@ fn declarations_and_inputs_are_validated() {
             "invalid-declaration",
             "Duplicate",
         ),
+        ("await wf.start_chat('go', check=False)", "syntax", "Syntax"),
+        (
+            "await wf.resume_chat('1700000000000001', 'go', check=False)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.run_shell('true', check=False)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat_blocking('go', wait=False)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat('go', allow_steer=True)",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.get_turn(inputs['receipt'], data={})",
+            "syntax",
+            "Syntax",
+        ),
         ("await wf.run_shell('true', model='m')", "syntax", "Syntax"),
+        (
+            "await wf.start_chat('true', agent_id='shell', model=inputs['model'])",
+            "syntax",
+            "Syntax",
+        ),
+        (
+            "await wf.start_chat('true', agent_id='shell', permission_mode='plan')",
+            "invalid-declaration",
+            "Invalid Shell settings",
+        ),
         (
             "await wf.ask(name='d', prompt='x', choices=[{'id':'ok','fields':{'choice':'text'}}])",
             "invalid-declaration",

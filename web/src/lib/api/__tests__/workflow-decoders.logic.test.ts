@@ -88,7 +88,6 @@ describe('workflow boundary decoders', () => {
 		const turnId = 'sim-turn:sim/2:branch:sample%2Fkey/1:1';
 		const results = [
 			{ kind: 'stopAgent', chatId, turnId, outcome: 'interrupt-requested' },
-			{ kind: 'resumeAgent', chatId, turnId, uncertain: false },
 			{ kind: 'readChat', window: { chatId, transcriptViewId: 'view-synthetic', messages: [], truncated: false } },
 			{ kind: 'schedulePrompt', chatId, outcome: { status: 'scheduled', receipt: {
 				schedule_id: '00000000-0000-4000-8000-000000000001', next_run_at: '2029-02-02T09:15:00.000Z', busy: 'skip',
@@ -128,10 +127,11 @@ describe('workflow boundary decoders', () => {
 		expect(() => decodeWorkflowWorkspaceResult({ ...write, receipt: { ...write.receipt, status: 'invented' } })).toThrow('workspace.result.receipt');
 	});
 
-	it('preserves resume and Stop uncertainty / exact turn evidence', () => {
+	it('rejects legacy workspace resume results while preserving exact Stop evidence', () => {
 		const resume = { kind: 'resumeAgent', chatId: '1700000000000001', uncertain: true };
 		const stop = { kind: 'stopAgent', chatId: resume.chatId, turnId: 'turn-a', outcome: 'interrupt-requested' };
-		expect(decodeWorkflowWorkspaceResult(resume)).toEqual(resume);
+		expect(() => decodeWorkflowWorkspaceResult(resume)).toThrow('workspace.result.kind');
+		expect(() => decodeWorkflowWorkspaceFixtureResult(resume)).toThrow('workspace.result.kind');
 		expect(decodeWorkflowWorkspaceResult(stop)).toEqual(stop);
 		expect(() => decodeWorkflowWorkspaceResult({ ...stop, outcome: 'stopped' })).toThrow('workspace.result.outcome');
 	});
@@ -262,6 +262,15 @@ describe('workflow boundary decoders', () => {
 				updatedAt: '2026-12-11T00:00:01Z',
 			},
 			inputs: { topic: 'Synthetic' },
+			launchTarget: {
+				executorId: 'local', projectPath: '', agentId: '',
+				projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/checkout' },
+				modelSpec: {
+					kind: 'model', executorId: 'remote', agentId: 'agent', model: 'review',
+					apiProviderId: 'provider', modelEndpointId: 'endpoint', thinkingMode: null,
+				},
+			},
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 2, maxLaunches: 5 },
 			outstanding: { claimedAttempts: 1, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [
@@ -292,6 +301,16 @@ describe('workflow boundary decoders', () => {
 		]) {
 			expect(() => decodeRunDetail({ ...detail, run: { ...detail.run, origin } })).toThrow(WorkflowDecodeError);
 		}
+		for (const launchTarget of [
+			undefined, null, {}, { ...detail.launchTarget, executorId: 1 },
+			{ ...detail.launchTarget, projectSpec: { kind: 'project', projectPath: '/repo' } },
+			{ ...detail.launchTarget, modelSpec: { ...detail.launchTarget.modelSpec, agentId: '' } },
+		]) {
+			expect(() => decodeRunDetail({ ...detail, launchTarget })).toThrow('runDetail.launchTarget');
+		}
+		for (const launchBudget of [undefined, null, { maxLaunches: 0 }, { maxLaunches: '3' }]) {
+			expect(() => decodeRunDetail({ ...detail, launchBudget })).toThrow('runDetail.launchBudget');
+		}
 		expect(() => decodeRunDetail({ ...detail, budget: undefined })).toThrow(WorkflowDecodeError);
 		expect(() => decodeRunDetail({ ...detail, outstanding: undefined })).toThrow(WorkflowDecodeError);
 		for (const outstanding of [
@@ -319,6 +338,8 @@ describe('workflow boundary decoders', () => {
 			},
 			diagnostic: { severity: 'error', code: 'SYNTHETIC', message: 'Synthetic explanation' },
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '', agentId: '' },
+			launchBudget: {},
 			budget: { launchesUsed: 0, maxLaunches: 1 },
 			outstanding: { claimedAttempts: 0, unknownAttempts: 1, canArchive: false, canAbandon: true },
 			trace: [
@@ -380,6 +401,8 @@ describe('workflow boundary decoders', () => {
 				updatedAt: '2026-12-11T00:00:00Z',
 			},
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '', agentId: '' },
+			launchBudget: {},
 			budget: { launchesUsed: 1, maxLaunches: 3 },
 			outstanding: { claimedAttempts: 0, unknownAttempts: 0, canArchive: false, canAbandon: false },
 			trace: [],

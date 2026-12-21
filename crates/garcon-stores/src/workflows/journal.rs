@@ -6,9 +6,7 @@ use garcon_contract::{
         WORKFLOW_SIGNAL_PAYLOAD_MAX_BYTES, WORKFLOW_SIGNALS_PER_MESSAGE_MAX, is_item_key,
         is_signal_name,
     },
-    workflow_workspace::{
-        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID,
-    },
+    workflow_workspace::{WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID},
     workflows::{
         WORKFLOW_INPUT_JSON_MAX_BYTES, WorkflowAction, WorkflowActionKind, WorkflowCause,
         WorkflowData, WorkflowDiagnostic, WorkflowOperationKind, WorkflowOperationStatus,
@@ -61,10 +59,7 @@ impl OperationState {
     fn uses_launch_budget(&self) -> bool {
         self.kind.launches()
             || (self.kind == WorkflowOperationKind::Workspace
-                && matches!(
-                    self.action_id.as_str(),
-                    WORKFLOW_RESUME_ACTION_ID | WORKFLOW_SCHEDULE_ACTION_ID
-                ))
+                && self.action_id == WORKFLOW_SCHEDULE_ACTION_ID)
     }
 
     fn next_attempt(&self) -> FaultResult<u32> {
@@ -761,6 +756,37 @@ fn claim_attempt(
     Ok(Some(number))
 }
 
+pub(crate) fn refuse_launch(
+    db: &Connection,
+    changes: &mut Changes,
+    run_id: &str,
+    operation_id: &str,
+    reason: String,
+    now: &str,
+) -> FaultResult<()> {
+    run_state(db, run_id)?.require_admitting()?;
+    let operation = operation_state(db, run_id, operation_id)?;
+    if !operation.kind.launches() || operation.kind == WorkflowOperationKind::ResumeAgent {
+        return Err(invalid("Expected a new managed launch."));
+    }
+    if let Some(attempt) = claim_attempt(db, run_id, operation_id, &operation, None, now)? {
+        settle(
+            db,
+            changes,
+            &SettleRequest {
+                run_id: run_id.to_owned(),
+                operation_id: operation_id.to_owned(),
+                attempt,
+                outcome: AttemptOutcome::Settled {
+                    settlement: Settlement::Failed { reason },
+                },
+            },
+            now,
+        )?;
+    }
+    Ok(())
+}
+
 pub(crate) fn claim(
     db: &Connection,
     changes: &mut Changes,
@@ -1129,20 +1155,23 @@ fn mint_checkpoint(
     }
     validate_capture(capture)?;
     let id = checkpoint_id(operation_id, attempt);
-    db.prepare_cached("INSERT INTO workflow_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)")?
-        .execute(params![
-            run_id,
-            id,
-            operation_id,
-            attempt,
-            capture.executor_id,
-            capture.chat_id,
-            capture.view_id,
-            Int(capture.ordinal),
-            capture.source_turn_id,
-            Int(capture.anchor_ordinal),
-            capture.agent_ownership_epoch
-        ])?;
+    db.prepare_cached(
+        "INSERT INTO workflow_checkpoints VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+    )?
+    .execute(params![
+        run_id,
+        id,
+        operation_id,
+        attempt,
+        capture.executor_id,
+        capture.chat_id,
+        capture.view_id,
+        Int(capture.ordinal),
+        capture.source_turn_id,
+        Int(capture.anchor_ordinal),
+        capture.agent_ownership_epoch,
+        serde_json::to_string(&capture.route)?
+    ])?;
     changes.references(db, run_id)?;
     Ok(id)
 }
@@ -1254,6 +1283,7 @@ fn validate_capture(capture: &CheckpointCapture) -> FaultResult<()> {
     validation::id("chatId", &capture.chat_id)?;
     validation::id("viewId", &capture.view_id)?;
     validation::id("sourceTurnId", &capture.source_turn_id)?;
+    validation::id("agentId", &capture.route.agent_id)?;
     validation::id("agentOwnershipEpoch", &capture.agent_ownership_epoch)
 }
 
@@ -2290,7 +2320,7 @@ pub(crate) fn checkpoint(
     Ok(db
         .prepare_cached(
             "SELECT operation_id, attempt, executor_id, chat_id, view_id, ordinal, source_turn_id,
-                    anchor_ordinal, agent_ownership_epoch
+                    anchor_ordinal, agent_ownership_epoch, route
              FROM workflow_checkpoints WHERE run_id = ? AND id = ?",
         )?
         .query_row([run_id, id], |row| {
@@ -2307,6 +2337,7 @@ pub(crate) fn checkpoint(
                     source_turn_id: row.get(6)?,
                     anchor_ordinal: uint(row, 7)?,
                     agent_ownership_epoch: row.get(8)?,
+                    route: json_column(row, 9)?,
                 },
             })
         })

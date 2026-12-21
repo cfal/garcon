@@ -195,9 +195,17 @@
 				</span>
 			{/if}
 			<div class="ml-auto flex flex-wrap items-center gap-1.5">
-				{#if !session.active && visible && run?.published && session.bundle}
+				{#if !session.active && visible && run?.published && detail && session.bundle}
 					{#key runId}
-						<WorkflowRunAgain previousInputs={detail?.inputs} {run} published={run.published} bundle={session.bundle} {presentation} />
+						<WorkflowRunAgain
+							previousInputs={detail.inputs}
+							previousTarget={detail.launchTarget}
+							previousBudget={detail.launchBudget}
+							{run}
+							published={run.published}
+							bundle={session.bundle}
+							{presentation}
+						/>
 					{/key}
 				{/if}
 				<button

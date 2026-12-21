@@ -1,7 +1,6 @@
 use std::{error::Error, rc::Rc};
 
 use async_trait::async_trait;
-use futures::future::LocalBoxFuture;
 use garcon_base::{
     keyed_lock::KeyedLock,
     log::{Logger, ScopedLogger, create_logger},
@@ -413,12 +412,6 @@ impl QueueDrainer {
                 )
                 .await;
             let result = match result {
-                Err(error) if error.is::<QueuedWorkflowFenced>() => {
-                    if let Some(wait) = admission.fence_wait {
-                        wait.await;
-                    }
-                    continue;
-                }
                 Err(error) if error.is::<RecheckQueuedProject>() => continue,
                 Err(error) if error.is::<QueueDispatchHalted>() => return Ok(None),
                 Err(error) => {
@@ -533,14 +526,12 @@ impl QueueDrainer {
             input,
             &*self.new_id,
         ));
-        if let Some(guard) = &turn.workflow_control_guard {
-            if !guard.is_current() {
-                return Ok(DequeuedTurnAdmission::Discarded);
-            }
-            if let Some(wait) = guard.wait_for_fence() {
-                admission.fence_wait = Some(wait);
-                return Err(QueuedWorkflowFenced.into());
-            }
+        if turn
+            .workflow_control_guard
+            .as_ref()
+            .is_some_and(|guard| !guard.is_current())
+        {
+            return Ok(DequeuedTurnAdmission::Discarded);
         }
         callbacks.publish_turn_started(
             chat_id,
@@ -828,12 +819,7 @@ struct QueueAdmissionState {
     failure: Option<Box<dyn Error>>,
     validation_entry_id: Option<String>,
     project_path: Option<String>,
-    fence_wait: Option<LocalBoxFuture<'static, ()>>,
 }
-
-#[derive(Debug, thiserror::Error)]
-#[error("Queued workflow message is temporarily fenced")]
-struct QueuedWorkflowFenced;
 
 fn managed_reply(
     options: &RunAgentTurnOptions,
@@ -863,7 +849,6 @@ fn options_for_turn(
     match input {
         DequeuedTurnInput::Control { entry } => {
             options.script_control_guard = entry.script_guard.clone();
-            options.workflow_control_guard = entry.workflow_guard.clone();
             options.literal_script_reply = entry.script_guard.is_some();
             if let Some(guard) = &entry.script_guard {
                 (options.script_profile, options.managed_script_origin) = guard.provenance();

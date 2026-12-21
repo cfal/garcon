@@ -167,7 +167,6 @@ fn controller_call_authorized(snapshot: &RunSnapshot, call: &WorkflowWorkspaceCa
         WorkflowWorkspaceCall::CaptureCheckpoint { .. } => Capability::CaptureCheckpoint,
         WorkflowWorkspaceCall::SearchTranscripts { .. } => Capability::SearchTranscripts,
         WorkflowWorkspaceCall::ReadChat { .. } => Capability::ReadChat,
-        WorkflowWorkspaceCall::ResumeAgent { .. } => return false,
         WorkflowWorkspaceCall::StopAgent { .. } => Capability::StopAgent,
         WorkflowWorkspaceCall::TicketRead { .. } => Capability::TicketRead,
         WorkflowWorkspaceCall::TicketWrite { .. } => Capability::TicketWrite,
@@ -507,6 +506,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     .into());
                 }
                 let capture = CheckpointCapture {
+                    route: point.route.clone(),
                     executor_id: effective_executor_id(current.executor_id.as_deref()),
                     chat_id: chat_id.to_string(),
                     view_id: point.transcript_view_id.clone(),
@@ -548,9 +548,6 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                     page: Box::new(result.search),
                 }
                 .into())
-            }
-            WorkflowWorkspaceCall::ResumeAgent { .. } => {
-                return Err("Resume requires an observed workflow submission.".into());
             }
             WorkflowWorkspaceCall::StopAgent { chat_id, turn_id } => {
                 let identity = context.control_identity();

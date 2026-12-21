@@ -657,7 +657,15 @@ pub struct ConfirmLinkRequest {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
+pub struct CheckpointRoute {
+    pub agent_id: String,
+    pub selection: garcon_contract::start_selection::ResolvedModelSelection,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct CheckpointCapture {
+    pub route: Box<CheckpointRoute>,
     pub executor_id: String,
     pub chat_id: String,
     pub view_id: String,

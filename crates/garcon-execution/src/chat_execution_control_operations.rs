@@ -158,10 +158,7 @@ type Control = StoredChatExecutionControlState;
 
 pub(crate) enum ControlAdmission {
     Ordinary,
-    Checked {
-        admission: crate::control_state::ScriptControlCheck,
-        workflow: Option<crate::workflow_control::WorkflowControlCheck>,
-    },
+    Checked(crate::control_state::ScriptControlCheck),
     ScriptReply(crate::control_state::ScriptControlCheck),
 }
 type ReserveTransition = fn(
@@ -676,10 +673,8 @@ impl ChatExecutionControlOperations {
     ) -> ExecutionOperationResult<EnqueuedControl> {
         self.exclusive(chat_id, || async {
             self.assert_chat_exists(chat_id)?;
-            if let ControlAdmission::Checked {
-                admission: guard, ..
-            }
-            | ControlAdmission::ScriptReply(guard) = &admission
+            if let ControlAdmission::Checked(guard) | ControlAdmission::ScriptReply(guard) =
+                &admission
             {
                 guard.check()?;
             }
@@ -689,18 +684,10 @@ impl ChatExecutionControlOperations {
             })?;
             if let TransitionOutcome::Ok { value } = &mut transition.outcome
                 && let Some(entry) = transition.next.control_entries.last_mut()
+                && let ControlAdmission::ScriptReply(guard) = admission
             {
-                match admission {
-                    ControlAdmission::ScriptReply(guard) => {
-                        value.script_guard = Some(guard.clone());
-                        entry.script_guard = Some(guard);
-                    }
-                    ControlAdmission::Checked { workflow, .. } => {
-                        value.workflow_guard = workflow.clone();
-                        entry.workflow_guard = workflow;
-                    }
-                    ControlAdmission::Ordinary => {}
-                }
+                value.script_guard = Some(guard.clone());
+                entry.script_guard = Some(guard);
             }
             let Committed { value, control, .. } =
                 self.commit_transition(chat_id, &current, transition)?;

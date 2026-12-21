@@ -751,6 +751,24 @@ fn definitions_and_budgets_map_field_for_field() {
 }
 
 #[test]
+fn run_detail_preserves_original_overrides_and_limit_after_budget_extension() {
+    let mut run = detail(summary(RunStatus::Completed, RunAttention::default()));
+    run.snapshot.target = serde_json::from_value(json!({
+        "executorId":"remote-a","agentId":"agent-a","projectPath":"/repo",
+        "projectSpec":{"kind":"project","executorId":"remote-b","projectPath":"/checkout"},
+        "modelSpec":{"kind":"model","executorId":"remote-b","agentId":"agent-b","model":"review",
+            "apiProviderId":"provider","modelEndpointId":"endpoint","thinkingMode":null}
+    }))
+    .unwrap();
+    let original = run.snapshot.target.clone();
+    run.summary.budget.launch_limit = 15;
+    let view = empty_page(run, &[]);
+    assert_eq!(view.launch_target, original);
+    assert_eq!(view.launch_budget.max_launches, 10);
+    assert_eq!(view.budget.max_launches, 15);
+}
+
+#[test]
 fn run_only_additions_require_literal_commands_and_fixed_targets() {
     let mut run = detail(summary(RunStatus::Active, RunAttention::default()));
     let actions = &mut run.snapshot.program.actions;
@@ -1215,6 +1233,15 @@ impl Live {
                 settlement: Settlement::Succeeded {
                     result: json!({ "text": text }),
                     checkpoint: Some(CheckpointCapture {
+                        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+                            agent_id: "claude".into(),
+                            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                                model: "synthetic-model".into(),
+                                api_provider_id: None,
+                                model_endpoint_id: None,
+                                model_protocol: None,
+                            },
+                        }),
                         executor_id: "remote-a".into(),
                         chat_id: format!("chat-{request}"),
                         view_id: "view-1".into(),

@@ -98,13 +98,13 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     fn literal_commands(&self, executor_id: &str, agent_id: &str) -> Option<Vec<String>> {
-        (executor_id == "local" && agent_id == "literal-a").then(|| vec!["bash".to_owned()])
+        (executor_id == "local" && agent_id == "shell").then(|| vec!["bash".to_owned()])
     }
 
     fn literal_agent(&self, executor_id: &str) -> Result<LiteralAgent, String> {
         if executor_id == "local" {
             Ok(LiteralAgent {
-                agent_id: "literal-a".into(),
+                agent_id: "shell".into(),
                 command_models: vec!["bash".into()],
             })
         } else {
@@ -115,7 +115,7 @@ impl LaunchContext for FakeLaunchContext {
     }
 
     async fn catalog(&self, executor_id: &str, agent_id: &str) -> Option<Value> {
-        if executor_id == "local" && agent_id == "literal-a" {
+        if executor_id == "local" && agent_id == "shell" {
             return Some(json!({"catalog": {
                 "agents": [{
                     "id": agent_id, "executionPolicy": "literal", "selectionLabel": "Mode",

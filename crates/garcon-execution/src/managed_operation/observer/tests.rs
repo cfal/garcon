@@ -282,6 +282,15 @@ async fn reports_the_exact_turn_text_signal_and_checkpoint() {
             ManagedTurnEvidence::AgentSucceeded {
                 text: "Draft ready.".into(),
                 checkpoint: ManagedCheckpoint {
+                    route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+                        agent_id: "test".into(),
+                        selection: garcon_contract::start_selection::ResolvedModelSelection {
+                            model: "model".into(),
+                            api_provider_id: None,
+                            model_endpoint_id: None,
+                            model_protocol: None,
+                        },
+                    }),
                     source: key(),
                     transcript_view_id: VIEW.into(),
                     ordinal: 3,
@@ -1369,6 +1378,69 @@ async fn steering_refuses_untracked_scripts_and_cannot_cancel_a_passive_reply() 
 }
 
 #[tokio::test]
+async fn shared_managed_reply_and_stop_are_scoped_to_one_chat_and_turn() {
+    run(async |fixture| {
+        let observer = &fixture.observer;
+        let other = ManagedTurnKey {
+            chat_id: ChatId::parse_str("1795810498302001").unwrap(),
+            ..key()
+        };
+        let unrelated = observer.watch(other.clone()).unwrap();
+        let sibling = observer
+            .watch_passive(ManagedTurnKey {
+                turn_id: OTHER_RUN.into(),
+                ..key()
+            })
+            .unwrap();
+        let mut managed = observer
+            .watch_turn(key(), ManagedSignalIntake::None)
+            .unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let mut steer = observer.observe_active(key()).unwrap();
+        assert_eq!(observer.for_chat(CHAT).len(), 2);
+        assert_eq!(observer.for_chat(&other.chat_id).len(), 1);
+        fixture.rows(vec![assistant("Draft")]);
+        let anchor = |chat: &str| {
+            observer
+                .exact(chat, RUN)
+                .unwrap()
+                .state
+                .borrow()
+                .anchor_ordinal
+        };
+        assert!(anchor(CHAT).is_some());
+        assert!(anchor(&other.chat_id).is_none());
+        let script = observer
+            .begin_script(CHAT, RUN, 1, &Default::default())
+            .unwrap();
+        fixture.end(RUN, finished(Some("Draft")));
+        fixture.ledger.drain_commit_notifications().await;
+        script.launch("linked").unwrap();
+        fixture.ledger.begin_run(CHAT, Some("linked")).unwrap();
+        assert_eq!(observer.stop_target(&other), other);
+        assert_eq!(observer.stop_target(&key()).turn_id, "linked");
+        observer.note_exact_stop(CHAT, "linked");
+        fixture.ledger.interrupt_run(CHAT).unwrap().unwrap();
+        fixture.ledger.drain_commit_notifications().await;
+        assert_eq!(
+            settle(&mut managed).await.1,
+            ManagedTurnEvidence::Interrupted
+        );
+        assert_eq!(settle(&mut steer).await.1, ManagedTurnEvidence::Interrupted);
+        assert!(sibling.events.is_empty());
+        assert!(unrelated.events.is_empty());
+        assert_eq!(observer.for_chat(CHAT).len(), 1);
+        assert!(observer.exact(CHAT, OTHER_RUN).is_some());
+        drop(sibling);
+        assert!(!observer.watches.borrow().contains_key(CHAT));
+        assert!(observer.exact(&other.chat_id, RUN).is_some());
+        drop(unrelated);
+        assert!(observer.watches.borrow().is_empty());
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn active_observers_share_capacity_and_release_it_on_drop() {
     run(async |fixture| {
         fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
@@ -1379,7 +1451,21 @@ async fn active_observers_share_capacity_and_release_it_on_drop() {
             fixture.observer.observe_active(key()),
             Err(ManagedWatchError::TooManyWatches)
         ));
+        let other = ManagedTurnKey {
+            chat_id: ChatId::parse_str("1795810498302001").unwrap(),
+            ..key()
+        };
+        assert!(matches!(
+            fixture.observer.watch_passive(other.clone()),
+            Err(ManagedWatchError::TooManyWatches)
+        ));
         subscribers.pop();
+        let other_watch = fixture.observer.watch_passive(other).unwrap();
+        assert!(matches!(
+            fixture.observer.observe_active(key()),
+            Err(ManagedWatchError::TooManyWatches)
+        ));
+        drop(other_watch);
         let mut remaining = fixture.observer.observe_active(key()).unwrap();
         drop(subscribers);
         fixture.end(RUN, AgentRunOutcome::Interrupted);

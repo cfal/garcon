@@ -484,7 +484,6 @@ pub fn enqueue_control_input(
     let entry = StoredControlInputEntry {
         id: (context.new_id)(),
         script_guard: None,
-        workflow_guard: None,
         input: input.clone(),
     };
     next.control_entries.push(entry.clone());

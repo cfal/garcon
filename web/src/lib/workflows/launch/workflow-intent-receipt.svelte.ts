@@ -66,6 +66,10 @@ export class WorkflowIntentReceipt<Intent> {
 		return current && this.#inFlight !== current.requestId ? current : null;
 	}
 
+	isRecorded(requestId: string): boolean {
+		return this.#current?.requestId === requestId;
+	}
+
 	matches(key: string | null): boolean {
 		return key !== null && this.pending?.key === key;
 	}

@@ -9,7 +9,7 @@
 	import type { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 	import type { ModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 	import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
-	import type { WorkflowAction, WorkflowRun, WorkflowRunDefaults, WorkflowSchema } from '$shared/workflow-types';
+	import type { WorkflowBudget, WorkflowTarget, WorkflowAction, WorkflowRun, WorkflowRunDefaults, WorkflowSchema } from '$shared/workflow-types';
 	import type { WorkflowPreparedRevision } from '$lib/workflows/definitions/workflow-definition-browser.svelte.js';
 	import type { WorkflowStartReceipt } from '$lib/workflows/launch/workflow-launch.svelte.js';
 	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
@@ -17,6 +17,8 @@
 
 	let {
 		previousInputs,
+		previousTarget,
+		previousBudget,
 		receipt,
 		revision,
 		name = 'Synthetic choice',
@@ -32,6 +34,8 @@
 		targetContext,
 	}: {
 		previousInputs?: JsonObject;
+		previousTarget?: WorkflowTarget;
+		previousBudget?: WorkflowBudget;
 		receipt: WorkflowStartReceipt;
 		revision: number;
 		name?: string;
@@ -109,4 +113,4 @@
 	}));
 </script>
 
-<WorkflowSavedLaunch {previousInputs} {prepared} {earlier} {onstarted} onclose={() => undefined} />
+<WorkflowSavedLaunch {previousInputs} {previousTarget} {previousBudget} {prepared} {earlier} {onstarted} onclose={() => undefined} />

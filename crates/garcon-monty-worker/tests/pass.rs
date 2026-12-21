@@ -1579,6 +1579,34 @@ fn workflow_ticket_comments_preserve_method_and_options() {
 }
 
 #[test]
+fn former_declaration_names_are_variables_without_builtin_calls() {
+    for name in ["shell", "agent", "user_decision"] {
+        let source = format!(
+            "async def run(wf, inputs):
+    async def review(branch):
+        {name} = await branch.run_shell('echo synthetic')
+        return await branch.get_turn({name})
+    return await wf.parallel({{'review': review}})
+workflow(name='w', run=run)"
+        );
+        let event = inspect("main.py", Bundle::from([("main.py".into(), source)]));
+        assert!(
+            matches!(&event, Event::Call { request } if request.line == 3),
+            "{name}: {event:?}"
+        );
+
+        let source = format!(
+            "step = {name}(name='old')\nasync def run(wf, inputs): pass\nworkflow(name='w', run=run)"
+        );
+        let event = inspect("main.py", Bundle::from([("main.py".into(), source)]));
+        assert!(
+            matches!(&event, Event::Failed { diagnostic } if diagnostic.code == DiagnosticCode::Syntax && diagnostic.line == 1),
+            "{name}: {event:?}"
+        );
+    }
+}
+
+#[test]
 fn direct_calls_require_inspectable_settings_even_when_unreachable() {
     for expr in [
         "run_shell(inputs['cmd'])",

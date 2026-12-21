@@ -319,6 +319,7 @@ pub(super) struct Dispatched {
     executor_id: Option<String>,
     project_path: String,
     checkpoint: Option<ManagedCheckpoint>,
+    fork_model: Option<String>,
     script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     fork_policy: Option<ManagedForkPermissionPolicy>,
     fence: ManagedAttemptFence,
@@ -663,6 +664,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: request.input.executor_id,
             project_path: request.input.project_path,
             checkpoint: None,
+            fork_model: None,
             script_profile: request.script_profile,
             fork_policy: None,
             fence: request.fence,
@@ -688,6 +690,7 @@ impl ManagedExecution for FakeManaged {
             executor_id: Some(request.executor_id),
             project_path: request.project_path,
             checkpoint: Some(request.checkpoint),
+            fork_model: request.settings.model,
             script_profile: request.script_profile,
             fork_policy: Some(request.permission_policy),
             fence: request.fence,
@@ -723,6 +726,15 @@ impl ManagedExecution for FakeManaged {
 
 fn checkpoint(turn: &ManagedTurnKey) -> ManagedCheckpoint {
     ManagedCheckpoint {
+        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+            agent_id: "claude".into(),
+            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                model: "synthetic-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+        }),
         source: turn.clone(),
         transcript_view_id: "view-a".into(),
         ordinal: 7,
@@ -1335,6 +1347,9 @@ fn each_review_pass_forks_the_exact_recorded_checkpoint() {
     on_local(async {
         let harness = Harness::open().await;
         harness.start(REVIEW, 4).await;
+        harness
+            .admission
+            .for_action("fix", launch(EXECUTOR, "review-model"));
         harness.driver.wake(RUN);
         harness.until_dispatched(1).await;
         let write = harness.managed.dispatched(0);
@@ -1353,6 +1368,7 @@ fn each_review_pass_forks_the_exact_recorded_checkpoint() {
         harness.until_dispatched(2).await;
         let fix = harness.managed.dispatched(1);
         assert_eq!(fix.checkpoint, Some(checkpoint(&write.turn)));
+        assert_eq!(fix.fork_model.as_deref(), Some("review-model"));
         assert_eq!(fix.executor_id.as_deref(), Some(EXECUTOR));
         assert_eq!(fix.project_path, "/synthetic/project");
         let fork_checks: Vec<Checked> = harness

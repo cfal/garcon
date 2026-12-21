@@ -88,6 +88,24 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     "CREATE INDEX workflow_timers_due ON workflow_pending_timers(due_at_ms, run_id, operation_id)",
 ];
 
+macro_rules! confirmed_link_trigger {
+    ($event:literal) => {
+        concat!(
+            "CREATE TRIGGER ",
+            $event,
+            " NEW.chat_confirmed=1 AND NEW.chat_id IS NOT NULL AND EXISTS(
+               SELECT 1 FROM workflow_operations WHERE run_id=NEW.run_id AND id=NEW.operation_id
+                 AND kind IN ('agent','start-agent','shell','fork','resume_agent'))
+             BEGIN
+               INSERT INTO confirmed_links(run_id,chat_id,newest,attempt_count)
+               VALUES (NEW.run_id,NEW.chat_id,NEW.sequence,1)
+               ON CONFLICT(run_id,chat_id) DO UPDATE SET
+                 newest=max(newest,excluded.newest),attempt_count=attempt_count+1;
+             END"
+        )
+    };
+}
+
 pub(super) const JOURNAL_SCHEMA: &[&str] = &[
     EXECUTION_STATE,
     "CREATE TABLE frozen_source (digest TEXT PRIMARY KEY, bundle_json TEXT NOT NULL) STRICT",
@@ -131,6 +149,16 @@ pub(super) const JOURNAL_SCHEMA: &[&str] = &[
        (NEW.executor_id IS NOT NULL AND (OLD.status='unknown' OR NEW.status='unknown'))
      BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
     WORKFLOW_ATTEMPTS_RUN,
+    "CREATE TABLE confirmed_links (
+       run_id TEXT NOT NULL,
+       chat_id TEXT NOT NULL,
+       newest INTEGER NOT NULL REFERENCES workflow_attempts(sequence),
+       attempt_count INTEGER NOT NULL CHECK (attempt_count>0),
+       PRIMARY KEY(run_id,chat_id)
+     ) WITHOUT ROWID, STRICT",
+    "CREATE INDEX confirmed_recent ON confirmed_links(run_id,newest DESC)",
+    confirmed_link_trigger!("inserted_link AFTER INSERT ON workflow_attempts WHEN"),
+    confirmed_link_trigger!("confirmed_link AFTER UPDATE OF chat_confirmed ON workflow_attempts WHEN OLD.chat_confirmed=0 AND"),
     WORKFLOW_ATTEMPTS_CLAIMED,
     WORKFLOW_ATTEMPTS_UNKNOWN,
     "CREATE TABLE workflow_checkpoints (
@@ -145,6 +173,7 @@ pub(super) const JOURNAL_SCHEMA: &[&str] = &[
   source_turn_id TEXT NOT NULL,
   anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),
   agent_ownership_epoch TEXT NOT NULL,
+  route TEXT NOT NULL,
   PRIMARY KEY (run_id, id),
   FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)
 ) WITHOUT ROWID, STRICT",

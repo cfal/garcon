@@ -81,7 +81,6 @@ const workspaceActions = new Map<string, () => string>([
 	['wf.checkpoint', m.workflow_workspace_capture_checkpoint],
 	['workspace:search_transcripts', m.workflow_workspace_search_transcripts],
 	['workspace:read_chat', m.workflow_workspace_read_chat],
-	['workspace:resume_agent', m.workflow_workspace_resume_agent],
 	[WORKFLOW_STOP_ACTION_ID, m.workflow_workspace_stop_agent],
 	['workspace:tickets.list', m.workflow_workspace_ticket_list],
 	['workspace:tickets.read', m.workflow_workspace_ticket_read],

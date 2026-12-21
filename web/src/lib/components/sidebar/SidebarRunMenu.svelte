@@ -91,6 +91,7 @@
 			if ((request.action === 'delete' || request.action === 'branch') && !canDelete) return false;
 		}
 		busy = true;
+		let refreshHistory = request !== 'pin';
 		try {
 			if (request === 'pin') await togglePinned(run.runId);
 			else {
@@ -116,11 +117,13 @@
 			}
 			return true;
 		} catch (error) {
+			refreshHistory = true;
+			if (request !== 'pin' && request.action === 'branch' && pending === request) pending = null;
 			notifications.error(error instanceof Error ? error.message : m.sidebar_run_error());
 			return false;
 		} finally {
 			busy = false;
-			controls.retry();
+			if (refreshHistory) controls.retry();
 		}
 	}
 </script>

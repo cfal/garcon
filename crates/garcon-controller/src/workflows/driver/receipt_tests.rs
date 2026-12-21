@@ -774,3 +774,71 @@ workflow(name="Refused start", run=run)
         harness.close().await;
     });
 }
+
+#[test]
+fn one_pass_records_three_parallel_settled_turns() {
+    use crate::workflows::driver::PassEnd;
+
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start(
+                r#"
+async def run(wf, inputs):
+    async def read(branch):
+        receipt = await branch.start_chat("Review.", name="submit")
+        return (await branch.get_turn(receipt, check=False))["status"]
+    return await wf.parallel({"a": read, "b": read, "c": read})
+
+workflow(name="Parallel reads", run=run)
+"#,
+                3,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("three waiting reads", |ops| {
+                ops.iter()
+                    .filter(|op| {
+                        op.kind == WorkflowOperationKind::GetTurn
+                            && op.status == WorkflowOperationStatus::Pending
+                    })
+                    .count()
+                    == 3
+            })
+            .await;
+        until("idle driver", || {
+            harness.driver.state.borrow().passes.is_empty()
+        })
+        .await;
+        let receipts: Vec<_> = harness
+            .attempts()
+            .await
+            .into_iter()
+            .filter_map(|attempt| attempt.receipt)
+            .collect();
+        assert_eq!(receipts.len(), 3);
+        for receipt in receipts {
+            let result = receipt.without_outcome(
+                garcon_contract::workflows::WorkflowTurnStatus::Interrupted,
+                Some("Stopped".into()),
+            );
+            harness
+                .journal
+                .save_turn(RUN.into(), receipt, result, None)
+                .await
+                .unwrap();
+        }
+        assert!(matches!(harness.driver.pass(RUN).await, PassEnd::Again));
+        let operations = harness.operations().await;
+        assert_eq!(
+            operations
+                .iter()
+                .filter(|op| op.kind == WorkflowOperationKind::GetTurn
+                    && op.status == WorkflowOperationStatus::Completed)
+                .count(),
+            3
+        );
+        harness.close().await;
+    });
+}

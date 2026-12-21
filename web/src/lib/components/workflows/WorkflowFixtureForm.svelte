@@ -14,6 +14,7 @@
 	import { convertFields, isWorkflowData } from '$lib/workflows/fields/workflow-field-values.js';
 	import { decodeWorkflowWorkspaceFixtureResult } from '$lib/api/workflow-decoders.js';
 	import { isSimulatedWorkflowChatId, isSimulatedWorkflowTurnId } from '$lib/workflows/simulation/workflow-simulated-chat-address.js';
+	import { createRandomId } from '$lib/utils/random-id.js';
 	import { copyToClipboard } from '$lib/utils/clipboard.js';
 	import { observationKind } from '$lib/workflows/simulation/workflow-scenario.svelte.js';
 	import * as m from '$lib/paraglide/messages.js';
@@ -84,7 +85,10 @@
 	);
 	const mock = untrack(() => {
 		const receipt = workspaceIntent?.receipt;
-		const suffix = operationId?.startsWith('sim/') ? operationId : 'sim/1';
+		const candidate = operationId ?? 'sim/1';
+		const suffix = isSimulatedWorkflowChatId(`sim:${candidate}:1`)
+			? candidate
+			: `sim/mock-${createRandomId()}`;
 		const identity = isWorkflowTurnReceipt(receipt) ? receipt : {
 			kind: turnKind, delivery: 'started', receiptId: `sim-receipt:${suffix}:1`,
 			chatId: workspaceIntent?.chat_id ?? workspaceIntent?.chatId ?? `sim:${suffix}:1`, turnId: `sim-turn:${suffix}:1`,

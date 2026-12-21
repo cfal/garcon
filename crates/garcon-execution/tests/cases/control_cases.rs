@@ -158,7 +158,6 @@ fn control(value: &Value) -> Result<StoredChatExecutionControlState, CaseError> 
             Ok(StoredControlInputEntry {
                 id: typed(&entry["id"])?,
                 script_guard: None,
-                workflow_guard: None,
                 input: control_input(entry)?,
             })
         })?,

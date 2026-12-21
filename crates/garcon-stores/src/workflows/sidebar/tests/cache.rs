@@ -17,6 +17,16 @@ use super::super::super::{
 use super::super::{HISTORY_PAGE_SIZE, MAX_CACHED_RUNS, SidebarCache, history_page};
 use super::{cached_first_page, first_page};
 
+impl SidebarCache {
+    pub(in crate::workflows) fn cached_run_count(&self, revision: u64) -> usize {
+        if self.revision == Some(revision) {
+            self.entries.len()
+        } else {
+            0
+        }
+    }
+}
+
 struct AttemptSpec<'a> {
     run_id: &'a str,
     operation_id: &'a str,
@@ -554,24 +564,11 @@ fn cache_tracks_new_and_archived_runs() {
 
 #[test]
 fn history_pages_reuse_links_and_refresh_only_the_changed_run() {
-    let mut db = super::database();
+    let db = super::database();
     for index in 0..300 {
         super::insert_simple(&db, &format!("run-{index:03}"), "completed", "t0", false);
     }
     super::project_runs(&db).unwrap();
-    let reads = Arc::new(AtomicUsize::new(0));
-    let observed = Arc::clone(&reads);
-    db.trace_v2(
-        TraceEventCodes::SQLITE_TRACE_STMT,
-        Some(move |event: TraceEvent<'_>| {
-            if let TraceEvent::Stmt(_, sql) = event
-                && sql.starts_with("SELECT links_json,unresolved FROM workflow_runs")
-            {
-                observed.fetch_add(1, Ordering::Relaxed);
-            }
-        }),
-    )
-    .unwrap();
     let signal = CancellationToken::new();
     let mut cache = SidebarCache::default();
     let first = history_page(&db, &signal, &mut cache, 0).unwrap();
@@ -580,13 +577,16 @@ fn history_pages_reuse_links_and_refresh_only_the_changed_run() {
     let second = history_page(&db, &signal, &mut cache, HISTORY_PAGE_SIZE).unwrap();
     assert_eq!(second.runs.len(), 300 - HISTORY_PAGE_SIZE);
     assert!(!second.has_more_terminal);
-    assert_eq!(reads.swap(0, Ordering::Relaxed), 300);
+    db.execute(
+        "UPDATE workflow_runs SET links_json='invalid' WHERE id IN ('run-001','run-299')",
+        [],
+    )
+    .unwrap();
     assert_eq!(history_page(&db, &signal, &mut cache, 0).unwrap(), first);
     assert_eq!(
         history_page(&db, &signal, &mut cache, HISTORY_PAGE_SIZE).unwrap(),
         second
     );
-    assert_eq!(reads.load(Ordering::Relaxed), 0);
 
     super::insert_operation(&db, "run-000", "op", 1, "agent", "completed");
     insert_confirmed_attempt(&db, "run-000", "op", 1, "succeeded", "chat");
@@ -600,7 +600,49 @@ fn history_pages_reuse_links_and_refresh_only_the_changed_run() {
             .runs,
         second.runs
     );
-    assert_eq!(reads.load(Ordering::Relaxed), 1);
+}
+
+#[test]
+fn history_reads_one_revision_and_one_page_at_every_depth() {
+    let mut db = super::database();
+    for index in 0..=MAX_CACHED_RUNS + HISTORY_PAGE_SIZE {
+        super::insert_simple(&db, &format!("run-{index:03}"), "completed", "t0", false);
+    }
+    super::project_runs(&db).unwrap();
+    db.execute(
+        "UPDATE workflow_runs SET links_json='invalid' WHERE id=?",
+        [format!("run-{:03}", MAX_CACHED_RUNS + HISTORY_PAGE_SIZE)],
+    )
+    .unwrap();
+    let reads = Arc::new(AtomicUsize::new(0));
+    let observed = Arc::clone(&reads);
+    db.trace_v2(
+        TraceEventCodes::SQLITE_TRACE_STMT,
+        Some(move |event: TraceEvent<'_>| {
+            if let TraceEvent::Stmt(_, _) = event {
+                observed.fetch_add(1, Ordering::Relaxed);
+            }
+        }),
+    )
+    .unwrap();
+    let signal = CancellationToken::new();
+    let mut cache = SidebarCache::default();
+    for offset in [0, HISTORY_PAGE_SIZE, MAX_CACHED_RUNS, MAX_CACHED_RUNS, 0] {
+        let page = history_page(&db, &signal, &mut cache, offset).unwrap();
+        assert_eq!(reads.swap(0, Ordering::Relaxed), 2, "offset {offset}");
+        assert_eq!(page.runs.len(), HISTORY_PAGE_SIZE);
+        assert_eq!(page.runs[0].run_id, format!("run-{offset:03}"));
+        assert!(page.has_more_terminal);
+    }
+    assert!(
+        history_page(
+            &db,
+            &signal,
+            &mut cache,
+            MAX_CACHED_RUNS + HISTORY_PAGE_SIZE
+        )
+        .is_err()
+    );
 }
 
 #[test]
@@ -737,7 +779,7 @@ fn cancellation_leaves_cache_unchanged() {
     let (result, matched) = cancel_cached_on_sql_statement(
         &mut db,
         &mut cache,
-        "SELECT summary_json FROM workflow_runs",
+        "SELECT revision FROM workflow_meta",
         &attempt_signal,
     );
     assert!(matched);
@@ -772,7 +814,7 @@ fn cancellation_leaves_cache_unchanged() {
     let (result, matched) = cancel_cached_on_sql_statement(
         &mut db,
         &mut cache,
-        "SELECT links_json,unresolved FROM workflow_runs",
+        "SELECT summary_json,links_json,unresolved FROM workflow_runs",
         &link_signal,
     );
     assert!(matched);

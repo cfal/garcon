@@ -120,7 +120,6 @@ export type WorkflowWorkspaceResult = {
       messages: { ordinal: number; message: ChatMessage }[];
       truncated: boolean;
     } }
-  | { kind: 'resumeAgent'; chatId: string; turnId?: string; uncertain: boolean }
   | { kind: 'stopAgent'; chatId: string; turnId?: string; outcome: WorkflowStopOutcome }
   | { kind: 'ticketRead'; reply:
       | { kind: 'list'; data: TicketPage }
@@ -467,6 +466,8 @@ export interface WorkflowSidebarResponse {
   hasMoreTerminal: boolean;
 }
 export interface WorkflowRunDetail extends WorkflowRunResponse {
+  launchTarget: WorkflowTarget;
+  launchBudget: WorkflowBudget;
   diagnostic?: WorkflowDiagnostic;
   inputs: JsonObject;
   budget: { launchesUsed: number; maxLaunches: number };

@@ -10,6 +10,7 @@ use garcon_base::{
 };
 use garcon_chats::store::ChatRegistry;
 use garcon_contract::{
+    chat_id::ChatId,
     chat_types::{ChatMessage, CommandOutputChannel},
     command_output::{CommandCapture, CommandOutcome, CommandOutcomeKind},
     executors::effective_executor_id,
@@ -196,7 +197,7 @@ impl Watch {
             self.cancel_scripts();
         }
         if let Some(observer) = self.observer.upgrade() {
-            observer.watches.borrow_mut().remove(&self.key);
+            observer.remove_watch(self);
             for signal in pending.into_values() {
                 observer.record_signal_terminal(
                     &signal.occurrence,
@@ -214,7 +215,7 @@ impl Watch {
 pub struct ManagedTurnObserver {
     chats: Rc<ChatRegistry>,
     ledger: Rc<TranscriptLedgerService>,
-    watches: RefCell<HashMap<ManagedTurnKey, Rc<Watch>>>,
+    watches: RefCell<HashMap<ChatId, Vec<Rc<Watch>>>>,
     untracked_scripts: RefCell<HashMap<ManagedTurnKey, usize>>,
     binding: RefCell<Option<Subscription>>,
     closed: Cell<bool>,
@@ -271,13 +272,7 @@ impl Drop for ManagedTurnWatch {
             {
                 return;
             }
-            let mut watches = observer.watches.borrow_mut();
-            if watches
-                .get(&watch.key)
-                .is_some_and(|current| Rc::ptr_eq(current, &watch))
-            {
-                watches.remove(&watch.key);
-            }
+            observer.remove_watch(&watch);
         }
     }
 }
@@ -310,7 +305,7 @@ impl ManagedTurnObserver {
             .watches
             .borrow_mut()
             .drain()
-            .map(|(_, watch)| watch)
+            .flat_map(|(_, watches)| watches)
             .collect();
         for watch in watches {
             watch.settle(ManagedTurnEvidence::Unknown {
@@ -369,22 +364,20 @@ impl ManagedTurnObserver {
         let mut watches = self.watches.borrow_mut();
         if watches
             .values()
+            .flatten()
             .map(|w| w.events.borrow().iter().filter(|s| !s.is_closed()).count())
             .sum::<usize>()
             >= MAX_PENDING_WATCHES
         {
             return Err(ManagedWatchError::TooManyWatches);
         }
+        let chat = watches.entry(key.chat_id.clone()).or_default();
         let active = observation == Observation::Steering;
         let (intake, passive) = match observation {
             Observation::Managed(intake) => (intake, false),
             _ => (ManagedSignalIntake::None, true),
         };
-        if active
-            && let Some(watch) = watches
-                .values()
-                .find(|w| w.key.chat_id == key.chat_id && w.owns(&key.turn_id))
-        {
+        if active && let Some(watch) = chat.iter().find(|w| w.owns(&key.turn_id)) {
             let (sender, events) = mpsc::unbounded_channel();
             let mut subscribers = watch.events.borrow_mut();
             let mut first = true;
@@ -398,12 +391,9 @@ impl ManagedTurnObserver {
                 finished: false,
             });
         }
-        if watches.contains_key(&key)
-            || (!passive
-                && watches.values().any(|w| {
-                    matches!(w.observation, Observation::Managed(_)) && w.key.chat_id == key.chat_id
-                }))
-        {
+        if chat.iter().any(|watch| {
+            watch.key == key || (!passive && matches!(watch.observation, Observation::Managed(_)))
+        }) {
             return Err(ManagedWatchError::AlreadyWatched {
                 chat_id: key.chat_id.to_string(),
             });
@@ -431,7 +421,7 @@ impl ManagedTurnObserver {
                 },
             )),
         });
-        watches.insert(key.clone(), watch.clone());
+        chat.push(watch.clone());
         Ok(ManagedTurnWatch {
             key,
             events: receiver,
@@ -484,20 +474,32 @@ impl ManagedTurnObserver {
         })
     }
 
-    pub(crate) fn pending(&self, chat_id: &str) -> Option<Rc<Watch>> {
+    fn remove_watch(&self, watch: &Watch) {
+        let mut watches = self.watches.borrow_mut();
+        let Some(chat) = watches.get_mut(&watch.key.chat_id) else {
+            return;
+        };
+        chat.retain(|current| !std::ptr::eq(current.as_ref(), watch));
+        if chat.is_empty() {
+            watches.remove(&watch.key.chat_id);
+        }
+    }
+
+    fn find_watch(&self, chat_id: &str, matches: impl Fn(&Watch) -> bool) -> Option<Rc<Watch>> {
         self.watches
             .borrow()
-            .values()
-            .find(|watch| watch.key.chat_id.as_str() == chat_id && watch.blocks_handoff())
+            .get(chat_id)?
+            .iter()
+            .find(|watch| matches(watch))
             .cloned()
     }
 
+    pub(crate) fn pending(&self, chat_id: &str) -> Option<Rc<Watch>> {
+        self.find_watch(chat_id, Watch::blocks_handoff)
+    }
+
     fn exact(&self, chat_id: &str, run_id: &str) -> Option<Rc<Watch>> {
-        self.watches
-            .borrow()
-            .values()
-            .find(|watch| watch.key.chat_id.as_str() == chat_id && watch.owns(run_id))
-            .cloned()
+        self.find_watch(chat_id, |watch| watch.owns(run_id))
     }
 
     pub(crate) fn note_exact_stop(&self, chat: &str, run: &str) {
@@ -732,12 +734,7 @@ impl ManagedTurnObserver {
     }
 
     fn for_chat(&self, chat: &str) -> Vec<Rc<Watch>> {
-        self.watches
-            .borrow()
-            .values()
-            .filter(|w| w.key.chat_id.as_str() == chat)
-            .cloned()
-            .collect()
+        self.watches.borrow().get(chat).cloned().unwrap_or_default()
     }
 
     fn transcript_committed(&self, event: &TranscriptCommitEvent) {
@@ -772,16 +769,13 @@ impl ManagedTurnObserver {
                 ..
             } => {
                 if let Some(watch) = self.exact(chat_id, run_id) {
-                    let epoch = self
-                        .chats
-                        .get_chat(chat_id)
-                        .map(|entry| entry.agent_ownership_epoch);
+                    let chat = self.chats.get_chat(chat_id);
                     let evidence = settle_evidence(
                         &watch,
                         view_id.as_str(),
                         row,
                         final_response.as_ref(),
-                        epoch,
+                        chat.as_ref(),
                     );
                     if matches!(
                         evidence,
@@ -931,7 +925,7 @@ fn settle_evidence(
     view_id: &str,
     row: &LedgerRow,
     final_response: Option<&AgentFinalResponse>,
-    epoch: Option<String>,
+    chat: Option<&garcon_chats::registry_contracts::ChatRegistryEntry>,
 ) -> ManagedTurnEvidence {
     let state = watch.state.borrow();
     let LedgerRowData::RunEnded {
@@ -1000,7 +994,7 @@ fn settle_evidence(
                     reason: ManagedUnknownReason::ResultTooLarge,
                 };
             }
-            let (Some(anchor), Some(epoch)) = (state.anchor_ordinal, epoch) else {
+            let (Some(anchor), Some(chat)) = (state.anchor_ordinal, chat) else {
                 return ManagedTurnEvidence::AgentText { text: text.clone() };
             };
             ManagedTurnEvidence::AgentSucceeded {
@@ -1010,7 +1004,8 @@ fn settle_evidence(
                     transcript_view_id: view_id.to_owned(),
                     ordinal: row.ordinal,
                     anchor_ordinal: anchor,
-                    agent_ownership_epoch: epoch,
+                    agent_ownership_epoch: chat.agent_ownership_epoch.clone(),
+                    route: Box::new(super::checkpoint_route(chat)),
                 },
             }
         }

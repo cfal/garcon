@@ -309,7 +309,10 @@ export class WorkflowRunSession {
 		const detail = this.detail;
 		if (this.#load || detail?.run.archived) return;
 		const settling =
-			detail !== null && (detail.outstanding.claimedAttempts > 0 || this.unresolvedUnknownAttempts > 0);
+			detail !== null &&
+			(detail.outstanding.claimedAttempts > 0 ||
+				this.unresolvedUnknownAttempts > 0 ||
+				(detail.run.status === 'stopped' && !detail.outstanding.canArchive));
 		if (detail && !this.active && !this.traceStale && !settling) return;
 		void this.refresh();
 	}

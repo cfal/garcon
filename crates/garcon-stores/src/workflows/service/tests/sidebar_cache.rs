@@ -605,12 +605,16 @@ fn sidebar_cache_survives_noop_rollback_and_cancelled_reads() {
     });
 }
 
-async fn assert_run_scans(harness: &Harness, expected: usize) -> SidebarSnapshot {
-    let scans = harness.journal.trace_sidebar_scans().await;
+async fn assert_sidebar_misses(harness: &Harness, expected: usize) -> SidebarSnapshot {
+    let cached = harness.journal.cached_sidebar_run_count().await;
     let snapshot = sidebar(harness).await;
     assert_eq!(snapshot.revision, harness.journal.revision());
     assert_eq!(snapshot.runs.len(), 2);
-    assert_eq!(scans.load(Ordering::Relaxed), expected);
+    assert_eq!(cached + expected, snapshot.runs.len());
+    assert_eq!(
+        harness.journal.cached_sidebar_run_count().await,
+        snapshot.runs.len()
+    );
     snapshot
 }
 
@@ -621,7 +625,7 @@ fn definition_and_receipt_commits_advance_revision_without_rescanning_runs() {
     harness.block(async {
         start(&harness, RUN_A, 1).await;
         start(&harness, RUN_B, 1).await;
-        assert_run_scans(&harness, 2).await;
+        assert_sidebar_misses(&harness, 2).await;
         let journal = &harness.journal;
         let warm = journal.revision();
         journal
@@ -635,7 +639,7 @@ fn definition_and_receipt_commits_advance_revision_without_rescanning_runs() {
             .await
             .unwrap();
         assert_eq!(journal.revision(), warm + 1);
-        assert_run_scans(&harness, 0).await;
+        assert_sidebar_misses(&harness, 0).await;
         journal
             .delete_definition(DeleteDefinitionRequest {
                 receipt: receipt("delete"),
@@ -645,7 +649,7 @@ fn definition_and_receipt_commits_advance_revision_without_rescanning_runs() {
             .await
             .unwrap();
         assert_eq!(journal.revision(), warm + 2);
-        assert_run_scans(&harness, 0).await;
+        assert_sidebar_misses(&harness, 0).await;
         let closed = journal
             .close_triggered_start(
                 receipt("close"),
@@ -660,13 +664,13 @@ fn definition_and_receipt_commits_advance_revision_without_rescanning_runs() {
             .unwrap();
         assert!(closed.is_none());
         assert_eq!(journal.revision(), warm + 3);
-        assert_run_scans(&harness, 0).await;
+        assert_sidebar_misses(&harness, 0).await;
 
         let agent = operation(RUN_A, 0, "research", WorkflowOperationKind::Agent);
         commit(&harness, RUN_A, vec![agent.clone()]).await;
-        assert_run_scans(&harness, 1).await;
+        assert_sidebar_misses(&harness, 1).await;
         claim(&harness, RUN_A, &agent.id, "chat-a").await;
-        assert_run_scans(&harness, 1).await;
+        assert_sidebar_misses(&harness, 1).await;
     });
 }
 
@@ -677,7 +681,7 @@ fn ambiguous_writes_and_discontinuous_neutral_commits_reset_warm_entries() {
     harness.block(async {
         start(&harness, RUN_A, 1).await;
         start(&harness, RUN_B, 1).await;
-        assert_run_scans(&harness, 2).await;
+        assert_sidebar_misses(&harness, 2).await;
         let journal = &harness.journal;
         for (ids, expected) in [
             (vec![RUN_A, RUN_A], 1),
@@ -697,7 +701,7 @@ fn ambiguous_writes_and_discontinuous_neutral_commits_reset_warm_entries() {
                 })
                 .await
                 .unwrap();
-            assert_run_scans(&harness, expected).await;
+            assert_sidebar_misses(&harness, expected).await;
         }
         let revision = journal.revision();
         for previous in [revision - 2, revision, revision + 1] {
@@ -709,13 +713,13 @@ fn ambiguous_writes_and_discontinuous_neutral_commits_reset_warm_entries() {
                 })
                 .await
                 .unwrap();
-            assert_run_scans(&harness, 2).await;
+            assert_sidebar_misses(&harness, 2).await;
         }
     });
 }
 
 async fn assert_signal_refresh(harness: &Harness, before: &SidebarSnapshot) -> SidebarSnapshot {
-    let after = assert_run_scans(harness, 0).await;
+    let after = assert_sidebar_misses(harness, 0).await;
     assert_eq!(after.revision, before.revision + 1);
     let mut expected = find(before, RUN_A).clone();
     let current = find(&after, RUN_A);
@@ -774,7 +778,7 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
             .unwrap();
         let attempt = claim(&harness, RUN_A, &agent.id, "chat-a").await;
         confirm(&harness, RUN_A, &agent.id, attempt, "chat-a").await;
-        let warm = assert_run_scans(&harness, 2).await;
+        let warm = assert_sidebar_misses(&harness, 2).await;
         assert_eq!(find(&warm, RUN_A).attention.running, 1);
         assert_eq!(find(&warm, RUN_A).links.len(), 1);
 
@@ -818,6 +822,16 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
                     settlement: Settlement::Succeeded {
                         result: json!({"text": "done"}),
                         checkpoint: Some(CheckpointCapture {
+                            route: Box::new(crate::workflows::records::CheckpointRoute {
+                                agent_id: "claude".into(),
+                                selection:
+                                    garcon_contract::start_selection::ResolvedModelSelection {
+                                        model: "synthetic-model".into(),
+                                        api_provider_id: None,
+                                        model_endpoint_id: None,
+                                        model_protocol: None,
+                                    },
+                            }),
                             executor_id: "remote-a".into(),
                             chat_id: "chat-a".into(),
                             view_id: "view-1".into(),
@@ -831,7 +845,7 @@ fn signals_and_intake_refresh_run_metadata_without_rescanning_details() {
             })
             .await
             .unwrap();
-        let settled = assert_run_scans(&harness, 1).await;
+        let settled = assert_sidebar_misses(&harness, 1).await;
         assert_eq!(settled.revision, batch.revision + 1);
         assert_eq!(find(&settled, RUN_A).attention.running, 0);
 

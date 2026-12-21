@@ -21,7 +21,8 @@ import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { startScriptedPiTestEnvironment, scriptedPiStartRequest } from '../../support/scripted-pi.js';
 import { startScriptedOpenCodeTestEnvironment, scriptedOpenCodeStartRequest, openCodeNativeSession, readOpenCodeSessionRows } from '../../support/scripted-opencode.js';
-import { witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
+import { executionBackend } from '../../support/execution-backend.js';
+import { witnessPiResultBeforeSettlement, witnessPiScheduleResult } from '../../support/pi-schedule-result-witness.js';
 import { PI_SCHEDULE_RESULT_TITLE, SERVER_TITLE_PLATFORM_LIMITS } from '../../support/server-suite-inventory.js';
 
 type StartInput = { chatId: string; projectPath: string; command: string };
@@ -494,6 +495,11 @@ export default function (pi) {
 
   (process.platform === SERVER_TITLE_PLATFORM_LIMITS[PI_SCHEDULE_RESULT_TITLE].platform ? test : test.skip)(
     PI_SCHEDULE_RESULT_TITLE, witnessPiScheduleResult, 120_000,
+  );
+
+  (process.platform === 'linux' && executionBackend() !== 'local' ? test : test.skip)(
+    'Pi queues a legacy schedule reply after final text and delivers it once on the next turn',
+    witnessPiResultBeforeSettlement, 120_000,
   );
 
   (process.platform === 'linux' ? test : test.skip)('opencode accepts a schedule and consumes its result at an active tool boundary', async () => {

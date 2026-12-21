@@ -122,14 +122,10 @@ async fn prompted_dispatch_follows_the_registered_child_after_parent_edits() {
                     .unwrap();
                 let admitted = admission.fork_dispatch_fence.unwrap();
                 admitted.check().unwrap();
-                RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap();
+                RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
                 fork.registry.update_chat(&target, change).unwrap();
                 assert_eq!(admitted.check().unwrap_err().status, 409);
-                let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                    .await
-                    .unwrap_err();
+                let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
                 assert_eq!(
                     error.downcast_ref::<DomainError>().unwrap().code,
                     ErrorCode::STALE_TRANSCRIPT_VIEW
@@ -340,9 +336,8 @@ mod browser_run {
         );
     }
 
-    #[tokio::test]
-    async fn direct_run_rechecks_the_approved_revision_after_project_resolution_and_before_dispatch()
-     {
+    #[test]
+    fn direct_run_rechecks_the_approved_revision_after_project_resolution_and_before_dispatch() {
         let live = Rc::new(RefCell::new(approved()));
         let read = live.clone();
         let guard = RunDispatchFence::direct(approved(), move || Ok(read.borrow().clone()));
@@ -357,18 +352,14 @@ mod browser_run {
         guard.check_mode(PermissionMode::ManualBypass).unwrap();
         assert!(guard.check_mode(PermissionMode::Default).is_err());
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().target.provider_revision = Some(8);
         assert_eq!(
             guard.check_project("/project").unwrap_err().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
         );
         assert!(commit.check().is_err());
-        let error = RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap_err();
+        let error = RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap_err();
         assert_eq!(
             error.downcast_ref::<DomainError>().unwrap().code,
             ErrorCode::STALE_CHAT_OWNERSHIP
@@ -378,8 +369,8 @@ mod browser_run {
         assert!(commit.check().is_err());
     }
 
-    #[tokio::test]
-    async fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
+    #[test]
+    fn switched_run_requires_the_decided_epoch_and_original_target_after_admission() {
         let mut decision = approved();
         decision.source.executor_id = "previous".into();
         let mut installed = decision.clone();
@@ -398,9 +389,7 @@ mod browser_run {
         guard.bind_epoch("installed");
         guard.check_project("/project").unwrap();
         commit.check().unwrap();
-        RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-            .await
-            .unwrap();
+        RegisteredTurnRunner::assert_dispatch_admission(&options).unwrap();
         live.borrow_mut().agent_ownership_epoch = "replacement".into();
         assert!(commit.check().is_err());
         live.borrow_mut().agent_ownership_epoch = "installed".into();
@@ -408,10 +397,6 @@ mod browser_run {
         live.borrow_mut().target.provider_revision = Some(8);
         assert!(guard.check_project("/project").is_err());
         assert!(commit.check().is_err());
-        assert!(
-            RegisteredTurnRunner::wait_for_dispatch_admission(&options)
-                .await
-                .is_err()
-        );
+        assert!(RegisteredTurnRunner::assert_dispatch_admission(&options).is_err());
     }
 }

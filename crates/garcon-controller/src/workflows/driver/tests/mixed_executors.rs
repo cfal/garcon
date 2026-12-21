@@ -401,3 +401,124 @@ workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
         harness.close().await;
     });
 }
+
+#[test]
+fn missing_dynamic_project_leaves_sibling_question_and_launch_active() {
+    on_local(async {
+        let source = r#"
+async def run(wf, inputs):
+    async def missing(branch):
+        return (await branch.run_shell_blocking("pwd", name="inspect", project=inputs["folder"]))["exit_code"]
+    async def review(branch):
+        answer = await branch.ask("Continue?", name="choose", choices=[{"id":"yes"}, {"id":"no"}])
+        if answer["choice"] == "yes":
+            return (await branch.start_chat_blocking("Review.", name="reviewer"))["text"]
+        return "Skipped"
+    return await wf.parallel({"missing": missing, "review": review})
+
+workflow(name="Independent", inputs={"folder":{"type":"project", "allow_new":True}}, run=run)
+"#;
+        let context = Rc::new(FakeLaunchContext::new());
+        context.folders.borrow_mut().insert(
+            (EXECUTOR.into(), "/missing".into()),
+            Err("not-found".into()),
+        );
+        let project = garcon_contract::workflows::WorkflowProjectSpec {
+            executor_id: EXECUTOR.into(),
+            project_path: "/missing".into(),
+        };
+        let inputs = WorkflowData::from([("folder".into(), json!(project))]);
+        let (harness, _) = start_with_admission(context.clone(), source, 3, inputs).await;
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("refused shell", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|a| a.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert!(attempts[0].receipt.is_none());
+        assert!(
+            attempts[0]
+                .reason
+                .as_deref()
+                .is_some_and(|reason| reason.contains("/missing") && reason.contains("not-found"))
+        );
+        assert_eq!(harness.managed.count(), 0);
+        let ops = harness
+            .until_operations("sibling question", |ops| pending_decisions(ops).len() == 1)
+            .await;
+        assert_eq!(harness.run().await.summary.status, RunStatus::Active);
+        harness
+            .decide(&pending_decisions(&ops)[0].id, "yes", WorkflowData::new())
+            .await;
+        harness.until_dispatched(1).await;
+        let reviewer = harness.managed.dispatched(0);
+        assert_eq!(reviewer.command, "Review.");
+        harness.managed.succeed(&reviewer.turn, "Done.");
+        harness
+            .until_operations("review completion", |ops| {
+                ops.iter().any(|op| {
+                    op.action_id == "reviewer" && op.status == WorkflowOperationStatus::Completed
+                })
+            })
+            .await;
+        assert_eq!(harness.attempts().await.len(), 2);
+        assert_eq!(harness.managed.count(), 1);
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.attention.failed, 1);
+        assert_eq!(run.summary.budget.launches_used, 2);
+        context.folders.borrow_mut().clear();
+        harness
+            .journal
+            .retry(RetryRequest {
+                receipt: receipt("retry-project"),
+                run_id: RUN.into(),
+                operation_id: attempts[0].operation_id.clone(),
+                attempt: 1,
+            })
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
+        harness.until_dispatched(2).await;
+        let shell = harness.managed.dispatched(1);
+        assert_eq!(shell.command, "pwd");
+        assert_eq!(shell.project_path, "/missing");
+        assert_eq!(shell.agent_id.as_deref(), Some("shell"));
+        harness
+            .until_attempts("confirmed Shell retry", |records| {
+                records.iter().any(|record| {
+                    record.operation_id == attempts[0].operation_id
+                        && record.number == 2
+                        && record
+                            .receipt
+                            .as_ref()
+                            .is_some_and(|receipt| receipt.turn_id == shell.turn.turn_id)
+                })
+            })
+            .await;
+        harness.managed.emit(
+            &shell.turn,
+            ManagedTurnEvent::Settled {
+                evidence: ManagedTurnEvidence::CommandSettled {
+                    outcome: ManagedCommandOutcome {
+                        exit_code: Some(0),
+                        signal: None,
+                        capture: CommandCapture::Complete,
+                        stdout: "/missing".into(),
+                        stderr: String::new(),
+                    },
+                },
+            },
+        );
+        let run = harness
+            .until_run("completion after explicit retry", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(run.summary.budget.launches_used, 3);
+        assert_eq!(harness.managed.count(), 2);
+        harness.close().await;
+    });
+}

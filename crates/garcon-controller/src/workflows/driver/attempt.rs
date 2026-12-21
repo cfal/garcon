@@ -13,7 +13,8 @@ use garcon_execution::managed_operation::{
 use garcon_stores::workflows::{
     errors::WorkflowStoreErrorKind,
     records::{
-        AttemptRef, AttemptReservation, BudgetProbe, CheckpointCapture, ClaimOutcome, ClaimRequest,
+        AttemptRef, AttemptReservation, AttemptStatus, BudgetProbe, CheckpointCapture,
+        ClaimOutcome, ClaimRequest,
     },
 };
 use tokio_util::sync::CancellationToken;
@@ -178,23 +179,38 @@ impl WorkflowDriver {
         if attempt.number == 1 {
             return Ok(());
         }
-        let original = self
+        let unavailable = "The original launch settings could not be verified.";
+        let history = self
             .deps
             .journal
             .operation(attempt.run_id.clone(), attempt.operation_id.clone())
             .await
             .ok()
             .flatten()
-            .and_then(|operation| {
-                operation
-                    .attempts
-                    .into_iter()
-                    .find(|record| record.number == 1)
-            })
-            .and_then(|record| record.resolved_settings)
-            .ok_or("The original launch settings could not be verified.")?;
-        if &original != settings {
-            return Err("The retry destination or permissions differ from the original launch.");
+            .ok_or(unavailable)?
+            .attempts;
+        let (claimed, prior) = history.split_last().ok_or(unavailable)?;
+        if claimed.number != attempt.number
+            || history.len() != attempt.number as usize
+            || claimed.reservation.as_ref() != Some(&attempt.reservation)
+        {
+            return Err(unavailable);
+        }
+        let mut pinned = false;
+        for record in prior {
+            if record.status != AttemptStatus::Failed {
+                return Err(unavailable);
+            }
+            if let Some(original) = &record.resolved_settings {
+                if original != settings {
+                    return Err(
+                        "The retry destination or permissions differ from the original launch.",
+                    );
+                }
+                pinned = true;
+            } else if record.receipt.is_some() || (!pinned && record.reservation.is_some()) {
+                return Err(unavailable);
+            }
         }
         Ok(())
     }

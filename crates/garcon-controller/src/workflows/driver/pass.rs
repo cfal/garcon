@@ -36,6 +36,7 @@ pub(super) const MAX_PREPARED_PER_PASS: usize = 64;
 enum PrepareError {
     PlanUnavailable,
     InvocationUnavailable(String),
+    InvocationRefused(String),
     Unavailable(String),
     Blocked(WorkflowDiagnostic),
 }
@@ -281,6 +282,7 @@ impl WorkflowDriver {
         if self.sealed() {
             return PassEnd::Done;
         }
+        let mut recorded_turn = false;
         for (id, data) in pending
             .iter()
             .filter(|op| op.kind == WorkflowOperationKind::GetTurn)
@@ -292,9 +294,17 @@ impl WorkflowDriver {
                     .map(|op| (&op.id, &op.data)),
             )
         {
-            if let Some(end) = self.read_turn(run_id, version, id, data).await {
-                return end;
+            if self.sealed() {
+                return PassEnd::Done;
             }
+            match self.read_turn(run_id, version, id, data).await {
+                Some(PassEnd::Again) => recorded_turn = true,
+                Some(end) => return end,
+                None => {}
+            }
+        }
+        if recorded_turn {
+            return PassEnd::Again;
         }
         let workspace = pending
             .iter()
@@ -497,6 +507,20 @@ impl WorkflowDriver {
                 Err(PrepareError::Unavailable(executor)) => {
                     waiting.insert(executor);
                 }
+                Err(PrepareError::InvocationRefused(reason)) => {
+                    if self.sealed() {
+                        return PassEnd::Done;
+                    }
+                    return match self
+                        .deps
+                        .journal
+                        .refuse_launch(run.run_id.clone(), id, super::bounded(&reason))
+                        .await
+                    {
+                        Ok(()) => PassEnd::Again,
+                        Err(error) => self.commit_refused(&run.run_id, run.version, &error).await,
+                    };
+                }
                 Err(PrepareError::Blocked(diagnostic)) => {
                     return self.block(&run.run_id, run.version, diagnostic).await;
                 }
@@ -628,6 +652,11 @@ impl WorkflowDriver {
                         .or_else(dynamic_executor)
                 {
                     return PrepareError::Unavailable(executor);
+                }
+                if error.code == garcon_contract::error_codes::ErrorCode::VALIDATION_FAILED
+                    && dynamic_executor().is_some()
+                {
+                    return PrepareError::InvocationRefused(error.message);
                 }
                 PrepareError::Blocked(diagnostic("workflow-admission-refused", &error.message))
             })?;

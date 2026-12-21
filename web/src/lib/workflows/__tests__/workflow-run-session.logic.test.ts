@@ -44,6 +44,8 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 	return {
 		run: run(),
 		inputs: { topic: 'Synthetic' },
+		launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+		launchBudget: { maxLaunches: 5 },
 		budget: { launchesUsed: 1, maxLaunches: 5 },
 		trace: reviewLoopTrace().slice(0, 2),
 		pending: [pendingDecision('op-review-1', 1)],
@@ -454,6 +456,51 @@ describe('workflow run session', () => {
 		expect(session.model.byId.get('op-review-1')?.status).toBe('failed');
 		expect(session.model.byId.get('op-fix-1')?.status).toBe('failed');
 		expect(session.actionsLocked).toBe(false);
+	});
+
+	it('polls a stopped receipt with no claims until delayed cancellation enables Archive', async () => {
+		const identity = {
+			kind: 'chat',
+			chatId: '1700000000000001',
+			turnId: 'submitted-turn',
+			delivery: 'started',
+		} as const;
+		const submission: WorkflowTraceOperation = {
+			...reviewLoopTrace()[0],
+			kind: 'start-agent',
+			receipt: { ...identity, receiptId: 'submission' },
+			attempts: [{ number: 1, status: 'completed', chatId: identity.chatId }],
+		};
+		const stopped = detail({ run: run({ status: 'stopped' }), trace: [submission], pending: [] });
+		const getRun = vi
+			.fn<WorkflowRunApi['getRun']>()
+			.mockResolvedValueOnce(stopped)
+			.mockResolvedValue({
+				...stopped,
+				run: run({ status: 'stopped', journalVersion: 4 }),
+				trace: [
+					{
+						...submission,
+						turn: {
+							...identity,
+							status: 'interrupted',
+							text: null,
+							checkpoint: null,
+							error: 'Stopped',
+						},
+					},
+				],
+				outstanding: outstanding({ canArchive: true }),
+			});
+		const { session } = harness({ getRun });
+		sessions.push(session);
+		await session.refresh();
+		expect(session.canArchive).toBe(false);
+		session.poll();
+		await vi.waitFor(() => expect(session.canArchive).toBe(true));
+		expect(session.detail?.trace[0].turn?.status).toBe('interrupted');
+		session.poll();
+		expect(getRun).toHaveBeenCalledTimes(2);
 	});
 
 	it('keeps polling a stopped run while a claim beyond the loaded pages can settle, then stops', async () => {

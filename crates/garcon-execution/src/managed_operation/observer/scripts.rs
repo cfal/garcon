@@ -194,7 +194,7 @@ impl ManagedTurnObserver {
     }
 
     pub fn stop_target(&self, key: &ManagedTurnKey) -> ManagedTurnKey {
-        let Some(watch) = self.watches.borrow().get(key).cloned() else {
+        let Some(watch) = self.find_watch(&key.chat_id, |watch| watch.key == *key) else {
             return key.clone();
         };
         if watch.observation == Observation::Steering {

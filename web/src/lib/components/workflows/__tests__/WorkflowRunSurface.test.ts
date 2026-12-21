@@ -19,6 +19,11 @@ import {
 	WorkflowRunReceipts,
 } from '$lib/workflows/runs/workflow-run-receipts.js';
 import { outstanding, pendingDecision, reviewLoopTrace, validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
+import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
+import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
+import { parseStartIntent } from '$lib/workflows/launch/workflow-launch.svelte.js';
+import { MemoryIntentReceiptStorage } from '$lib/workflows/__tests__/workflow-receipt-storage.js';
 import WorkflowRunSurfaceTestHost from './WorkflowRunSurfaceTestHost.svelte';
 
 afterEach(cleanup);
@@ -39,6 +44,8 @@ function detail(overrides: Partial<WorkflowRunDetail> = {}): WorkflowRunDetail {
 			updatedAt: '2026-12-11T00:00:00Z',
 		},
 		inputs: {},
+		launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+		launchBudget: { maxLaunches: 3 },
 		budget: { launchesUsed: 0, maxLaunches: 3 },
 		trace: [],
 		pending: [],
@@ -89,19 +96,31 @@ function mount(
 	const sessions = new ChatSessionsStore();
 	const conversation = new ConversationUiState();
 	const showChatInWindow = vi.fn();
+	const openRun = vi.fn();
+	const openWorkflowSurface = vi.fn();
+	const receipt = new WorkflowIntentReceipt(new MemoryIntentReceiptStorage(), 'rerun', parseStartIntent);
+	const workflows = {
+		ownerReady: true,
+		run: () => session,
+		saveHeads: new WorkflowSaveHeads(),
+		openRun,
+		publishedStartReceipt: () => receipt,
+	};
+	const workspace = {
+		closeSurface: vi.fn(),
+		showChatInWindow,
+		showChatInCurrentWindow: vi.fn(),
+		openWorkflowSurface,
+	};
 	const rendered = render(WorkflowRunSurfaceTestHost, {
 		conversation,
 		sessions,
-		workflows: { ownerReady: true, run: () => session },
-		workspace: {
-			closeSurface: vi.fn(),
-			showChatInWindow,
-			showChatInCurrentWindow: vi.fn(),
-		},
+		workflows,
+		workspace,
 		settings: createLocalSettingsStore(),
 		runId: 'run-synthetic',
 	});
-	return Object.assign(session, { rendered, sessions, conversation, showChatInWindow });
+	return Object.assign(session, { rendered, sessions, conversation, showChatInWindow, openRun, openWorkflowSurface });
 }
 
 function decisionForm(): HTMLFormElement {
@@ -337,6 +356,145 @@ describe('WorkflowRunSurface', () => {
 		expect(document.querySelector('[data-workflow-decision]')).toBeNull();
 		session.conversation.clearPendingPermissionsForChat(chatId);
 		await waitFor(() => expect(screen.queryByText(/Review agent permission requests/)).toBeNull());
+	});
+
+	function prepareRerun() {
+		const run = {
+			...detail().run,
+			status: 'completed' as const,
+			published: { definitionId: 'example', revision: 4 },
+		};
+		const bundle: WorkflowBundle = {
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			entry: 'main.py',
+			files: {
+				'main.py':
+					'async def run(wf, inputs): return inputs["topic"]\nworkflow(name="Example", inputs={"topic":"text"}, run=run)',
+			},
+			runDefaults: { projectSpec: { kind: 'project', executorId: 'local', projectPath: '/saved' } },
+		};
+		const launchTarget: WorkflowRunDetail['launchTarget'] = {
+			executorId: 'remote',
+			projectPath: '/checkout',
+			agentId: 'claude',
+			projectSpec: { kind: 'project', executorId: 'remote', projectPath: '/checkout' },
+			modelSpec: {
+				kind: 'model',
+				executorId: 'remote',
+				agentId: 'claude',
+				model: 'reviewer',
+				apiProviderId: null,
+				modelEndpointId: null,
+				thinkingMode: null,
+			},
+		};
+		const inputs = { topic: 'Synthetic review' };
+		const launchBudget = { maxLaunches: 2 };
+		vi.spyOn(workflowApi, 'validateWorkflow').mockResolvedValue({
+			draftRevision: 4,
+			bundleDigest: run.bundleDigest,
+			diagnostics: [],
+			program: { name: 'Example', inputs: { topic: 'text' }, actions: [] },
+		});
+		const session = mount(
+			detail({
+				run,
+				inputs,
+				launchTarget,
+				launchBudget,
+				budget: { launchesUsed: 3, maxLaunches: 5 },
+			}),
+			{ getBundle: async () => ({ bundleDigest: run.bundleDigest, bundle }) },
+		);
+		const definition = { ...run.published, name: run.name, bundleDigest: run.bundleDigest };
+		const head = vi.spyOn(workflowDefinitionApi, 'detail').mockResolvedValue({
+			definition: { ...definition, revision: 5, bundleDigest: 'sha256:newer' },
+			revisions: [definition],
+		});
+		vi.spyOn(workflowApi, 'previewWorkflow').mockImplementation(async (request) => ({
+			previewDigest: 'sha256:preview',
+			bundleDigest: run.bundleDigest,
+			inputsDigest: 'sha256:inputs',
+			semanticsVersion: WORKFLOW_SEMANTICS,
+			actions: [],
+			controllerActions: { scope: 'workspace', capabilities: [] },
+			requiresBypassConfirmation: false,
+			budget: request.budget,
+			diagnostics: [],
+		}));
+		const start = vi.spyOn(workflowApi, 'startWorkflow').mockResolvedValue({
+			run: { ...run, runId: 'run-new' },
+		});
+		return { session, head, start, definition, run, inputs, launchTarget, launchBudget };
+	}
+
+	async function rerun(title: string, label: string) {
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		const dialog = within(await screen.findByRole('dialog', { name: title }));
+		await fireEvent.click(dialog.getByRole('button', { name: 'Preview' }));
+		const button = await dialog.findByRole('button', { name: label });
+		await waitFor(() => expect(button).toHaveProperty('disabled', false));
+		await fireEvent.click(button);
+	}
+
+	it('passes the original remote target and launch cap to Run again after revalidation', async () => {
+		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun();
+		await rerun('Run an earlier save of Synthetic run', 'Start earlier save');
+		await waitFor(() =>
+			expect(session.openWorkflowSurface).toHaveBeenCalledWith(
+				{ id: 'workflow-run:run-new', type: 'workflow-run', runId: 'run-new' },
+				'window-main',
+			),
+		);
+		expect(session.openRun).toHaveBeenCalledWith('run-new');
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+		session.dispose();
+	});
+
+	it('blocks a fresh Run again when the saved definition is unavailable', async () => {
+		const { head, start } = prepareRerun();
+		head.mockRejectedValue(new Error('Deleted'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
+		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+		expect(start).not.toHaveBeenCalled();
+	});
+
+	async function reopenAfterDeletion() {
+		const { session, head, start, definition } = prepareRerun();
+		head
+			.mockResolvedValueOnce({ definition, revisions: [] })
+			.mockRejectedValue(new Error('Deleted'));
+		start.mockRejectedValueOnce(new TypeError('Lost response'));
+		await rerun('Run Synthetic run', 'Run');
+		await waitFor(() =>
+			expect(document.querySelector('[data-workflow-start-uncertain]')).not.toBeNull(),
+		);
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		return { session, head, start };
+	}
+
+	it('retries the same Run again request after a lost response and definition deletion', async () => {
+		const { session, head, start } = await reopenAfterDeletion();
+		await rerun('Run Synthetic run', 'Retry start');
+		await waitFor(() => expect(session.openRun).toHaveBeenCalledWith('run-new'));
+		expect(head).toHaveBeenCalledTimes(2);
+		expect(start.mock.calls[1][0]).toEqual(start.mock.calls[0][0]);
+	});
+
+	it('blocks fresh starts after discarding the pending request for a deleted save', async () => {
+		const { start } = await reopenAfterDeletion();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run again' }));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Discard unknown start' }));
+		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
+		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+		expect(start).toHaveBeenCalledTimes(1);
 	});
 
 	it('blocks Run again when validation reports a different bundle', async () => {

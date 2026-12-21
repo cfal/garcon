@@ -2,8 +2,8 @@ use garcon_contract::{
     chat_id::ChatId,
     workflow_workspace::{
         WORKFLOW_CAPTURE_CHECKPOINT_ACTION_ID, WORKFLOW_LIST_CHATS_ACTION_ID,
-        WORKFLOW_RESUME_ACTION_ID, WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID,
-        WORKFLOW_TICKET_LIST_ACTION_ID, WorkflowPage, WorkflowWorkspaceResult,
+        WORKFLOW_SCHEDULE_ACTION_ID, WORKFLOW_STOP_ACTION_ID, WORKFLOW_TICKET_LIST_ACTION_ID,
+        WorkflowPage, WorkflowWorkspaceResult,
     },
 };
 use garcon_stores::workflows::records::{
@@ -368,14 +368,16 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
     let dir = tempfile::tempdir().unwrap();
     let harness = Harness::open(dir.path());
     harness.start(1);
-    let resume = |sequence| {
+    let schedule = |sequence| {
         host(
             sequence,
-            WORKFLOW_RESUME_ACTION_ID,
-            json!({"kind":"resumeAgent", "chatId":CHAT, "prompt":"Continue."}),
+            WORKFLOW_SCHEDULE_ACTION_ID,
+            json!({"kind":"schedulePrompt", "chatId":CHAT, "schedule":{
+                "first_run":{"type":"after","minutes":5}, "busy":"skip", "body":"Follow up."
+            }}),
         )
     };
-    let (first, second) = (resume(0), resume(1));
+    let (first, second) = (schedule(0), schedule(1));
     let listing = host(
         2,
         WORKFLOW_LIST_CHATS_ACTION_ID,
@@ -397,7 +399,7 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
     };
     let before = page();
     for (operation, action) in [
-        (&first, WORKFLOW_SCHEDULE_ACTION_ID),
+        (&first, WORKFLOW_STOP_ACTION_ID),
         (&first, WORKFLOW_LIST_CHATS_ACTION_ID),
         (&listing, WORKFLOW_STOP_ACTION_ID),
     ] {
@@ -408,14 +410,16 @@ fn workspace_claim_checks_the_recorded_action_before_charging() {
         assert_eq!(page(), before);
     }
 
-    assert!(matches!(claim(&first, WORKFLOW_RESUME_ACTION_ID).unwrap(),
-        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1));
+    assert!(
+        matches!(claim(&first, WORKFLOW_SCHEDULE_ACTION_ID).unwrap(),
+        WorkspaceClaimOutcome::Claimed(attempt) if attempt.number == 1)
+    );
     assert_eq!(
-        kind(claim(&first, WORKFLOW_RESUME_ACTION_ID)),
+        kind(claim(&first, WORKFLOW_SCHEDULE_ACTION_ID)),
         WorkflowStoreErrorKind::Conflict
     );
     assert_eq!(
-        claim(&second, WORKFLOW_RESUME_ACTION_ID).unwrap(),
+        claim(&second, WORKFLOW_SCHEDULE_ACTION_ID).unwrap(),
         WorkspaceClaimOutcome::BudgetLimited
     );
     assert_eq!(

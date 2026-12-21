@@ -590,6 +590,15 @@ async fn completed_operation(service: &WorkflowRunService, run_id: &str) -> Stri
                 settlement: Settlement::Succeeded {
                     result: json!({ "text": "synthetic draft" }),
                     checkpoint: Some(CheckpointCapture {
+                        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+                            agent_id: "claude".into(),
+                            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                                model: "synthetic-model".into(),
+                                api_provider_id: None,
+                                model_endpoint_id: None,
+                                model_protocol: None,
+                            },
+                        }),
                         executor_id: "local".into(),
                         chat_id: "chat-synthetic".into(),
                         view_id: "view-synthetic".into(),

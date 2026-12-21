@@ -1,9 +1,11 @@
 import { expect, test } from 'bun:test';
+import type { ChatScriptPolicySnapshot, DecideScriptApprovalRequest } from '../../../contract/script-permissions.js';
 import type {
   WorkflowDecideRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunCommand, WorkflowRunResponse, WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import { withTimeout } from '../../support/deferred.js';
-import { claudeText } from '../../support/fake-claude-model.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
+import { prepareScriptWorkspace, resultFromModelInput, waitForApproval } from '../../support/garcon-script.js';
 import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, waitForRunDetail } from '../../support/workflow-runs.js';
@@ -146,6 +148,63 @@ workflow(name="Delayed review", run=run)`);
     }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     held.release();
+    env.dispose();
+  }
+}, 90_000);
+
+test('Stop interrupts the linked Script reply after the original workflow turn finishes', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  try {
+    env.model.scriptTurn([claudeText('<garcon-script>\nlist_chats(limit=1)\nreturn chat_id()\n</garcon-script>')]);
+    const reply = env.model.scriptHeldTurn([claudeText('Delayed Script reply')]);
+    await withIntegrationFixture('workflow-stop-script-reply', async fixture => {
+      const { client } = fixture;
+      try {
+        const runId = await runWithBypass(fixture, `async def run(wf, inputs):
+    receipt = await wf.start_chat("Return the chat identifier.", permission_mode="bypassPermissions")
+    await wf.get_turn(receipt, check=False)
+    return await wf.resume_chat(receipt["chat_id"], "Continue after the reply.")
+workflow(name="Stop Script reply", run=run)`);
+        const active = await waitForRunDetail(fixture, runId, d =>
+          !!d.trace[0]?.receipt && d.trace.some(op => op.kind === 'get_turn'));
+        const { chatId, turnId } = active.trace[0]!.receipt!;
+        expect(active.run.status).toBe('running');
+        expect(await client.waitForTurnTerminal(chatId, turnId)).toMatchObject({
+          type: 'agent-run-finished', outcome: 'finished',
+        });
+
+        const route = '/api/v1/chats/script-permissions';
+        const { approvalId } = await waitForApproval(() =>
+          client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`));
+        await client.post(`${route}/decision`, {
+          chatId, approvalId, decision: 'allow-once',
+        } satisfies DecideScriptApprovalRequest);
+        const request = await withTimeout(reply.requested, 20_000, () => 'Missing Script reply request');
+        expect(resultFromModelInput(claudeModelInputText(request))).toMatchObject({ status: 'ok', value: chatId });
+
+        const afterIndex = client.markEvents();
+        const { run } = await client.post<WorkflowRunResponse>(base + '/runs/stop', {
+          runId, requestId: crypto.randomUUID(),
+        } satisfies WorkflowRunCommand);
+        expect(run.status).toBe('stopped');
+        const terminal = await client.waitForTurnTerminal(chatId, undefined, { afterIndex });
+        expect(terminal).toMatchObject({ type: 'agent-run-finished', outcome: 'interrupted' });
+        expect(terminal.turnId).toBeTruthy();
+        expect(terminal.turnId).not.toBe(turnId);
+        await client.waitForProcessing(chatId, false, { afterIndex });
+        reply.release();
+        const stopped = await waitForRunDetail(fixture, runId, d =>
+          d.run.status === 'stopped' && d.outstanding.canArchive);
+        expect(stopped.outstanding).toMatchObject({ claimedAttempts: 0, unknownAttempts: 0 });
+        expect(stopped.result).toBeUndefined();
+        expect(stopped.trace.some(op => op.kind === 'resume_agent')).toBe(false);
+        expect(env.model.requests()).toHaveLength(2);
+        env.model.assertSettled();
+      } finally {
+        reply.release();
+      }
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace({ list_chats: 'ask' }) });
+  } finally {
     env.dispose();
   }
 }, 90_000);

@@ -25,6 +25,7 @@ vi.mock('$lib/api/files', () => ({ browseDirectory: vi.fn(), createDirectory: vi
 
 const server = vi.hoisted(() => ({
 	previews: [] as WorkflowPreviewRequest[],
+	holdPreview: vi.fn<(signal: AbortSignal) => Promise<void> | undefined>(),
 	previewDigest: undefined as string | undefined,
 	starts: [] as WorkflowStartRequest[],
 	runs: new Map<string, string>(),
@@ -33,8 +34,10 @@ const server = vi.hoisted(() => ({
 
 vi.mock('$lib/api/workflows.js', () => ({
 	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
-	previewWorkflow: async (request: WorkflowPreviewRequest): Promise<WorkflowPreviewResponse> => {
+	previewWorkflow: async (request: WorkflowPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse> => {
 		server.previews.push(request);
+		const pending = server.holdPreview(signal);
+		if (pending) await pending;
 		const published = 'published' in request.source ? request.source.published : null;
 		const revision = published?.revision ?? 0;
 		return {
@@ -75,6 +78,7 @@ afterEach(() => {
 	cleanup();
 	vi.unstubAllGlobals();
 	server.previews.length = 0;
+	server.holdPreview.mockReset();
 	server.previewDigest = undefined;
 	server.starts.length = 0;
 	server.runs.clear();
@@ -126,6 +130,42 @@ describe('saved launch', () => {
 		return { executors, catalog };
 	}
 
+	it.each(['unchanged', 'executor', 'input'])('preserves a pending preview only for equivalent requests after an executor refresh (%s)', async (change) => {
+		const targetContext = modelTarget();
+		const pending = Promise.withResolvers<void>();
+		server.holdPreview.mockReturnValueOnce(pending.promise);
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext,
+			inputSchema: { topic: 'text' },
+			actions: [{ id: 'review', kind: 'agent', choices: [], signals: {}, settings: { agentId: 'codex', inheritsProject: true } }],
+		});
+		await fireEvent.click(screen.getByText('Run defaults'));
+		const topic = screen.getByRole('textbox', { name: /topic/ });
+		await fireEvent.input(topic, { target: { value: 'Original' } });
+		await fireEvent.click(element('[data-workflow-preview]'));
+		expect(server.previews).toHaveLength(1);
+		const [signal] = server.holdPreview.mock.calls[0];
+		await act(() => targetContext.executors.applySnapshot([localExecutor, remoteExecutor]));
+		const executor = element('[data-workflow-launch-executor]');
+		expect(executor).toHaveProperty('value', 'local');
+		expect(signal.aborted).toBe(false);
+
+		if (change === 'executor') {
+			await fireEvent.change(executor, { target: { value: remoteExecutor.id } });
+			expect(executor).toHaveProperty('value', remoteExecutor.id);
+		} else if (change === 'input') {
+			await fireEvent.input(topic, { target: { value: 'Changed' } });
+		}
+		expect(signal.aborted).toBe(change !== 'unchanged');
+		await act(async () => {
+			pending.resolve();
+			await pending.promise;
+		});
+		expect(server.previews).toHaveLength(1);
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', change !== 'unchanged');
+		expect(document.querySelector('[data-workflow-preview-summary]') !== null).toBe(change === 'unchanged');
+	});
+
 	const codex = { kind: 'model', executorId: 'local', agentId: 'codex', model: 'gpt-5.5', thinkingMode: 'none', apiProviderId: null, modelEndpointId: null } as const;
 	const claude = { ...codex, agentId: 'claude', model: 'opus', thinkingMode: null };
 
@@ -162,6 +202,58 @@ describe('saved launch', () => {
 		});
 		expect(screen.getByRole('textbox', { name: /task/ })).toHaveProperty('value', 'Check this');
 		await waitFor(() => expect(server.previews[0]?.inputs).toEqual({ reviewer, task: 'Check this' }));
+	});
+
+	it('revalidates the original remote Run again target and budget before allowing a new start', async () => {
+		const { executors, catalog } = offlineWorkerTarget();
+		const executorId = remoteExecutor.id;
+		const projectPath = '/worker/previous';
+		const previousTarget = {
+			executorId, projectPath, agentId: 'codex',
+			projectSpec: { kind: 'project', executorId, projectPath },
+			modelSpec: { ...codex, executorId, model: 'worker-model', thinkingMode: null },
+		} as const;
+		const previousBudget = { maxLaunches: 4 };
+		const discovery = Promise.withResolvers<Response>();
+		vi.stubGlobal('fetch', vi.fn().mockReturnValue(discovery.promise));
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: { executors, catalog },
+			project: { executorId: 'local', projectPath: '/other/workspace' },
+			runDefaults: {
+				modelSpec: claude,
+				projectSpec: { kind: 'project', executorId: 'local', projectPath: '/saved' },
+			},
+			actions: [{
+				id: 'review', kind: 'agent', choices: [], signals: {},
+				settings: { inheritsProject: true, inheritsModel: true, agentId: 'claude' },
+			}],
+			previousTarget, previousBudget,
+		});
+		const run = element('[data-workflow-start]');
+		expect(element('[data-workflow-launch-executor]')).toHaveProperty('value', executorId);
+		expect(folder().value).toBe(projectPath);
+		expect(screen.getByRole('spinbutton', { name: 'Launch budget' })).toHaveProperty('value', '4');
+		const model = within(screen.getByRole('group', { name: 'Default model for this run' }));
+		expect(model.getByRole('combobox')).toHaveProperty('value', executorId);
+		expect(model.getByRole('button', { name: /worker-model/ })).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', true);
+		expect(server.previews).toEqual([]);
+
+		const inventory = [localExecutor, remoteExecutor];
+		await act(() => {
+			executors.applySnapshot(inventory);
+			catalog.reconcileExecutors(inventory);
+		});
+		expect(run).toHaveProperty('disabled', true);
+		discovery.resolve(Response.json({
+			catalog: { agents: [nativeCatalogAgent('codex', [{ value: 'worker-model', label: 'Worker model' }])] },
+		}, { headers: { [CATALOG_INSTANCE_HEADER]: remoteExecutor.instanceId } }));
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(server.previews.at(-1)).toMatchObject({ target: previousTarget, budget: previousBudget });
+		expect(server.starts).toEqual([]);
+		await fireEvent.click(run);
+		expect(server.starts[0].target).toEqual(previousTarget);
+		expect(server.starts[0].budget).toEqual(previousBudget);
 	});
 
 	it('keeps a missing executor visible and blocks the stale model', () => {
@@ -533,7 +625,7 @@ describe('saved launch', () => {
 		}));
 	});
 
-	it('keeps unavailable recovered executor and agent values visible without substituting defaults', () => {
+	it('keeps unavailable pending receipt choices ahead of Run again target and budget', () => {
 		const storage = new MemoryIntentReceiptStorage();
 		const target = { executorId: 'missing-executor', projectPath: '/synthetic/recovery/', agentId: 'missing-agent' };
 		const claim = receiptFor(storage).claim('["sha256:preview-1",false]', null, () => ({
@@ -544,6 +636,8 @@ describe('saved launch', () => {
 		}));
 		expect(claim.ok).toBe(true);
 		render(WorkflowSavedLaunchTestHost, {
+			previousTarget: { executorId: 'local', projectPath: '/another', agentId: 'shell' },
+			previousBudget: { maxLaunches: 2 },
 			receipt: receiptFor(storage), revision: 1, inputSchema: {}, onstarted: vi.fn(),
 		});
 

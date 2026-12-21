@@ -27,7 +27,7 @@ pub use journal::{
     OperationRequest, ReplayPrefix, Subscription,
 };
 pub use limits::{Interrupt, Limits};
-pub use output::bounded_agent_result;
+pub use output::{bounded_agent_result, completed_chat_result};
 pub use simulation::{
     MAX_PENDING_BYTES, SimulationRun, run_simulation, scenario_digest, simulate, simulation_status,
 };

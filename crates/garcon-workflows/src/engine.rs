@@ -28,7 +28,7 @@ use crate::journal::{
     Subscription,
 };
 use crate::limits::{Interrupt, Limits};
-use crate::output::bounded_agent_result;
+use crate::output::{bounded_agent_result, completed_chat_result};
 
 use crate::sandbox::{Host, Request};
 use garcon_eval_protocol::{
@@ -1129,22 +1129,15 @@ impl Engine {
                             .clone()
                             .ok_or_else(|| Rejection::observation("Missing fork turn"))?,
                     };
+                    let checkpoint = if self.domain == Domain::Simulation {
+                        Some(id)
+                    } else {
+                        entry.checkpoint.clone()
+                    };
                     return self.turn(
                         index,
                         entry,
-                        WorkflowTurnResult::Chat {
-                            chat_id: chat,
-                            turn_id,
-                            delivery: WorkflowDelivery::Started,
-                            status: WorkflowTurnStatus::Completed,
-                            error: None,
-                            text: Some(text.clone()),
-                            checkpoint: if self.domain == Domain::Simulation {
-                                Some(id)
-                            } else {
-                                entry.checkpoint.clone()
-                            },
-                        },
+                        completed_chat_result(chat, turn_id, text.clone(), checkpoint),
                     );
                 }
 
@@ -1160,7 +1153,7 @@ impl Engine {
                         )));
                     }
                 };
-                match bounded_agent_result(text, chat_id, self.limits.max_value_bytes) {
+                match bounded_agent_result(text, chat_id, None, self.limits.max_value_bytes) {
                     Ok(result) => {
                         self.apply_agent(index, attempt, result, entry)?;
                         if let Some(chat) = simulated {

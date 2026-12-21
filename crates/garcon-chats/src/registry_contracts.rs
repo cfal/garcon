@@ -292,7 +292,7 @@ pub struct ChatRegistrySnapshot {
         rename = "allocationHighWater",
         skip_serializing_if = "Option::is_none"
     )]
-    pub(crate) retired_high: Option<ChatId>,
+    pub(crate) allocation_high_water: Option<ChatId>,
     #[serde(skip)]
     pub(crate) highest_id: Option<ChatId>,
     #[serde(serialize_with = "serialize_sessions")]
@@ -307,16 +307,16 @@ fn serialize_sessions<S: Serializer>(
 }
 
 impl ChatRegistrySnapshot {
-    pub(crate) fn observe_id(&mut self, id: &ChatId) {
+    pub(crate) fn observe_run(&mut self, id: &ChatId) {
         if self.highest_id.as_ref().is_none_or(|highest| id >= highest) {
             self.highest_id = Some(id.clone());
-            self.retired_high = None;
+            self.allocation_high_water = None;
         }
     }
 
-    pub(crate) fn retire_id(&mut self, id: &ChatId) {
+    pub(crate) fn retire_run(&mut self, id: &ChatId) {
         if self.highest_id.as_ref() == Some(id) {
-            self.retired_high = Some(id.clone());
+            self.allocation_high_water = Some(id.clone());
         }
     }
 
@@ -343,7 +343,7 @@ impl ChatRegistrySnapshot {
             workflow_runs: IndexMap::new(),
             workflow_parents: IndexMap::new(),
             workflow_descendants: IndexMap::new(),
-            retired_high: None,
+            allocation_high_water: None,
             highest_id: None,
         }
     }

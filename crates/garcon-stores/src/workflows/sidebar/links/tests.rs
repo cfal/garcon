@@ -9,7 +9,7 @@ use super::super::super::{
 };
 use super::super::check_cancelled;
 use super::{
-    FIRST_LINK_BATCH_SQL, MAX_SIDEBAR_BYTES, OLDER_LINK_BATCH_SQL, RunLinkCandidates,
+    MAX_LINKS_PER_RUN, MAX_SIDEBAR_BYTES, RUN_LINKS_SQL, RunLinkCandidates,
     SNAPSHOT_ENVELOPE_BYTES, admit_links, apply_admitted, collect_run_links, reserve_link_bytes,
     summary_bound,
 };
@@ -69,8 +69,8 @@ fn insert_checkpoint_source(
     .unwrap();
     db.execute(
         "INSERT INTO workflow_checkpoints (run_id, id, operation_id, attempt, executor_id,
-             chat_id, view_id, ordinal, source_turn_id, anchor_ordinal, agent_ownership_epoch)
-         VALUES (?, ?, ?, 1, 'executor', 'checkpoint-chat', 'view', 0, 'turn', 0, 'epoch')",
+             chat_id, view_id, ordinal, source_turn_id, anchor_ordinal, agent_ownership_epoch, route)
+         VALUES (?, ?, ?, 1, 'executor', 'checkpoint-chat', 'view', 0, 'turn', 0, 'epoch', '{\"agentId\":\"test\",\"selection\":{\"model\":\"model\"}}')",
         params![run_id, checkpoint_id, source_id],
     )
     .unwrap();
@@ -332,7 +332,7 @@ fn confirmed_launch_links_exclude_other_operations_and_unconfirmed_attempts() {
 }
 
 #[test]
-fn counts_older_retries_past_a_batch_boundary() {
+fn counts_all_retries_for_a_retained_chat() {
     let db = database();
     insert_operation(&db, "run", "op", 1, "agent");
     for number in 1..=300u32 {
@@ -577,7 +577,7 @@ fn exactly_thirty_two_distinct_chats_are_not_truncated() {
 }
 
 #[test]
-fn sparse_confirmed_links_are_found_beyond_two_unconfirmed_batches() {
+fn sparse_confirmed_links_survive_newer_unconfirmed_attempts() {
     let db = database();
     insert_operation(&db, "run", "op", 1, "agent");
     for number in 1..=3u32 {
@@ -771,20 +771,134 @@ fn cancelled_signal_returns_cancelled_domain_fault_without_links() {
 }
 
 #[test]
-fn link_queries_use_reverse_attempt_index_without_sorting() {
+fn link_projection_cost_stays_bounded_as_unrelated_history_grows() {
+    use rusqlite::StatementStatus;
     let db = database();
-    let first = plan(&db, FIRST_LINK_BATCH_SQL, params!["run", 256i64]);
+    let details = plan(&db, RUN_LINKS_SQL, params!["run", MAX_LINKS_PER_RUN]);
+    for index in [
+        "confirmed_recent",
+        "workflow_attempts_claimed",
+        "turn_subscribers",
+        "unresolved_turns",
+    ] {
+        assert!(details.contains(index), "{details}");
+    }
+    let measure = || {
+        let mut query = db.prepare(RUN_LINKS_SQL).unwrap();
+        let mut rows = query.query(params!["run", MAX_LINKS_PER_RUN]).unwrap();
+        let mut chats = Vec::new();
+        while let Some(row) = rows.next().unwrap() {
+            assert!(row.get::<_, bool>(6).unwrap());
+            chats.push(row.get::<_, String>(3).unwrap());
+        }
+        drop(rows);
+        assert_eq!(chats.len(), usize::try_from(MAX_LINKS_PER_RUN).unwrap());
+        assert_eq!(chats.last().unwrap(), "chat-0");
+        query.get_status(StatementStatus::VmStep)
+    };
+    let append = |range: std::ops::Range<u32>| {
+        for index in range {
+            let op = format!("op-{index}");
+            insert_operation(&db, "run", &op, index + 1, "agent");
+            insert_attempt(
+                &db,
+                &AttemptSpec {
+                    run_id: "run",
+                    operation_id: &op,
+                    number: 1,
+                    status: "succeeded",
+                    executor_id: Some("executor"),
+                    chat_id: Some(&format!("chat-{index}")),
+                    chat_confirmed: true,
+                    late_outcome_json: None,
+                },
+            );
+        }
+    };
+    append(0..64);
+    db.execute_batch("UPDATE workflow_attempts SET accepted_turn='turn',receipt_json='{}' WHERE operation_id='op-0';
+        INSERT INTO turn_evidence(chat_id,turn_id) VALUES ('chat-0','turn')").unwrap();
+    let small = measure();
+    append(64..4096);
+    let large = measure();
     assert!(
-        first.contains("workflow_attempts_run (run_id=?)"),
-        "{first}"
+        large <= small * 2,
+        "VM steps grew from {small} to {large}: {details}"
     );
-    assert!(first.contains("PRIMARY KEY (run_id=? AND id=?)"), "{first}");
-    assert!(!first.contains("TEMP B-TREE"), "{first}");
-    let older = plan(&db, OLDER_LINK_BATCH_SQL, params!["run", 100i64, 256i64]);
-    assert!(older.contains("workflow_attempts_run"), "{older}");
-    assert!(older.contains("sequence<?"), "{older}");
-    assert!(older.contains("PRIMARY KEY (run_id=? AND id=?)"), "{older}");
-    assert!(!older.contains("TEMP B-TREE"), "{older}");
+}
+
+#[test]
+fn repeated_resume_projection_keeps_exact_counts_with_bounded_vm_steps() {
+    use crate::workflows::{journal::confirm_link, records::ConfirmLinkRequest, store::Changes};
+    use rusqlite::StatementStatus;
+
+    let db = database();
+    let confirm = |number: u32, chat: &str| {
+        confirm_link(
+            &db,
+            &mut Changes::default(),
+            &ConfirmLinkRequest {
+                run_id: "run".into(),
+                operation_id: format!("resume-{number}"),
+                attempt: 1,
+                chat_id: chat.into(),
+            },
+        )
+    };
+    let append = |numbers: std::ops::RangeInclusive<u32>| {
+        for number in numbers {
+            let op = format!("resume-{number}");
+            insert_operation(&db, "run", &op, number, "resume_agent");
+            insert_attempt(
+                &db,
+                &AttemptSpec {
+                    run_id: "run",
+                    operation_id: &op,
+                    number: 1,
+                    status: "claimed",
+                    executor_id: Some("executor"),
+                    chat_id: Some("external"),
+                    chat_confirmed: false,
+                    late_outcome_json: None,
+                },
+            );
+            if number != 1 {
+                confirm(number, "external").unwrap();
+            }
+            db.execute(
+                "UPDATE workflow_attempts SET status='succeeded',settled_at='t1'
+                WHERE run_id='run' AND operation_id=? AND number=1",
+                [&op],
+            )
+            .unwrap();
+        }
+    };
+    let measure = |count: u32| {
+        let mut query = db.prepare(RUN_LINKS_SQL).unwrap();
+        let mut rows = query.query(params!["run", MAX_LINKS_PER_RUN]).unwrap();
+        let row = rows.next().unwrap().unwrap();
+        assert_eq!(row.get::<_, String>(1).unwrap(), format!("resume-{count}"));
+        assert_eq!(row.get::<_, u32>(5).unwrap(), count);
+        assert!(!row.get::<_, bool>(6).unwrap());
+        assert!(rows.next().unwrap().is_none());
+        drop(rows);
+        query.get_status(StatementStatus::VmStep)
+    };
+    append(1..=64);
+    confirm(1, "external").unwrap();
+    confirm(1, "external").unwrap();
+    assert!(
+        matches!(confirm(1, "other"), Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Conflict)
+    );
+    let small = measure(64);
+    db.execute_batch("SAVEPOINT resume").unwrap();
+    append(65..=65);
+    db.execute_batch("ROLLBACK TO resume; RELEASE resume")
+        .unwrap();
+    measure(64);
+    append(65..=4096);
+    let large = measure(4096);
+    assert!(large <= small * 2, "VM steps grew from {small} to {large}");
 }
 
 fn projection_database() -> Connection {
@@ -799,7 +913,7 @@ fn projection_database() -> Connection {
 
 fn projected(db: &Connection) -> RunLinkCandidates {
     crate::workflows::store::files::project(db, "run", None).unwrap();
-    super::super::read_links(db, "run").unwrap()
+    super::super::tests::read_links(db, "run").unwrap()
 }
 
 #[test]

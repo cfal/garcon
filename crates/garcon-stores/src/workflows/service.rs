@@ -701,6 +701,25 @@ impl WorkflowJournal {
         .await
     }
 
+    pub async fn refuse_launch(
+        &self,
+        run_id: String,
+        operation_id: String,
+        reason: String,
+    ) -> WorkflowResult<()> {
+        self.write_run(
+            run_id.clone(),
+            Class::Lifecycle,
+            Vec::new(),
+            move |db, changes, now| {
+                journal::refuse_launch(db, changes, &run_id, &operation_id, reason, now)?;
+                changes.mark_run(&run_id);
+                Ok(())
+            },
+        )
+        .await
+    }
+
     pub async fn claim(&self, request: ClaimRequest) -> WorkflowResult<ClaimOutcome> {
         let leases = self.retain(Retained {
             executors: vec![request.reservation.executor_id.clone()],

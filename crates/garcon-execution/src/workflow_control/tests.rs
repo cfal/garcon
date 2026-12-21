@@ -1,15 +1,7 @@
 use std::cell::Cell;
 
-use garcon_interface::domain_error::as_domain_error;
-use garcon_js::clock::ManualClock;
-
-use crate::{
-    chat_command_settlement::ChatCommandSettlement,
-    command_ledger::{CommandLedgerStatus, CommandTerminalStatus, LedgerAcceptInput},
-    types::{AcceptedExecutionCommand, CommandSettlementPort},
-};
-
 use super::*;
+use garcon_interface::domain_error::as_domain_error;
 
 fn identity() -> WorkflowControlIdentity {
     WorkflowControlIdentity {
@@ -76,117 +68,6 @@ fn workflow_attempt_identity_is_deterministic_and_contributes_to_existing_comman
     ] {
         assert!(payload.get(key).is_none(), "{key}");
     }
-}
-
-#[tokio::test]
-async fn accepted_resume_lookup_requires_scheduling_and_exact_attribution() {
-    let ledger =
-        Rc::new(CommandLedger::new(Default::default(), Rc::new(ManualClock::new(1))).unwrap());
-    let workflow = identity();
-    let target = target();
-    let prompt = "Synthetic prompt";
-    let request_id = workflow.request_id().unwrap();
-    let input = resume_input(&target, prompt.into(), request_id.clone());
-    let payload =
-        attributed_run_payload(&input, &input.client_message_id, Some((&workflow, &target)))
-            .unwrap();
-    let command = AcceptedExecutionCommand {
-        key: command_ledger_key("agent-run", &target.chat_id, &request_id),
-        chat_id: target.chat_id.clone(),
-        client_request_id: request_id,
-        turn_id: Some("synthetic-issued-turn".into()),
-        entry_id: None,
-    };
-    ledger
-        .accept(&LedgerAcceptInput {
-            command_type: "agent-run".into(),
-            chat_id: command.chat_id.to_string(),
-            client_request_id: command.client_request_id.clone(),
-            payload,
-            turn_id: command.turn_id.clone(),
-            entry_id: None,
-        })
-        .await
-        .unwrap();
-    assert!(
-        accepted_resume_turn(&ledger, &workflow, &target, prompt)
-            .await
-            .is_none()
-    );
-    let settlement = ChatCommandSettlement::new(ledger.clone());
-    settlement
-        .mark_scheduled(&command, command.turn_id.as_deref())
-        .await
-        .unwrap();
-    assert_eq!(
-        accepted_resume_turn(&ledger, &workflow, &target, prompt).await,
-        Some(ManagedTurnKey {
-            chat_id: target.chat_id.clone(),
-            turn_id: "synthetic-issued-turn".into()
-        }),
-    );
-
-    ledger
-        .settle_terminal(&command.key, CommandTerminalStatus::Failed, [])
-        .await
-        .unwrap();
-    let record = ledger.get_record(&command.key).await.unwrap();
-    assert_eq!(record.status, CommandLedgerStatus::Failed);
-    assert_eq!(record.payload.as_value(), &serde_json::json!({}));
-    assert!(matches!(
-        classify_dispatch_failure(
-            Some(&record),
-            "synthetic lost provider acknowledgement".into()
-        ),
-        ManagedDispatchError::Uncertain(_),
-    ));
-    assert_eq!(
-        accepted_resume_turn(&ledger, &workflow, &target, prompt)
-            .await
-            .unwrap()
-            .turn_id,
-        "synthetic-issued-turn",
-    );
-    for changed in [
-        WorkflowControlTarget {
-            executor_instance_id: "replacement-worker".into(),
-            ..target.clone()
-        },
-        WorkflowControlTarget {
-            agent_ownership_epoch: "replacement-owner".into(),
-            ..target.clone()
-        },
-        WorkflowControlTarget {
-            transcript_view_id: "replacement-view".into(),
-            ..target.clone()
-        },
-    ] {
-        assert!(
-            accepted_resume_turn(&ledger, &workflow, &changed, prompt)
-                .await
-                .is_none()
-        );
-    }
-    assert!(
-        accepted_resume_turn(&ledger, &workflow, &target, "Different prompt")
-            .await
-            .is_none()
-    );
-    let retry = WorkflowControlIdentity {
-        attempt: 2,
-        ..workflow.clone()
-    };
-    assert!(
-        accepted_resume_turn(&ledger, &retry, &target, prompt)
-            .await
-            .is_none()
-    );
-    let restarted = CommandLedger::new(Default::default(), Rc::new(ManualClock::new(1))).unwrap();
-    assert!(
-        accepted_resume_turn(&restarted, &workflow, &target, prompt)
-            .await
-            .is_none()
-    );
 }
 
 #[test]

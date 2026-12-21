@@ -13,6 +13,17 @@ use super::super::{
 use super::attention::{self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL};
 use super::{SidebarCache, check_cancelled};
 
+pub(super) fn read_links(
+    db: &Connection,
+    run_id: &str,
+) -> FaultResult<super::links::RunLinkCandidates> {
+    Ok(db.query_row(
+        "SELECT summary_json,links_json,unresolved FROM workflow_runs WHERE id=?",
+        [run_id],
+        super::decode_links,
+    )?)
+}
+
 fn cached_first_page(
     db: &Connection,
     signal: &CancellationToken,

@@ -5,6 +5,7 @@ import {
 } from '$lib/sidebar/display/sidebar-workflow-rows';
 import { buildSidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
 import { projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
+import { togglePinned } from '$lib/api/chats';
 import { archiveWorkflowRun, deleteWorkflowRun, stopWorkflowRun } from '$lib/api/workflows';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
@@ -17,6 +18,10 @@ import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import SidebarChatListHost from './SidebarChatListHost.svelte';
 import SidebarHost from './SidebarHost.svelte';
 
+vi.mock('$lib/api/chats', async (importOriginal) => ({
+	...(await importOriginal<typeof import('$lib/api/chats')>()),
+	togglePinned: vi.fn(),
+}));
 vi.mock('$lib/api/workflows', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api/workflows')>()),
 	archiveWorkflowRun: vi.fn(),
@@ -468,12 +473,13 @@ describe('sidebar workflow mark all as read', () => {
 describe('unified sidebar run menu', () => {
 	const branchAction = 'Delete run and child chats';
 	afterEach(() => {
+		vi.mocked(togglePinned).mockReset();
 		vi.mocked(deleteWorkflowRun).mockReset();
 		vi.mocked(archiveWorkflowRun).mockReset();
 		vi.mocked(stopWorkflowRun).mockReset();
 	});
 	function renderRun(run: WorkflowSidebarRun, isMobile = false) {
-		const { controls } = makeControls();
+		const { controls, calls } = makeControls();
 		const error = vi.fn();
 		const props = (next: WorkflowSidebarRun) => ({
 			chats: [sidebarChat('ordinary'), sidebarChat('moved', { parentChatId: 'ordinary' })],
@@ -484,13 +490,39 @@ describe('unified sidebar run menu', () => {
 			isMobile,
 		});
 		const view = render(SidebarHost, { props: props(run) });
-		return { error, update: (next: WorkflowSidebarRun) => view.rerender(props(next)) };
+		return { error, calls, update: (next: WorkflowSidebarRun) => view.rerender(props(next)) };
 	}
 	async function openAction(name: string) {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name }));
 		return screen.findByRole('button', { name });
 	}
+	it.each(['Pin', 'Unpin'])('leaves %s refresh to the order event without retrying history', async (name) => {
+		const run = makeRun({ status: 'completed', isPinned: name === 'Unpin' });
+		const { calls, error } = renderRun(run);
+		const result = Promise.withResolvers<Awaited<ReturnType<typeof togglePinned>>>();
+		vi.mocked(togglePinned).mockReturnValueOnce(result.promise);
+		const trigger = await screen.findByRole('button', { name: 'Run actions' });
+		await fireEvent.click(trigger);
+		await fireEvent.click(await screen.findByRole('menuitem', { name }));
+		expect(togglePinned).toHaveBeenCalledExactlyOnceWith(run.runId);
+		expect(trigger).toHaveProperty('disabled', true);
+		result.resolve({ success: true, isPinned: !run.isPinned });
+		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+		expect(calls.retry).not.toHaveBeenCalled();
+		expect(error).not.toHaveBeenCalled();
+	});
+
+	it('reports a failed pin and refreshes history without replaying the toggle', async () => {
+		const { calls, error } = renderRun(makeRun({ status: 'completed' }));
+		vi.mocked(togglePinned).mockRejectedValueOnce(new Error('Lost response'));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+		await waitFor(() => expect(error).toHaveBeenCalledWith('Lost response'));
+		expect(calls.retry).toHaveBeenCalledOnce();
+		expect(togglePinned).toHaveBeenCalledOnce();
+	});
+
 	it.each([true, false])(
 		'confirms exactly the owned chats including a moved descendant with direct parent present=%s',
 		async (hasParent) => {
@@ -564,13 +596,9 @@ describe('unified sidebar run menu', () => {
 		vi.mocked(deleteWorkflowRun).mockRejectedValueOnce(new Error('Interrupted'));
 		await fireEvent.click(confirm);
 		await waitFor(() => expect(error).toHaveBeenCalledWith('Interrupted'));
+		await waitFor(() => expect(screen.queryByRole('button', { name: branchAction })).toBeNull());
 		await update({ ...run, isArchived: true, childChatIds: [], ownedChatIds: ['moved'] });
-		expect(screen.getByRole('list', { name: 'Chats to delete (2)' })).toBeTruthy();
-		expect(confirm.hasAttribute('disabled')).toBe(true);
-		expect(screen.getByRole('alert').textContent).toContain('Review the new list');
-		await fireEvent.click(confirm);
 		expect(deleteWorkflowRun).toHaveBeenCalledOnce();
-		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
 		const next = await openAction(branchAction);
 		const list = screen.getByRole('list', { name: 'Chats to delete (1)' });
 		expect(within(list).getByText('moved')).toBeTruthy();
@@ -646,7 +674,7 @@ describe('unified sidebar run menu', () => {
 		},
 	);
 	it.each([false, true])(
-		'confirms explicit child deletion choice %s and reports errors',
+		'requires fresh review only for child deletion after failure with unchanged membership (deleteChildChats=%s)',
 		async (deleteChildChats) => {
 			const { controls, calls } = makeControls();
 			const error = vi.fn();
@@ -694,10 +722,23 @@ describe('unified sidebar run menu', () => {
 					'expectedChildChatIds',
 				);
 			expect(calls.retry).toHaveBeenCalledOnce();
-			await fireEvent.click(screen.getByRole('button', { name }));
+			if (deleteChildChats) {
+				await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+				const next = await openAction(name);
+				expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain('child');
+				expect(deleteWorkflowRun).toHaveBeenCalledOnce();
+				await fireEvent.click(next);
+			} else {
+				await fireEvent.click(screen.getByRole('button', { name }));
+			}
 			await waitFor(() => expect(deleteWorkflowRun).toHaveBeenCalledTimes(2));
 			const [first, retry] = vi.mocked(deleteWorkflowRun).mock.calls;
-			expect(retry).toEqual(first);
+			if (deleteChildChats) {
+				expect(retry[0].requestId).not.toBe(first[0].requestId);
+				expect(retry[0]).toEqual({ ...first[0], requestId: expect.any(String) });
+			} else {
+				expect(retry).toEqual(first);
+			}
 		},
 	);
 });

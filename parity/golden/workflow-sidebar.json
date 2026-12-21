@@ -476,6 +476,12 @@
               "maxLaunches": 4294967295
             },
             "inputs": {},
+            "launchBudget": {},
+            "launchTarget": {
+              "agentId": "shell",
+              "executorId": "local",
+              "projectPath": "/tmp"
+            },
             "outstanding": {
               "canAbandon": false,
               "canArchive": true,
@@ -1164,6 +1170,30 @@
                 "type": "index"
               },
               {
+                "name": "confirmed_links",
+                "sql": "CREATE TABLE confirmed_links (\n       run_id TEXT NOT NULL,\n       chat_id TEXT NOT NULL,\n       newest INTEGER NOT NULL REFERENCES workflow_attempts(sequence),\n       attempt_count INTEGER NOT NULL CHECK (attempt_count>0),\n       PRIMARY KEY(run_id,chat_id)\n     ) WITHOUT ROWID, STRICT",
+                "table": "confirmed_links",
+                "type": "table"
+              },
+              {
+                "name": "confirmed_recent",
+                "sql": "CREATE INDEX confirmed_recent ON confirmed_links(run_id,newest DESC)",
+                "table": "confirmed_links",
+                "type": "index"
+              },
+              {
+                "name": "inserted_link",
+                "sql": "CREATE TRIGGER inserted_link AFTER INSERT ON workflow_attempts WHEN NEW.chat_confirmed=1 AND NEW.chat_id IS NOT NULL AND EXISTS(\n               SELECT 1 FROM workflow_operations WHERE run_id=NEW.run_id AND id=NEW.operation_id\n                 AND kind IN ('agent','start-agent','shell','fork','resume_agent'))\n             BEGIN\n               INSERT INTO confirmed_links(run_id,chat_id,newest,attempt_count)\n               VALUES (NEW.run_id,NEW.chat_id,NEW.sequence,1)\n               ON CONFLICT(run_id,chat_id) DO UPDATE SET\n                 newest=max(newest,excluded.newest),attempt_count=attempt_count+1;\n             END",
+                "table": "workflow_attempts",
+                "type": "trigger"
+              },
+              {
+                "name": "confirmed_link",
+                "sql": "CREATE TRIGGER confirmed_link AFTER UPDATE OF chat_confirmed ON workflow_attempts WHEN OLD.chat_confirmed=0 AND NEW.chat_confirmed=1 AND NEW.chat_id IS NOT NULL AND EXISTS(\n               SELECT 1 FROM workflow_operations WHERE run_id=NEW.run_id AND id=NEW.operation_id\n                 AND kind IN ('agent','start-agent','shell','fork','resume_agent'))\n             BEGIN\n               INSERT INTO confirmed_links(run_id,chat_id,newest,attempt_count)\n               VALUES (NEW.run_id,NEW.chat_id,NEW.sequence,1)\n               ON CONFLICT(run_id,chat_id) DO UPDATE SET\n                 newest=max(newest,excluded.newest),attempt_count=attempt_count+1;\n             END",
+                "table": "workflow_attempts",
+                "type": "trigger"
+              },
+              {
                 "name": "workflow_attempts_claimed",
                 "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
                 "table": "workflow_attempts",
@@ -1177,7 +1207,7 @@
               },
               {
                 "name": "workflow_checkpoints",
-                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  route TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_checkpoints",
                 "type": "table"
               },
@@ -1227,6 +1257,7 @@
             "tables": {
               "bypass_scopes": [],
               "changed_attempts": [],
+              "confirmed_links": [],
               "execution_state": [
                 [
                   1,
@@ -1701,6 +1732,12 @@
               "maxLaunches": 4294967295
             },
             "inputs": {},
+            "launchBudget": {},
+            "launchTarget": {
+              "agentId": "shell",
+              "executorId": "local",
+              "projectPath": "/tmp"
+            },
             "outstanding": {
               "canAbandon": false,
               "canArchive": true,
@@ -2389,6 +2426,30 @@
                 "type": "index"
               },
               {
+                "name": "confirmed_links",
+                "sql": "CREATE TABLE confirmed_links (\n       run_id TEXT NOT NULL,\n       chat_id TEXT NOT NULL,\n       newest INTEGER NOT NULL REFERENCES workflow_attempts(sequence),\n       attempt_count INTEGER NOT NULL CHECK (attempt_count>0),\n       PRIMARY KEY(run_id,chat_id)\n     ) WITHOUT ROWID, STRICT",
+                "table": "confirmed_links",
+                "type": "table"
+              },
+              {
+                "name": "confirmed_recent",
+                "sql": "CREATE INDEX confirmed_recent ON confirmed_links(run_id,newest DESC)",
+                "table": "confirmed_links",
+                "type": "index"
+              },
+              {
+                "name": "inserted_link",
+                "sql": "CREATE TRIGGER inserted_link AFTER INSERT ON workflow_attempts WHEN NEW.chat_confirmed=1 AND NEW.chat_id IS NOT NULL AND EXISTS(\n               SELECT 1 FROM workflow_operations WHERE run_id=NEW.run_id AND id=NEW.operation_id\n                 AND kind IN ('agent','start-agent','shell','fork','resume_agent'))\n             BEGIN\n               INSERT INTO confirmed_links(run_id,chat_id,newest,attempt_count)\n               VALUES (NEW.run_id,NEW.chat_id,NEW.sequence,1)\n               ON CONFLICT(run_id,chat_id) DO UPDATE SET\n                 newest=max(newest,excluded.newest),attempt_count=attempt_count+1;\n             END",
+                "table": "workflow_attempts",
+                "type": "trigger"
+              },
+              {
+                "name": "confirmed_link",
+                "sql": "CREATE TRIGGER confirmed_link AFTER UPDATE OF chat_confirmed ON workflow_attempts WHEN OLD.chat_confirmed=0 AND NEW.chat_confirmed=1 AND NEW.chat_id IS NOT NULL AND EXISTS(\n               SELECT 1 FROM workflow_operations WHERE run_id=NEW.run_id AND id=NEW.operation_id\n                 AND kind IN ('agent','start-agent','shell','fork','resume_agent'))\n             BEGIN\n               INSERT INTO confirmed_links(run_id,chat_id,newest,attempt_count)\n               VALUES (NEW.run_id,NEW.chat_id,NEW.sequence,1)\n               ON CONFLICT(run_id,chat_id) DO UPDATE SET\n                 newest=max(newest,excluded.newest),attempt_count=attempt_count+1;\n             END",
+                "table": "workflow_attempts",
+                "type": "trigger"
+              },
+              {
                 "name": "workflow_attempts_claimed",
                 "sql": "CREATE INDEX workflow_attempts_claimed ON workflow_attempts(run_id) WHERE status = 'claimed'",
                 "table": "workflow_attempts",
@@ -2402,7 +2463,7 @@
               },
               {
                 "name": "workflow_checkpoints",
-                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
+                "sql": "CREATE TABLE workflow_checkpoints (\n  run_id TEXT NOT NULL,\n  id TEXT NOT NULL,\n  operation_id TEXT NOT NULL,\n  attempt INTEGER NOT NULL,\n  executor_id TEXT NOT NULL,\n  chat_id TEXT NOT NULL,\n  view_id TEXT NOT NULL,\n  ordinal INTEGER NOT NULL CHECK (ordinal >= 0),\n  source_turn_id TEXT NOT NULL,\n  anchor_ordinal INTEGER NOT NULL CHECK (anchor_ordinal >= 0),\n  agent_ownership_epoch TEXT NOT NULL,\n  route TEXT NOT NULL,\n  PRIMARY KEY (run_id, id),\n  FOREIGN KEY (run_id, operation_id, attempt) REFERENCES workflow_attempts(run_id, operation_id, number)\n) WITHOUT ROWID, STRICT",
                 "table": "workflow_checkpoints",
                 "type": "table"
               },
@@ -2452,6 +2513,7 @@
             "tables": {
               "bypass_scopes": [],
               "changed_attempts": [],
+              "confirmed_links": [],
               "execution_state": [
                 [
                   1,

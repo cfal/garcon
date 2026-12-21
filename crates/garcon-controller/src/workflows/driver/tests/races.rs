@@ -738,6 +738,7 @@ fn settlement_refuses_a_mismatched_checkpoint_before_a_fork_can_use_it() {
                     checkpoint: None,
                 },
                 Some(CheckpointCapture {
+                    route: point.route,
                     executor_id: EXECUTOR.into(),
                     chat_id: point.source.chat_id.to_string(),
                     source_turn_id: "different-turn".into(),
@@ -884,6 +885,10 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
                     .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
             })
             .await;
+        until("idle after failure", || {
+            harness.driver.state.borrow().passes.is_empty()
+        })
+        .await;
         let original = attempts[0].resolved_settings.as_ref().unwrap();
         assert_eq!(original.model.as_deref(), Some("synthetic-model"));
         harness
@@ -899,15 +904,34 @@ workflow(name="One", inputs={"folder":"project"}, run=run)
             })
             .await
             .unwrap();
+        harness
+            .journal
+            .refuse_launch(
+                RUN.into(),
+                attempts[0].operation_id.clone(),
+                "Project temporarily missing".into(),
+            )
+            .await
+            .unwrap();
+        harness
+            .journal
+            .retry(RetryRequest {
+                receipt: receipt("retry-after-refusal"),
+                run_id: RUN.into(),
+                operation_id: attempts[0].operation_id.clone(),
+                attempt: 2,
+            })
+            .await
+            .unwrap();
         harness.driver.wake(RUN);
         let attempts = harness
             .until_attempts("retry refusal before dispatch", |attempts| {
                 attempts
                     .iter()
-                    .any(|attempt| attempt.number == 2 && attempt.status == AttemptStatus::Failed)
+                    .any(|attempt| attempt.number == 3 && attempt.status == AttemptStatus::Failed)
             })
             .await;
-        let refused = attempts.iter().find(|attempt| attempt.number == 2).unwrap();
+        let refused = attempts.iter().find(|attempt| attempt.number == 3).unwrap();
         assert_eq!(
             refused.reason.as_deref(),
             Some("The retry destination or permissions differ from the original launch.")

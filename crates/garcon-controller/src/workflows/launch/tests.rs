@@ -493,7 +493,7 @@ async fn admission_closes_for_an_agent_inheriting_a_literal_integration() {
         .unwrap();
     assert_eq!(admitted.agent.unwrap().agent_id, "agent-a");
     let literal_target = WorkflowTarget {
-        agent_id: "literal-a".into(),
+        agent_id: "shell".into(),
         ..target()
     };
     let refused = LaunchBatch::new(&snapshot(literal_target, consented, values))

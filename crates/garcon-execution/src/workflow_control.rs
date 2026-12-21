@@ -1,14 +1,8 @@
 use std::{error::Error, fmt, rc::Rc, time::Duration};
 
-use futures::future::LocalBoxFuture;
-use garcon_chats::{
-    agent_ownership_journal::AgentOwnershipJournal,
-    inter_agent_message_controller::{WorkflowFenceWait, WorkflowMessageCheck},
-};
+use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
 use garcon_contract::{
-    chat_command_contracts::{
-        AgentRunCommandRequest, AgentTurnAcknowledgement, CommandRoutingOverrides,
-    },
+    chat_command_contracts::{AgentRunCommandRequest, CommandRoutingOverrides},
     chat_id::ChatId,
     chat_modes::PermissionMode,
     error_codes::ErrorCode,
@@ -27,11 +21,8 @@ use sha2::{Digest, Sha256};
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    agent_run_command_input::attributed_run_payload,
     chat_execution_coordinator::ChatExecutionCoordinator,
-    command_ledger::{
-        CommandLedger, PRE_SCHEDULE_FAILURE_ERROR_CODE, command_ledger_key, command_payload_hash,
-    },
+    command_ledger::command_ledger_key,
     managed_operation::{
         ManagedDispatchError, ManagedStopOutcome, ManagedTurnKey,
         dispatch::classify_dispatch_failure,
@@ -153,7 +144,6 @@ pub(crate) struct WorkflowTurnReservation {
 pub struct WorkflowControlCheck {
     pub(crate) reserved_turn: Option<WorkflowTurnReservation>,
     check: Rc<dyn Fn() -> ExecutionOperationResult<()>>,
-    fence_wait: Option<WorkflowFenceWait>,
 }
 
 impl fmt::Debug for WorkflowControlCheck {
@@ -177,7 +167,6 @@ impl WorkflowControlCheck {
         Self {
             reserved_turn: None,
             check: Rc::new(check),
-            fence_wait: None,
         }
     }
 
@@ -191,15 +180,6 @@ impl WorkflowControlCheck {
         options.workflow_control_guard = Some(self);
     }
 
-    pub(crate) fn with_fence_wait(mut self, wait: Option<WorkflowFenceWait>) -> Self {
-        self.fence_wait = wait;
-        self
-    }
-
-    pub(crate) fn wait_for_fence(&self) -> Option<LocalBoxFuture<'static, ()>> {
-        self.fence_wait.as_ref().and_then(|wait| wait())
-    }
-
     pub(crate) fn check(&self) -> ExecutionOperationResult<()> {
         (self.check)().map_err(|error| Box::new(WorkflowControlRefused(error)) as Box<dyn Error>)
     }
@@ -207,13 +187,6 @@ impl WorkflowControlCheck {
     pub(crate) fn is_current(&self) -> bool {
         (self.check)().is_ok()
     }
-}
-
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct WorkflowResumeReceipt {
-    pub workflow: WorkflowControlIdentity,
-    pub accepted: AgentTurnAcknowledgement,
 }
 
 #[derive(Debug, Serialize)]
@@ -298,93 +271,6 @@ impl WorkflowChatControls {
         let target = self.capture_target(chat_id, fence).await?;
         self.check_target(&target, TargetUse::Conversation)?;
         Ok(target)
-    }
-
-    pub async fn capture_message_guard(
-        self: &Rc<Self>,
-        chat_id: ChatId,
-        fence: &WorkflowControlFence,
-    ) -> ExecutionOperationResult<WorkflowMessageCheck> {
-        let target = self
-            .capture_conversational_target(chat_id.clone(), fence)
-            .await?;
-        let view = transcript_view_id(&target.transcript_view_id)?;
-        let controls = Rc::downgrade(self);
-        let signal = fence.signal.clone();
-        let is_current = fence.is_current.clone();
-        Ok(WorkflowMessageCheck::new(chat_id, view, move || {
-            !signal.is_cancelled()
-                && is_current()
-                && controls.upgrade().is_some_and(|controls| {
-                    controls
-                        .check_target(&target, TargetUse::Conversation)
-                        .is_ok()
-                })
-        }))
-    }
-
-    pub async fn resume(
-        self: &Rc<Self>,
-        workflow: WorkflowControlIdentity,
-        target: WorkflowControlTarget,
-        prompt: String,
-        fence: WorkflowControlFence,
-    ) -> Result<WorkflowResumeReceipt, ManagedDispatchError> {
-        if prompt.len() > GARCON_START_PROMPT_MAX_BYTES {
-            return Err(ManagedDispatchError::Refused(
-                DomainError::new_validation("Workflow resume prompt is too large").into(),
-            ));
-        }
-        let request_id = workflow
-            .request_id()
-            .map_err(ManagedDispatchError::Refused)?;
-        let input = resume_input(&target, prompt, request_id.clone());
-        let chat_id = target.chat_id.clone();
-        let key = command_ledger_key("agent-run", &chat_id, &request_id);
-        let deadline = fence.deadline;
-        let guard = self.guard(target.clone(), fence, TargetUse::Conversation);
-        let commands = self.commands.clone();
-        let receipt_identity = workflow.clone();
-        let outcome = self
-            .commands
-            .support
-            .with_chat_mutation_locks(
-                std::slice::from_ref(&chat_id),
-                move |ordinary_deadline| async move {
-                    guard.check()?;
-                    commands
-                        .submit_workflow_resume_locked(
-                            input,
-                            deadline.min(ordinary_deadline),
-                            (&workflow, &target),
-                            guard,
-                        )
-                        .await
-                },
-            )
-            .await;
-        match outcome {
-            Ok(response) => Ok(WorkflowResumeReceipt {
-                workflow: receipt_identity,
-                accepted: response.accepted,
-            }),
-            Err(error) if error.is::<WorkflowControlRefused>() => {
-                Err(ManagedDispatchError::Refused(error))
-            }
-            Err(error) => Err(classify_dispatch_failure(
-                self.commands.ledger.get_record(&key).await.as_ref(),
-                error,
-            )),
-        }
-    }
-
-    pub async fn accepted_resume_turn(
-        &self,
-        workflow: &WorkflowControlIdentity,
-        target: &WorkflowControlTarget,
-        prompt: &str,
-    ) -> Option<ManagedTurnKey> {
-        accepted_resume_turn(&self.commands.ledger, workflow, target, prompt).await
     }
 
     pub async fn stop(
@@ -516,37 +402,6 @@ enum TargetUse {
     ApprovedConversation,
     Conversation,
     Stop,
-}
-
-async fn accepted_resume_turn(
-    ledger: &CommandLedger,
-    workflow: &WorkflowControlIdentity,
-    target: &WorkflowControlTarget,
-    prompt: &str,
-) -> Option<ManagedTurnKey> {
-    if prompt.len() > GARCON_START_PROMPT_MAX_BYTES {
-        return None;
-    }
-    let request_id = workflow.request_id().ok()?;
-    let key = command_ledger_key("agent-run", &target.chat_id, &request_id);
-    let record = ledger.get_record(&key).await?;
-    if !record.reached_scheduled
-        || record
-            .error_code()
-            .is_some_and(|code| code == PRE_SCHEDULE_FAILURE_ERROR_CODE)
-    {
-        return None;
-    }
-    let input = resume_input(target, prompt.into(), request_id);
-    let payload =
-        attributed_run_payload(&input, &input.client_message_id, Some((workflow, target))).ok()?;
-    if record.payload_hash != command_payload_hash(&payload) {
-        return None;
-    }
-    Some(ManagedTurnKey {
-        chat_id: target.chat_id.clone(),
-        turn_id: record.turn_id.filter(|turn_id| !turn_id.is_empty())?,
-    })
 }
 
 fn resume_input(

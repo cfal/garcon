@@ -2091,6 +2091,18 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
             let other = registry
                 .reserve_workflow_child(other_id.clone(), &run)
                 .unwrap();
+            let pending_run = registry
+                .reserve_workflow_run(id("1783725900000003"))
+                .unwrap();
+            let probe = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+            assert_eq!(
+                probe
+                    .allocate(|_| panic!("duplicate collision check"))
+                    .unwrap()
+                    .as_str(),
+                "1783725900000004"
+            );
+            drop(pending_run);
             assert!(registry.register_chat(new_child(), Some(&other)).is_err());
             drop(other);
             assert!(!registry.id_in_use(&other_id));
@@ -2120,7 +2132,7 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
             let allocator = ChatIdAllocator::for_registry(clock, reopened.clone());
             assert_eq!(
                 allocator.allocate(|_| false).unwrap().as_str(),
-                "1783725900000201"
+                "1783725900000002"
             );
             reopened.remove_workflow_run(&run).await.unwrap();
             let detached = ChatRegistry::open(root.path()).await.unwrap();
@@ -2135,7 +2147,7 @@ async fn workflow_ids_and_display_parents_survive_reopen_without_chat_authority(
             rolled_back.observe_committed_run(0);
             assert_eq!(
                 rolled_back.allocate(|_| false).unwrap().as_str(),
-                "1783725900000201"
+                "1783725900000002"
             );
         })
         .await;
@@ -2148,6 +2160,61 @@ fn workflow_record() -> garcon_chats::registry_contracts::WorkflowRunEntry {
         executor_id: "local".into(),
         title: "Review".into(),
     }
+}
+
+#[tokio::test]
+async fn client_ids_block_collisions_without_advancing_controller_allocations() {
+    run_registry_case(async {
+        let root = directory();
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let clock = Rc::new(ManualClock::new(1_783_725_900_000));
+        let maximum = "9007199254740991";
+        add(&registry, maximum);
+        add(&registry, "9007199254740990");
+        add(&registry, "1783725900000000");
+        registry.flush().await.unwrap();
+        let raw = serde_json::to_value(registry.snapshot().as_ref()).unwrap();
+        assert!(raw.get("allocationHighWater").is_none());
+        drop(registry);
+
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+        let generated = allocator.allocate(|_| false).unwrap();
+        assert_eq!(generated.as_str(), "1783725900000001");
+        add(&registry, &generated);
+        registry
+            .remove_chat(maximum, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        registry.flush().await.unwrap();
+        drop(allocator);
+        drop(registry);
+
+        clock.advance(-1000);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        registry
+            .remove_chat(&generated, ChatRemovalReason::UserDeletion)
+            .unwrap();
+        registry.flush().await.unwrap();
+        drop(registry);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock.clone(), registry.clone());
+        let run = allocator.allocate(|_| false).unwrap();
+        assert_eq!(run.as_str(), "1783725900000002");
+        registry
+            .register_workflow_run(run.clone(), workflow_record())
+            .await
+            .unwrap();
+        registry.remove_workflow_run(&run).await.unwrap();
+        drop(allocator);
+        drop(registry);
+        let registry = ChatRegistry::open(root.path()).await.unwrap();
+        let allocator = ChatIdAllocator::for_registry(clock, registry);
+        assert_eq!(
+            allocator.allocate(|_| false).unwrap().as_str(),
+            "1783725900000003"
+        );
+    })
+    .await;
 }
 
 #[tokio::test]

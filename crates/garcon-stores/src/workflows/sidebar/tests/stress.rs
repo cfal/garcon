@@ -109,8 +109,8 @@ const TERMINAL_RUN_COUNT: usize = 64;
 const MAX_LINKS_PER_RUN: usize = 32;
 const MAX_TOTAL_LINKS: usize = 1024;
 const SIDEBAR_BYTE_BUDGET: usize = 2 * 1024 * 1024;
-const FIRST_BATCH_NEEDLE: &str = "SELECT summary_json FROM workflow_runs";
-const LINK_BATCH_NEEDLE: &str = "SELECT links_json,unresolved FROM workflow_runs";
+const FIRST_BATCH_NEEDLE: &str = "SELECT revision FROM workflow_meta";
+const LINK_BATCH_NEEDLE: &str = "SELECT summary_json,links_json,unresolved FROM workflow_runs";
 
 const RUN_INSERT_SQL: &str = "INSERT INTO execution_state (id, name, status, definition_id, revision,
      bundle_digest, snapshot_version, evaluator_version, snapshot_json, journal_version,
@@ -684,7 +684,7 @@ fn seed_worst_case_fixture(path: &Path) -> FixtureCounts {
     counts
 }
 
-fn cancel_on_sql_statement(
+fn cancel_on_sql_row(
     db: &mut Connection,
     needle: &'static str,
     occurrence: usize,
@@ -696,10 +696,10 @@ fn cancel_on_sql_statement(
     let observed = Arc::clone(&marker);
     let token = signal.clone();
     db.trace_v2(
-        TraceEventCodes::SQLITE_TRACE_STMT,
+        TraceEventCodes::SQLITE_TRACE_ROW,
         Some(move |event: TraceEvent<'_>| {
-            if let TraceEvent::Stmt(_, sql) = event
-                && sql.contains(needle)
+            if let TraceEvent::Row(statement) = event
+                && statement.sql().contains(needle)
                 && matches.fetch_add(1, Ordering::Relaxed) + 1 == occurrence
             {
                 observed.set(Instant::now()).unwrap();
@@ -709,10 +709,7 @@ fn cancel_on_sql_statement(
     )
     .unwrap();
     let result = first_page(db, signal);
-    let elapsed = marker
-        .get()
-        .expect("cancellation statement reached")
-        .elapsed();
+    let elapsed = marker.get().expect("cancellation row reached").elapsed();
     db.trace_v2(TraceEventCodes::empty(), None::<fn(TraceEvent<'_>)>)
         .unwrap();
     (result, elapsed)
@@ -984,19 +981,19 @@ fn cancellation_during_sidebar_batches_leaves_journal_operable() {
     seed_cancellation_fixture(&path);
     let mut db = open_fixture_connection(&path);
     let first_signal = CancellationToken::new();
-    let (first_result, _) = cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
+    let (first_result, _) = cancel_on_sql_row(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
     assert!(matches!(
         first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
-    let (link_result, _) = cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
+    let (link_result, _) = cancel_on_sql_row(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let (third_result, _) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 2, &CancellationToken::new());
+        cancel_on_sql_row(&mut db, LINK_BATCH_NEEDLE, 2, &CancellationToken::new());
     assert!(matches!(
         third_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -1115,14 +1112,14 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
     }
     let first_signal = CancellationToken::new();
     let (first_result, first_elapsed) =
-        cancel_on_sql_statement(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
+        cancel_on_sql_row(&mut db, FIRST_BATCH_NEEDLE, 1, &first_signal);
     assert!(matches!(
         first_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
     let link_signal = CancellationToken::new();
     let (link_result, link_elapsed) =
-        cancel_on_sql_statement(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
+        cancel_on_sql_row(&mut db, LINK_BATCH_NEEDLE, 1, &link_signal);
     assert!(matches!(
         link_result,
         Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::Cancelled
@@ -1364,12 +1361,15 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
             bundle,
         },
     };
-    let scans = local.block_on(&runtime, journal.trace_sidebar_scans());
     let publish_started = Instant::now();
     let published = local.block_on(&runtime, journal.publish(request)).unwrap();
     let publish_elapsed = publish_started.elapsed();
     assert_eq!(published.revision, 1);
     assert_eq!(journal.revision(), FIXTURE_REVISION + 5);
+    assert_eq!(
+        local.block_on(&runtime, journal.cached_sidebar_run_count()),
+        LIVE_RUN_COUNT
+    );
     let read_started = Instant::now();
     let after_publish = local
         .block_on(
@@ -1378,12 +1378,11 @@ fn worst_case_sidebar_collection_and_mutation_contention() {
         )
         .unwrap();
     let read_after_publish = read_started.elapsed();
-    assert_eq!(scans.load(Ordering::Relaxed), 0);
     let mut expected = previous_final.unwrap();
     expected.revision = FIXTURE_REVISION + 5;
     assert_eq!(after_publish, expected);
     eprintln!(
-        "sidebar definition publish_ms={:.3} cached_read_ms={:.3} revision={} attempt_queries=0",
+        "sidebar definition publish_ms={:.3} cached_read_ms={:.3} revision={} cached_runs={LIVE_RUN_COUNT}",
         publish_elapsed.as_secs_f64() * 1_000.0,
         read_after_publish.as_secs_f64() * 1_000.0,
         after_publish.revision,
@@ -1513,7 +1512,7 @@ fn large_unarchived_history_is_complete() {
 
 #[test]
 fn truncated_history_keeps_an_older_active_receipt_until_settlement() {
-    use super::super::{links, read_links};
+    use super::super::links;
     use crate::workflows::{journal::turns, store::Changes};
     use garcon_contract::workflows::{
         WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
@@ -1583,7 +1582,7 @@ fn truncated_history_keeps_an_older_active_receipt_until_settlement() {
     assert_eq!(active.attempt, 2);
     assert_eq!(active.attempt_count, 2);
 
-    let candidates = read_links(&db, "run").unwrap();
+    let candidates = super::read_links(&db, "run").unwrap();
     let mut budget = 100;
     let admitted = links::admit_links(std::slice::from_ref(run), &[&candidates], &mut budget);
     assert_eq!(admitted, [1]);

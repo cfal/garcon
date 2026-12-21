@@ -1,3 +1,4 @@
+import { untrack } from 'svelte';
 import { getWorkflowSidebar } from '$lib/api/workflows.js';
 import type { WorkflowSidebarResponse } from '$shared/workflow-types';
 
@@ -80,7 +81,13 @@ class SidebarRoster {
 	}
 }
 
+interface RunSurfaces {
+	openRunIds(): string[];
+	closeRun(runId: string): void;
+}
+
 export class WorkflowSidebar {
+	#surfaces: RunSurfaces | null = null;
 	#queuedOrder: PromiseWithResolvers<boolean> | null = null;
 	#readingOrder: PromiseWithResolvers<boolean> | null = null;
 	#historyTimer: ReturnType<typeof setTimeout> | null = null;
@@ -113,6 +120,10 @@ export class WorkflowSidebar {
 	#retryAttempt = 0;
 
 	constructor(private readonly read: WorkflowSidebarRead = getWorkflowSidebar) {}
+
+	bindRunSurfaces(surfaces: RunSurfaces): void {
+		this.#surfaces = surfaces;
+	}
 
 	get snapshot(): WorkflowSidebarResponse | null {
 		return this.#snapshot;
@@ -294,6 +305,7 @@ export class WorkflowSidebar {
 	dispose(): void {
 		if (this.#disposed) return;
 		this.#disposed = true;
+		this.#surfaces = null;
 		this.#cancelRead();
 		this.#clearRetry();
 		this.#owner = null;
@@ -350,6 +362,7 @@ export class WorkflowSidebar {
 			let response: WorkflowSidebarResponse;
 			let paged: boolean;
 			try {
+				const openRunIds = untrack(() => this.#surfaces?.openRunIds());
 				response = await this.read(controller.signal);
 				if (
 					epoch !== this.#readEpoch ||
@@ -360,6 +373,18 @@ export class WorkflowSidebar {
 					return;
 				if (this.#ownershipPending && baseline !== null && response.revision < baseline)
 					throw new Error('Outdated workflow registry response');
+				if (
+					openRunIds?.length &&
+					response.runIds &&
+					(baseline === null || response.revision >= baseline) &&
+					(this.#maxWanted === null || response.revision >= this.#maxWanted) &&
+					(!response.hasMoreTerminal || response.runs.length > 0)
+				) {
+					const members = new Set(response.runIds);
+					for (const id of openRunIds) {
+						if (!members.has(id)) this.#surfaces?.closeRun(id);
+					}
+				}
 				paged = response.hasMoreTerminal;
 				if (!response.hasMoreTerminal || (baseline !== null && response.revision < baseline))
 					history = null;

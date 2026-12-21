@@ -1,7 +1,7 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type {
-  Locator, Page, WebSocket as BrowserWebSocket, WebSocketRoute,
+  Locator, Page, Request, WebSocket as BrowserWebSocket, WebSocketRoute,
 } from 'playwright';
 import type {
   WorkflowDefinition, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowSidebarResponse,
@@ -1001,6 +1001,118 @@ test('sidebar reports workflow load failure and retries', async () => {
         await browserExpect(sidebar.locator('[data-slot="sidebar-workflow-status"]')).toHaveCount(0);
       },
     );
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+async function openRunConfirmation(
+  sidebar: Locator,
+  runId: string,
+  action: 'Delete run' | 'Delete run and child chats' | 'Archive',
+): Promise<Locator> {
+  const page = sidebar.page();
+  await sidebar.locator(`[data-sidebar-run-menu="${runId}"]`).click();
+  await page.getByRole('menuitem', { name: action, exact: true }).click();
+  const dialog = page.getByRole('dialog', { name: action, exact: true });
+  await browserExpect(dialog).toBeVisible();
+  return dialog;
+}
+
+async function confirmRunAction(dialog: Locator, endpoint: 'delete' | 'archive'): Promise<Request> {
+  const [reply] = await Promise.all([
+    dialog.page().waitForResponse(response =>
+      new URL(response.url()).pathname === `${BASE}/runs/${endpoint}` && response.request().method() === 'POST',
+    ),
+    dialog.getByRole('button', { name: /^(Delete run( and child chats)?|Archive)$/ }).click(),
+  ]);
+  expect(reply.ok()).toBe(true);
+  await browserExpect(dialog).toHaveCount(0);
+  return reply.request();
+}
+
+test('deleting an open run keeps its child chat and transcript accessible', async () => {
+  await withChromiumFixture('workflow-sidebar-delete-run', async ({ page, integration, assertNoBrowserErrors }) => {
+    const prompt = 'Synthetic preserved workflow prompt';
+    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic preserved child', prompt);
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    await workflowRow(sidebar, runId).locator('[data-sidebar-workflow-run]').click();
+    const surface = runSurface(page, `workflow-run:${runId}`);
+    await browserExpect(surface.getByRole('button', { name: 'Archive', exact: true })).toBeEnabled();
+
+    const cancelled = await openRunConfirmation(sidebar, runId, 'Delete run and child chats');
+    await cancelled.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await browserExpect(cancelled).toHaveCount(0);
+    const dialog = await openRunConfirmation(sidebar, runId, 'Delete run');
+    await browserExpect(dialog.getByText(/Child chats will remain as independent chats/)).toBeVisible();
+    const request = await confirmRunAction(dialog, 'delete');
+    expect(request.postDataJSON()).toMatchObject({ runId, deleteChildChats: false });
+    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
+    await browserExpect.poll(async () =>
+      !(await surface.isVisible()) || await surface.getByText('This workflow run is unavailable.').isVisible(),
+    ).toBe(true);
+    expect((await integration.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
+    await page.reload();
+    await dismissWorkflowSetup(page);
+    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
+    const child = chatRow(sidebar, chatId);
+    await browserExpect(child).toHaveAttribute('data-sidebar-row-depth', '0');
+    await child.locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(page.locator('[data-chat-feed-content]').getByText(prompt, { exact: true })).toBeVisible();
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('sidebar branch deletion confirms and removes only the reparented owned chat', async () => {
+  await withChromiumFixture('workflow-sidebar-delete-branch', async ({ page, integration, assertNoBrowserErrors }) => {
+    await page.addInitScript(seedLocalSettings, {
+      sidebarNestDelegatedChats: true,
+      collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
+    });
+    const { client } = integration;
+    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic moved branch', 'Synthetic moved prompt');
+    const title = 'Synthetic moved child';
+    await client.updateSessionName(chatId, title);
+    const parentChatId = await seedChat(integration, 'Synthetic independent parent');
+    await client.put('/api/v1/chats/parent', { chatId, parentChatId });
+    const sidebar = await openSidebar(page, integration, `/chat/${parentChatId}`);
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, runId).locator(`[data-sidebar-workflow-jump-chat="${chatId}"]`)).toBeVisible();
+
+    const dialog = await openRunConfirmation(sidebar, runId, 'Delete run and child chats');
+    const listed = dialog.getByRole('listitem');
+    await browserExpect(listed).toHaveCount(1);
+    await browserExpect(listed.getByText(title, { exact: true })).toBeVisible();
+    await browserExpect(listed.getByText(chatId, { exact: true })).toBeVisible();
+    const request = await confirmRunAction(dialog, 'delete');
+    expect(request.postDataJSON()).toMatchObject({ runId, deleteChildChats: true, expectedChildChatIds: [chatId] });
+    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
+    await browserExpect(chatRow(sidebar, chatId)).toHaveCount(0);
+    await browserExpect(chatRow(sidebar, parentChatId)).toBeVisible();
+    expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parentChatId]);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('sidebar archive keeps an unrelated delegated descendant out of the owned branch', async () => {
+  await withChromiumFixture('workflow-sidebar-archive-branch', async ({ page, integration, assertNoBrowserErrors }) => {
+    await page.addInitScript(seedLocalSettings, {
+      sidebarNestDelegatedChats: true,
+      collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
+    });
+    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic archive branch', 'Synthetic archive prompt');
+    const unrelated = await seedChat(integration, 'Synthetic unrelated descendant');
+    await integration.client.put('/api/v1/chats/parent', { chatId: unrelated, parentChatId: chatId });
+    const sidebar = await openSidebar(page, integration, `/chat/${unrelated}`);
+    await browserExpect(chatRow(sidebar, unrelated)).toHaveAttribute('data-sidebar-row-depth', '2');
+    const dialog = await openRunConfirmation(sidebar, runId, 'Archive');
+    await browserExpect(dialog.getByText(/run and its owned chats will be archived together/)).toBeVisible();
+    await confirmRunAction(dialog, 'archive');
+    await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'archived');
+    const snapshot = await integration.client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
+    expect(new Set(snapshot.orders.archived)).toEqual(new Set([runId, chatId]));
+    expect(snapshot.orders.normal).toContain(unrelated);
     assertNoBrowserErrors();
   });
 }, 180_000);

@@ -51,6 +51,7 @@ import type {
 	WorkflowSettings,
 	WorkflowSimulateResponse,
 	WorkflowSourceRef,
+	WorkflowTarget,
 	WorkflowTraceAttempt,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
@@ -324,16 +325,33 @@ function pendingFixture(value: unknown, path: string): WorkflowPendingFixture {
 	};
 }
 
+function selectionSpecs({ modelSpec, projectSpec }: Record<string, unknown>, path: string) {
+	return {
+		...(modelSpec !== undefined && { modelSpec: checked(modelSpec, `${path}.modelSpec`, isWorkflowModelSpec) }),
+		...(projectSpec !== undefined && { projectSpec: checked(projectSpec, `${path}.projectSpec`, isWorkflowProjectSpec) }),
+	};
+}
+
+function launchTarget(value: unknown, path: string): WorkflowTarget {
+	const source = record(value, path);
+	return {
+		executorId: text(source.executorId, `${path}.executorId`),
+		projectPath: text(source.projectPath, `${path}.projectPath`),
+		agentId: text(source.agentId, `${path}.agentId`),
+		...selectionSpecs(source, path),
+	};
+}
+
 export function decodeWorkflowDefaults(value: unknown, path: string): WorkflowBundle['runDefaults'] {
 	if (value === undefined) return undefined;
 	const defaults = settings(value, path);
 	if (defaults.executorId !== undefined || defaults.projectPath !== undefined) throw new WorkflowDecodeError(path);
-	const { inputDefaults, modelSpec, projectSpec } = record(value, path);
+	const source = record(value, path);
+	const { inputDefaults } = source;
 	return {
 		...defaults,
 		...(inputDefaults !== undefined && { inputDefaults: jsonObject(inputDefaults, `${path}.inputDefaults`) }),
-		...(modelSpec !== undefined && { modelSpec: checked(modelSpec, `${path}.modelSpec`, isWorkflowModelSpec) }),
-		...(projectSpec !== undefined && { projectSpec: checked(projectSpec, `${path}.projectSpec`, isWorkflowProjectSpec) }),
+		...selectionSpecs(source, path),
 	};
 }
 
@@ -369,7 +387,7 @@ export function decodeWorkflowWorkspaceFixtureResult(value: unknown): WorkflowWo
 
 function workspaceResult(value: unknown, path: string, targetChatId: Decoder<string>): WorkflowWorkspaceResult {
 	const source = record(value, path);
-	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'resumeAgent', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
+	const kind = oneOf(['listChats', 'captureCheckpoint', 'searchTranscripts', 'readChat', 'stopAgent', 'ticketRead', 'ticketWrite', 'schedulePrompt'] as const)(source.kind, `${path}.kind`);
 	if (kind === 'schedulePrompt') {
 		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const outcome = scheduleOutcome(source.outcome, `${path}.outcome`);
@@ -389,13 +407,13 @@ function workspaceResult(value: unknown, path: string, targetChatId: Decoder<str
 			case 'history': return { kind, reply: { kind: replyKind, data: ticketProjection(parseTicketHistoryPage, reply.data, dataPath) } };
 		}
 	}
-	if (kind === 'resumeAgent' || kind === 'stopAgent') {
+	if (kind === 'stopAgent') {
 		const chatId = targetChatId(source.chatId, `${path}.chatId`);
 		const turnId = optional(source.turnId, `${path}.turnId`, text);
-		const target = { chatId, ...(turnId === undefined ? {} : { turnId }) };
-		return kind === 'resumeAgent'
-			? { kind, ...target, uncertain: flag(source.uncertain, `${path}.uncertain`) }
-			: { kind, ...target, outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`) };
+		return {
+			kind, chatId, ...(turnId === undefined ? {} : { turnId }),
+			outcome: oneOf(['not-current', 'already-idle', 'interrupt-requested', 'failed'] as const)(source.outcome, `${path}.outcome`),
+		};
 	}
 	if (kind === 'captureCheckpoint') {
 		return { kind, chatId: targetChatId(source.chatId, `${path}.chatId`), checkpointId: text(source.checkpointId, `${path}.checkpointId`) };
@@ -680,6 +698,8 @@ export function decodeRunDetail(value: unknown): WorkflowRunDetail {
 	const pendingTruncated = optional(source.pendingTruncated, 'runDetail.pendingTruncated', onlyTrue);
 	return {
 		run: run(source.run, 'runDetail.run'),
+		launchTarget: launchTarget(source.launchTarget, 'runDetail.launchTarget'),
+		launchBudget: launchBudget(source.launchBudget, 'runDetail.launchBudget'),
 		...(runDiagnostic ? { diagnostic: runDiagnostic } : {}),
 		inputs: jsonObject(source.inputs ?? {}, 'runDetail.inputs'),
 		budget: (() => {

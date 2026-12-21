@@ -123,18 +123,24 @@ impl WorkflowDriver {
         intake: &Intake,
         evidence: ManagedTurnEvidence,
     ) {
-        let outcome =
-            match attempt_outcome(&watched.executor_id, &watched.turn, watched.kind, evidence) {
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if intake.gap && !watched.cancelled() => {
-                    unknown("Some workflow signals from this turn could not be recorded.")
-                }
-                AttemptOutcome::Settled {
-                    settlement: Settlement::Succeeded { .. },
-                } if let Some(reason) = intake.invalid => failed(reason),
-                outcome => outcome,
-            };
+        let outcome = match attempt_outcome(
+            &watched.executor_id,
+            &watched.turn,
+            watched.kind,
+            &watched.operation_id,
+            watched.number,
+            evidence,
+        ) {
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if intake.gap && !watched.cancelled() => {
+                unknown("Some workflow signals from this turn could not be recorded.")
+            }
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded { .. },
+            } if let Some(reason) = intake.invalid => failed(reason),
+            outcome => outcome,
+        };
         match (recorded, outcome) {
             (Recorded::Claimed, outcome) => {
                 self.settle(watched, outcome).await;

@@ -359,6 +359,17 @@ fn reservation(request: &str) -> AttemptReservation {
 
 fn capture(chat: &str) -> CheckpointCapture {
     CheckpointCapture {
+        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+            agent_id: "claude".into(),
+            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                model: "synthetic-model".into(),
+                api_provider_id: Some("provider-a".into()),
+                model_endpoint_id: Some("endpoint-a".into()),
+                model_protocol: Some(
+                    garcon_contract::api_providers::ApiProtocol::AnthropicMessages,
+                ),
+            },
+        }),
         executor_id: "remote-a".into(),
         chat_id: chat.into(),
         view_id: "view-1".into(),
@@ -690,6 +701,53 @@ fn each_claimed_attempt_is_charged_once_and_exhaustion_parks_the_intent() {
         ClaimOutcome::Claimed { attempt } if attempt.number == 3
     ));
     assert_eq!(budget(), 3);
+    harness.close();
+}
+
+#[test]
+fn launch_refusal_commits_with_its_charge_and_never_recovers_as_unknown() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.start(2);
+    let write = agent(0, "write");
+    harness.commit(vec![write.clone()]);
+    assert!(
+        harness
+            .block(harness.journal.refuse_launch(
+                RUN.into(),
+                write.id.clone(),
+                "x".repeat(garcon_stores::workflows::limits::MAX_REASON_BYTES + 1)
+            ))
+            .is_err()
+    );
+    assert_eq!(harness.status(&write.id), WorkflowOperationStatus::Pending);
+    harness
+        .block(harness.journal.refuse_launch(
+            RUN.into(),
+            write.id.clone(),
+            "Missing project".into(),
+        ))
+        .unwrap();
+    harness.close();
+
+    let harness = Harness::open(workspace.path());
+    assert!(harness.opened.recovered.is_empty());
+    let run = harness
+        .block(harness.journal.run(RUN.into()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(run.summary.budget.launches_used, 1);
+    let attempts = harness
+        .block(harness.journal.attempts(RUN.into(), None))
+        .unwrap()
+        .items;
+    assert_eq!(attempts.len(), 1);
+    let refused = &attempts[0];
+    assert_eq!(refused.status, AttemptStatus::Failed);
+    assert_eq!(refused.reason.as_deref(), Some("Missing project"));
+    assert!(refused.reservation.is_none());
+    assert!(refused.can_retry);
+    assert!(!refused.outstanding_unknown);
     harness.close();
 }
 

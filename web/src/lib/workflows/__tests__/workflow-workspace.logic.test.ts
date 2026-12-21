@@ -453,6 +453,8 @@ describe('workflow workspace run list', () => {
 		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
 			run: runId === current.runId ? current : listedRun(runId),
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 0, maxLaunches: 3 },
 			trace: [],
 			pending: [],
@@ -622,6 +624,8 @@ describe('workflow workspace run list pages', () => {
 		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
 			run: server.state.runs.find((run) => run.runId === runId) ?? listedRun(runId),
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 0, maxLaunches: 3 },
 			trace: [],
 			pending: [],
@@ -778,6 +782,8 @@ describe('workflow workspace run receipts', () => {
 		first.deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
 			run: listedRun(runId),
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 0, maxLaunches: 3 },
 			trace: [],
 			pending: [],
@@ -821,6 +827,8 @@ describe('workflow workspace run receipts', () => {
 		deps.runApi.getRun = async (runId): Promise<WorkflowRunDetail> => ({
 			run: listedRun(runId),
 			inputs: {},
+			launchTarget: { executorId: 'local', projectPath: '/synthetic', agentId: 'claude' },
+			launchBudget: { maxLaunches: 3 },
 			budget: { launchesUsed: 0, maxLaunches: 3 },
 			trace: [],
 			pending: [],

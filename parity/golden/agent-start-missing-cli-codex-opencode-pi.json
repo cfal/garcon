@@ -245,7 +245,6 @@
             "kind": "json",
             "mode": "0600",
             "value": {
-              "allocationHighWater": "1000000000000003",
               "sessions": {},
               "version": 6
             }

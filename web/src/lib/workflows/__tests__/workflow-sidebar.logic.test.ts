@@ -94,6 +94,34 @@ afterEach(() => {
 });
 
 describe('WorkflowSidebar', () => {
+	it('closes deleted panes only from current registry membership after external invalidation', async () => {
+		const { read, calls } = controlledRead();
+		const store = createStore(read);
+		const open = ['deleted', 'older'];
+		const closeRun = vi.fn();
+		store.bindRunSurfaces({ openRunIds: () => [...open], closeRun });
+		store.setOwner('owner-a');
+		store.setVisible(true);
+		store.setConnected(true);
+		calls[0].deferred.resolve(sidebarResponse(1));
+		await flushMicrotasks();
+		expect(closeRun).not.toHaveBeenCalled();
+
+		store.invalidate(3);
+		calls[1].deferred.resolve({ ...sidebarResponse(2), runIds: [] });
+		await flushMicrotasks();
+		expect(closeRun).not.toHaveBeenCalled();
+
+		open.push('new');
+		calls[2].deferred.resolve({
+			...sidebarResponse(3, ['latest']),
+			runIds: ['latest', 'older'],
+			hasMoreTerminal: true,
+		});
+		await flushMicrotasks();
+		expect(closeRun.mock.calls).toEqual([['deleted']]);
+	});
+
 	it('waits for owner, connection and visibility before the first snapshot read', async () => {
 		const { read, calls } = controlledRead();
 		const store = createStore(read);

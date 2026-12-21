@@ -298,6 +298,15 @@ impl Declarations {
         };
         if matches!(kind, WorkflowActionKind::Agent | WorkflowActionKind::Shell) {
             settings.dynamic_project = obj.get("project_dynamic") == Some(&Value::Bool(true));
+            if settings.dynamic_project
+                && settings.model.is_some()
+                && settings.executor_id.is_none()
+            {
+                return Err(
+                    "Use runDefaults.modelSpec instead of runDefaults.model for a dynamic project"
+                        .into(),
+                );
+            }
             let project = obj
                 .get("project")
                 .map(|v| {

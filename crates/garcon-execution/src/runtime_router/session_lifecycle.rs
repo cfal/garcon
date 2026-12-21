@@ -89,6 +89,7 @@ struct RunPublication {
 }
 
 pub(super) struct NativePointBinding {
+    pub route: Box<garcon_stores::workflows::records::CheckpointRoute>,
     pub ledger_key: LedgerKey,
     pub view_id: String,
 }
@@ -282,16 +283,14 @@ impl RuntimeSessions {
                 return None;
             }
             let chat_id = ChatId::parse_str(&run.chat_id).ok()?;
-            let agent_session_id = self
-                .chats
-                .get_chat(&run.chat_id)?
-                .agent_session_id
-                .filter(|id| !id.is_empty())?;
+            let chat = self.chats.get_chat(&run.chat_id)?;
+            let agent_session_id = chat.agent_session_id.filter(|id| !id.is_empty())?;
             Some(NativeCheckpointProof {
                 ledger_key: point.binding.ledger_key.clone(),
                 scope: origin.scope.clone(),
                 agent_session_id,
                 checkpoint: ManagedCheckpoint {
+                    route: point.binding.route.clone(),
                     source: ManagedTurnKey {
                         chat_id,
                         turn_id: run.run_id.clone(),

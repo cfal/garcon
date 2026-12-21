@@ -3,7 +3,7 @@ import { effectiveExecutorId } from '../../../contract/executors.js';
 import { isWorkflowModelSpec, WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect as bunExpect, test } from 'bun:test';
 import { expect, type Locator, type Page } from 'playwright/test';
-import type { WorkflowDefinition, WorkflowDefinitionResponse, WorkflowModelSpec, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
+import type { WorkflowDefinition, WorkflowDefinitionResponse, WorkflowModelSpec, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withTimeout } from '../../support/deferred.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
@@ -76,19 +76,84 @@ test('a browser imports a workflow and starts its saved revision on that worker'
   }, undefined, remoteWorkflowBrowserOptions);
 }, 180_000);
 
+async function prepareSimulation(page: Page, baseUrl: string, source: string) {
+  await openWorkspace(page, baseUrl);
+  const draft = editorSurface(page, await openNewWorkflow(page));
+  await replaceSource(page, draft, source);
+  await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+  await showSimulationPane(draft);
+  const simulation = draft.locator('[data-workflow-simulation]');
+  for (let remaining = await simulation.getByRole('button', { name: 'Remove', exact: true }).count(); remaining > 0; remaining -= 1) {
+    await simulation.getByRole('button', { name: 'Remove', exact: true }).first().click();
+  }
+  return { draft, simulation };
+}
+
+async function simulateWithButton(button: Locator): Promise<WorkflowSimulateResponse> {
+  const [response] = await Promise.all([
+    button.page().waitForResponse(reply => reply.request().method() === 'POST'
+      && new URL(reply.url()).pathname === '/api/v1/workflows/simulate'),
+    button.click(),
+  ]);
+  bunExpect(response.ok()).toBe(true);
+  return response.json();
+}
+
+test('direct workflow calls simulate with untouched receipt and turn defaults on long branches', async () => {
+  await withChromiumFixture('workflow-direct-simulation', async ({ page, integration, assertNoBrowserErrors }) => {
+    const outer = 'project_validation_with_independent_review_and_follow_up';
+    const inner = 'shell_checks_and_conversation_with_the_assigned_reviewer';
+    const source = `async def run(wf, inputs):
+    async def review(branch):
+        command_receipt = await branch.run_shell("echo synthetic", name="check")
+        checked = await branch.get_turn(command_receipt, name="checked")
+        chat = await branch.start_chat("Review the checks.", name="review")
+        answer = await branch.get_turn(chat, name="answer")
+        follow = await branch.resume_chat(chat["chat_id"], "Summarize.", name="follow")
+        summary = await branch.get_turn(follow, name="summary")
+        return [checked["exit_code"], answer["status"], summary["status"]]
+
+    async def validate(branch):
+        return await branch.parallel({"${inner}": review})
+
+    return await wf.parallel({"${outer}": validate})
+
+workflow(name="Synthetic direct calls", run=run)`;
+    const { simulation } = await prepareSimulation(page, integration.garcon.baseUrl, source);
+    let result = await simulateWithButton(simulation.locator('[data-workflow-simulate]'));
+    const actions = ['check', 'checked', 'review', 'answer', 'follow', 'summary'];
+    for (const actionId of actions) {
+      bunExpect(result.status).toBe('awaiting-fixture');
+      bunExpect(result.pending).toMatchObject([{ actionId }]);
+      const { operationId } = result.pending[0];
+      bunExpect(operationId.length).toBeGreaterThan(106);
+      const form = simulation.locator(`[data-workflow-pending] [data-workflow-fixture-form$="-pending-${operationId}"]`);
+      result = await simulateWithButton(form.getByRole('button', { name: 'Add response and continue', exact: true }));
+    }
+    bunExpect(result.status).toBe('completed');
+    bunExpect(result.unusedFixtures).toEqual([]);
+    bunExpect(result.result).toEqual({ [outer]: { [inner]: [0, 'completed', 'completed'] } });
+    const receipts = result.trace.flatMap(step => step.receipt ? [step.receipt] : []);
+    bunExpect(receipts.map(item => item.kind)).toEqual(['shell', 'chat', 'chat']);
+    bunExpect(new Set(receipts.map(item => item.receiptId)).size).toBe(3);
+    bunExpect(receipts[1].chatId).not.toBe(receipts[0].chatId);
+    bunExpect(receipts[2].chatId).toBe(receipts[1].chatId);
+    bunExpect(receipts[2].turnId).not.toBe(receipts[1].turnId);
+    bunExpect(result.trace.filter(step => step.kind === 'get_turn').map(step => step.turn)).toMatchObject(
+      receipts.map(({ kind, chatId, turnId }) => ({ kind, chatId, turnId, status: 'completed' })),
+    );
+    await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+    await expect(simulation.locator('[data-workflow-pending]')).toHaveCount(0);
+    bunExpect((await integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs')).runs).toHaveLength(0);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
 test('a decision-only draft simulates without launching', async () => {
   await withChromiumFixture('workflow-editor-live-gate', async ({ page, integration, assertNoBrowserErrors }) => {
     const runs = () => integration.client.get<WorkflowRunsResponse>('/api/v1/workflows/runs');
     bunExpect((await runs()).runs).toHaveLength(0);
-    await openWorkspace(page, integration.garcon.baseUrl);
-    const draft = editorSurface(page, await openNewWorkflow(page));
-    await replaceSource(page, draft, CHOICE_SOURCE);
-    await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
-    await showSimulationPane(draft);
-    const simulation = draft.locator('[data-workflow-simulation]');
-    for (let remaining = await simulation.getByRole('button', { name: 'Remove', exact: true }).count(); remaining > 0; remaining -= 1) {
-      await simulation.getByRole('button', { name: 'Remove', exact: true }).first().click();
-    }
+    const { draft, simulation } = await prepareSimulation(page, integration.garcon.baseUrl, CHOICE_SOURCE);
     await simulation.locator('[data-workflow-simulate]').click();
     await expect(simulation.locator('[data-workflow-simulation-status]')).toContainText('Awaiting scenario response');
     await answerPendingChoice(simulation, 'yes');

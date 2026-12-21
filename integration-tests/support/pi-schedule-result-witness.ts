@@ -1,4 +1,5 @@
 import { expect } from 'bun:test';
+import { writeFile } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { garconCommandResultContent } from '../../contract/garcon-command-results.js';
 import type { ChatMessagesMessage } from '../../contract/ws-events.js';
@@ -21,12 +22,36 @@ export async function witnessPiScheduleResult() {
   if (!['terminal-first', 'qualify-terminal-first', 'reject-notice-first'].includes(order)) {
     throw new Error(`Unknown Pi schedule witness order: ${order}`);
   }
+  await runPiScheduleWitness(order);
+}
+
+export async function witnessPiResultBeforeSettlement() {
+  await runPiScheduleWitness('notice-first');
+}
+
+async function runPiScheduleWitness(order: string) {
+  const noticeFirst = order === 'notice-first';
   const reverse = order === 'reject-notice-first';
   const environment = startScriptedPiTestEnvironment();
-  const rename = reverse ? undefined : scheduledPromptRenameHold();
+  if (noticeFirst) {
+    const { prepareWorkspace, serverEnvironment } = environment;
+    environment.prepareWorkspace = async directories => {
+      await prepareWorkspace(directories);
+      const recorder = join(directories.home, 'record-pi-input');
+      await writeFile(recorder, `#!/bin/bash
+if [[ " $* " == *" --mode rpc "* ]]; then
+  exec "$GARCON_TEST_PI_CLI" "$@" < <(tee -a "$HOME/pi-input.jsonl")
+fi
+exec "$GARCON_TEST_PI_CLI" "$@"
+`, { mode: 0o700 });
+      serverEnvironment.GARCON_TEST_PI_CLI = serverEnvironment.GARCON_PI_BINARY!;
+      serverEnvironment.GARCON_PI_BINARY = recorder;
+    };
+  }
+  const rename = reverse || noticeFirst ? undefined : scheduledPromptRenameHold();
   let settlement: Awaited<ReturnType<typeof startPiScheduleSettlementHold>> | undefined;
   try {
-    if (reverse || order === 'qualify-terminal-first') settlement = await startPiScheduleSettlementHold(environment);
+    if (order !== 'terminal-first') settlement = await startPiScheduleSettlementHold(environment);
     await withIntegrationFixture('pi-scripted-agent-commands', async fixture => {
       await setExecutorScriptRules(fixture, { schedule: 'allow', manage_schedules: 'deny' });
       const { client } = fixture;
@@ -45,6 +70,11 @@ export async function witnessPiScheduleResult() {
         return [chatCompletionsText(answer)];
       });
       const cursor = client.markEvents();
+      const piInputs = async () => {
+        const lines = await Bun.file(join(fixture.executionDirs.home, 'pi-input.jsonl')).text();
+        return lines.split('\n').slice(0, -1).map(line => JSON.parse(line).type as string)
+          .filter(type => type === 'prompt' || type === 'steer');
+      };
       const ledger = () => readPublicationLedger(fixture.dirs.workspace, source);
       const installed = () => Bun.file(target).json();
       const message = (predicate: (event: ChatMessagesMessage) => boolean, description: string, afterIndex = cursor) =>
@@ -97,10 +127,22 @@ export async function witnessPiScheduleResult() {
           expect((await installed()).prompts).toHaveLength(1);
           expect(client.events().slice(cursor).some(event => event.type === 'agent-run-finished'
             && event.chatId === source && event.turnId === active.turnId)).toBe(false);
+          if (noticeFirst) {
+            const queued = `control input lane mutation chatId=${source} operation=enqueue`;
+            const deadline = performance.now() + 15_000;
+            while (!fixture.garcon.logs.some(line => line.includes(queued))) {
+              if (performance.now() >= deadline) throw new Error(`Missing private Pi reply: ${queued}`);
+              await Bun.sleep(10);
+            }
+            expect(await piInputs()).toEqual(['prompt']);
+            expect(environment.model.requests()).toHaveLength(1);
+          }
           settlement!.releaseSettlement();
-          await terminal();
-          expect(ledger().rows.at(-1)).toMatchObject({ kind: 'run-ended', ordinal: 5 });
-          settlement!.restoreControllerTraffic();
+          if (reverse) {
+            await terminal();
+            expect(ledger().rows.at(-1)).toMatchObject({ kind: 'run-ended', ordinal: 5 });
+            settlement!.restoreControllerTraffic();
+          }
         }
 
         const original = await terminal();
@@ -162,14 +204,23 @@ export async function witnessPiScheduleResult() {
           { ordinal: original.lastOrdinal, outcome: 'finished' }, { ordinal: 7, outcome: 'finished' },
         ]);
         expect([original.lastOrdinal, outcomeRow.ordinal], 'original terminal / schedule outcome ordinals')
-          .toEqual([4, 5]);
+          .toEqual(noticeFirst ? [5, 4] : [4, 5]);
+        if (noticeFirst) {
+          expect(await piInputs()).toEqual(['prompt', 'prompt']);
+          expect(environment.model.requests()).toHaveLength(2);
+          expect(events.indexOf(acknowledgment)).toBeGreaterThan(events.indexOf(original));
+        }
         environment.model.assertSettled();
       } finally {
         settlement?.releaseSettlement();
         settlement?.restoreControllerTraffic();
         await rename?.close();
       }
-    }, { ...(settlement?.fixtureOptions ?? environment), ...rename?.fixtureOptions });
+    }, {
+      ...(settlement?.fixtureOptions ?? environment),
+      ...rename?.fixtureOptions,
+      ...(noticeFirst ? { controllerEnvironment: { GARCON_LOG_LEVEL: 'debug' } } : {}),
+    });
   } finally {
     await rename?.close();
     await settlement?.close();

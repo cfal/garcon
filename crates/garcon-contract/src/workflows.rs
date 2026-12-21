@@ -1051,6 +1051,8 @@ pub struct WorkflowRunsResponse {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowRunDetail {
     pub run: WorkflowRun,
+    pub launch_target: WorkflowTarget,
+    pub launch_budget: WorkflowBudget,
     pub budget: WorkflowBudgetUsage,
     pub outstanding: WorkflowRunOutstanding,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1566,6 +1568,8 @@ mod tests {
                 "origin": {"kind": "manual"},
                 "bundleDigest": "sha256:synthetic", "journalVersion": 3, "isDraftTest": true,
                 "createdAt": "2026-12-11T00:00:00.000Z", "updatedAt": "2026-12-11T00:00:00.000Z"},
+            "launchTarget": {"executorId":"remote","projectPath":"/repo","agentId":"agent"},
+            "launchBudget": {},
             "budget": {"launchesUsed": 1, "maxLaunches": 3},
             "outstanding": {"claimedAttempts": 1, "unknownAttempts": 0, "canArchive": false, "canAbandon": false},
             "inputs": {}, "trace": [], "pending": [],
@@ -1589,9 +1593,11 @@ mod tests {
         unknown["additions"]["targets"] = json!([]);
         assert!(serde_json::from_value::<WorkflowRunDetail>(unknown).is_err());
         assert!(!typed.pending_truncated);
-        let mut missing = detail.clone();
-        missing.as_object_mut().unwrap().remove("outstanding");
-        assert!(serde_json::from_value::<WorkflowRunDetail>(missing).is_err());
+        for required in ["launchTarget", "launchBudget", "outstanding"] {
+            let mut missing = detail.clone();
+            missing.as_object_mut().unwrap().remove(required);
+            assert!(serde_json::from_value::<WorkflowRunDetail>(missing).is_err());
+        }
         let mut truncated = detail;
         truncated["pendingTruncated"] = json!(true);
         let typed: WorkflowRunDetail = serde_json::from_value(truncated.clone()).unwrap();

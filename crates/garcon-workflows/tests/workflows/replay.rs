@@ -428,6 +428,54 @@ workflow(name="Sample", run=run, inputs={"fork":"boolean"})
     );
 }
 
+#[test]
+fn explicit_empty_and_whitespace_fork_replies_survive_simulation_and_live_replay() {
+    let source = r#"
+async def run(wf, inputs):
+    draft = await wf.start_chat_blocking("Draft.", name="write")
+    reply = await wf.fork(draft["checkpoint"], "Review.", name="review")
+    return [reply["status"], reply["text"]]
+
+workflow(name="Review", run=run)
+"#;
+    for text in ["", "  \n"] {
+        let scenario = request(
+            source,
+            json!({}),
+            json!([
+                fixture(&[], "write", 1, agent("Draft")),
+                fixture(&[], "review", 1, agent(text))
+            ]),
+        );
+        let simulated = simulate(&scenario);
+        assert_status(&simulated.response, WorkflowSimulationStatus::Completed);
+        assert_eq!(simulated.response.result, Some(json!(["completed", text])));
+        assert_same_history(
+            &simulated.evaluation,
+            &replay(&scenario, Domain::Simulation, &simulated.prefix),
+        );
+
+        let mut prefix = ReplayPrefix::default();
+        live_step(
+            &scenario,
+            &mut prefix,
+            "write",
+            agent("Draft"),
+            Some("point-a"),
+        );
+        let completed = live_step(
+            &scenario,
+            &mut prefix,
+            "review",
+            agent(text),
+            Some("point-b"),
+        );
+        assert_eq!(completed.status, EvaluationStatus::Completed);
+        assert_eq!(completed.result, simulated.response.result);
+        assert_same_history(&completed, &replay(&scenario, live(), &prefix));
+    }
+}
+
 const NAMED_FORK: &str = r#"
 async def write_draft(wf, data):
     return await wf.start_chat_blocking("Draft.", name="write", data=data)

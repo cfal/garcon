@@ -9,10 +9,10 @@ use garcon_base::errors::abort_error;
 use garcon_contract::{
     js_safe_u64::JsSafeU64,
     workflows::{
-        SidebarAttemptLink, WorkflowBudgetUsage, WorkflowBundle, WorkflowObservation,
-        WorkflowRunOrigin, WorkflowRunOutstanding, WorkflowRunStatus, WorkflowSidebarAttention,
-        WorkflowSidebarResponse, WorkflowSidebarRun, WorkflowSimulationKind,
-        WorkflowSimulationStatus,
+        SidebarAttemptLink, WorkflowBudget, WorkflowBudgetUsage, WorkflowBundle,
+        WorkflowObservation, WorkflowRunOrigin, WorkflowRunOutstanding, WorkflowRunStatus,
+        WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
+        WorkflowSimulationKind, WorkflowSimulationStatus, WorkflowTarget,
     },
 };
 use http::{Request, header::CONTENT_TYPE};
@@ -339,6 +339,13 @@ impl WorkflowRuns for Recorder {
     ) -> ExecutorResult<WorkflowRunDetail> {
         self.record(request, format!("detail:{run_id}:{cursor:?}"))?;
         Ok(WorkflowRunDetail {
+            launch_target: WorkflowTarget {
+                executor_id: "remote".into(),
+                ..Default::default()
+            },
+            launch_budget: WorkflowBudget {
+                max_launches: u32::MAX,
+            },
             run: run(&run_id),
             diagnostic: None,
             budget: WorkflowBudgetUsage {
@@ -852,6 +859,9 @@ async fn reads_queries_and_wraps_run_mutations() {
     .await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["run"]["runId"], "run-b");
+    assert_eq!(body["launchTarget"]["executorId"], "remote");
+    assert_eq!(body["launchBudget"], json!({}));
+    assert_eq!(body["budget"]["maxLaunches"], 4);
     for (path, query) in [
         ("/api/v1/workflows/runs/detail", ""),
         ("/api/v1/workflows/runs/detail", "?runId="),

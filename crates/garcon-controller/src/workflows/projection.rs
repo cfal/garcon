@@ -2,8 +2,8 @@ use garcon_contract::{
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
     workflows::{
-        SidebarAttemptLink, WorkflowAction, WorkflowActionKind, WorkflowBudgetUsage,
-        WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
+        SidebarAttemptLink, WorkflowAction, WorkflowActionKind, WorkflowBudget,
+        WorkflowBudgetUsage, WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun,
         WorkflowRunAdditions, WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus,
         WorkflowSettings, WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
@@ -129,6 +129,10 @@ pub(crate) fn run_page_view(page: RunPageRecord) -> WorkflowRunDetail {
     };
     WorkflowRunDetail {
         run: run_view(summary),
+        launch_target: detail.snapshot.target,
+        launch_budget: WorkflowBudget {
+            max_launches: detail.snapshot.budget.launches,
+        },
         budget: budget_view(&summary.budget),
         outstanding: outstanding_view(&detail.outstanding),
         diagnostic,

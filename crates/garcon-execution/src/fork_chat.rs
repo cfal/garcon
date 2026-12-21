@@ -27,7 +27,6 @@ use garcon_contract::{
     executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
     script_permissions::ScriptPermissions,
-    start_selection::ResolvedModelSelection,
     transcript_notice_details::is_preamble_application_notice_detail,
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
@@ -118,8 +117,8 @@ pub(crate) struct ManagedForkProject {
     pub(crate) requested: String,
     pub(crate) approved: String,
     pub(crate) deadline: f64,
-    pub(crate) expected_agent_id: String,
-    pub(crate) expected_model: ResolvedModelSelection,
+    pub(crate) expected_route: garcon_stores::workflows::records::CheckpointRoute,
+    pub(crate) child_model: Option<String>,
     pub(crate) permission_mode: Option<PermissionMode>,
     pub(crate) script_permissions: ScriptPermissions,
     pub(crate) permission_policy: ManagedForkPermissionPolicy,
@@ -144,15 +143,9 @@ pub(crate) fn require_non_widening_fork_mode(
 
 pub(crate) fn check_managed_fork_route(
     source: &ChatRegistryEntry,
-    expected_agent: &str,
-    expected_model: &ResolvedModelSelection,
+    expected: &garcon_stores::workflows::records::CheckpointRoute,
 ) -> ExecutionOperationResult<()> {
-    if source.agent_id != expected_agent
-        || source.model != expected_model.model
-        || source.api_provider_id.as_deref() != expected_model.api_provider_id.as_deref()
-        || source.model_endpoint_id.as_deref() != expected_model.model_endpoint_id.as_deref()
-        || source.model_protocol != expected_model.model_protocol
-    {
+    if &crate::managed_operation::checkpoint_route(source) != expected {
         return Err(validation(
             ErrorCode::STALE_CHAT_OWNERSHIP,
             "The fork source no longer uses the approved agent and model route.",
@@ -186,11 +179,7 @@ impl LockedForkProject<'_> {
                             == approval.executor_id
                 })
                 .ok_or_else(stale_managed_fork_project)?;
-            check_managed_fork_route(
-                &current,
-                &approval.expected_agent_id,
-                &approval.expected_model,
-            )?;
+            check_managed_fork_route(&current, &approval.expected_route)?;
             if approval.permission_policy == ManagedForkPermissionPolicy::SourceCeiling {
                 require_non_widening_fork_mode(current.permission_mode, approval.permission_mode)?;
             }
@@ -707,6 +696,9 @@ impl ForkChatService {
             .map_or_else(|| Uuid::new_v4().to_string(), |new| new());
         let mut entry = fork_entry(source, source_chat_id, &selected, native.as_ref(), epoch);
         if let Some(approval) = approval {
+            if let Some(model) = &approval.child_model {
+                entry.model.clone_from(model);
+            }
             entry.script_permissions = source
                 .script_permissions
                 .intersect(&approval.script_permissions);

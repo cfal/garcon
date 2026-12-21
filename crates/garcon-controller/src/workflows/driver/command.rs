@@ -198,11 +198,11 @@ fn point_fork(
     let reservation = dispatch.reservation;
     Ok(ManagedRequest::Fork(Box::new(ManagedPointFork {
         permission_policy: dispatch.fork_permissions,
-        expected_source_agent_id: launch.agent_id.clone(),
-        expected_source_model: launch.selection.model_selection.clone(),
+        child_agent_id: launch.agent_id.clone(),
         script_profile: dispatch.script_profile,
         script_permissions: launch.script_permissions.clone(),
         checkpoint: ManagedCheckpoint {
+            route: source.route.clone(),
             source: ManagedTurnKey {
                 chat_id,
                 turn_id: source.source_turn_id.clone(),

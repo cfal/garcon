@@ -37,7 +37,10 @@ impl ChatIdAllocator {
         self.last.set(self.last.get().max(highest_run_id));
     }
 
-    pub fn allocate(&self, has_chat: impl Fn(&str) -> bool) -> Result<ChatId, AllocationError> {
+    pub fn allocate(
+        &self,
+        standalone_collision: impl Fn(&str) -> bool,
+    ) -> Result<ChatId, AllocationError> {
         if let Some(registry) = &self.registry
             && let Some(highest) = &registry.snapshot().highest_id
         {
@@ -61,14 +64,15 @@ impl ChatIdAllocator {
             let candidate = observed.max(next);
             let id = chat_id_from_epoch_microseconds(candidate)?;
             self.last.set(candidate);
-            if !has_chat(&id)
-                && !self
-                    .registry
-                    .as_ref()
-                    .is_some_and(|registry| registry.id_in_use(&id))
-            {
-                return Ok(id);
+            if let Some(registry) = &self.registry {
+                if registry.id_in_use(&id) {
+                    continue;
+                }
+                registry.record_allocation(&id);
+            } else if standalone_collision(&id) {
+                continue;
             }
+            return Ok(id);
         }
     }
 }

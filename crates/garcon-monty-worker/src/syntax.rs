@@ -8,7 +8,6 @@ use std::collections::BTreeSet;
 const SCRIPT: &str = "chat_id send_message list_chats search_transcripts read_chat";
 const WORKFLOW_TICKETS: &str = "list read history create update claim release close reopen comment link unlink comment_edit comment_delete";
 const DECLARE: &str = "workflow bundled_text";
-const RETIRED: &str = "agent shell user_decision";
 const SPEC: &str = "create_model_spec create_project_spec executor_of";
 const DIRECT: &str = "start_chat start_chat_blocking run_shell run_shell_blocking resume_chat resume_chat_blocking get_turn fork ask each each_signal collect_signals";
 const OPS: &str =
@@ -86,7 +85,6 @@ fn pinned(x: &str) -> bool {
         || is_script_builtin(x)
         || has(SCRIPT, x)
         || has(DECLARE, x)
-        || has(RETIRED, x)
         || has("persist tickets emit_signal args", x)
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -535,7 +533,6 @@ impl<'a> Visitor<'a> for Gate<'_> {
                     || has(SCRIPT, x)
                     || self.interactive_call(x).is_some()
                     || has(DECLARE, x)
-                    || has(RETIRED, x)
                     || self.workflow() && has(SPEC, x)
                     || has("tickets emit_signal", x)
                     || x == "persist" && !self.persist

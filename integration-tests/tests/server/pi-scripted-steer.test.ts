@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, test } from 'bun:test';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import { withTimeout } from '../../support/deferred.js';
 import {
   chatCompletionsText,
   chatCompletionsToolUse,
@@ -116,6 +117,55 @@ describe('scripted Pi steering', () => {
         content: marker('AFTER_SETTLE'),
       }))).toMatchObject({ status: 409 });
       testEnvironment.model.assertSettled();
+    }, withScriptedPi());
+  }, 120_000);
+
+  test('accepts another steer when Pi continues after a text-only reply', async () => {
+    const { model } = requireEnvironment();
+    const prompt = marker('CONTINUATION_PROMPT');
+    const firstSteer = marker('FIRST_STEER');
+    const secondSteer = marker('SECOND_STEER');
+    const firstReply = marker('FIRST_REPLY');
+    const finalReply = marker('FINAL_REPLY');
+    const first = model.scriptHeldTurn([chatCompletionsText(firstReply)]);
+    const continued = model.scriptHeldTurn([chatCompletionsText(marker('CONTINUED_REPLY'))]);
+    model.scriptTurn([chatCompletionsText(finalReply)]);
+
+    await withIntegrationFixture('pi-scripted-steer-continuation', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const afterIndex = fixture.client.markEvents();
+      const steer = (content: string) => fixture.client.steer({
+        clientRequestId: crypto.randomUUID(),
+        clientMessageId: crypto.randomUUID(),
+        chatId,
+        content,
+      });
+      try {
+        const { turnId } = await fixture.client.startChat(scriptedPiStartRequest({
+          chatId, projectPath: fixture.dirs.project, command: prompt,
+        }));
+        if (!turnId) throw new Error('Pi start response omitted its turn id.');
+        await withTimeout(first.requested, 15_000, () => 'Pi did not request the first reply.');
+        expect(await steer(firstSteer)).toMatchObject({ status: 'accepted', turnId });
+        first.release();
+
+        const continuation = await withTimeout(continued.requested, 15_000,
+          () => 'Pi did not continue after the first steer.');
+        expect(continuation.lastUserText).toBe(firstSteer);
+        expect(await steer(secondSteer)).toMatchObject({ status: 'accepted', turnId });
+        continued.release();
+
+        await waitForVisibleResponse({ fixture, chatId, turnId, marker: finalReply, afterIndex });
+        const requests = model.requests();
+        expect(requests).toHaveLength(3);
+        expect(requests[2].lastUserText).toBe(secondSteer);
+        const transcript = await fixture.client.getMessages(chatId);
+        expect(assistantContents(transcript.messages).some(text => text.includes(firstReply))).toBe(true);
+        model.assertSettled();
+      } finally {
+        first.release();
+        continued.release();
+      }
     }, withScriptedPi());
   }, 120_000);
 

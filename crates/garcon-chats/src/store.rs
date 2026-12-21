@@ -257,6 +257,7 @@ struct PinIndex {
 }
 
 struct State {
+    last_issued: Option<ChatId>,
     pins: PinIndex,
     workflow_branches: HashMap<ChatId, indexmap::IndexSet<ChatId>>,
     pending_runs: HashSet<ChatId>,
@@ -319,6 +320,7 @@ impl ChatRegistry {
             writes: DetachedWrites::new(),
             save_timer: DebouncedSave::default(),
             state: RefCell::new(State {
+                last_issued: None,
                 workflow_branches,
                 pins: PinIndex::default(),
                 pending_runs: HashSet::new(),
@@ -408,6 +410,13 @@ impl ChatRegistry {
             return None;
         }
         Some(ChatOwnership(stored.ownership.clone()))
+    }
+
+    pub(crate) fn record_allocation(&self, id: &ChatId) {
+        let mut state = self.state.borrow_mut();
+        if state.last_issued.as_ref().is_none_or(|last| id > last) {
+            state.last_issued = Some(id.clone());
+        }
     }
 
     pub fn id_in_use(&self, id: &str) -> bool {

@@ -853,7 +853,6 @@
             "kind": "json",
             "mode": "0600",
             "value": {
-              "allocationHighWater": "{{settings.body.chatId}}",
               "sessions": {},
               "version": 6
             }

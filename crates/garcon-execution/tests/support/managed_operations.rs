@@ -4,13 +4,11 @@ use async_trait::async_trait;
 use futures::future::LocalBoxFuture;
 use garcon_base::keyed_lock::KeyedLock;
 use garcon_chats::{
-    agent_command_replies::{ServerControlDisposition, ServerControlInput},
     agent_ownership_journal::{
         AgentOwnershipJournal, OwnershipAgent, OwnershipAgentDirectory, OwnershipLedger,
     },
     chat_list_projector::{ChatListProjector, ChatListProjectorDeps, ChatListSettings},
     chat_tag_mutation_service::ChatTagMutationService,
-    inter_agent_message_controller::{CheckedMessageGuards, InterAgentMessageExecution},
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
     registry_entry_codec::normalize_chat_registry_entry,
     store::{ChatRegistry, ChatRegistryPatch, ChatRegistryProjectPathUpdate, NewChatRegistryEntry},
@@ -27,7 +25,6 @@ use garcon_contract::{
     ws_events::ChatProjectPathUpdatedPayload,
 };
 use garcon_execution::{
-    agent_command_ports::AgentCommandQueue,
     catalog_service::AgentCatalogService,
     command_chat_projection::CommandChatProjection,
     command_ledger::{CommandLedger, command_ledger_key},
@@ -290,6 +287,15 @@ fn id(value: &str) -> ChatId {
 
 fn checkpoint() -> ManagedCheckpoint {
     ManagedCheckpoint {
+        route: Box::new(garcon_stores::workflows::records::CheckpointRoute {
+            agent_id: "test".into(),
+            selection: garcon_contract::start_selection::ResolvedModelSelection {
+                model: "test-model".into(),
+                api_provider_id: None,
+                model_endpoint_id: None,
+                model_protocol: None,
+            },
+        }),
         source: ManagedTurnKey {
             chat_id: id(SOURCE),
             turn_id: "source-turn".into(),
@@ -306,13 +312,7 @@ fn request(fence: &ManagedAttemptFence) -> ManagedPointFork {
         permission_policy:
             garcon_execution::managed_operation::ManagedForkPermissionPolicy::SourceCeiling,
         checkpoint: checkpoint(),
-        expected_source_agent_id: "test".into(),
-        expected_source_model: garcon_contract::start_selection::ResolvedModelSelection {
-            model: "test-model".into(),
-            api_provider_id: None,
-            model_endpoint_id: None,
-            model_protocol: None,
-        },
+        child_agent_id: "test".into(),
         script_profile: Default::default(),
         script_permissions: None,
         executor_id: "local".into(),
@@ -558,12 +558,6 @@ async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode(
                         .await
                         .is_err()
                 );
-                assert!(
-                    controls
-                        .capture_message_guard(id(SOURCE), &fence())
-                        .await
-                        .is_err()
-                );
                 assert!(controls.capture_target(id(SOURCE), &fence()).await.is_ok());
                 let caller = WorkflowControlIdentity {
                     run_id: "run-00000000000000000000000000000001".into(),
@@ -572,120 +566,23 @@ async fn workflow_conversational_capture_and_guarded_resume_refuse_command_mode(
                     approved_by: "browser:local".into(),
                 };
                 let outcome = controls
-                    .resume(
-                        caller.clone(),
+                    .resume_observed(
+                        caller,
                         target.clone(),
                         "Synthetic prompt".into(),
                         fence(),
+                        garcon_execution::workflow_control::WorkflowResumeOptions {
+                            script_profile: Default::default(),
+                            turn_id: "reserved".into(),
+                            allow_steer: false,
+                            approved_bypass: false,
+                        },
                     )
                     .await;
                 assert!(matches!(outcome, Err(ManagedDispatchError::Refused(_))));
-                assert!(
-                    controls
-                        .accepted_resume_turn(&caller, &target, "Synthetic prompt")
-                        .await
-                        .is_none()
-                );
                 assert!(!harness.queue.owns_execution(SOURCE));
                 assert_eq!(runs(&harness.ports), 0);
             }
-            executors.dispose().await.unwrap();
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn workflow_message_command_mode_change_refuses_admission_and_discards_queued_input() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let harness = harness(root.path(), "checked-not-steerable").await;
-            let (_executor_root, executors, _) =
-                garcon_remote_client::executor_manager_fixture::fixture().await;
-            let controls = WorkflowChatControls::new(
-                harness.commands.session.clone(),
-                harness.queue.clone(),
-                executors.clone(),
-                harness.commands.fork.ownership.clone(),
-            );
-            let fence = WorkflowControlFence {
-                deadline: 1000.0,
-                signal: CancellationToken::new(),
-                is_current: Rc::new(|| true),
-            };
-            let guard = controls
-                .capture_message_guard(id(SOURCE), &fence)
-                .await
-                .unwrap();
-            let view = transcript_view_id(SOURCE_VIEW).unwrap();
-            let queue = AgentCommandQueue(harness.queue.clone());
-            let offer = || {
-                queue.offer_checked_message(
-                    SOURCE,
-                    ServerControlInput {
-                        content: "Synthetic workflow message".into(),
-                        transcript_view_id: view.clone(),
-                        created_at: AT.into(),
-                        receipt: None,
-                    },
-                    &fence.signal,
-                    fence.deadline,
-                    CheckedMessageGuards {
-                        admission: Rc::new(|| true),
-                        workflow: Some(guard.clone()),
-                    },
-                )
-            };
-            let change_model = |model: &str| {
-                harness
-                    .chats
-                    .update_chat(
-                        SOURCE,
-                        ChatRegistryPatch {
-                            model: Some(model.into()),
-                            ..Default::default()
-                        },
-                    )
-                    .unwrap()
-                    .unwrap();
-            };
-            let active = harness
-                .queue
-                .reserve_direct_turn(&id(SOURCE), &identity("first"))
-                .unwrap();
-            change_model("command-model");
-            assert!(!guard.allows(SOURCE, &view));
-            assert!(offer().await.is_err());
-            assert!(
-                harness
-                    .queue
-                    .read_chat_execution_control(SOURCE)
-                    .await
-                    .unwrap()
-                    .control_entries
-                    .is_empty()
-            );
-            change_model("test-model");
-            assert!(guard.allows(SOURCE, &view));
-            assert_eq!(offer().await.unwrap(), ServerControlDisposition::Queued);
-            change_model("command-model");
-            tokio::time::timeout(
-                Duration::from_secs(3),
-                harness.queue.release_direct_turn(&active),
-            )
-            .await
-            .unwrap()
-            .unwrap();
-            assert!(
-                harness
-                    .queue
-                    .read_chat_execution_control(SOURCE)
-                    .await
-                    .unwrap()
-                    .control_entries
-                    .is_empty()
-            );
-            assert!(harness.ports.effects.borrow().is_empty());
             executors.dispose().await.unwrap();
         })
         .await;
@@ -785,6 +682,7 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 )
                 .unwrap();
             let mut request = request(&fence);
+            request.settings.model = Some("review-model".into());
             request.project_path = "/canonical".into();
             request.requested_project_path = "/alias/".into();
             harness
@@ -792,6 +690,8 @@ async fn managed_fork_uses_the_pinned_canonical_path_instead_of_a_source_or_laun
                 .submit_managed_point_fork_run(request)
                 .await
                 .unwrap();
+            assert_eq!(harness.chats.get_chat(SOURCE).unwrap().model, "test-model");
+            assert_eq!(harness.chats.get_chat(CHILD).unwrap().model, "review-model");
             assert_eq!(
                 harness.chats.snapshot().workflow_parents.get(CHILD),
                 Some(&run)
@@ -931,6 +831,38 @@ async fn retargeting_after_native_copy_discards_it_without_registering_a_child()
                 .await
                 .unwrap_err();
             harness.assert_discarded_fork(error).await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn managed_fork_rejects_a_stale_checkpoint_or_incompatible_child_before_native_copy() {
+    LocalSet::new()
+        .run_until(async {
+            let mut stale = request(&ManagedAttemptFence::new());
+            stale.checkpoint.route.selection.model = "previous-model".into();
+            let mut agent = request(&ManagedAttemptFence::new());
+            agent.child_agent_id = "another-agent".into();
+            let mut provider = request(&ManagedAttemptFence::new());
+            provider.settings.routing.api_provider_id = Some("another-provider".to_owned()).into();
+            let mut endpoint = request(&ManagedAttemptFence::new());
+            endpoint.settings.routing.model_endpoint_id =
+                Some("another-endpoint".to_owned()).into();
+            let mut protocol = request(&ManagedAttemptFence::new());
+            protocol.settings.routing.model_protocol =
+                Some(garcon_contract::api_providers::ApiProtocol::OpenAiCompatible).into();
+            for input in [stale, agent, provider, endpoint, protocol] {
+                let root = tempfile::tempdir().unwrap();
+                let harness = harness(root.path(), "incompatible-route").await;
+                let error = harness
+                    .commands
+                    .submit_managed_point_fork_run(input)
+                    .await
+                    .unwrap_err();
+                harness
+                    .assert_refused_before_fork(error, ErrorCode::STALE_CHAT_OWNERSHIP)
+                    .await;
+            }
         })
         .await;
 }
@@ -1317,7 +1249,7 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     approved_by: "browser:local".into(),
                 };
                 let submitting = controls.resume_observed(
-                    caller.clone(),
+                    caller,
                     target.clone(),
                     "Synthetic prompt".into(),
                     fence,
@@ -1373,12 +1305,6 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                         assert_eq!(refused.to_string(), "Workflow target is busy");
                         assert!(harness.ports.effects.borrow().is_empty());
                         assert_eq!(harness.ports.target_captures.get(), 0);
-                        assert!(
-                            controls
-                                .accepted_resume_turn(&caller, &target, "Synthetic prompt")
-                                .await
-                                .is_none()
-                        );
                         harness
                             .queue
                             .assert_direct_turn_reservation_active(active.as_ref().unwrap())

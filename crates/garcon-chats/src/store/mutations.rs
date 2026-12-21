@@ -738,7 +738,7 @@ impl ChatRegistry {
                 }
             } else {
                 let snapshot = Rc::make_mut(&mut state.snapshot);
-                snapshot.observe_id(&id);
+                snapshot.observe_run(&id);
                 snapshot.workflow_runs.insert(id, run);
                 state.dirty();
             }
@@ -781,7 +781,7 @@ impl ChatRegistry {
             }
             let snapshot = Rc::make_mut(&mut state.snapshot);
             if snapshot.workflow_runs.shift_remove(id).is_some() {
-                snapshot.retire_id(id);
+                snapshot.retire_run(id);
                 snapshot.workflow_descendants.retain(|_, owner| owner != id);
                 snapshot.workflow_parents.retain(|_, parent| parent != id);
                 state.workflow_branches.remove(id);
@@ -950,8 +950,12 @@ impl ChatRegistry {
                 return Err(parent_not_found());
             }
             let direct = state.pending_children.remove(&id);
+            let within_issued_range = state.last_issued.as_ref().is_some_and(|last| &id <= last);
             let snapshot = Rc::make_mut(&mut state.snapshot);
-            snapshot.observe_id(&id);
+            if within_issued_range && snapshot.highest_id.as_ref().is_none_or(|high| &id > high) {
+                snapshot.highest_id = Some(id.clone());
+                snapshot.allocation_high_water = Some(id.clone());
+            }
             snapshot.sessions.insert(id.clone(), stored.clone());
             if let Some(run) = direct {
                 snapshot.workflow_parents.insert(id.clone(), run);
@@ -1005,7 +1009,6 @@ impl ChatRegistry {
             return Ok(false);
         };
         let snapshot = Rc::make_mut(&mut state.snapshot);
-        snapshot.retire_id(&id);
         let owner = snapshot
             .workflow_parents
             .shift_remove(&id)

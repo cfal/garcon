@@ -1,9 +1,10 @@
 <script lang="ts">
-	import type { JsonObject } from '$shared/json';
+	import { stableJsonStringify, type JsonObject } from '$shared/json';
 	import { untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
 		type WorkflowAction,
+		type WorkflowBudget,
 		type WorkflowLaunchSource,
 		type WorkflowRun,
 		type WorkflowRunDefaults,
@@ -31,6 +32,8 @@
 		inputSchema,
 		actions,
 		previousInputs,
+		previousTarget,
+		previousBudget,
 		defaults,
 		lastSimulationDigest = null,
 		earlier = false,
@@ -39,6 +42,8 @@
 		onclose,
 	}: {
 		previousInputs?: JsonObject;
+		previousTarget?: WorkflowTarget;
+		previousBudget?: WorkflowBudget;
 		title: string;
 		source: () => WorkflowLaunchSource;
 		inputSchema: WorkflowSchema;
@@ -53,7 +58,7 @@
 	const executors = getExecutors();
 	const modelCatalog = getModelCatalog();
 	const workspaceContext = getWorkspaceContext();
-	const initial = workspaceContext.current;
+
 	const needsProject = $derived(actions.some(({ settings }) => settings.inheritsProject));
 	const needsAgent = $derived(
 		actions.some(
@@ -68,7 +73,8 @@
 	);
 	const inheritedModel = $derived(savedModelSteps.length ? defaults?.modelSpec : undefined);
 	let modelPending = $state(false);
-	const { executorId, projectPath: initialPath } = untrack(() => {
+	function defaultProject() {
+		const initial = workspaceContext.current;
 		const workspaceExecutor = initial?.executorId ?? 'local';
 		if (!needsProject) return { executorId: workspaceExecutor, projectPath: '' };
 		if (defaults?.projectSpec) return defaults.projectSpec;
@@ -80,11 +86,24 @@
 			return { executorId: inheritedModel.executorId, projectPath: '' };
 		}
 		return { executorId: workspaceExecutor, projectPath: initial?.projectPath ?? '' };
-	});
+	}
+
+	function initialTarget(): WorkflowTarget {
+		if (previousTarget) return previousTarget;
+		const { executorId, projectPath } = defaultProject();
+		const agentId = needsAgent
+			? (defaults?.agentId ?? modelCatalog.forExecutor(executorId).getSelectableAgents()[0] ?? '')
+			: '';
+		return { executorId, projectPath, agentId };
+	}
+
 	let inputValues = $state(untrack(() => launchValues(inputSchema, defaults, previousInputs)));
 	const inputsResult = $derived(convertFields(inputSchema, inputValues));
 	function agentAvailable({ executorId, agentId }: WorkflowTarget): boolean {
-		return modelCatalog.forExecutor(executorId).getSelectableAgents().includes(agentId);
+		return (
+			executors.isReady(executorId) &&
+			modelCatalog.forExecutor(executorId).getSelectableAgents().includes(agentId)
+		);
 	}
 
 	function modelAvailable(target: WorkflowTarget): boolean {
@@ -99,17 +118,7 @@
 	}
 
 	const launch: WorkflowLaunchState = new WorkflowLaunchState(
-		{
-			executorId,
-			projectPath: initialPath,
-			agentId: untrack(() =>
-				needsAgent
-					? (defaults?.agentId ??
-						modelCatalog.forExecutor(executorId).getSelectableAgents()[0] ??
-						'')
-					: '',
-			),
-		},
+		untrack(initialTarget),
 		{
 			preview: previewWorkflow,
 			start: startWorkflow,
@@ -120,6 +129,7 @@
 			inputs: () => (inputsResult.ok && rolesValid ? inputsResult.value : null),
 			receipt: untrack(() => receipt),
 		},
+		untrack(() => previousBudget?.maxLaunches),
 	);
 	const showAgent = $derived(needsAgent && !launch.modelSpec && !inheritedModel);
 
@@ -140,9 +150,8 @@
 	const catalog = $derived(modelCatalog.forExecutor(launch.executorId));
 	$effect(() => {
 		if (
-			!needsAgent ||
+			!showAgent ||
 			launch.agentId ||
-			launch.modelSpec ||
 			launch.starting ||
 			launch.outcomeUnknown
 		)
@@ -152,10 +161,12 @@
 		if (first) launch.agentId = first;
 	});
 
-	const previewRequest = $derived(launch.previewRequest);
+	const previewKey = $derived.by(() => {
+		const request = launch.previewRequest;
+		return request && stableJsonStringify(request);
+	});
 	$effect(() => {
-		const request = previewRequest;
-		if (!request) {
+		if (previewKey === null) {
 			launch.preview = null;
 			return;
 		}
