@@ -153,6 +153,7 @@ pub static MODEL_PRICES: LazyLock<IndexMap<&'static str, ModelPrice>> = LazyLock
         open_ai_with_long_context(open_ai_rates(input, output, read, Some(write)), 2.0)
     };
     IndexMap::from([
+        ("claude-fable-5-2", claude(8.0, 40.0, 0.2)),
         ("claude-fable-5-1", claude(10.0, 50.0, 0.25)),
         ("claude-mythos-5-1", claude(10.0, 50.0, 0.25)),
         ("claude-fable-5", claude(10.0, 50.0, 1.0)),
