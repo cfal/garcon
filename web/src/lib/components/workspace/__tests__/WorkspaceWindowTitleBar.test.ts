@@ -1197,7 +1197,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		},
 	);
 
-	it('offers every portable view exactly once across inline groups and direct controls', async () => {
+	it('offers every portable view except Workflows exactly once across inline groups and direct controls', async () => {
 		const executor = workspaceWindow([chatSurface.id]);
 		const rendered = render(WorkspaceWindowAddMenu, {
 			windowId: executor.id,
@@ -1218,13 +1218,15 @@ describe('WorkspaceWindowTitleBar', () => {
 			await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
 		}
 		expect(offered.sort()).toEqual(
-			PORTABLE_SINGLETON_KINDS.map((kind) => `singleton:${kind}`).sort(),
+			PORTABLE_SINGLETON_KINDS.filter((kind) => kind !== 'workflows')
+				.map((kind) => `singleton:${kind}`)
+				.sort(),
 		);
 	});
 
 	it.each([
 		{ group: m.workspace_git_views, item: () => 'Open History', viewportWidth: 230 },
-		{ group: m.workspace_chat_views, item: m.workspace_open_chat_canvas, viewportWidth: 380 },
+		{ group: m.workspace_chat_views, item: m.workspace_open_chat_canvas, viewportWidth: 350 },
 	])(
 		'closes a promoted group while other actions remain in overflow: $group',
 		async ({ group, item, viewportWidth }) => {
@@ -1254,14 +1256,14 @@ describe('WorkspaceWindowTitleBar', () => {
 			measure: { naturalWidth: 200, viewportWidth: 420, controlsWidth: 28 },
 		};
 		const rendered = render(WorkspaceWindowAddMenu, props);
-		const measure = { naturalWidth: 200, viewportWidth: 210, controlsWidth: 238 };
+		const measure = { naturalWidth: 200, viewportWidth: 210, controlsWidth: 208 };
 		await rendered.rerender({ ...props, measure });
 		const inline = () => rendered.container.querySelectorAll('[data-workspace-window-add-inline]');
-		expect(inline()).toHaveLength(8);
-		browserHosts.current = [{ id: 'local', label: 'Local', available: true, full: false }];
-		expect(rendered.component.controlsWidth()).toBe(238);
-		await tick();
 		expect(inline()).toHaveLength(7);
+		browserHosts.current = [{ id: 'local', label: 'Local', available: true, full: false }];
+		expect(rendered.component.controlsWidth()).toBe(208);
+		await tick();
+		expect(inline()).toHaveLength(6);
 		expect(screen.getAllByRole('button', { name: m.workspace_add_to_window() })).toHaveLength(1);
 	});
 
@@ -1296,17 +1298,17 @@ describe('WorkspaceWindowTitleBar', () => {
 		const frame = () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
 		try {
 			measureTabRail(rendered.container, 600);
-			await waitFor(() => expect(inline()).toHaveLength(8));
+			await waitFor(() => expect(inline()).toHaveLength(7));
 			measureTabRail(rendered.container, 189);
 			await frame();
 			await tick();
-			expect(inline()).toHaveLength(8);
+			expect(inline()).toHaveLength(7);
 			browserHosts.current = [{ id: 'local', label: 'Local', available: true, full: false }];
 			await tick();
-			expect(inline()).toHaveLength(9);
+			expect(inline()).toHaveLength(8);
 			await frame();
 			await tick();
-			expect(inline()).toHaveLength(7);
+			expect(inline()).toHaveLength(6);
 			expect(screen.getAllByRole('button', { name: m.workspace_add_to_window() })).toHaveLength(1);
 		} finally {
 			rendered.unmount();
@@ -1796,7 +1798,6 @@ describe('WorkspaceWindowTitleBar', () => {
 			m.workspace_git_views(),
 			m.workspace_open_surface({ surface: m.workspace_surface_files() }),
 			m.workspace_open_surface({ surface: m.tickets_title() }),
-			m.workspace_open_surface({ surface: m.workflow_sidebar_title() }),
 			m.workspace_open_surface({ surface: m.workspace_surface_usage() }),
 			m.workspace_chat_views(),
 			m.workspace_github_views(),
@@ -1840,7 +1841,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		await waitFor(() =>
 			expect(
 				rendered.container.querySelectorAll('[data-workspace-window-add-inline]'),
-			).toHaveLength(8),
+			).toHaveLength(7),
 		);
 		expect(screen.queryByRole('button', { name: m.workspace_add_to_window() })).toBeNull();
 
@@ -1993,7 +1994,7 @@ describe('WorkspaceWindowTitleBar', () => {
 		await waitFor(() =>
 			expect(
 				rendered.container.querySelectorAll('[data-workspace-window-add-inline]'),
-			).toHaveLength(7),
+			).toHaveLength(6),
 		);
 		expect(screen.queryByRole('button', { name: m.workspace_add_to_window() })).toBeNull();
 		const trigger = screen.getByRole('button', { name: m.workspace_terminal_actions() });
@@ -2227,11 +2228,12 @@ describe('WorkspaceWindowTitleBar', () => {
 			'[data-workspace-window-add-menu="window-main"]',
 		)!;
 		const items = screen.getAllByRole('menuitem');
+		const openWorkflows = m.workspace_open_surface({ surface: m.workflow_sidebar_title() });
+		expect(screen.queryByRole('menuitem', { name: openWorkflows })).toBeNull();
 		const viewLabels = [
 			m.workspace_git_views(),
 			m.workspace_open_surface({ surface: m.workspace_surface_files() }),
 			m.workspace_open_surface({ surface: m.tickets_title() }),
-			m.workspace_open_surface({ surface: m.workflow_sidebar_title() }),
 			m.workspace_open_surface({ surface: m.workspace_surface_usage() }),
 			m.workspace_chat_views(),
 			m.workspace_github_views(),

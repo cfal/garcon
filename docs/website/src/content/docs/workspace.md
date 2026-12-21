@@ -7,7 +7,7 @@ The workspace brings chats, files, Git and terminals into the same browser. Desk
 
 ## Windows and tabs
 
-Use a window's add menu to open chats, Files, Git, [pull requests](/pull-requests/), history, comparison, Chat Map, Canvas, Chat Board, Tickets, [Workflows](/workflows/), a [browser tab](/browser/) or a terminal. Split beside an existing view and resize the partition to suit the task. Move tabs between windows when the work changes.
+Use a window's add menu to open chats, Files, Git, [pull requests](/pull-requests/), history, comparison, Chat Map, Canvas, Chat Board, Tickets, a [browser tab](/browser/) or a terminal. Open [Workflows](/workflows/) from the sidebar's **More actions** menu. Split beside an existing view and resize the partition to suit the task. Move tabs between windows when the work changes.
 
 The desktop workspace supports up to 25 windows. Each split must leave both new windows at least 360 pixels wide and 240 pixels tall. If you cannot split a window, exit fullscreen and give the window more space.
 

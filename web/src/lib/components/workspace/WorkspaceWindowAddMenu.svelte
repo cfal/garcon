@@ -94,7 +94,6 @@
 		},
 		'files',
 		'tickets',
-		'workflows',
 		'usage',
 		{
 			id: 'chat-views',

@@ -3,7 +3,7 @@ title: "Workflows"
 description: "Author a Python workflow, simulate a scenario, set run defaults and start, inspect and manage real runs."
 ---
 
-Open **Workflows** from **More actions → Workflows**, a window's add menu or the mobile navigation bar. To add Workflows to the mobile navigation bar, turn it on under **Settings > Appearance > Mobile navigation bar**. A workflow coordinates chats, Shell commands and human decisions. Edit the Python source to change the steps. Use the graph to inspect a run.
+Open **Workflows** from the sidebar's **More actions → Workflows** menu or the mobile navigation bar. To add Workflows to the mobile navigation bar, turn it on under **Settings > Appearance > Mobile navigation bar**. A workflow coordinates chats, Shell commands and human decisions. Edit the Python source to change the steps. Use the graph to inspect a run.
 
 The Workflows dialog can be maximized and lists saved workflows. **New** opens a starter draft in the editor. **Import** saves a copy of a workflow file in Workflows, and the original file stays unchanged. A workflow runs from its saved copy.
 
