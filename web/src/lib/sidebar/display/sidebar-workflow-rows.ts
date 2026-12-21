@@ -1,3 +1,4 @@
+import { isTerminalRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
 import {
 	PERSISTED_CHAT_ORDER_GROUPS,
 	type PersistedChatOrderGroup,
@@ -34,14 +35,25 @@ interface RunEntry {
 
 export type SidebarEntry = ChatSessionRecord | RunEntry;
 
-function runEntry(run: WorkflowSidebarRun, chats: ReadonlyMap<string, ChatSessionRecord>): RunEntry {
+function awaitingApproval(chat: ChatSessionRecord | undefined): boolean {
+	return chat?.activityStatus === 'pending-user-action' && !chat.isArchived;
+}
+
+function runEntry(
+	run: WorkflowSidebarRun,
+	chats: ReadonlyMap<string, ChatSessionRecord>,
+): RunEntry {
 	const approvals = new Set<string>();
-	if (run.attention.running > 0) {
-		for (const id of run.childChatIds) {
-			if (chats.get(id)?.activityStatus === 'pending-user-action') approvals.add(id);
+	if (!run.isArchived && !isTerminalRunStatus(run.status)) {
+		const linked = new Set<string>();
+		for (const { chatId, active } of run.links) {
+			linked.add(chatId);
+			if (active && awaitingApproval(chats.get(chatId))) approvals.add(chatId);
 		}
-		for (const { chatId } of run.links) {
-			if (chats.get(chatId)?.activityStatus === 'pending-user-action') approvals.add(chatId);
+		if (run.linksTruncated && run.attention.running > 0) {
+			for (const id of run.childChatIds) {
+				if (!linked.has(id) && awaitingApproval(chats.get(id))) approvals.add(id);
+			}
 		}
 	}
 	return {

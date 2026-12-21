@@ -1,3 +1,4 @@
+import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { GarconTestClient } from '../../support/garcon-client.js';
 import { remoteBackendsForTrace } from '../../support/execution-backend.js';
 import { expect, test } from 'bun:test';
@@ -256,11 +257,44 @@ for (const executionBackend of remoteBackendsForTrace()) {
         const origin = await seedChat(fixture, 'Synthetic remote scopemarker');
         await client.updateSettings({ features: { transcriptSearch: { enabled: true } } });
         await client.waitForChatSearch({ query: 'scopemarker' }, result => result.results.length === 2);
-        const run = scriptRunner(fixture, fixture.newChatId());
+        const emitter = fixture.newChatId();
+        const run = scriptRunner(fixture, emitter);
+        const pin = `return pin_chat(chat_id="${target}")`;
+        const before = (await local.getMessages(target)).messages;
+        await setExecutorScriptRules(fixture, {
+          stop_chat: 'allow', send_message: 'allow', delete_chat: 'allow', manage_chats: 'allow',
+        }, 'this-executor');
+        for (const source of [
+          `return stop_chat("${target}")`,
+          `return send_message("${target}", "Synthetic blocked message")`,
+          `return delete_chat("${target}")`,
+          pin,
+        ]) {
+          const result = await run(source);
+          expect(result).toMatchObject(denied);
+          const { messages } = await client.getMessages(emitter);
+          const matches = messages.flatMap(({ message }) => {
+            if (message.type !== 'tool-result') return [];
+            const content = parseGarconScriptResultContent(message.content);
+            return content && content.requestViewId === result.requestViewId
+              && content.requestOrdinal === result.requestOrdinal ? [content] : [];
+          });
+          expect(matches).toEqual([expect.objectContaining({ denialCause: 'executor-limit' })]);
+        }
+        const targetSession = async () => (await local.listChats()).sessions.find(chat => chat.id === target);
+        expect(await targetSession()).toMatchObject({ isPinned: false, isProcessing: false });
+        expect((await local.getMessages(target)).messages).toEqual(before);
         const read = `return read_chat("${target}")["chat_id"]`;
         for (const scope of ['this-executor', 'direct', 'all-executors'] as const) {
           await setExecutorScriptRules(fixture, { list_chats: 'allow', search_transcripts: 'allow', read_chat: 'allow' }, scope);
           expect(await run(read)).toMatchObject(scope === 'this-executor' ? denied : { status: 'ok', value: target });
+          if (scope === 'direct') {
+            expect(await run(pin)).toMatchObject({
+              status: 'ok',
+              effects: [{ kind: 'workspace', operation: 'pin_chat', callIndex: 0, status: 'accepted' }],
+            });
+            expect(await targetSession()).toMatchObject({ isPinned: true });
+          }
           const ids = scope === 'all-executors' ? [origin, target] : [origin];
           const results = await run([
             `listed = list_chats(filter="id:${target}")["items"]`,

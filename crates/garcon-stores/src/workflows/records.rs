@@ -358,6 +358,8 @@ pub struct SidebarLink {
     pub attempt: u32,
     pub chat_id: String,
     pub attempt_count: u32,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub active: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

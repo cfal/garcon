@@ -346,6 +346,20 @@ pub(crate) fn run_detail(db: &Connection, run_id: &str) -> FaultResult<Option<Ru
     Ok(Some(detail))
 }
 
+pub(super) fn pending_stop(db: &Connection, run_id: &str, status: RunStatus) -> FaultResult<bool> {
+    Ok(status == RunStatus::Stopped
+        && db
+            .prepare_cached(
+                "SELECT 1 FROM turn_evidence t INDEXED BY unresolved_turns
+                 CROSS JOIN workflow_attempts a INDEXED BY turn_subscribers
+                 WHERE t.outcome IS NULL AND t.detached=0
+                   AND t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn
+                   AND a.run_id=?
+                   AND json_extract(a.receipt_json,'$.delivery')='started' LIMIT 1",
+            )?
+            .exists([run_id])?)
+}
+
 pub(crate) fn outstanding(
     db: &Connection,
     run_id: &str,
@@ -361,15 +375,6 @@ pub(crate) fn outstanding(
     };
     let claimed = count("status = 'claimed'")?;
     let unknown = count(UNRESOLVED)?;
-    let pending_stop = status == RunStatus::Stopped
-        && db
-            .prepare_cached(
-                "SELECT 1 FROM workflow_attempts a JOIN turn_evidence t
-         ON t.chat_id=a.chat_id AND t.turn_id=a.accepted_turn
-         WHERE a.run_id=? AND a.status='succeeded' AND t.outcome IS NULL AND t.detached=0
-         AND json_extract(a.receipt_json,'$.delivery')='started' LIMIT 1",
-            )?
-            .exists([run_id])?;
     Ok(RunOutstanding {
         claimed_attempts: claimed,
         unknown_attempts: unknown,
@@ -381,7 +386,7 @@ pub(crate) fn outstanding(
                     | RunStatus::Stopped
                     | RunStatus::Abandoned
             )
-            && !pending_stop
+            && !pending_stop(db, run_id, status)?
             && claimed == 0
             && (status == RunStatus::Abandoned || unknown == 0),
         can_abandon: db
@@ -430,8 +435,8 @@ fn outstanding_unknown_attempts(db: &Connection, run_id: &str) -> FaultResult<Ve
 }
 
 pub(super) const UNRESOLVED: &str = "((status='unknown' AND late_outcome_json IS NULL)
-    OR (status='succeeded' AND EXISTS(SELECT 1 FROM turn_evidence t
-        WHERE t.chat_id=workflow_attempts.chat_id AND t.turn_id=accepted_turn AND t.uncertain=1)))";
+    OR EXISTS(SELECT 1 FROM turn_evidence t
+        WHERE t.chat_id=workflow_attempts.chat_id AND t.turn_id=accepted_turn AND t.uncertain=1))";
 
 pub(super) fn can_abandon_sql() -> String {
     format!(

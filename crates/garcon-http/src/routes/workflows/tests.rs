@@ -185,6 +185,7 @@ fn sidebar_response() -> WorkflowSidebarResponse {
                 attempt: 1,
                 chat_id: "1700000000000001".into(),
                 attempt_count: 2,
+                active: false,
             }],
             links_truncated: false,
         }],

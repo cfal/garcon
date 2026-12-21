@@ -14,9 +14,9 @@ Value = bool | int | float | str | list["Value"] | dict[str, "Value"]
 args: dict[str, Value]
 persist: dict[str, Value]
 
-Rule = Literal["global", "allow", "deny", "ask"]
+Rule = Literal["allow", "deny", "ask"]
 
-DirectRule = Literal["global", "allow", "deny"]
+DirectRule = Literal["allow", "deny"]
 
 class Rules(TypedDict):
     chat_id: NotRequired[DirectRule]
@@ -50,7 +50,7 @@ class Rules(TypedDict):
     fork_chat: NotRequired[Rule]
 
 class PermissionPreset(TypedDict):
-    mode: Literal["global", "bypass", "off"]
+    mode: Literal["executor", "off"]
 
 class CustomPermissions(TypedDict):
     mode: Literal["custom"]

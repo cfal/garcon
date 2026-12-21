@@ -49,12 +49,13 @@ const SIDEBAR_ATTENTION_KEYS = [
 	'unknown',
 	'budgetLimited',
 ] as const;
-const SIDEBAR_LINK_KEYS = ['operationId', 'attempt', 'chatId', 'attemptCount'] as const;
+const SIDEBAR_LINK_KEYS = ['operationId', 'attempt', 'chatId', 'attemptCount', 'active'] as const;
 
 function sidebarLink(value: unknown, path: string): SidebarAttemptLink {
 	const source = record(value, path);
 	rejectUnknownKeys(source, path, SIDEBAR_LINK_KEYS);
 	return {
+		...(source.active === undefined ? {} : { active: flag(source.active, `${path}.active`) }),
 		operationId: text(source.operationId, `${path}.operationId`),
 		attempt: positiveU32(source.attempt, `${path}.attempt`),
 		chatId: liveChatId(source.chatId, `${path}.chatId`),

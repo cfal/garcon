@@ -187,11 +187,14 @@ workflow(name="Existing target", inputs={"chat": "text", "prompt": "text"}, run=
     for (const call of [
       'resume_chat(inputs["chat"], inputs["prompt"])',
       'resume_chat_blocking(inputs["chat"], inputs["prompt"], allow_steer=True)',
+      'resume_chat_blocking(inputs["chat"], inputs["prompt"], check=False)',
       'schedule(inputs["chat"], {"after": "4h", "busy": "skip", "body": inputs["prompt"]})',
     ]) {
       const detail = await launch(call);
       expect(detail.run.status).toBe('needs-attention');
       expect(detail.trace).toMatchObject([{ status: 'failed', attempts: [{ status: 'failed' }] }]);
+      expect(detail.trace[0]?.receipt).toBeUndefined();
+      expect(detail.trace[0]?.turn).toBeUndefined();
       expect(detail.trace[0]?.attempts[0]?.reason).toContain(
         call.startsWith('schedule') ? 'not a literal command mode' : 'A conversational model is required',
       );
@@ -515,5 +518,43 @@ workflow(name="Inspect failure", run=run)`);
       kind: 'get_turn', status: 'completed', data: { receipt, check: false },
       turn: { kind: 'shell', status: 'failed', exitCode: 7, output: 'failed', complete: true },
     });
+  }, fixtureOptions);
+}, 60_000);
+
+test('unchecked blocking Shell failure cannot be retried while Python awaits a decision', async () => {
+  await withIntegrationFixture('workflow-unchecked-blocking-shell', async fixture => {
+    const operator = new Operator(fixture);
+    const definition = await operator.publish('Handle failure', `async def run(wf, inputs):
+    result = await wf.run_shell_blocking("printf failed; exit 7", name="probe", check=False)
+    await wf.ask("Finish?", name="gate", choices=[{"id":"finish"}], data={"exit": result["exit_code"]})
+    return result
+workflow(name="Handle failure", run=run)`);
+    const run = await operator.launch(definition, {}, 2);
+    const waiting = await operator.detail(run.runId, d => d.run.status === 'awaiting-decision' && d.pending.length === 1);
+    const [probe] = only(waiting, 'probe');
+    expect(probe).toMatchObject({
+      kind: 'shell', status: 'completed', attempts: [{ number: 1, status: 'completed' }],
+      receipt: { kind: 'shell', delivery: 'started', chatId: expect.any(String), turnId: expect.any(String) },
+      turn: { kind: 'shell', status: 'failed', exitCode: 7, output: 'failed', complete: true },
+    });
+    expect(probe.attempts[0].canRetry).toBeFalsy();
+    expect(waiting.budget).toEqual({ maxLaunches: 2, launchesUsed: 1 });
+    await refused(operator.post('/runs/retry', {
+      ...command(crypto.randomUUID(), run.runId), operationId: probe.id, attempt: 1,
+    } satisfies WorkflowRetryRequest), 409);
+    const after = await operator.detail(run.runId, () => true);
+    expect(after.pending).toEqual(waiting.pending);
+    expect(attemptsOf(after)).toEqual(attemptsOf(waiting));
+    await operator.post('/runs/decide', {
+      ...command(crypto.randomUUID(), run.runId), operationId: waiting.pending[0].operationId, choice: 'finish', fields: {},
+    } satisfies WorkflowDecideRequest);
+    const done = await operator.detail(run.runId, d => d.run.status === 'completed');
+    if (!probe.receipt) throw new Error('Expected an accepted Shell turn');
+    expect(done.result).toEqual({
+      kind: 'shell', delivery: 'started', chat_id: probe.receipt.chatId, turn_id: probe.receipt.turnId,
+      status: 'failed', error: expect.any(String), exit_code: 7, output: 'failed', complete: true,
+    });
+    expect(done.budget).toEqual(waiting.budget);
+    expect(only(done, 'probe')).toHaveLength(1);
   }, fixtureOptions);
 }, 60_000);

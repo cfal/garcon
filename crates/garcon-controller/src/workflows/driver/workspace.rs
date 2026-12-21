@@ -78,6 +78,7 @@ pub(crate) trait WorkspaceWorkflowOperations {
 }
 
 pub(crate) struct ResumeRequest {
+    pub(crate) script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub(crate) chat_id: ChatId,
     pub(crate) turn_id: String,
     pub(crate) prompt: String,
@@ -436,6 +437,7 @@ impl WorkspaceWorkflowOperations for WorkspaceWorkflowAdapter {
                 request.prompt,
                 request.fence,
                 garcon_execution::workflow_control::WorkflowResumeOptions {
+                    script_profile: request.script_profile,
                     turn_id: request.turn_id,
                     allow_steer: request.allow_steer,
                     approved_bypass: request.approved_bypass,

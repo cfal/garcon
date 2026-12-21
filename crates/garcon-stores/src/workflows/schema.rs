@@ -1,5 +1,3 @@
-pub(super) const WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX: &str = "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')";
-
 pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     "CREATE TABLE workflow_meta (
   singleton INTEGER PRIMARY KEY CHECK (singleton = 1),
@@ -72,7 +70,6 @@ pub(super) const WORKFLOW_SCHEMA: &[&str] = &[
     ) STRICT",
     "CREATE INDEX workflow_runs_listing ON workflow_runs(archived, sequence DESC)",
     "CREATE INDEX workflow_runs_live ON workflow_runs(status) WHERE status IN ('active','blocked')",
-    WORKFLOW_RUNS_SIDEBAR_TERMINAL_INDEX,
     "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
     "CREATE INDEX workflow_runs_origin_listing ON workflow_runs(archived, origin_kind, sequence DESC)",
     "CREATE TABLE workflow_triggered_starts (
@@ -126,8 +123,13 @@ pub(super) const JOURNAL_SCHEMA: &[&str] = &[
     "CREATE UNIQUE INDEX approved_bypass ON bypass_scopes(settings) WHERE approved=1",
     "CREATE UNIQUE INDEX pending_bypass ON bypass_scopes(operation_id) WHERE approved=0",
     "CREATE TABLE changed_attempts (run_id TEXT PRIMARY KEY) STRICT",
-    "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
-    "CREATE TRIGGER updated_attempt AFTER UPDATE ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+    "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts
+     WHEN NEW.chat_confirmed=1 OR (NEW.executor_id IS NOT NULL AND NEW.status='unknown')
+     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+    "CREATE TRIGGER updated_attempt AFTER UPDATE OF chat_confirmed,chat_id,executor_id,status,receipt_json,accepted_turn,late_outcome_json ON workflow_attempts
+     WHEN OLD.chat_confirmed=1 OR NEW.chat_confirmed=1 OR
+       (NEW.executor_id IS NOT NULL AND (OLD.status='unknown' OR NEW.status='unknown'))
+     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
     WORKFLOW_ATTEMPTS_RUN,
     WORKFLOW_ATTEMPTS_CLAIMED,
     WORKFLOW_ATTEMPTS_UNKNOWN,

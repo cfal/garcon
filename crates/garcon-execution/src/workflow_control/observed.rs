@@ -1,11 +1,13 @@
 use super::*;
 use crate::{
-    chat_execution_coordinator::ScriptSteerFailure, control_state::ScriptControlCheck,
-    managed_operation::observer::ManagedTurnWatch,
+    chat_execution_coordinator::ScriptSteerFailure,
+    control_state::ScriptControlCheck,
+    managed_operation::{ManagedSignalIntake, observer::ManagedTurnWatch},
 };
 use garcon_chats::agent_resume_controller::AgentResumeRequest;
 
 pub struct WorkflowResumeOptions {
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
     pub turn_id: String,
     pub allow_steer: bool,
     pub approved_bypass: bool,
@@ -163,9 +165,13 @@ impl WorkflowChatControls {
                     chat_id: chat.clone(),
                     turn_id: options.turn_id,
                 };
-                let watch = observer.watch_passive(turn.clone())?;
+                let watch =
+                    observer.watch_workflow_turn(turn.clone(), ManagedSignalIntake::None)?;
                 let mut guard = guard;
-                guard.reserved_turn = Some(turn.turn_id.clone());
+                guard.reserved_turn = Some(WorkflowTurnReservation {
+                    turn_id: turn.turn_id.clone(),
+                    script_profile: options.script_profile,
+                });
                 let input = resume_input(&target, prompt, request);
                 let accepted = match commands
                     .submit_workflow_resume_locked(input, deadline, (&workflow, &target), guard)

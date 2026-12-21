@@ -19,40 +19,12 @@ use garcon_stores::workflows::records::{
     AttemptOutcome, AttemptRef, CheckpointCapture, Settlement,
 };
 
-fn evidence_key(run: &str, receipt: &WorkflowTurnReceipt) -> String {
-    format!("{run}:{}:{}", receipt.chat_id, receipt.turn_id)
-}
-
 fn snapshot(
     receipt: &WorkflowTurnReceipt,
     status: Status,
     error: Option<&str>,
 ) -> WorkflowTurnResult {
-    let chat_id = receipt.chat_id.clone();
-    let turn_id = receipt.turn_id.clone();
-    let delivery = receipt.delivery;
-    let error = error.map(super::bounded);
-    match receipt.kind {
-        WorkflowTurnKind::Chat => WorkflowTurnResult::Chat {
-            chat_id,
-            turn_id,
-            delivery,
-            status,
-            error,
-            text: None,
-            checkpoint: None,
-        },
-        WorkflowTurnKind::Shell => WorkflowTurnResult::Shell {
-            chat_id,
-            turn_id,
-            delivery,
-            status,
-            error,
-            exit_code: None,
-            output: None,
-            complete: None,
-        },
-    }
+    receipt.without_outcome(status, error.map(super::bounded))
 }
 
 fn chat_reply(receipt: &WorkflowTurnReceipt, text: String) -> WorkflowTurnResult {
@@ -210,13 +182,12 @@ impl WorkflowDriver {
         if watched.cancelled() && delivery == WorkflowDelivery::Started {
             self.stop_turn(&watched.turn).await;
         }
-        if !self.confirm_link(watched).await
-            || self
-                .deps
-                .journal
-                .confirm_turn(attempt, receipt.clone())
-                .await
-                .is_err()
+        if self
+            .deps
+            .journal
+            .confirm_turn(attempt, receipt.clone())
+            .await
+            .is_err()
         {
             self.settle(
                 watched,
@@ -226,11 +197,7 @@ impl WorkflowDriver {
             return;
         }
         if !blocking {
-            if reconciled {
-                self.wake(&watched.run_id);
-            } else {
-                self.settle(watched, success(&receipt)).await;
-            }
+            self.wake(&watched.run_id);
         }
         let mut uncertain = false;
         loop {
@@ -259,29 +226,14 @@ impl WorkflowDriver {
                 None => return,
                 _ => continue,
             };
-            let key = evidence_key(&watched.run_id, &receipt);
-            let recorded = self
-                .observations
-                .run_exclusive(
-                    &key,
-                    || async {
-                        let result = self.save_evidence(watched, &receipt, evidence).await;
-                        if blocking && !uncertain {
-                            if !reconciled {
-                                self.settle(watched, read_result(&result, check)).await;
-                            } else if result.status() == Status::Unknown
-                                && let AttemptOutcome::Settled { settlement } =
-                                    read_result(&result, check)
-                            {
-                                self.reconcile(watched, settlement).await;
-                            }
-                        }
-                    },
-                    Some(&self.cancel),
-                )
-                .await;
-            if recorded.is_err() {
-                return;
+            let result = self.save_evidence(watched, &receipt, evidence).await;
+            if blocking
+                && reconciled
+                && !check
+                && result.status() == Status::Unknown
+                && let AttemptOutcome::Settled { settlement } = read_result(&result, check)
+            {
+                self.reconcile(watched, settlement).await;
             }
             self.wake(&watched.run_id);
             if terminal {
@@ -337,10 +289,11 @@ impl WorkflowDriver {
         id: &str,
         data: &WorkflowData,
     ) -> Option<PassEnd> {
-        let Some(receipt) = data
+        if data
             .get("receipt")
-            .and_then(|v| serde_json::from_value::<WorkflowTurnReceipt>(v.clone()).ok())
-        else {
+            .and_then(|value| serde_json::from_value::<WorkflowTurnReceipt>(value.clone()).ok())
+            .is_none()
+        {
             return Some(
                 self.block(
                     run_id,
@@ -349,57 +302,17 @@ impl WorkflowDriver {
                 )
                 .await,
             );
-        };
-        let key = evidence_key(run_id, &receipt);
-        self.observations
-            .run_exclusive(
-                &key,
-                || self.record_read(run_id, version, id, data, receipt),
-                Some(&self.cancel),
-            )
-            .await
-            .unwrap_or(Some(PassEnd::Done))
-    }
-
-    async fn record_read(
-        &self,
-        run_id: &str,
-        version: u64,
-        id: &str,
-        data: &WorkflowData,
-        receipt: WorkflowTurnReceipt,
-    ) -> Option<PassEnd> {
-        let result = match self
+        }
+        match self
             .deps
             .journal
-            .turn(run_id.to_owned(), receipt.clone())
+            .record_get_turn(run_id.to_owned(), id.to_owned())
             .await
         {
-            Ok(Some(result)) => result,
-            Ok(None) if data.get("wait") != Some(&serde_json::Value::Bool(false)) => return None,
-            Ok(None) => snapshot(&receipt, Status::Running, None),
-            Err(error) => return Some(self.commit_refused(run_id, version, &error).await),
-        };
-        let number = match self
-            .deps
-            .journal
-            .claim_read(run_id.to_owned(), id.to_owned())
-            .await
-        {
-            Ok(number) => number,
-            Err(error) => return Some(self.commit_refused(run_id, version, &error).await),
-        };
-        self.record_settlement(
-            run_id,
-            id,
-            number,
-            read_result(
-                &result,
-                data.get("check") != Some(&serde_json::Value::Bool(false)),
-            ),
-        )
-        .await;
-        Some(PassEnd::Again)
+            Ok(true) => Some(PassEnd::Again),
+            Ok(false) => None,
+            Err(error) => Some(self.commit_refused(run_id, version, &error).await),
+        }
     }
 }
 
@@ -452,6 +365,30 @@ mod tests {
                 .status(),
             Status::Unknown
         );
+    }
+
+    #[test]
+    fn shell_receipt_requires_complete_capture_and_confirmed_exit() {
+        let (receipt, key) = receipt(WorkflowTurnKind::Shell);
+        for (exit_code, capture, expected) in [
+            (Some(0), CommandCapture::Truncated, Status::Unknown),
+            (None, CommandCapture::Complete, Status::Unknown),
+            (Some(1), CommandCapture::Complete, Status::Failed),
+            (Some(0), CommandCapture::Complete, Status::Completed),
+        ] {
+            let evidence = Evidence::CommandSettled {
+                outcome: ManagedCommandOutcome {
+                    exit_code,
+                    capture,
+                    signal: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
+                },
+            };
+            let (result, checkpoint) = evidence_result(&receipt, "worker", &key, evidence);
+            assert_eq!(result.status(), expected);
+            assert!(checkpoint.is_none());
+        }
     }
 
     #[test]

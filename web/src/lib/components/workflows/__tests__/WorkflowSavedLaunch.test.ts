@@ -280,6 +280,49 @@ describe('saved launch', () => {
 		);
 	});
 
+	function offlineWorkerTarget() {
+		const { executors, catalog } = modelTarget();
+		const inventory = [localExecutor, { ...remoteExecutor, availability: 'offline' as const }];
+		executors.applySnapshot(inventory);
+		catalog.reconcileExecutors(inventory);
+		return { executors, catalog };
+	}
+
+	it('prefills a shared project executor without copying the workspace path or overriding later choices', async () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: offlineWorkerTarget(),
+			runDefaults: { modelSpec: { ...claude, executorId: remoteExecutor.id } },
+			actions: [{ id: 'review', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true, agentId: 'claude' }, choices: [], signals: {} }],
+		});
+		await fireEvent.click(screen.getByText('Run defaults'));
+		const executor = element('[data-workflow-launch-executor]');
+		expect(executor).toHaveProperty('value', remoteExecutor.id);
+		expect(folder().value).toBe('');
+		await fireEvent.input(folder(), { target: { value: '/worker/review' } });
+		await fireEvent.change(executor, { target: { value: 'local' } });
+		expect(folder().value).toBe('');
+		const model = within(screen.getByRole('group', { name: 'Default model for this run' }));
+		expect(model.getByRole('combobox')).toHaveProperty('value', remoteExecutor.id);
+		await fireEvent.input(folder(), { target: { value: '/local/review' } });
+		await fireEvent.change(executor, { target: { value: remoteExecutor.id } });
+		expect(folder().value).toBe('/worker/review');
+		await fireEvent.change(executor, { target: { value: 'local' } });
+		expect(folder().value).toBe('/local/review');
+	});
+
+	it('keeps the workspace project when only a different step can use the saved model', () => {
+		render(WorkflowSavedLaunchTestHost, {
+			revision: 1, receipt: receiptFor(), onstarted: vi.fn(), targetContext: offlineWorkerTarget(),
+			runDefaults: { modelSpec: { ...claude, executorId: remoteExecutor.id } },
+			actions: [
+				{ id: 'review', kind: 'agent', settings: { inheritsModel: true, dynamicProject: true }, choices: [], signals: {} },
+				{ id: 'write', kind: 'agent', settings: { inheritsModel: true, inheritsProject: true, agentId: 'codex' }, choices: [], signals: {} },
+			],
+		});
+		expect(element('[data-workflow-launch-executor]')).toHaveProperty('value', 'local');
+		expect(folder().value).toBe('/synthetic/project');
+	});
+
 	it('offers temporary overrides for resolved saved specs and blocks an unfinished executor change', async () => {
 		const { executors, catalog } = modelTarget();
 		const inventory = [localExecutor, { ...remoteExecutor, availability: 'offline' as const }];

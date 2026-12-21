@@ -347,111 +347,158 @@ workflow(name="Synthetic bypass consent", run=run)
   });
 }, 180_000);
 
-for (const response of ['Script only', 'text plus Script']) {
-  for (const decision of ['Deny', 'Allow once']) {
-    test(`manual workflow agents wait for Script approval and follow-up · ${response} · ${decision}`, async () => {
-      await withChromiumFixture(`workflow-script-approval-${response.replaceAll(' ', '-')}-${decision.replaceAll(' ', '-')}`, async ({ page, integration, assertNoBrowserErrors }) => {
-        const { client, directAgents, fakeProviders, executionDirs } = integration;
-        await setExecutorScriptRules(integration, { read_chat: 'ask' });
-        const target = integration.newChatId();
-        const agent = directAgents.openAi;
-        const turn = await client.startDirectChat({
-          chatId: target, content: 'Synthetic context', projectPath: executionDirs.project, agent,
-        });
-        await client.waitForTurnTerminal(target, turn.turnId);
-        const source = await saveWorkflowSource(client, {
-          ...singleFileWorkflowBundle(`async def run(wf, inputs):
-    return (await wf.start_chat_blocking("Synthetic context request", name="read"))["text"]
+for (const [path, response, decision] of [
+  ['blocking', 'Script only', 'Deny'],
+  ['blocking', 'Script only', 'Allow once'],
+  ['blocking', 'text plus Script', 'Deny'],
+  ['blocking', 'text plus Script', 'Allow once'],
+  ['receipt', 'Script only', 'Allow once'],
+  ['resume', 'Script only', 'Allow once'],
+] as const) {
+  const scenario = path === 'blocking' ? response : path === 'receipt' ? 'start_chat then get_turn' : 'resume_chat_blocking';
+  test(`manual workflow agents wait for Script approval and follow-up · ${scenario} · ${decision}`, async () => {
+    await withChromiumFixture(`workflow-script-approval-${scenario.replaceAll(' ', '-')}-${decision.replaceAll(' ', '-')}`, async ({ page, integration, assertNoBrowserErrors }) => {
+      const { client, directAgents, fakeProviders, executionDirs } = integration;
+      await setExecutorScriptRules(integration, { read_chat: 'ask' });
+      const agent = directAgents.openAi;
+      async function seedChat(content: string) {
+        const chatId = integration.newChatId();
+        const turn = await client.startDirectChat({ chatId, content, projectPath: executionDirs.project, agent });
+        await client.waitForTurnTerminal(chatId, turn.turnId);
+        return { chatId, turnId: turn.turnId };
+      }
+      const { chatId: target } = await seedChat('Synthetic context');
+      const existing = path === 'resume' ? await seedChat('Unrelated conversation') : undefined;
+      const body = existing
+        ? `return (await wf.resume_chat_blocking("${existing.chatId}", "Synthetic context request", name="read"))["text"]`
+        : path === 'receipt'
+          ? `receipt = await wf.start_chat("Synthetic context request", name="read")
+    return (await wf.get_turn(receipt, name="answer"))["text"]`
+          : 'return (await wf.start_chat_blocking("Synthetic context request", name="read"))["text"]';
+      const source = await saveWorkflowSource(client, {
+        ...singleFileWorkflowBundle(`async def run(wf, inputs):
+    ${body}
 workflow(name="Synthetic approval", run=run)`),
-          runDefaults: {
-            permissionMode: 'default',
-            modelSpec: {
-              kind: 'model', executorId: client.executorId, thinkingMode: null, agentId: agent.agentId, model: agent.provider.model,
-              apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
-            },
+        runDefaults: {
+          permissionMode: 'default',
+          modelSpec: {
+            kind: 'model', executorId: client.executorId, thinkingMode: null, agentId: agent.agentId, model: agent.provider.model,
+            apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
           },
-        });
-        const held = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic context request') });
-        const followUp = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
-        const run = await startWorkflowWithoutBypass(client, {
-          source, inputs: {}, budget: {},
-          target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: agent.agentId },
-        });
-        await withTimeout(held.received, 20_000, () => 'Workflow agent did not request its completion');
-        const watchRun = decision === 'Allow once';
-        if (watchRun) {
-          await openWorkspace(page, `${integration.garcon.baseUrl}/chat/${target}`);
-          await openLiveRunById(page, run.runId);
-        }
-        const surface = runSurface(page, `workflow-run:${run.runId}`);
-        const runRow = page.locator(`[data-sidebar-workflow-run="${run.runId}"]`);
-        const attention = runRow.locator('[data-sidebar-workflow-attention="approvals"]');
-        const openAgent = surface.getByRole('button', { name: 'Open chat · read #1', exact: true });
-        if (watchRun) {
-          await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
-          await expect(openAgent).toHaveCount(0);
-          await expect(attention).toHaveCount(0);
-        }
-        const prefix = response === 'Script only' ? '' : 'Checking context.\n';
-        bunExpect(held.releaseText(`${prefix}<garcon-script>return read_chat("${target}")</garcon-script>`)).toBe(true);
-        const detail = await waitForRunDetail(integration, run.runId, value => Boolean(value.trace[0]?.attempts[0]?.chatId));
-        const chatId = detail.trace[0].attempts[0].chatId!;
-        if (watchRun) {
-          await expect(openAgent).toBeVisible({ timeout: 15_000 });
-          await expect(attention).toBeVisible();
-          await expect(attention).toHaveAttribute('title', /awaiting approval/);
-          await expect(attention.locator('span[aria-hidden="true"]')).toHaveText('1');
-          await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
-          await expect(surface.locator('[data-workflow-decision]')).toHaveCount(0);
-          await openAgent.click();
-          await expect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
-        } else {
-          await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
-        }
-        const feed = page.locator('[data-chat-feed-content]').filter({ visible: true });
-        const approval = feed.getByText('Script approval required', { exact: true });
-        await expect(approval).toBeVisible();
-        const readRun = () => client.get<WorkflowRunDetail>(`/api/v1/workflows/runs/detail?runId=${run.runId}`);
-        const waiting = await readRun();
-        bunExpect(waiting.pending).toEqual([]);
-        const [reply] = await Promise.all([
-          page.waitForResponse(response => response.request().method() === 'POST'
-            && new URL(response.url()).pathname === '/api/v1/chats/script-permissions/decision'),
-          feed.getByRole('button', { name: decision, exact: true }).click(),
-        ]);
-        bunExpect(reply.ok()).toBe(true);
-        bunExpect(reply.request().postDataJSON()).toMatchObject({ chatId, decision: decision === 'Deny' ? 'deny' : 'allow-once' });
-        const failed = decision === 'Deny';
-        const request = await withTimeout(followUp.received, 20_000, () => 'Missing Script-result follow-up');
-        if (watchRun) {
-          await expect(runRow).toBeVisible();
-          await expect(attention).toHaveCount(0);
-        }
-        const continuing = await readRun();
-        const finalText = `Synthetic final answer after ${decision} for ${response}`;
-        bunExpect(followUp.releaseText(finalText)).toBe(true);
-        bunExpect(resultFromModelInput(request.lastUserText)).toMatchObject(
-          failed ? { status: 'error', error: { code: 'USER_DENIED' } } : { status: 'ok' },
-        );
-        await expect(approval).toHaveCount(0);
-        await feed.getByRole('button', { name: failed ? 'Execute garcon-script Script failed' : 'Execute garcon-script', exact: true }).first().click();
-        if (failed) await expect(feed.locator('[data-garcon-script-result="error"]')).toContainText('USER_DENIED');
-        else await expect(feed.locator('[data-garcon-script-result="ok"]')).toBeVisible();
-        const settled = await waitForRunDetail(integration, run.runId, value => value.run.status !== 'running');
-        bunExpect({
-          waiting: waiting.run.status,
-          continuing: continuing.run.status,
-          settled: settled.run.status,
-          result: settled.result,
-        }).toEqual({ waiting: 'running', continuing: 'running', settled: 'completed', result: finalText });
-        bunExpect(settled.trace).toMatchObject([{
-          actionId: 'read', status: 'completed', attempts: [{ chatId, status: 'completed' }],
-        }]);
-        bunExpect(settled.budget.launchesUsed).toBe(1);
-        assertNoBrowserErrors();
-      }, undefined, { executionBackend: 'local' });
-    }, 180_000);
-  }
+        },
+      });
+      const held = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.includes('Synthetic context request') });
+      const followUp = fakeProviders.openAi.holdNext({ matchesLastUserText: text => text.startsWith('<garcon-script-result>') });
+      const run = await startWorkflowWithoutBypass(client, {
+        source, inputs: {}, budget: {},
+        target: { executorId: client.executorId, projectPath: executionDirs.project, agentId: agent.agentId },
+      });
+      await withTimeout(held.received, 20_000, () => 'Workflow agent did not request its completion');
+      const watchRun = decision === 'Allow once';
+      if (watchRun) {
+        await openWorkspace(page, `${integration.garcon.baseUrl}/chat/${target}`);
+        await openLiveRunById(page, run.runId);
+      }
+      const surface = runSurface(page, `workflow-run:${run.runId}`);
+      const runRow = page.locator(`[data-sidebar-workflow-run="${run.runId}"]`);
+      const attention = runRow.locator('[data-sidebar-workflow-attention="approvals"]');
+      const openAgent = surface.getByRole('button', { name: /^Open chat · / });
+      if (watchRun) {
+        await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
+        await expect(openAgent).toHaveCount(0);
+        await expect(attention).toHaveCount(0);
+      }
+      const detail = await waitForRunDetail(integration, run.runId, value =>
+        Boolean(value.trace[0]?.receipt) && (path !== 'receipt' || value.trace.some(step => step.kind === 'get_turn')));
+      const receipt = detail.trace[0].receipt!;
+      const { chatId } = receipt;
+      bunExpect(receipt).toMatchObject({ kind: 'chat', delivery: 'started' });
+      if (existing) {
+        bunExpect(chatId).toBe(existing.chatId);
+        bunExpect(receipt.turnId).not.toBe(existing.turnId);
+      }
+      const chatRow = page.locator(`[data-sidebar-virtual-row="${chatId}"]`);
+      const chatAttention = chatRow.locator('[data-slot="chat-activity-indicator"][data-status="pending-user-action"]');
+      const openSidebarChat = async () => {
+        await chatRow.locator('[data-slot="chat-summary-header"]').click();
+        await expect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
+      };
+      const prefix = response === 'Script only' ? '' : 'Checking context.\n';
+      bunExpect(held.releaseText(`${prefix}<garcon-script>return read_chat("${target}")</garcon-script>`)).toBe(true);
+      if (watchRun) {
+        await expect(openAgent).toBeVisible({ timeout: 15_000 });
+        await expect(chatAttention).toBeVisible({ timeout: 15_000 });
+        await expect(attention).toBeVisible({ timeout: 15_000 });
+        await expect(attention).toHaveAttribute('title', /awaiting approval/);
+        await expect(attention.locator('span[aria-hidden="true"]')).toHaveText('1');
+        await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
+        await expect(surface.locator('[data-workflow-decision]')).toHaveCount(0);
+        await openAgent.click();
+        await expect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
+      } else {
+        await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+      }
+      const feed = page.locator('[data-chat-feed-content]').filter({ visible: true });
+      const approval = feed.getByText('Script approval required', { exact: true });
+      await expect(approval).toBeVisible({ timeout: 15_000 });
+      if (watchRun) {
+        await openLiveRunById(page, run.runId);
+        await expect(openAgent).toBeVisible({ timeout: 15_000 });
+        await openSidebarChat();
+        await expect(approval).toBeVisible({ timeout: 15_000 });
+      }
+      const readRun = () => client.get<WorkflowRunDetail>(`/api/v1/workflows/runs/detail?runId=${run.runId}`);
+      const waiting = await readRun();
+      bunExpect(waiting.pending).toEqual([]);
+      const [reply] = await Promise.all([
+        page.waitForResponse(response => response.request().method() === 'POST'
+          && new URL(response.url()).pathname === '/api/v1/chats/script-permissions/decision'),
+        feed.getByRole('button', { name: decision, exact: true }).click(),
+      ]);
+      bunExpect(reply.ok()).toBe(true);
+      bunExpect(reply.request().postDataJSON()).toMatchObject({ chatId, decision: decision === 'Deny' ? 'deny' : 'allow-once' });
+      const failed = decision === 'Deny';
+      const request = await withTimeout(followUp.received, 20_000, () => 'Missing Script-result follow-up');
+      const continuing = await readRun();
+      await expect(approval).toHaveCount(0);
+      if (watchRun) {
+        await expect(runRow).toBeVisible();
+        await expect(attention).toHaveCount(0);
+        await expect(chatRow).toBeVisible();
+        await expect(chatAttention).toHaveCount(0);
+        await openLiveRunById(page, run.runId);
+        await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
+        await expect(openAgent).toHaveCount(0);
+        await openSidebarChat();
+      }
+      const finalText = `Synthetic final answer after ${decision} for ${response}`;
+      bunExpect(followUp.releaseText(finalText)).toBe(true);
+      bunExpect(resultFromModelInput(request.lastUserText)).toMatchObject(
+        failed ? { status: 'error', error: { code: 'USER_DENIED' } } : { status: 'ok' },
+      );
+      await feed.getByRole('button', { name: failed ? 'Execute garcon-script Script failed' : 'Execute garcon-script', exact: true }).first().click();
+      if (failed) await expect(feed.locator('[data-garcon-script-result="error"]')).toContainText('USER_DENIED');
+      else await expect(feed.locator('[data-garcon-script-result="ok"]')).toBeVisible();
+      const settled = await waitForRunDetail(integration, run.runId, value => value.run.status !== 'running');
+      bunExpect({
+        waiting: waiting.run.status,
+        continuing: continuing.run.status,
+        settled: settled.run.status,
+        result: settled.result,
+      }).toEqual({ waiting: 'running', continuing: 'running', settled: 'completed', result: finalText });
+      const submission = {
+        actionId: 'read', status: 'completed', receipt,
+        attempts: [existing ? { status: 'completed' } : { chatId, status: 'completed' }],
+      };
+      bunExpect(settled.trace).toMatchObject(path === 'receipt' ? [
+        { ...submission, kind: 'start-agent' },
+        { kind: 'get_turn', status: 'completed', data: { receipt }, turn: { chatId, turnId: receipt.turnId, text: finalText } },
+      ] : [{ ...submission, kind: existing ? 'resume_agent' : 'agent' }]);
+      bunExpect(fakeProviders.openAi.requests().filter(item => item.lastUserText.startsWith('<garcon-script-result>'))).toHaveLength(1);
+      bunExpect(settled.budget.launchesUsed).toBe(1);
+      assertNoBrowserErrors();
+    });
+  }, 180_000);
 }
 
 test('logout clears local workflow drafts while saved workflows remain in the Library', async () => {

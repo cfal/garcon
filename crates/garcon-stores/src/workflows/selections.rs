@@ -26,6 +26,7 @@ pub(super) fn retain(
         [],
         |r| Ok((r.get(0)?, r.get(1)?)),
     )?;
+    let mut targets_changed = false;
     for selection in selections {
         let spec = match selection {
             SelectionBinding::Model { spec, .. } => validation::payload("model", spec)?,
@@ -70,18 +71,17 @@ pub(super) fn retain(
         ] {
             if let Some(id) = target {
                 validation::id(kind, id)?;
-                db.execute(
+                targets_changed |= db.execute(
                     "INSERT OR IGNORE INTO workflow_run_targets VALUES (?,?,?)",
                     params![run_id, kind, id],
-                )?;
+                )? != 0;
             }
         }
     }
-    db.execute(
-        "INSERT OR IGNORE INTO changed_attempts VALUES (?)",
-        [run_id],
-    )?;
-    changes.references(db, run_id)
+    if targets_changed {
+        changes.references(db, run_id)?;
+    }
+    Ok(())
 }
 
 pub(super) fn bind_project(

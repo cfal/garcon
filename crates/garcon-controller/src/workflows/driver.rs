@@ -64,7 +64,7 @@ pub(crate) struct DriverDeps {
     pub(crate) workspace: Rc<dyn WorkspaceWorkflowOperations>,
     pub(crate) managed: Rc<dyn ManagedExecution>,
     pub(crate) admission: Rc<dyn LaunchAdmission>,
-    pub(crate) registry: Option<Rc<garcon_chats::store::ChatRegistry>>,
+    pub(crate) registry: Rc<garcon_chats::store::ChatRegistry>,
     pub(crate) allocate_chat_id: Rc<dyn Fn() -> Result<ChatId, AllocationError>>,
     pub(crate) new_id: Rc<dyn Fn() -> String>,
 }
@@ -120,7 +120,6 @@ pub(crate) struct WorkflowDriver {
     timer_changed: Notify,
     tasks: TaskTracker,
     workspace_gate: Semaphore,
-    observations: garcon_base::KeyedLock,
     cancel: CancellationToken,
     logger: ScopedLogger,
 }
@@ -152,7 +151,6 @@ impl WorkflowDriver {
             timer_changed: Notify::new(),
             tasks: TaskTracker::new(),
             workspace_gate: Semaphore::new(WORKSPACE_CONCURRENCY),
-            observations: garcon_base::KeyedLock::new(),
             cancel: CancellationToken::new(),
             logger: create_logger("workflows:driver"),
         })

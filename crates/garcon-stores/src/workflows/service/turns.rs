@@ -4,20 +4,27 @@ use garcon_contract::workflows::{WorkflowSettings, WorkflowTurnReceipt, Workflow
 
 enum SettingsWrite {
     Resume,
+    PrepareResume,
     Launch(String),
     PrepareTurn(String),
 }
 
 impl WorkflowJournal {
-    pub async fn claim_read(&self, run_id: String, operation_id: String) -> WorkflowResult<u32> {
+    pub async fn record_get_turn(
+        &self,
+        run_id: String,
+        operation_id: String,
+    ) -> WorkflowResult<bool> {
         self.write_run(
             run_id.clone(),
             Class::Lifecycle,
             Vec::new(),
             move |db, changes, now| {
-                let number = journal::claim_read(db, &run_id, &operation_id, now)?;
-                changes.mark_run(&run_id);
-                Ok(number)
+                let recorded = turns::record_get_turn(db, changes, &run_id, &operation_id, now)?;
+                if recorded {
+                    changes.mark_run(&run_id);
+                }
+                Ok(recorded)
             },
         )
         .await
@@ -44,10 +51,14 @@ impl WorkflowJournal {
         receipt: WorkflowTurnReceipt,
     ) -> WorkflowResult<()> {
         let run_id = attempt.run_id.clone();
+        let leases = self.retain(Retained {
+            chats: vec![receipt.chat_id.clone()],
+            ..Retained::default()
+        })?;
         self.write_run(
             run_id.clone(),
             Class::Lifecycle,
-            Vec::new(),
+            leases,
             move |db, changes, now| {
                 turns::confirm(db, changes, &attempt, &receipt, now)?;
                 changes.mark_run(&run_id);
@@ -63,6 +74,18 @@ impl WorkflowJournal {
         settings: WorkflowSettings,
     ) -> WorkflowResult<()> {
         self.record_settings(attempt, settings, SettingsWrite::Resume)
+            .await
+    }
+
+    pub async fn prepare_resume(
+        &self,
+        attempt: AttemptRef,
+        settings: WorkflowSettings,
+    ) -> WorkflowResult<()> {
+        if settings.provider_revision.is_none() {
+            return self.reserve_turn(attempt).await;
+        }
+        self.record_settings(attempt, settings, SettingsWrite::PrepareResume)
             .await
     }
 
@@ -112,7 +135,10 @@ impl WorkflowJournal {
             leases,
             move |db, changes, _| {
                 turns::settings(db, &attempt, &settings)?;
-                let prepare = matches!(write, SettingsWrite::PrepareTurn(_));
+                let prepare = matches!(
+                    write,
+                    SettingsWrite::PrepareResume | SettingsWrite::PrepareTurn(_)
+                );
                 if let SettingsWrite::Launch(requested) | SettingsWrite::PrepareTurn(requested) =
                     write
                 {
@@ -123,14 +149,7 @@ impl WorkflowJournal {
                 turns::retain_settings(db, changes, &run_id, &settings)?;
                 changes.mark_run(&run_id);
                 if prepare {
-                    match turns::reserve(db, &attempt) {
-                        Err(Fault::Domain(error))
-                            if error.kind == WorkflowStoreErrorKind::LimitReached =>
-                        {
-                            return Ok(Err(error));
-                        }
-                        result => result?,
-                    }
+                    return reservation_outcome(turns::reserve(db, &attempt));
                 }
                 Ok(Ok(()))
             },
@@ -218,5 +237,15 @@ impl WorkflowJournal {
     ) -> WorkflowResult<Option<WorkflowSettings>> {
         self.read_run(run_id, move |db| turns::owned(db, &chat_id))
             .await
+    }
+}
+
+fn reservation_outcome(result: FaultResult<()>) -> FaultResult<WorkflowResult<()>> {
+    match result {
+        Err(Fault::Domain(error)) if error.kind == WorkflowStoreErrorKind::LimitReached => {
+            Ok(Err(error))
+        }
+        Err(error) => Err(error),
+        Ok(()) => Ok(Ok(())),
     }
 }

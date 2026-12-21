@@ -20,7 +20,7 @@ fn waiting_and_instant_reads_replay_their_own_snapshots_on_one_launch() {
         )
         .await
         .unwrap();
-        let harness = Harness::composed(dir, Rc::new(journal), None);
+        let harness = Harness::composed(dir, Rc::new(journal), None).await;
         harness.start(r#"
 async def run(wf, inputs):
     receipt = await wf.start_chat("Review.")
@@ -653,5 +653,124 @@ workflow(name="Abandon parallel", run=run)
             assert_eq!(settled.turn.as_ref().unwrap().status(), status);
             harness.close().await;
         }
+    });
+}
+
+#[test]
+fn unchecked_blocking_chat_failures_are_fixed_after_python_observes_them() {
+    on_local(async {
+        for call in [
+            r#"start_chat_blocking("Review.", check=False)"#,
+            r#"resume_chat_blocking("1700000000000001", "Review.", check=False)"#,
+        ] {
+            let harness = Harness::open().await;
+            let source = format!(
+                r#"
+async def run(wf, inputs):
+    result = await wf.{call}
+    await wf.ask("Continue?", choices=[{{"id":"yes"}}])
+    return result
+
+workflow(name="Inspect failure", run=run)
+"#
+            );
+            harness.start(&source, 2).await;
+            harness.driver.wake(RUN);
+            let attempts = harness
+                .until_attempts("accepted chat", |attempts| {
+                    attempts
+                        .first()
+                        .is_some_and(|attempt| attempt.receipt.is_some())
+                })
+                .await;
+            let accepted = attempts[0].receipt.as_ref().unwrap();
+            let turn = ManagedTurnKey {
+                chat_id: ChatId::parse_str(&accepted.chat_id).unwrap(),
+                turn_id: accepted.turn_id.clone(),
+            };
+            harness.managed.emit(
+                &turn,
+                ManagedTurnEvent::Settled {
+                    evidence: ManagedTurnEvidence::Failed {
+                        code: "SYNTHETIC_FAILURE".into(),
+                        message: Some("Review failed.".into()),
+                    },
+                },
+            );
+            let ops = harness
+                .until_operations("decision after failure", |ops| {
+                    pending_decisions(ops).len() == 1
+                })
+                .await;
+            let decision = &pending_decisions(&ops)[0].id;
+            assert_eq!(ops[0].status, WorkflowOperationStatus::Completed);
+            assert!(!harness.attempts().await[0].can_retry);
+            assert!(
+                harness
+                    .journal
+                    .retry(RetryRequest {
+                        receipt: receipt("retry"),
+                        run_id: RUN.into(),
+                        operation_id: attempts[0].operation_id.clone(),
+                        attempt: 1,
+                    })
+                    .await
+                    .is_err()
+            );
+            harness.decide(decision, "yes", WorkflowData::new()).await;
+            let run = harness
+                .until_run("observed failure", |run| {
+                    run.summary.status == RunStatus::Completed
+                })
+                .await;
+            assert_eq!(
+                run.terminal,
+                Some(RunTerminal::Completed {
+                    result: json!({
+                        "kind": "chat", "delivery": "started", "chat_id": turn.chat_id,
+                        "turn_id": turn.turn_id, "status": "failed", "text": null,
+                        "checkpoint": null, "error": "The executor confirmed turn failure."
+                    })
+                })
+            );
+            assert_eq!(run.summary.budget.launches_used, 1);
+            harness.close().await;
+        }
+    });
+}
+
+#[test]
+fn unchecked_blocking_start_keeps_dispatch_refusal_retryable_without_a_turn() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .start(
+                r#"
+async def run(wf, inputs):
+    return await wf.start_chat_blocking("Review.", check=False)
+
+workflow(name="Refused start", run=run)
+"#,
+                2,
+            )
+            .await;
+        harness.managed.reply(Reply::Refuse);
+        harness.driver.wake(RUN);
+        let attempts = harness
+            .until_attempts("refused start", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert!(attempts[0].receipt.is_none());
+        assert!(attempts[0].turn.is_none());
+        assert!(attempts[0].can_retry);
+        assert_eq!(
+            harness.operations().await[0].status,
+            WorkflowOperationStatus::Failed
+        );
+        assert_eq!(harness.run().await.summary.status, RunStatus::Active);
+        harness.close().await;
     });
 }

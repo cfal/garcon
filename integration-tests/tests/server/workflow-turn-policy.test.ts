@@ -1,6 +1,6 @@
 import { expect, test } from 'bun:test';
 import type {
-  WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunCommand, WorkflowRunResponse, WorkflowStartRequest,
+  WorkflowDecideRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunCommand, WorkflowRunResponse, WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import { withTimeout } from '../../support/deferred.js';
 import { claudeText } from '../../support/fake-claude-model.js';
@@ -72,6 +72,44 @@ workflow(name="Separate review", inputs={"other": "text"}, run=run)`, { other: c
     env.dispose();
   }
 }, 120_000);
+
+test('a model edit while wf.ask waits revokes bypass for the run’s own chat', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  env.model.scriptTurn([claudeText('Initial answer')]);
+  try {
+    await withIntegrationFixture('workflow-edited-model', async fixture => {
+      const { client } = fixture;
+      const runId = await runWithBypass(fixture, `async def run(wf, inputs):
+    original = await wf.start_chat_blocking("Begin review.", permission_mode="bypassPermissions")
+    await wf.ask("Continue?", choices=[{"id": "yes"}])
+    return await wf.resume_chat(original["chat_id"], "Continue review.")
+workflow(name="Edited destination", run=run)`);
+      const waiting = await waitForRunDetail(fixture, runId, d => d.pending.length === 1);
+      const { chatId } = waiting.trace[0]!.receipt!;
+      const current = (await client.listChats()).sessions.find(chat => chat.id === chatId);
+      const model = current?.model === 'haiku' ? 'sonnet' : 'haiku';
+      await client.patch('/api/v1/chats/model', { chatId, model });
+      expect((await client.listChats()).sessions.find(chat => chat.id === chatId)).toMatchObject({
+        model, permissionMode: 'bypassPermissions',
+      });
+      const before = await client.getMessages(chatId);
+      await client.post<WorkflowRunResponse>(base + '/runs/decide', {
+        runId, requestId: crypto.randomUUID(), operationId: waiting.pending[0]!.operationId, choice: 'yes', fields: {},
+      } satisfies WorkflowDecideRequest);
+      const denied = await waitForRunDetail(fixture, runId, d =>
+        d.run.status === 'needs-attention' || d.run.status === 'completed');
+      const resume = denied.trace.at(-1);
+      expect(resume).toMatchObject({ kind: 'resume_agent', status: 'failed' });
+      expect(resume?.attempts.at(-1)?.reason).toContain('no bypass approval');
+      expect(resume?.receipt).toBeUndefined();
+      expect(await client.getMessages(chatId)).toEqual(before);
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    env.dispose();
+  }
+}, 90_000);
 
 test('Stop interrupts the admitted turn after Python receives its receipt while the model reply is held', async () => {
   const env = await startScriptedClaudeTestEnvironment();

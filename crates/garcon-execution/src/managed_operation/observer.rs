@@ -152,6 +152,22 @@ pub(crate) struct Watch {
 }
 
 impl Watch {
+    fn workflow_attached(&self) -> bool {
+        self.events
+            .borrow()
+            .first()
+            .is_some_and(|owner| !owner.is_closed())
+    }
+
+    fn blocks_handoff(&self) -> bool {
+        !self.state.borrow().settled
+            && match self.observation {
+                Observation::Managed(_) => true,
+                Observation::Reserved => self.workflow_attached(),
+                Observation::Steering => false,
+            }
+    }
+
     pub(crate) fn resume_handoff_on_settlement(&self, wake: impl FnOnce() + 'static) {
         self.queued_handoff
             .borrow_mut()
@@ -244,6 +260,9 @@ impl Drop for ManagedTurnWatch {
     fn drop(&mut self) {
         if let (Some(observer), Some(watch)) = (self.observer.upgrade(), self.watch.upgrade()) {
             self.events.close();
+            if watch.observation == Observation::Reserved && !watch.workflow_attached() {
+                watch.queued_handoff.take();
+            }
             if watch
                 .events
                 .borrow()
@@ -297,6 +316,17 @@ impl ManagedTurnObserver {
             watch.settle(ManagedTurnEvidence::Unknown {
                 reason: ManagedUnknownReason::ObserverClosed,
             });
+        }
+    }
+
+    pub fn watch_workflow_turn(
+        self: &Rc<Self>,
+        key: ManagedTurnKey,
+        intake: ManagedSignalIntake,
+    ) -> Result<ManagedTurnWatch, ManagedWatchError> {
+        match intake {
+            ManagedSignalIntake::None => self.watch_passive(key),
+            ManagedSignalIntake::EmitOnly => self.watch_turn(key, intake),
         }
     }
 
@@ -458,11 +488,7 @@ impl ManagedTurnObserver {
         self.watches
             .borrow()
             .values()
-            .find(|watch| {
-                matches!(watch.observation, Observation::Managed(_))
-                    && watch.key.chat_id.as_str() == chat_id
-                    && !watch.state.borrow().settled
-            })
+            .find(|watch| watch.key.chat_id.as_str() == chat_id && watch.blocks_handoff())
             .cloned()
     }
 

@@ -218,7 +218,7 @@ async fn confirm(harness: &Harness, run_id: &str, operation: &str, attempt: u32,
 async fn sidebar(harness: &Harness) -> SidebarSnapshot {
     harness
         .journal
-        .sidebar_runs(&CancellationToken::new())
+        .sidebar_history_page(&CancellationToken::new(), 0)
         .await
         .unwrap()
 }
@@ -229,6 +229,79 @@ fn find<'a>(snapshot: &'a SidebarSnapshot, run_id: &str) -> &'a SidebarRun {
         .iter()
         .find(|run| run.run_id == run_id)
         .unwrap()
+}
+
+#[test]
+fn repeated_launch_preparation_reuses_references_and_preserves_confirmed_links() {
+    use garcon_contract::workflows::WorkflowSettings;
+    use std::sync::{Arc, atomic::AtomicUsize};
+
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        start(&harness, RUN_A, 2).await;
+        let first = operation(RUN_A, 0, "research", WorkflowOperationKind::Agent);
+        let mut second = operation(RUN_A, 1, "research", WorkflowOperationKind::Agent);
+        second.occurrence = 2;
+        commit(&harness, RUN_A, vec![first.clone(), second.clone()]).await;
+        let links = Arc::new(AtomicUsize::new(0));
+        let references = Arc::new(AtomicUsize::new(0));
+        let link_count = links.clone();
+        let reference_count = references.clone();
+        harness
+            .journal
+            .trace_statements(move |sql| {
+                if sql.contains("SELECT a.sequence, a.operation_id, a.number") {
+                    link_count.fetch_add(1, Ordering::Relaxed);
+                }
+                if sql.contains("SELECT kind, target_id FROM workflow_run_targets") {
+                    reference_count.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .await;
+        for (index, (op, chat)) in [(first, "chat-a"), (second, "chat-b")]
+            .into_iter()
+            .enumerate()
+        {
+            let ClaimOutcome::Claimed { attempt } = harness
+                .journal
+                .claim(ClaimRequest {
+                    run_id: RUN_A.into(),
+                    operation_id: op.id.clone(),
+                    reservation: reservation(chat),
+                })
+                .await
+                .unwrap()
+            else {
+                panic!("Expected a claimed attempt.")
+            };
+            assert_eq!(references.swap(0, Ordering::Relaxed), 1);
+            let number = attempt.number;
+            harness
+                .journal
+                .prepare_turn(
+                    attempt,
+                    WorkflowSettings {
+                        executor_id: Some("remote-a".into()),
+                        api_provider_id: Some("provider-b".into()),
+                        ..Default::default()
+                    },
+                    "/synthetic/project".into(),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                references.swap(0, Ordering::Relaxed),
+                usize::from(index == 0)
+            );
+            assert_eq!(links.load(Ordering::Relaxed), index);
+            confirm(&harness, RUN_A, &op.id, number, chat).await;
+            assert_eq!(links.load(Ordering::Relaxed), index + 1);
+            assert_eq!(references.load(Ordering::Relaxed), 0);
+        }
+        assert_eq!(find(&sidebar(&harness).await, RUN_A).links.len(), 2);
+        harness.journal.close().await;
+    });
 }
 
 #[test]
@@ -279,6 +352,7 @@ fn sidebar_cache_tracks_claim_confirmation_and_budget_without_version_bumps() {
         assert_eq!(
             run.links,
             vec![SidebarLink {
+                active: true,
                 operation_id: agent.id.clone(),
                 attempt: 1,
                 chat_id: "chat-a".into(),
@@ -421,7 +495,7 @@ fn sidebar_cache_tracks_unknown_resolution_stop_and_archive_across_runs() {
             .await
             .unwrap();
         let after_archive = sidebar(&harness).await;
-        assert!(after_archive.runs.iter().all(|run| run.run_id != RUN_A));
+        assert!(find(&after_archive, RUN_A).is_archived);
         assert_eq!(find(&after_archive, RUN_B).attention.failed, 1);
     });
 }
@@ -489,7 +563,7 @@ fn sidebar_cache_survives_noop_rollback_and_cancelled_reads() {
         assert_eq!(
             harness
                 .journal
-                .sidebar_runs(&cancelled)
+                .sidebar_history_page(&cancelled, 0)
                 .await
                 .unwrap_err()
                 .kind,
@@ -852,7 +926,6 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
                 .run_id,
             id
         );
-        assert!(sidebar(&harness).await.runs.is_empty());
         let archived = journal
             .sidebar_history_page(&CancellationToken::new(), 0)
             .await
@@ -864,6 +937,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
             .unwrap();
         journal.finish_deletion(receipt("delete")).await.unwrap();
         journal.finish_deletion(receipt("delete")).await.unwrap();
+        assert!(sidebar(&harness).await.runs.is_empty());
         assert!(!dir.exists());
         assert!(journal.run(id.into()).await.unwrap().is_none());
         assert_eq!(
@@ -1082,4 +1156,66 @@ fn deletion_replays_the_original_owned_set_and_completed_outcome_after_restart()
             assert_eq!(journal.revision(), revision);
         });
     }
+}
+
+#[test]
+fn run_switches_validate_each_attachment_and_reuse_warm_reads() {
+    use std::sync::{Arc, atomic::AtomicUsize};
+
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    harness.block(async {
+        start(&harness, RUN_A, 1).await;
+        start(&harness, RUN_B, 1).await;
+        let validations = Arc::new(AtomicUsize::new(0));
+        let observed = validations.clone();
+        harness
+            .journal
+            .trace_statements(move |sql| {
+                if sql.contains("FROM execution.sqlite_schema") {
+                    observed.fetch_add(1, Ordering::Relaxed);
+                }
+            })
+            .await;
+        for id in [RUN_A, RUN_A, RUN_B, RUN_A] {
+            version(&harness, id).await;
+        }
+        assert_eq!(validations.load(Ordering::Relaxed), 3);
+        harness.journal.close().await;
+    });
+}
+
+#[test]
+fn rejected_journal_does_not_block_the_next_run_switch() {
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let path = workspace
+        .path()
+        .join("workflow-runs")
+        .join(RUN_A)
+        .join("journal.sqlite");
+    harness.block(async {
+        start(&harness, RUN_A, 1).await;
+        start(&harness, RUN_B, 1).await;
+        for change in [
+            "UPDATE execution_state SET evaluator_version='unknown'",
+            "CREATE TABLE unexpected (value TEXT)",
+        ] {
+            let journal = rusqlite::Connection::open(&path).unwrap();
+            journal
+                .execute(
+                    "UPDATE execution_state SET evaluator_version=?",
+                    [WorkflowSemanticsVersion::Monty.as_str()],
+                )
+                .unwrap();
+            journal.execute_batch(change).unwrap();
+            drop(journal);
+            assert_eq!(
+                harness.journal.run(RUN_A.into()).await.unwrap_err().kind,
+                WorkflowStoreErrorKind::IncompatibleSchema
+            );
+            version(&harness, RUN_B).await;
+        }
+        harness.journal.close().await;
+    });
 }

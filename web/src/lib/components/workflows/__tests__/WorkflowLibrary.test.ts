@@ -28,7 +28,10 @@ import {
 	parsePersistedWorkflowDraft,
 	type WorkflowDraftStorage,
 } from '$lib/workflows/drafts/workflow-draft-storage.js';
-import { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
+import {
+	WorkflowWorkspace,
+	type WorkflowWorkspaceDeps,
+} from '$lib/workflows/workflow-workspace.svelte.js';
 import { WorkspaceContextStore } from '$lib/workspace/workspace-context.svelte.js';
 import { workflowEditorSurface, workflowRunSurface } from '$lib/workspace/surface-types.js';
 import WorkflowLibraryTestHost from './WorkflowLibraryTestHost.svelte';
@@ -124,7 +127,9 @@ function createDraftStorage() {
 	return { drafts, storage };
 }
 
-function createWorkspace(options: { owner?: string | null } = {}) {
+function createWorkspace(
+	options: { owner?: string | null; validate?: WorkflowWorkspaceDeps['validate'] } = {},
+) {
 	const never = () => new Promise<never>(() => undefined);
 	const listRuns = vi.fn(async () => ({ runs: [] }));
 	const draftStorage = createDraftStorage();
@@ -134,7 +139,8 @@ function createWorkspace(options: { owner?: string | null } = {}) {
 	}));
 	const workspace = new WorkflowWorkspace({
 		publishDefinition,
-		validate: async ({ draftRevision }) => ({ ...validationResponse(), draftRevision }),
+		validate:
+			options.validate ?? (async ({ draftRevision }) => ({ ...validationResponse(), draftRevision })),
 		simulate: never,
 		loadEditorRuntime: never,
 		draftStorage: draftStorage.storage,
@@ -435,21 +441,69 @@ describe('WorkflowLibrary navigation', () => {
 		workspace.destroy();
 	});
 
-	it('saves defaults against the selected revision without starting it', async () => {
+	async function editSavedDefaults(validate?: WorkflowWorkspaceDeps['validate']) {
 		const head = definition('saved-a', 2, 'Synthetic saved');
 		definitionApi.list.mockResolvedValue({ definitions: [head] });
-		const { workspace, publishDefinition } = createWorkspace();
+		const { workspace, publishDefinition } = createWorkspace({ validate });
 		mountLibrary({ workspace });
 		await fireEvent.click(
 			await screen.findByRole('button', { name: /More actions for Synthetic/ }),
 		);
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Run defaults' }));
+		const dialog = within(await screen.findByRole('dialog', { name: 'Save workflow' }));
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run defaults' }));
 		await fireEvent.change(await screen.findByLabelText(/Garcon Script restriction/), {
 			target: { value: 'off' },
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-		const submit = document.querySelector('[data-workflow-save-submit]') as HTMLButtonElement;
+		const submit = (await dialog.findByRole('button', { name: 'Save' })) as HTMLButtonElement;
+		return { head, workspace, publishDefinition, submit, dialog };
+	}
+
+	it('shows the validation diagnostic when edited defaults cannot be saved', async () => {
+		const message = 'Model and project must use the same executor';
+		const { workspace, publishDefinition, submit, dialog } = await editSavedDefaults(
+			async ({ bundle, draftRevision }) => ({
+				...validationResponse(),
+				draftRevision,
+				diagnostics: bundle.runDefaults?.scriptPermissions?.mode === 'off'
+					? [{ severity: 'error', code: 'executor-mismatch', message }]
+					: [],
+			}),
+		);
+		expect((await dialog.findByRole('alert')).textContent).toContain(message);
+		expect(submit.disabled).toBe(true);
+		expect(publishDefinition).not.toHaveBeenCalled();
+		workspace.destroy();
+	});
+
+	it('retries validation without losing edited defaults and re-enables Save', async () => {
+		const validation = Promise.withResolvers<WorkflowValidateResponse>();
+		let attempts = 0;
+		const { workspace, submit, dialog } = await editSavedDefaults(async ({ bundle, draftRevision }) => {
+			if (bundle.runDefaults?.scriptPermissions?.mode === 'off') {
+				attempts += 1;
+				if (attempts === 1) return validation.promise;
+			}
+			return { ...validationResponse(), draftRevision };
+		});
+		await waitFor(() => expect(attempts).toBe(1));
+		expect(dialog.getByText('Checking…')).toBeTruthy();
+		expect(submit.disabled).toBe(true);
+		validation.reject(new Error('Validation temporarily unavailable'));
+		expect((await dialog.findByRole('alert')).textContent).toContain(
+			'Validation temporarily unavailable',
+		);
+		expect(submit.disabled).toBe(true);
+		await fireEvent.click(dialog.getByRole('button', { name: 'Retry' }));
+		await waitFor(() => expect(submit.disabled).toBe(false));
+		expect(attempts).toBe(2);
+		expect(dialog.queryByText('Validation temporarily unavailable')).toBeNull();
+		workspace.destroy();
+	});
+
+	it('saves defaults against the selected revision without starting it', async () => {
+		const { head, workspace, publishDefinition, submit } = await editSavedDefaults();
 		await waitFor(() => expect(submit.disabled).toBe(false));
 		await fireEvent.click(submit);
 		await waitFor(() => expect(publishDefinition).toHaveBeenCalledTimes(1));

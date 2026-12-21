@@ -520,8 +520,19 @@ describe('workflow boundary decoders', () => {
 			attention: { running: 1, awaitingDecision: 2, failed: 0, unknown: 0, budgetLimited: 0 },
 			hasUnresolvedAttempts: true,
 			links: [
-				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
-				{ operationId: 'run/run-synthetic/1', attempt: 2, chatId: '1700000000000002', attemptCount: 1 },
+				{
+					operationId: 'run/run-synthetic/0',
+					attempt: 1,
+					chatId: '1700000000000001',
+					attemptCount: 2,
+					active: true,
+				},
+				{
+					operationId: 'run/run-synthetic/1',
+					attempt: 2,
+					chatId: '1700000000000002',
+					attemptCount: 1,
+				},
 			],
 			...sidebarPlacement,
 			linksTruncated: false,
@@ -534,7 +545,11 @@ describe('workflow boundary decoders', () => {
 					runId: 'run-scheduled',
 					name: 'Scheduled run',
 					status: 'completed',
-					origin: { kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z' },
+					origin: {
+						kind: 'schedule',
+						scheduleId: 'schedule-a',
+						slotUtc: '2026-12-10T09:00:00.000Z',
+					},
 					updatedAt: '2026-12-10T09:00:00.000Z',
 					journalVersion: 3,
 					attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
@@ -544,21 +559,28 @@ describe('workflow boundary decoders', () => {
 					linksTruncated: false,
 				},
 			],
-			orders, hasMoreTerminal: true,
+			orders,
+			hasMoreTerminal: true,
 		} satisfies WorkflowSidebarResponse;
 		const decoded = decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)));
 		expect(decoded).toEqual(snapshot);
 		expect(Object.hasOwn(decoded.runs[1]!, 'definitionId')).toBe(false);
 		expect(Object.keys(decoded)).toEqual(['orders', 'revision', 'runs', 'hasMoreTerminal']);
 		expect(Object.keys(decoded.runs[0]!).sort()).toEqual([
-			'attention', 'childChatIds',
-			'definitionId', 'executorId',
-			'hasUnresolvedAttempts', 'isArchived', 'isPinned',
+			'attention',
+			'childChatIds',
+			'definitionId',
+			'executorId',
+			'hasUnresolvedAttempts',
+			'isArchived',
+			'isPinned',
 			'journalVersion',
 			'links',
 			'linksTruncated',
 			'name',
-			'origin', 'ownedChatIds', 'projectPath',
+			'origin',
+			'ownedChatIds',
+			'projectPath',
 			'runId',
 			'status',
 			'updatedAt',
@@ -570,7 +592,10 @@ describe('workflow boundary decoders', () => {
 			'running',
 			'unknown',
 		]);
+		expect(decoded.runs[0]!.links[0]!.active).toBe(true);
+		expect(decoded.runs[0]!.links[1]!.active).toBeUndefined();
 		expect(Object.keys(decoded.runs[0]!.links[0]!).sort()).toEqual([
+			'active',
 			'attempt',
 			'attemptCount',
 			'chatId',
@@ -678,6 +703,12 @@ describe('workflow boundary decoders', () => {
 				runs: [{ ...run, links: [{ ...link, attempt }] }],
 			})).toThrow('sidebar.runs[0].links[0].attempt');
 		}
+		expect(() =>
+			decodeSidebarResponse({
+				...snapshot,
+				runs: [{ ...run, links: [{ ...link, active: 'yes' }] }],
+			}),
+		).toThrow('sidebar.runs[0].links[0].active');
 		for (const attemptCount of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
 			expect(() => decodeSidebarResponse({
 				...snapshot,

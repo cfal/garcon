@@ -819,7 +819,7 @@
 	{@const pending = saving}
 	<WorkflowSaveDialog
 		session={pending.session}
-		action={pending.action === 'defaults' ? undefined : pending.action}
+		action={pending.action}
 		onsaved={() => {}}
 		onclose={closeSave}
 	>

@@ -1,3 +1,4 @@
+use super::{WorkflowData, WorkflowOperationKind};
 use crate::{chat_modes::ThinkingMode, request_json::RequestJson};
 use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::json;
@@ -191,6 +192,60 @@ pub struct WorkflowTurnReceipt {
     pub delivery: WorkflowDelivery,
 }
 
+impl WorkflowOperationKind {
+    pub fn blocks_on_turn(self, data: &WorkflowData) -> bool {
+        match self {
+            Self::StartAgent => false,
+            Self::ResumeAgent => data.get("blocking") == Some(&serde_json::Value::Bool(true)),
+            _ => true,
+        }
+    }
+
+    pub fn allows_steering(self, data: &WorkflowData) -> bool {
+        self == Self::ResumeAgent && data.get("allow_steer") == Some(&serde_json::Value::Bool(true))
+    }
+
+    pub fn checks_turn(data: &WorkflowData) -> bool {
+        data.get("check") != Some(&serde_json::Value::Bool(false))
+    }
+
+    pub fn waits_for_turn(data: &WorkflowData) -> bool {
+        data.get("wait") != Some(&serde_json::Value::Bool(false))
+    }
+}
+
+impl WorkflowTurnReceipt {
+    pub fn without_outcome(
+        &self,
+        status: WorkflowTurnStatus,
+        error: Option<String>,
+    ) -> WorkflowTurnResult {
+        let chat_id = self.chat_id.clone();
+        let turn_id = self.turn_id.clone();
+        let delivery = self.delivery;
+        match self.kind {
+            WorkflowTurnKind::Chat => WorkflowTurnResult::Chat {
+                chat_id,
+                turn_id,
+                delivery,
+                status,
+                error,
+                text: None,
+                checkpoint: None,
+            },
+            WorkflowTurnKind::Shell => WorkflowTurnResult::Shell {
+                chat_id,
+                turn_id,
+                delivery,
+                status,
+                error,
+                exit_code: None,
+                output: None,
+                complete: None,
+            },
+        }
+    }
+}
 impl<'de> Deserialize<'de> for WorkflowTurnReceipt {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
         #[derive(Deserialize)]
@@ -395,5 +450,81 @@ impl<'de> Deserialize<'de> for WorkflowTurnResult {
             return Err(D::Error::custom("invalid workflow turn result"));
         }
         Ok(result)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn turn_flags_follow_compiled_operation_defaults_and_overrides() {
+        use WorkflowOperationKind as Kind;
+        for (input, check, wait, blocking, steer) in [
+            (json!({}), true, true, false, false),
+            (
+                json!({"check":true,"wait":false,"blocking":true,"allow_steer":false}),
+                true,
+                false,
+                true,
+                false,
+            ),
+            (
+                json!({"check":false,"wait":true,"blocking":false,"allow_steer":true}),
+                false,
+                true,
+                false,
+                true,
+            ),
+        ] {
+            let data: WorkflowData = serde_json::from_value(input).unwrap();
+            assert_eq!(Kind::checks_turn(&data), check);
+            assert_eq!(Kind::waits_for_turn(&data), wait);
+            assert_eq!(Kind::ResumeAgent.blocks_on_turn(&data), blocking);
+            assert_eq!(Kind::ResumeAgent.allows_steering(&data), steer);
+            assert!(!Kind::StartAgent.blocks_on_turn(&data));
+            for kind in [Kind::Agent, Kind::Shell] {
+                assert!(kind.blocks_on_turn(&data));
+                assert!(!kind.allows_steering(&data));
+            }
+        }
+    }
+
+    #[test]
+    fn snapshots_preserve_receipt_identity_without_fabricating_output() {
+        for (kind, delivery, fields) in [
+            (
+                WorkflowTurnKind::Chat,
+                WorkflowDelivery::Steered,
+                &["text", "checkpoint"][..],
+            ),
+            (
+                WorkflowTurnKind::Shell,
+                WorkflowDelivery::Started,
+                &["exitCode", "output", "complete"][..],
+            ),
+        ] {
+            let receipt = WorkflowTurnReceipt {
+                receipt_id: "r".into(),
+                chat_id: "c".into(),
+                turn_id: "t".into(),
+                kind,
+                delivery,
+            };
+            for (status, error) in [
+                (WorkflowTurnStatus::Running, None),
+                (WorkflowTurnStatus::Unknown, Some("missing")),
+            ] {
+                let result = receipt.without_outcome(status, error.map(str::to_owned));
+                assert!(result.is_valid());
+                assert!(result.matches_receipt(&receipt));
+                assert_eq!(result.status(), status);
+                assert_eq!(result.error(), error);
+                let value = json!(result);
+                for field in fields {
+                    assert_eq!(value.get(*field), Some(&serde_json::Value::Null));
+                }
+            }
+        }
     }
 }

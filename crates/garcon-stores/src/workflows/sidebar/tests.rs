@@ -11,29 +11,30 @@ use super::super::{
     schema::WORKFLOW_SCHEMA,
 };
 use super::attention::{self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL};
-use super::{LIVE_RUNS_SQL, SidebarCache, TERMINAL_RUNS_SQL, check_cancelled};
+use super::{SidebarCache, check_cancelled};
 
-fn cached_sidebar_runs(
+fn cached_first_page(
     db: &Connection,
     signal: &CancellationToken,
     cache: &mut SidebarCache,
 ) -> FaultResult<SidebarSnapshot> {
+    project_runs(db)?;
+    super::history_page(db, signal, cache, 0)
+}
+
+fn project_runs(db: &Connection) -> FaultResult<()> {
     use crate::workflows::store;
     let ids = store::rows(db, "SELECT id FROM execution_state", [], |row| {
         row.get::<_, String>(0)
     })?;
     for id in ids {
-        db.execute(
-            "INSERT OR IGNORE INTO workflow_budgets VALUES (?,'',4,0)",
-            [&id],
-        )?;
-        store::files::project(db, &id)?;
+        store::files::project(db, &id, store::run_references(db, &id)?.as_ref())?;
     }
-    super::cached_sidebar_runs(db, signal, cache)
+    Ok(())
 }
 
-fn sidebar_runs(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
-    cached_sidebar_runs(db, signal, &mut SidebarCache::default())
+fn first_page(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
+    cached_first_page(db, signal, &mut SidebarCache::default())
 }
 
 fn populate_attention(
@@ -97,6 +98,8 @@ fn insert_run(
         ],
     )
     .unwrap();
+    db.execute("INSERT INTO workflow_budgets VALUES (?,'',4,0)", [id])
+        .unwrap();
 }
 
 fn insert_simple(db: &Connection, id: &str, status: &str, updated_at: &str, archived: bool) {
@@ -187,7 +190,7 @@ fn plan(db: &Connection, sql: &str, params: impl rusqlite::Params) -> String {
 #[test]
 fn empty_journal_returns_revision_and_no_runs() {
     let db = database();
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert!(snapshot.runs.is_empty());
     assert!(!snapshot.has_more_terminal);
@@ -246,7 +249,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
         "2026-01-01T00:00:02.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -255,6 +258,8 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
     assert_eq!(
         ids,
         vec![
+            "archived-terminal",
+            "archived-live",
             "terminal-new",
             "blocked-mid",
             "terminal-tie-b",
@@ -278,7 +283,7 @@ fn terminal_history_includes_all_unarchived_runs() {
             false,
         );
     }
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 50);
     assert!(!snapshot.has_more_terminal);
 
@@ -289,7 +294,7 @@ fn terminal_history_includes_all_unarchived_runs() {
         "2026-01-01T00:00:00.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 51);
     assert!(!snapshot.has_more_terminal);
     assert_eq!(snapshot.runs.first().unwrap().run_id, "run-00");
@@ -316,7 +321,7 @@ fn updated_older_run_is_eligible_independent_of_creation_order() {
         "2026-01-01T00:00:01.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -355,7 +360,7 @@ fn summaries_report_run_fields_and_independent_revision() {
         "2026-01-01T00:00:03.000Z",
         false,
     );
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert_eq!(snapshot.runs.len(), 2);
     let published = &snapshot.runs[0];
@@ -542,12 +547,12 @@ fn cancelled_signal_returns_cancelled_without_a_snapshot() {
     insert_simple(&db, "run", "active", "2026-01-01T00:00:00.000Z", false);
     let signal = CancellationToken::new();
     signal.cancel();
-    let error = sidebar_runs(&db, &signal).unwrap_err();
+    let error = first_page(&db, &signal).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
-    let snapshot = sidebar_runs(&db, &CancellationToken::new()).unwrap();
+    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 1);
 }
 
@@ -575,14 +580,6 @@ fn sidebar_queries_use_the_expected_indexes() {
         assert!(query.contains("workflow_history"), "{query}");
         assert!(!query.contains("TEMP B-TREE"), "{query}");
     }
-    let live = plan(&db, LIVE_RUNS_SQL, []);
-    assert!(live.contains("workflow_runs_live"), "{live}");
-    let terminal = plan(&db, TERMINAL_RUNS_SQL, []);
-    assert!(
-        terminal.contains("workflow_runs_sidebar_terminal"),
-        "{terminal}"
-    );
-    assert!(!terminal.contains("TEMP B-TREE"), "{terminal}");
     let status = plan(&db, ATTENTION_STATUS_SQL, ["run"]);
     assert!(
         status.contains("COVERING INDEX workflow_operations_status"),

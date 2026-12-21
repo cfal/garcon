@@ -109,11 +109,10 @@ pub(crate) fn confirm(
     r: &Receipt,
     now: &str,
 ) -> FaultResult<()> {
-    let (linked, res) = attempt_reservation(db, key(a))?;
+    let (_, res) = attempt_reservation(db, key(a))?;
     let kind = operation_state(db, &a.run_id, &a.operation_id)?.kind;
     validation::id("turnId", &r.turn_id)?;
     if (r.kind == WorkflowTurnKind::Shell && r.delivery == WorkflowDelivery::Steered)
-        || !linked
         || res.chat_id.as_ref() != Some(&r.chat_id)
         || res.request_id != r.receipt_id
         || res.executor_id != a.reservation.executor_id
@@ -131,7 +130,8 @@ pub(crate) fn confirm(
             Err(conflict("The submission already has a different receipt."))
         };
     }
-    if attempt_state(db, &a.run_id, &a.operation_id, a.number)? == AttemptStatus::Failed {
+    let attempt_status = attempt_state(db, &a.run_id, &a.operation_id, a.number)?;
+    if attempt_status == AttemptStatus::Failed {
         return Err(conflict("A refused attempt cannot receive a receipt."));
     }
     if let Some(other) = lookup(db, &r.chat_id, &r.turn_id)?
@@ -141,6 +141,16 @@ pub(crate) fn confirm(
     {
         return Err(conflict("Inconsistent shared turn."));
     }
+    confirm_link(
+        db,
+        changes,
+        &ConfirmLinkRequest {
+            run_id: a.run_id.clone(),
+            operation_id: a.operation_id.clone(),
+            attempt: a.number,
+            chat_id: r.chat_id.clone(),
+        },
+    )?;
     if db.execute(
         "UPDATE workflow_attempts SET receipt_json=?,accepted_turn=? WHERE operation_id=? AND
          number=? AND turn_reserved=1",
@@ -177,7 +187,14 @@ pub(crate) fn confirm(
     ) {
         detach(db, &a.run_id, status, now)?;
     }
-    reconcile_observation(db, changes, key(a), now)
+    if attempt_status == AttemptStatus::Unknown
+        || kind == WorkflowOperationKind::StartAgent
+        || (kind == WorkflowOperationKind::ResumeAgent
+            && !kind.blocks_on_turn(&operation_data(db, &a.run_id, &a.operation_id)?))
+    {
+        resolve_observation(db, changes, key(a), now)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn detach(db: &Connection, run: &str, status: RunStatus, now: &str) -> FaultResult<()> {
@@ -289,7 +306,7 @@ pub(crate) fn save(
     if let Some(saved) = read(db, r)?
         && saved.status() != WorkflowTurnStatus::Unknown
     {
-        reconcile_observation(db, changes, (run, &op, n), now)?;
+        resolve_observation(db, changes, (run, &op, n), now)?;
         return Ok(saved);
     }
     if let ResultRecord::Chat {
@@ -335,6 +352,7 @@ pub(crate) fn save(
         )?;
         reconcile_observations(db, changes, run, r, now)?;
     }
+    resolve_observation(db, changes, (run, &op, n), now)?;
     Ok(result)
 }
 
@@ -366,49 +384,62 @@ fn reconcile_observations(
         |row|Ok((row.get::<_,String>(0)?,row.get::<_,u32>(1)?))
     )?;
     for (operation_id, attempt) in subscribers.into_iter().chain(reads) {
-        reconcile_observation(db, changes, (run, &operation_id, attempt), now)?;
+        resolve_observation(db, changes, (run, &operation_id, attempt), now)?;
     }
     Ok(())
 }
 
-fn reconcile_observation(
+fn resolve_observation(
     db: &Connection,
     changes: &mut Changes,
     k: Key<'_>,
     now: &str,
-) -> FaultResult<()> {
-    let Some((kind, data)) = db
+) -> FaultResult<bool> {
+    let Some((kind, data, claimed)) = db
         .prepare_cached(
-            "SELECT o.kind,o.data_json FROM workflow_attempts a JOIN workflow_operations o
+            "SELECT o.kind,o.data_json,a.status='claimed' FROM workflow_attempts a JOIN workflow_operations o
          ON o.run_id=a.run_id AND o.id=a.operation_id AND o.attempts=a.number
          WHERE a.run_id=? AND a.operation_id=? AND a.number=?
-           AND a.status='unknown' AND a.late_outcome_json IS NULL",
+           AND a.status IN ('claimed','unknown') AND a.late_outcome_json IS NULL",
         )?
         .query_row(k, |row| {
             Ok((
                 read_operation_kind(row, 0)?,
                 json_column::<WorkflowData>(row, 1)?,
+                row.get::<_,bool>(2)?,
             ))
         })
         .optional()?
     else {
-        return Ok(());
+        return Ok(false);
     };
-    let outcome = if admission(kind, &data) {
+    let outcome = if !kind.blocks_on_turn(&data) {
         let Some(receipt) = confirmed(db, k)? else {
-            return Ok(());
+            return Ok(false);
         };
         admission_outcome(receipt)?
     } else {
         let Some(result) = observation(db, k, kind)? else {
-            return Ok(());
+            return Ok(false);
         };
-        if result.status() == WorkflowTurnStatus::Unknown {
-            return Ok(());
+        if !claimed && result.status() == WorkflowTurnStatus::Unknown {
+            return Ok(false);
         }
         turn_outcome(result, &data)?
     };
-    if let AttemptOutcome::Settled { settlement } = outcome {
+    if claimed {
+        settle(
+            db,
+            changes,
+            &SettleRequest {
+                run_id: k.0.into(),
+                operation_id: k.1.into(),
+                attempt: k.2,
+                outcome,
+            },
+            now,
+        )?;
+    } else if let AttemptOutcome::Settled { settlement } = outcome {
         reconcile(
             db,
             changes,
@@ -421,13 +452,7 @@ fn reconcile_observation(
             now,
         )?;
     }
-    Ok(())
-}
-
-fn admission(kind: WorkflowOperationKind, data: &WorkflowData) -> bool {
-    kind == WorkflowOperationKind::StartAgent
-        || (kind == WorkflowOperationKind::ResumeAgent
-            && data.get("blocking") != Some(&serde_json::Value::Bool(true)))
+    Ok(true)
 }
 
 fn admission_outcome(receipt: Receipt) -> FaultResult<AttemptOutcome> {
@@ -439,10 +464,6 @@ fn admission_outcome(receipt: Receipt) -> FaultResult<AttemptOutcome> {
     })
 }
 
-fn checked(data: &WorkflowData) -> bool {
-    data.get("check") != Some(&serde_json::Value::Bool(false))
-}
-
 fn turn_outcome(result: ResultRecord, data: &WorkflowData) -> FaultResult<AttemptOutcome> {
     let reason = || {
         result
@@ -451,7 +472,10 @@ fn turn_outcome(result: ResultRecord, data: &WorkflowData) -> FaultResult<Attemp
             .unwrap_or("The turn did not complete.")
             .to_owned()
     };
-    let settlement = match result.status().disposition(checked(data)) {
+    let settlement = match result
+        .status()
+        .disposition(WorkflowOperationKind::checks_turn(data))
+    {
         Disposition::Return => Settlement::Succeeded {
             result: serde_json::to_value(&result)?,
             checkpoint: None,
@@ -462,10 +486,52 @@ fn turn_outcome(result: ResultRecord, data: &WorkflowData) -> FaultResult<Attemp
     Ok(AttemptOutcome::Settled { settlement })
 }
 
-fn operation_data(db: &Connection, k: Key<'_>) -> FaultResult<WorkflowData> {
+fn operation_data(db: &Connection, run: &str, id: &str) -> FaultResult<WorkflowData> {
     Ok(db
         .prepare_cached("SELECT data_json FROM workflow_operations WHERE run_id=? AND id=?")?
-        .query_row([k.0, k.1], |row| json_column(row, 0))?)
+        .query_row([run, id], |row| json_column(row, 0))?)
+}
+
+pub(crate) fn record_get_turn(
+    db: &Connection,
+    changes: &mut Changes,
+    run: &str,
+    id: &str,
+    now: &str,
+) -> FaultResult<bool> {
+    run_state(db, run)?.require_admitting()?;
+    let operation = operation_state(db, run, id)?;
+    if operation.kind != WorkflowOperationKind::GetTurn
+        || operation.status != WorkflowOperationStatus::Pending
+    {
+        return Err(invalid("Expected a pending turn read."));
+    }
+    let data = operation_data(db, run, id)?;
+    let receipt = data
+        .get("receipt")
+        .and_then(|value| serde_json::from_value::<Receipt>(value.clone()).ok())
+        .ok_or_else(|| invalid("The turn receipt is invalid."))?;
+    let result = match read(db, &receipt)? {
+        Some(result) => result,
+        None if !WorkflowOperationKind::waits_for_turn(&data) => {
+            receipt.without_outcome(WorkflowTurnStatus::Running, None)
+        }
+        None => return Ok(false),
+    };
+    let attempt = claim_attempt(db, run, id, &operation, None, now)?
+        .ok_or_else(|| invalid("A turn read cannot consume launch budget."))?;
+    settle(
+        db,
+        changes,
+        &SettleRequest {
+            run_id: run.into(),
+            operation_id: id.into(),
+            attempt,
+            outcome: turn_outcome(result, &data)?,
+        },
+        now,
+    )?;
+    Ok(true)
 }
 
 pub(crate) fn recover(db: &Connection) -> FaultResult<()> {
@@ -474,32 +540,10 @@ pub(crate) fn recover(db: &Connection) -> FaultResult<()> {
         [],
     )?;
     for r in pending(db)? {
-        let chat_id = r.chat_id;
-        let turn_id = r.turn_id;
-        let delivery = r.delivery;
-        let status = WorkflowTurnStatus::Unknown;
-        let error = Some("The controller restarted before saving the turn outcome.".into());
-        let result = match r.kind {
-            WorkflowTurnKind::Chat => ResultRecord::Chat {
-                chat_id,
-                turn_id,
-                delivery,
-                status,
-                error,
-                text: None,
-                checkpoint: None,
-            },
-            WorkflowTurnKind::Shell => ResultRecord::Shell {
-                chat_id,
-                turn_id,
-                delivery,
-                status,
-                error,
-                exit_code: None,
-                output: None,
-                complete: None,
-            },
-        };
+        let result = r.without_outcome(
+            WorkflowTurnStatus::Unknown,
+            Some("The controller restarted before saving the turn outcome.".into()),
+        );
         db.execute(
             "UPDATE turn_evidence SET outcome=?,uncertain=1 WHERE chat_id=? AND turn_id=? AND
          outcome IS NULL",
@@ -681,16 +725,19 @@ pub(super) fn validate_success(
     }
     let result: ResultRecord = serde_json::from_value(value.clone())
         .map_err(|_| invalid("Expected a typed turn result."))?;
-    let data = operation_data(db, k)?;
-    if !result.is_valid() || result.status().disposition(checked(&data)) != Disposition::Return {
+    let data = operation_data(db, k.0, k.1)?;
+    if !result.is_valid()
+        || result
+            .status()
+            .disposition(WorkflowOperationKind::checks_turn(&data))
+            != Disposition::Return
+    {
         return Err(invalid(
             "Turn result cannot settle this operation successfully.",
         ));
     }
     if result.status() == WorkflowTurnStatus::Running {
-        if kind != WorkflowOperationKind::GetTurn
-            || data.get("wait") != Some(&serde_json::Value::Bool(false))
-        {
+        if kind != WorkflowOperationKind::GetTurn || WorkflowOperationKind::waits_for_turn(&data) {
             return Err(invalid("Only a nonwaiting read may return a running turn."));
         }
         let receipt = read_receipt(db, k)?;
@@ -711,20 +758,23 @@ pub(crate) fn retain_settings(
     run: &str,
     s: &WorkflowSettings,
 ) -> FaultResult<()> {
+    let mut targets_changed = false;
     for (kind, id) in [
         ("executor", &s.executor_id),
         ("api-provider", &s.api_provider_id),
     ] {
         if let Some(id) = id {
             validation::id(kind, id)?;
-            db.execute(
+            targets_changed |= db.execute(
                 "INSERT OR IGNORE INTO workflow_run_targets VALUES (?,?,?)",
                 params![run, kind, id],
-            )?;
+            )? != 0;
         }
     }
-    db.execute("INSERT OR IGNORE INTO changed_attempts VALUES (?)", [run])?;
-    changes.references(db, run)
+    if targets_changed {
+        changes.references(db, run)?;
+    }
+    Ok(())
 }
 
 pub(crate) fn recover_attempt(
@@ -733,41 +783,5 @@ pub(crate) fn recover_attempt(
     k: Key<'_>,
     now: &str,
 ) -> FaultResult<bool> {
-    let kind = operation_state(db, k.0, k.1)?.kind;
-    if kind == WorkflowOperationKind::GetTurn {
-        db.execute(
-            "DELETE FROM workflow_attempts WHERE operation_id=? AND number=?",
-            params![k.1, k.2],
-        )?;
-        let active = run_state(db, k.0)?.status == RunStatus::Active;
-        db.execute(
-            "UPDATE workflow_operations SET attempts=attempts-1,status=? WHERE id=?",
-            params![if active { "pending" } else { "stopped" }, k.1],
-        )?;
-        return Ok(true);
-    }
-    let Some(receipt) = confirmed(db, k)? else {
-        return Ok(false);
-    };
-    let data = operation_data(db, k)?;
-    let outcome = if admission(kind, &data) {
-        admission_outcome(receipt)?
-    } else {
-        let Some(result) = read(db, &receipt)? else {
-            return Ok(false);
-        };
-        turn_outcome(result, &data)?
-    };
-    settle(
-        db,
-        changes,
-        &SettleRequest {
-            run_id: k.0.into(),
-            operation_id: k.1.into(),
-            attempt: k.2,
-            outcome,
-        },
-        now,
-    )?;
-    Ok(true)
+    resolve_observation(db, changes, k, now)
 }

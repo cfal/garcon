@@ -221,6 +221,19 @@ fn rejects_missing_or_non_boolean_unresolved_attempt_flags() {
 }
 
 #[test]
+fn sidebar_link_activity_is_explicit_and_omitted_when_inactive() {
+    let mut body = valid_response();
+    let inactive = body.clone();
+    for active in [true, false] {
+        body["runs"][0]["links"][0]["active"] = json!(active);
+        let response: WorkflowSidebarResponse = strict_json::decode(&body).unwrap();
+        assert_eq!(response.runs[0].links[0].active, active);
+        let expected = if active { &body } else { &inactive };
+        assert_eq!(&serde_json::to_value(&response).unwrap(), expected);
+    }
+}
+
+#[test]
 fn rejects_invalid_attempt_links() {
     let body = valid_response();
     for (field, invalid) in [
@@ -229,6 +242,9 @@ fn rejects_invalid_attempt_links() {
         ("attempt", json!(1.5)),
         ("attempt", json!("1")),
         ("attempt", json!(4_294_967_296_u64)),
+        ("active", Value::Null),
+        ("active", json!(1)),
+        ("active", json!("true")),
         ("attemptCount", json!(0)),
         ("attemptCount", json!(-1)),
         ("attemptCount", json!(1.5)),
@@ -438,6 +454,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
         attempt: 1,
         chat_id: CHAT_A.to_owned(),
         attempt_count: 1,
+        active: false,
     });
     invalid.push(duplicate_chat);
 
@@ -447,6 +464,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
         attempt: 2,
         chat_id: CHAT_B.to_owned(),
         attempt_count: 1,
+        active: false,
     });
     invalid.push(duplicate_attempt);
 
@@ -458,6 +476,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
                 attempt: 0,
                 chat_id: CHAT_B.to_owned(),
                 attempt_count: 1,
+                active: false,
             },
         ),
         (
@@ -467,6 +486,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
                 attempt: 1,
                 chat_id: CHAT_B.to_owned(),
                 attempt_count: 0,
+                active: false,
             },
         ),
         (
@@ -476,6 +496,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
                 attempt: 1,
                 chat_id: "invalid".to_owned(),
                 attempt_count: 1,
+                active: false,
             },
         ),
     ] {
@@ -493,6 +514,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
             attempt: 1,
             chat_id: format!("{:016}", 1_700_000_000_000_000_u64 + index as u64),
             attempt_count: 1,
+            active: false,
         })
         .collect();
     invalid.push(too_many_links);
@@ -512,6 +534,7 @@ fn validate_and_serialization_refuse_invalid_constructed_dtos() {
                     attempt: 1,
                     chat_id: format!("{:016}", 1_700_000_000_000_000_u64 + link_index as u64),
                     attempt_count: 1,
+                    active: false,
                 })
                 .collect(),
             ..response.runs[0].clone()

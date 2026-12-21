@@ -431,6 +431,7 @@ export interface SidebarAttemptLink {
   attempt: number;
   chatId: string;
   attemptCount: number;
+  active?: boolean;
 }
 export interface WorkflowSidebarAttention {
   running: number;

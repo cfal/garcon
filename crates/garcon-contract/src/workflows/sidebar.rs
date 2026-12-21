@@ -20,6 +20,7 @@ pub struct SidebarAttemptLink {
     pub attempt: u32,
     pub chat_id: String,
     pub attempt_count: u32,
+    pub active: bool,
 }
 
 #[derive(Deserialize)]
@@ -29,6 +30,8 @@ struct SidebarAttemptLinkWire {
     attempt: u32,
     chat_id: String,
     attempt_count: u32,
+    #[serde(default)]
+    active: bool,
 }
 
 impl SidebarAttemptLink {
@@ -55,6 +58,7 @@ impl TryFrom<SidebarAttemptLinkWire> for SidebarAttemptLink {
             attempt: wire.attempt,
             chat_id: wire.chat_id,
             attempt_count: wire.attempt_count,
+            active: wire.active,
         };
         link.check()?;
         Ok(link)
@@ -65,11 +69,15 @@ impl Serialize for SidebarAttemptLink {
     fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
         self.check()
             .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let mut wire = serializer.serialize_struct("SidebarAttemptLink", 4)?;
+        let mut wire =
+            serializer.serialize_struct("SidebarAttemptLink", 4 + usize::from(self.active))?;
         wire.serialize_field("operationId", &self.operation_id)?;
         wire.serialize_field("attempt", &self.attempt)?;
         wire.serialize_field("chatId", &self.chat_id)?;
         wire.serialize_field("attemptCount", &self.attempt_count)?;
+        if self.active {
+            wire.serialize_field("active", &self.active)?;
+        }
         wire.end()
     }
 }

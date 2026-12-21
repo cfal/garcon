@@ -22,6 +22,7 @@ workflow(name="Mixed", run=run)
 struct MixedContext {
     local: FakeLaunchContext,
     script_down: Cell<bool>,
+    remote_probes: Cell<usize>,
     disconnected: Cell<bool>,
     lookup_failed: Cell<bool>,
 }
@@ -39,6 +40,12 @@ impl LaunchContext for MixedContext {
     }
     fn script_ready(&self, id: &str) -> bool {
         self.executor_ready(id) && !self.script_down.get()
+    }
+    async fn refresh_script_ready(&self, id: &str) -> bool {
+        if id == REMOTE {
+            self.remote_probes.set(self.remote_probes.get() + 1);
+        }
+        self.script_ready(id)
     }
     fn literal_agent(&self, id: &str) -> Result<LiteralAgent, String> {
         self.local.literal_agent(id)
@@ -74,6 +81,7 @@ fn a_script_outage_withholds_the_preview_digest_until_recovery() {
         let context = MixedContext {
             local: FakeLaunchContext::new(),
             script_down: Cell::new(true),
+            remote_probes: Cell::new(0),
             disconnected: Cell::new(false),
             lookup_failed: Cell::new(false),
         };
@@ -113,7 +121,20 @@ async fn start_with_admission(
     context: Rc<dyn LaunchContext>,
     source: &str,
     launches: u32,
+    inputs: WorkflowData,
 ) -> (Harness, String) {
+    let (harness, request) = prepare_with_admission(context, source, launches, inputs).await;
+    let digest = request.snapshot.consent.preview_digest.clone();
+    harness.journal.start_run(request).await.unwrap();
+    (harness, digest)
+}
+
+async fn prepare_with_admission(
+    context: Rc<dyn LaunchContext>,
+    source: &str,
+    launches: u32,
+    inputs: WorkflowData,
+) -> (Harness, StartRunRequest) {
     let mut harness = Harness::open().await;
     harness.driver.drain().await;
     let deps = &harness.driver.deps;
@@ -131,6 +152,8 @@ async fn start_with_admission(
     });
     let mut request = harness.start_request(source, launches);
     let snapshot = &mut request.snapshot;
+    snapshot.inputs = inputs;
+    snapshot.inputs_digest = garcon_contract::workflows::workflow_data_digest(&snapshot.inputs);
     let budget = WorkflowBudget {
         max_launches: launches,
     };
@@ -150,18 +173,21 @@ async fn start_with_admission(
     .unwrap();
     assert!(plan.is_launchable(), "{:?}", plan.preview.diagnostics);
     snapshot.targets = plan.targets();
-    let digest = plan.preview_digest(&budget);
-    snapshot.consent.preview_digest = digest.clone();
-    harness.journal.start_run(request).await.unwrap();
-    (harness, digest)
+    snapshot.consent.preview_digest = plan.preview_digest(&budget);
+    (harness, request)
 }
 
 #[test]
 fn siblings_share_one_preparation_plan_but_each_dispatch_rechecks_the_folder() {
     on_local(async {
         let context = Rc::new(FakeLaunchContext::new());
-        let (harness, _) =
-            start_with_admission(context.clone(), &bounds::parallel_writers(4), 4).await;
+        let (harness, _) = start_with_admission(
+            context.clone(),
+            &bounds::parallel_writers(4),
+            4,
+            WorkflowData::new(),
+        )
+        .await;
         context.folder_lookups.borrow_mut().clear();
         harness.driver.wake(RUN);
         harness.until_dispatched(4).await;
@@ -177,10 +203,12 @@ fn a_missing_producer_executor_defers_an_ordinary_sibling_until_the_whole_plan_c
             let context = Rc::new(MixedContext {
                 local: FakeLaunchContext::new(),
                 script_down: Cell::new(false),
+                remote_probes: Cell::new(0),
                 disconnected: Cell::new(false),
                 lookup_failed: Cell::new(false),
             });
-            let (harness, digest) = start_with_admission(context.clone(), MIXED, 1).await;
+            let (harness, digest) =
+                start_with_admission(context.clone(), MIXED, 1, WorkflowData::new()).await;
             assert!(
                 harness
                     .run()
@@ -233,5 +261,143 @@ fn a_missing_producer_executor_defers_an_ordinary_sibling_until_the_whole_plan_c
             assert_eq!(harness.managed.count(), 1);
             harness.close().await;
         }
+    });
+}
+
+#[test]
+fn cold_dynamic_signal_target_recovers_automatically_after_healthy_sibling_dispatch() {
+    on_local(async {
+        let context = Rc::new(MixedContext {
+            local: FakeLaunchContext::new(),
+            script_down: Cell::new(true),
+            remote_probes: Cell::new(0),
+            disconnected: Cell::new(false),
+            lookup_failed: Cell::new(false),
+        });
+        let source = r#"
+async def run(wf, inputs):
+    async def producer(branch):
+        return await branch.collect_signals("Find.", name="producer", signal="finding", schema={"claim": "text"}, project=inputs["folder"])
+    async def writer(branch):
+        return (await branch.start_chat_blocking("Draft.", name="writer"))["text"]
+    return await wf.parallel({"producer": producer, "writer": writer})
+
+workflow(name="Dynamic readiness", inputs={"folder": "project"}, run=run)
+"#;
+        let project = garcon_contract::workflows::WorkflowProjectSpec {
+            executor_id: REMOTE.into(),
+            project_path: "/synthetic/project".into(),
+        };
+        let inputs = WorkflowData::from([("folder".into(), json!(project))]);
+        let (harness, _) = start_with_admission(context.clone(), source, 2, inputs).await;
+        assert_eq!(context.remote_probes.get(), 0);
+        harness.driver.wake(RUN);
+        harness.until_dispatched(1).await;
+        let writer = harness.managed.dispatched(0);
+        assert_eq!(writer.executor_id.as_deref(), Some(EXECUTOR));
+        harness.managed.succeed(&writer.turn, "Drafted.");
+        until("remote script probe", || {
+            context.remote_probes.get() > 0
+                && harness.driver.state.borrow().deferred.contains_key(RUN)
+        })
+        .await;
+        let run = harness.run().await;
+        assert_eq!(run.summary.status, RunStatus::Active);
+        assert_eq!(run.summary.budget.launches_used, 1);
+        assert_eq!(harness.managed.count(), 1);
+        let probes = context.remote_probes.get();
+        context.script_down.set(false);
+        harness.until_dispatched(2).await;
+        assert!(context.remote_probes.get() > probes);
+        let producer = harness.managed.dispatched(1);
+        assert_eq!(producer.executor_id.as_deref(), Some(REMOTE));
+        harness.managed.succeed(&producer.turn, "Finished.");
+        let run = harness
+            .until_run("completion", |run| {
+                run.summary.status == RunStatus::Completed
+            })
+            .await;
+        assert_eq!(run.summary.budget.launches_used, 2);
+        assert_eq!(harness.managed.count(), 2);
+        assert!(!harness.driver.state.borrow().deferred.contains_key(RUN));
+        harness.close().await;
+    });
+}
+
+#[test]
+fn scheduled_question_waits_for_a_person_then_refuses_dynamic_bypass() {
+    use garcon_contract::workflows::{WorkflowProjectSpec, WorkflowRunOrigin};
+    use garcon_stores::workflows::records::PublishRequest;
+
+    on_local(async {
+        let source = r#"
+async def run(wf, inputs):
+    answer = await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}])
+    if answer["choice"] == "yes":
+        return await wf.start_chat("Draft.", name="writer", project=inputs["folder"])
+    return "Skipped"
+workflow(name="Scheduled review", inputs={"folder": "project"}, run=run)
+"#;
+        let folder = WorkflowProjectSpec {
+            executor_id: EXECUTOR.into(),
+            project_path: "/synthetic/project".into(),
+        };
+        let inputs = WorkflowData::from([("folder".into(), json!(folder))]);
+        let context = Rc::new(FakeLaunchContext::new());
+        let (harness, mut request) =
+            prepare_with_admission(context.clone(), source, 1, inputs).await;
+        let RunSource::Draft { bundle } = request.source else {
+            unreachable!()
+        };
+        let published = harness
+            .journal
+            .publish(PublishRequest {
+                receipt: receipt("publish-scheduled"),
+                definition_id: "scheduled".into(),
+                name: request.snapshot.name.clone(),
+                expected_head: None,
+                bundle: *bundle,
+            })
+            .await
+            .unwrap();
+        request.source = RunSource::Published {
+            definition_id: published.definition_id,
+            revision: published.revision,
+        };
+        let origin = WorkflowRunOrigin::Schedule {
+            schedule_id: "synthetic".into(),
+            slot_utc: "2026-12-12T00:00:00.000Z".into(),
+        };
+        harness
+            .journal
+            .start_triggered_run(request, origin, &CancellationToken::new())
+            .await
+            .unwrap();
+        harness.driver.wake(RUN);
+        let ops = harness
+            .until_operations("scheduled question", |ops| {
+                pending_decisions(ops).len() == 1
+            })
+            .await;
+        assert_eq!(harness.managed.count(), 0);
+        context
+            .permission_mode
+            .replace(PermissionMode::BypassPermissions);
+        harness
+            .decide(&pending_decisions(&ops)[0].id, "yes", WorkflowData::new())
+            .await;
+        let run = harness
+            .until_run("scheduled bypass refusal", |run| {
+                run.summary.status == RunStatus::Blocked
+            })
+            .await;
+        let Some(RunTerminal::Blocked { diagnostic }) = run.terminal else {
+            panic!("expected a blocked run")
+        };
+        assert_eq!(diagnostic.code, "workflow-admission-refused");
+        assert_eq!(diagnostic.message, "Scheduled workflows cannot use bypass.");
+        assert_eq!(run.summary.budget.launches_used, 0);
+        assert_eq!(harness.managed.count(), 0);
+        harness.close().await;
     });
 }

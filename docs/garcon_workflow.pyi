@@ -8,6 +8,7 @@ from typing import (
     NotRequired,
     TypedDict,
     TypeVar,
+    Unpack,
     overload,
 )
 
@@ -132,119 +133,175 @@ class ScheduledPrompt(TypedDict):
     next_run_at: str
     busy: Literal["skip"]
 
+class _TicketFilters(TypedDict):
+    project: NotRequired[str]
+    status: NotRequired[Status]
+    include_closed: NotRequired[bool]
+    priority: NotRequired[Priority]
+    label: NotRequired[str]
+    assignee: NotRequired[Owner | Literal["unassigned"]]
+    ready: NotRequired[bool]
+    query: NotRequired[str]
+    limit: NotRequired[int]
+
+class TicketListOptions(_TicketFilters):
+    expected_collection_revision: NotRequired[int]
+
+class TicketPageOptions(_TicketFilters):
+    before_number: int
+    expected_collection_revision: int
+
+class _TicketReadFields(TypedDict):
+    ticket_id: str
+    include_description: NotRequired[bool]
+    comment_limit: NotRequired[int]
+
+class TicketReadOptions(_TicketReadFields):
+    expected_collection_revision: NotRequired[int]
+
+class TicketCommentWindowOptions(_TicketReadFields):
+    before_comment_sequence: int
+    expected_collection_revision: int
+
+class TicketHistoryOptions(TypedDict):
+    ticket_id: str
+    before_sequence: NotRequired[int]
+    limit: NotRequired[int]
+
+class TicketCreateOptions(TypedDict):
+    title: str
+    description: NotRequired[str]
+    project: NotRequired[str]
+    priority: NotRequired[Priority]
+    labels: NotRequired[Labels]
+    assignee: NotRequired[Owner]
+    parent_id: NotRequired[str]
+
+class TicketRevisionOptions(TypedDict):
+    ticket_id: str
+    expected_revision: int
+
+class TicketUpdateOptions(TicketRevisionOptions):
+    patch: TicketPatch
+
+class TicketCloseOptions(TicketRevisionOptions):
+    resolution: Resolution
+    comment: NotRequired[str]
+
+class TicketCommentOptions(TypedDict):
+    ticket_id: str
+    body: str
+
+class TicketCommentEditOptions(TicketRevisionOptions):
+    comment_id: str
+    body: str
+
+class TicketCommentDeleteOptions(TicketRevisionOptions):
+    comment_id: str
+
+class TicketLinkOptions(TicketRevisionOptions):
+    target_id: str
+    target_revision: int
+    kind: LinkKind
+
 
 class _Tickets:
     clear: Any
     @overload
-    async def list(
-        self,
-        *,
-        project: str = ...,
-        status: Status = ...,
-        include_closed: bool = ...,
-        priority: Priority = ...,
-        label: str = ...,
-        assignee: Owner | Literal["unassigned"] = ...,
-        ready: bool = ...,
-        query: str = ...,
-        limit: int = ...,
-        expected_collection_revision: int = ...,
-    ) -> TicketPage: ...
+    async def list(self, options: TicketListOptions) -> TicketPage: ...
     @overload
-    async def list(
-        self,
-        *,
-        before_number: int,
-        expected_collection_revision: int,
-        project: str = ...,
-        status: Status = ...,
-        include_closed: bool = ...,
-        priority: Priority = ...,
-        label: str = ...,
-        assignee: Owner | Literal["unassigned"] = ...,
-        ready: bool = ...,
-        query: str = ...,
-        limit: int = ...,
-    ) -> TicketPage: ...
+    async def list(self, **options: Unpack[TicketListOptions]) -> TicketPage: ...
     @overload
-    async def read(
-        self,
-        ticket_id: str,
-        *,
-        include_description: bool = ...,
-        comment_limit: int = ...,
-        expected_collection_revision: int = ...,
-    ) -> TicketDetail: ...
+    async def list(self, options: TicketPageOptions) -> TicketPage: ...
     @overload
-    async def read(
-        self,
-        ticket_id: str,
-        *,
-        before_comment_sequence: int,
-        expected_collection_revision: int,
-        include_description: bool = ...,
-        comment_limit: int = ...,
-    ) -> TicketDetail: ...
-    async def history(
-        self,
-        ticket_id: str,
-        *,
-        limit: int = ...,
-        before_sequence: int = ...,
-    ) -> TicketHistory: ...
-    async def create(
-        self,
-        title: str,
-        *,
-        description: str = ...,
-        project: str = ...,
-        priority: Priority = ...,
-        labels: Labels = ...,
-        assignee: Owner = ...,
-        parent_id: str = ...,
-    ) -> TicketReceipt: ...
-    async def update(self, ticket_id: str, expected_revision: int, patch: TicketPatch) -> TicketReceipt: ...
-    async def claim(self, ticket_id: str, expected_revision: int) -> TicketReceipt: ...
-    async def release(self, ticket_id: str, expected_revision: int) -> TicketReceipt: ...
-    async def close(
-        self,
-        ticket_id: str,
-        expected_revision: int,
-        resolution: Resolution,
-        *,
-        comment: str = ...,
-    ) -> TicketReceipt: ...
-    async def reopen(self, ticket_id: str, expected_revision: int) -> TicketReceipt: ...
-    async def comment(self, ticket_id: str, body: str) -> TicketReceipt: ...
-    async def comment_edit(
-        self,
-        ticket_id: str,
-        expected_revision: int,
-        comment_id: str,
-        body: str,
-    ) -> TicketReceipt: ...
-    async def comment_delete(
-        self,
-        ticket_id: str,
-        expected_revision: int,
-        comment_id: str,
-    ) -> TicketReceipt: ...
-    async def link(
-        self,
-        ticket_id: str,
-        expected_revision: int,
-        target_id: str,
-        target_revision: int,
-        kind: LinkKind,
-    ) -> TicketReceipt: ...
-    async def unlink(
-        self,
-        ticket_id: str,
-        expected_revision: int,
-        target_id: str,
-        target_revision: int,
-        kind: LinkKind,
-    ) -> TicketReceipt: ...
+    async def list(self, **options: Unpack[TicketPageOptions]) -> TicketPage: ...
+    @overload
+    async def read(self, options: TicketReadOptions) -> TicketDetail: ...
+    @overload
+    async def read(self, **options: Unpack[TicketReadOptions]) -> TicketDetail: ...
+    @overload
+    async def read(self, options: TicketCommentWindowOptions) -> TicketDetail: ...
+    @overload
+    async def read(self, **options: Unpack[TicketCommentWindowOptions]) -> TicketDetail: ...
+    @overload
+    async def history(self, options: TicketHistoryOptions) -> TicketHistory: ...
+    @overload
+    async def history(self, **options: Unpack[TicketHistoryOptions]) -> TicketHistory: ...
+    @overload
+    async def create(self, options: TicketCreateOptions) -> TicketReceipt: ...
+    @overload
+    async def create(self, **options: Unpack[TicketCreateOptions]) -> TicketReceipt: ...
+    @overload
+    async def update(self, options: TicketUpdateOptions) -> TicketReceipt: ...
+    @overload
+    async def update(self, **options: Unpack[TicketUpdateOptions]) -> TicketReceipt: ...
+    @overload
+    async def claim(self, options: TicketRevisionOptions) -> TicketReceipt: ...
+    @overload
+    async def claim(self, **options: Unpack[TicketRevisionOptions]) -> TicketReceipt: ...
+    @overload
+    async def release(self, options: TicketRevisionOptions) -> TicketReceipt: ...
+    @overload
+    async def release(self, **options: Unpack[TicketRevisionOptions]) -> TicketReceipt: ...
+    @overload
+    async def close(self, options: TicketCloseOptions) -> TicketReceipt: ...
+    @overload
+    async def close(self, **options: Unpack[TicketCloseOptions]) -> TicketReceipt: ...
+    @overload
+    async def reopen(self, options: TicketRevisionOptions) -> TicketReceipt: ...
+    @overload
+    async def reopen(self, **options: Unpack[TicketRevisionOptions]) -> TicketReceipt: ...
+    @overload
+    async def comment(self, options: TicketCommentOptions) -> TicketReceipt: ...
+    @overload
+    async def comment(self, **options: Unpack[TicketCommentOptions]) -> TicketReceipt: ...
+    @overload
+    async def comment_edit(self, options: TicketCommentEditOptions) -> TicketReceipt: ...
+    @overload
+    async def comment_edit(self, **options: Unpack[TicketCommentEditOptions]) -> TicketReceipt: ...
+    @overload
+    async def comment_delete(self, options: TicketCommentDeleteOptions) -> TicketReceipt: ...
+    @overload
+    async def comment_delete(self, **options: Unpack[TicketCommentDeleteOptions]) -> TicketReceipt: ...
+    @overload
+    async def link(self, options: TicketLinkOptions) -> TicketReceipt: ...
+    @overload
+    async def link(self, **options: Unpack[TicketLinkOptions]) -> TicketReceipt: ...
+    @overload
+    async def unlink(self, options: TicketLinkOptions) -> TicketReceipt: ...
+    @overload
+    async def unlink(self, **options: Unpack[TicketLinkOptions]) -> TicketReceipt: ...
+
+
+class ListChatsOptions(TypedDict):
+    filter: NotRequired[str]
+    limit: NotRequired[int]
+    offset: NotRequired[int]
+
+class SearchTranscriptsOptions(TypedDict):
+    filter: NotRequired[str]
+    limit: NotRequired[int]
+    offset: NotRequired[int]
+    snippet_limit: NotRequired[int]
+
+class ReadChatOptions(TypedDict):
+    transcript_view_id: NotRequired[str]
+    limit: NotRequired[int]
+
+class ChatWindowOptions(ReadChatOptions):
+    ordinal: int
+    before: NotRequired[int]
+    after: NotRequired[int]
+
+class ScheduleAfterOptions(TypedDict):
+    after: str
+    busy: Literal["skip"]
+    body: str
+
+class ScheduleAtOptions(TypedDict):
+    at: str
+    busy: Literal["skip"]
+    body: str
 
 
 class Workflow:
@@ -406,6 +463,7 @@ class Workflow:
         *,
         name: str = ...,
         fields: dict[str, FieldType],
+        data: dict[str, Value] = ...,
     ) -> Answer: ...
     @overload
     async def ask(
@@ -414,6 +472,7 @@ class Workflow:
         *,
         name: str = ...,
         choices: list[Choice],
+        data: dict[str, Value] = ...,
     ) -> Answer: ...
     async def ask(
         self,
@@ -422,6 +481,7 @@ class Workflow:
         name: str = ...,
         fields: dict[str, FieldType] = ...,
         choices: list[Choice] = ...,
+        data: dict[str, Value] = ...,
     ) -> Answer: ...
     async def each_signal(
         self,
@@ -470,61 +530,38 @@ class Workflow:
     async def parallel(self, members: dict[str, Branch[T]]) -> dict[str, T]: ...
     async def checkpoint(self, chat_id: str) -> Checkpoint: ...
     async def stop_chat(self, chat_id: str, turn_id: str = ...) -> StopReceipt: ...
-    async def list_chats(self, *, filter: str = ..., limit: int = ..., offset: int = ...) -> ChatPage: ...
+    @overload
+    async def list_chats(self, options: ListChatsOptions) -> ChatPage: ...
+    @overload
+    async def list_chats(self, **options: Unpack[ListChatsOptions]) -> ChatPage: ...
+    @overload
     async def search_transcripts(
         self,
         query: str,
-        *,
-        filter: str = ...,
-        limit: int = ...,
-        offset: int = ...,
-        snippet_limit: int = ...,
+        options: SearchTranscriptsOptions,
     ) -> SearchResult: ...
     @overload
-    async def read_chat(
+    async def search_transcripts(
         self,
-        chat_id: str,
-        *,
-        transcript_view_id: str = ...,
-        limit: int = ...,
-    ) -> ChatWindow: ...
+        query: str,
+        **options: Unpack[SearchTranscriptsOptions],
+    ) -> SearchResult: ...
     @overload
-    async def read_chat(
-        self,
-        chat_id: str,
-        *,
-        ordinal: int,
-        transcript_view_id: str = ...,
-        before: int = ...,
-        after: int = ...,
-    ) -> ChatWindow: ...
+    async def read_chat(self, chat_id: str, options: ReadChatOptions) -> ChatWindow: ...
     @overload
-    async def schedule(
-        self,
-        chat_id: str,
-        *,
-        after: str,
-        busy: Literal["skip"],
-        body: str,
-    ) -> ScheduledPrompt: ...
+    async def read_chat(self, chat_id: str, **options: Unpack[ReadChatOptions]) -> ChatWindow: ...
     @overload
-    async def schedule(
-        self,
-        chat_id: str,
-        *,
-        at: str,
-        busy: Literal["skip"],
-        body: str,
-    ) -> ScheduledPrompt: ...
-    async def schedule(
-        self,
-        chat_id: str,
-        *,
-        after: str = ...,
-        at: str = ...,
-        busy: Literal["skip"] = ...,
-        body: str = ...,
-    ) -> ScheduledPrompt: ...
+    async def read_chat(self, chat_id: str, options: ChatWindowOptions) -> ChatWindow: ...
+    @overload
+    async def read_chat(self, chat_id: str, **options: Unpack[ChatWindowOptions]) -> ChatWindow: ...
+    @overload
+    async def schedule(self, chat_id: str, options: ScheduleAfterOptions) -> ScheduledPrompt: ...
+    @overload
+    async def schedule(self, chat_id: str, **options: Unpack[ScheduleAfterOptions]) -> ScheduledPrompt: ...
+    @overload
+    async def schedule(self, chat_id: str, options: ScheduleAtOptions) -> ScheduledPrompt: ...
+    @overload
+    async def schedule(self, chat_id: str, **options: Unpack[ScheduleAtOptions]) -> ScheduledPrompt: ...
     async def sleep_until(self, instant: str) -> None: ...
 
 Branch = Callable[[Workflow], Awaitable[T]]

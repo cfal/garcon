@@ -204,3 +204,51 @@ fn public_stub_signatures_match_interactive_calls() {
         assert_eq!(ScriptFunction::from_qualified_name(name), None, "{name}");
     }
 }
+
+#[test]
+fn stub_permission_literals_match_script_permissions() {
+    use garcon_contract::script_permissions::{
+        ScriptPermissionMode::{Custom, Executor, Off},
+        ScriptPermissionValue::{Allow, Ask, Deny},
+    };
+
+    let stub = ruff_python_parser::parse_module(STUB).unwrap();
+    let mut literals = BTreeMap::new();
+    for stmt in &stub.syntax().body {
+        match stmt {
+            Stmt::Assign(assign) => {
+                if let [target] = &assign.targets[..]
+                    && let Some(name @ ("Rule" | "DirectRule")) = name_of(target)
+                {
+                    literals.insert(name, literal_strings(&assign.value).unwrap());
+                }
+            }
+            Stmt::ClassDef(class)
+                if matches!(
+                    class.name.as_str(),
+                    "PermissionPreset" | "CustomPermissions"
+                ) =>
+            {
+                for field in &class.body {
+                    if let Stmt::AnnAssign(field) = field
+                        && name_of(&field.target) == Some("mode")
+                    {
+                        literals.insert(
+                            class.name.as_str(),
+                            literal_strings(&field.annotation).unwrap(),
+                        );
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    for (name, expected) in [
+        ("Rule", serde_json::json!([Allow, Deny, Ask])),
+        ("DirectRule", serde_json::json!([Allow, Deny])),
+        ("PermissionPreset", serde_json::json!([Executor, Off])),
+        ("CustomPermissions", serde_json::json!([Custom])),
+    ] {
+        assert_eq!(serde_json::json!(literals[name]), expected, "{name}");
+    }
+}

@@ -74,12 +74,14 @@ fn sidebar_snapshot() -> WorkflowSidebarResponse {
                         attempt: 1,
                         chat_id: "1700000000000001".into(),
                         attempt_count: 2,
+                        active: false,
                     },
                     SidebarAttemptLink {
                         operation_id: "run/run-synthetic/1".into(),
                         attempt: 2,
                         chat_id: "1700000000000002".into(),
                         attempt_count: 1,
+                        active: true,
                     },
                 ],
                 links_truncated: false,
@@ -180,7 +182,8 @@ async fn serves_the_exact_sidebar_snapshot_body() {
                             "operationId": "run/run-synthetic/1",
                             "attempt": 2,
                             "chatId": "1700000000000002",
-                            "attemptCount": 1
+                            "attemptCount": 1,
+                            "active": true
                         }
                     ],
                     "childChatIds":["1700000000000001"],

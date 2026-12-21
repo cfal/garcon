@@ -1147,13 +1147,13 @@
               },
               {
                 "name": "inserted_attempt",
-                "sql": "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+                "sql": "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts\n     WHEN NEW.chat_confirmed=1 OR (NEW.executor_id IS NOT NULL AND NEW.status='unknown')\n     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
                 "table": "workflow_attempts",
                 "type": "trigger"
               },
               {
                 "name": "updated_attempt",
-                "sql": "CREATE TRIGGER updated_attempt AFTER UPDATE ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+                "sql": "CREATE TRIGGER updated_attempt AFTER UPDATE OF chat_confirmed,chat_id,executor_id,status,receipt_json,accepted_turn,late_outcome_json ON workflow_attempts\n     WHEN OLD.chat_confirmed=1 OR NEW.chat_confirmed=1 OR\n       (NEW.executor_id IS NOT NULL AND (OLD.status='unknown' OR NEW.status='unknown'))\n     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
                 "table": "workflow_attempts",
                 "type": "trigger"
               },
@@ -1420,12 +1420,6 @@
                 "type": "index"
               },
               {
-                "name": "workflow_runs_sidebar_terminal",
-                "sql": "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
                 "name": "workflow_history",
                 "sql": "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
                 "table": "workflow_runs",
@@ -1542,7 +1536,7 @@
                   0,
                   0,
                   "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
-                  "{\"links\":[],\"has_unresolved_attempts\":false,\"has_more\":false}",
+                  "{\"links\":[],\"has_more\":false}",
                   "{\"executors\":[\"local\"],\"api_providers\":[],\"chats\":[]}"
                 ]
               ],
@@ -2378,13 +2372,13 @@
               },
               {
                 "name": "inserted_attempt",
-                "sql": "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+                "sql": "CREATE TRIGGER inserted_attempt AFTER INSERT ON workflow_attempts\n     WHEN NEW.chat_confirmed=1 OR (NEW.executor_id IS NOT NULL AND NEW.status='unknown')\n     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
                 "table": "workflow_attempts",
                 "type": "trigger"
               },
               {
                 "name": "updated_attempt",
-                "sql": "CREATE TRIGGER updated_attempt AFTER UPDATE ON workflow_attempts BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
+                "sql": "CREATE TRIGGER updated_attempt AFTER UPDATE OF chat_confirmed,chat_id,executor_id,status,receipt_json,accepted_turn,late_outcome_json ON workflow_attempts\n     WHEN OLD.chat_confirmed=1 OR NEW.chat_confirmed=1 OR\n       (NEW.executor_id IS NOT NULL AND (OLD.status='unknown' OR NEW.status='unknown'))\n     BEGIN INSERT OR IGNORE INTO changed_attempts VALUES (NEW.run_id); END",
                 "table": "workflow_attempts",
                 "type": "trigger"
               },
@@ -2651,12 +2645,6 @@
                 "type": "index"
               },
               {
-                "name": "workflow_runs_sidebar_terminal",
-                "sql": "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
                 "name": "workflow_history",
                 "sql": "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
                 "table": "workflow_runs",
@@ -2773,7 +2761,7 @@
                   0,
                   0,
                   "{\"id\":\"{{launch-saved.body.run.runId}}\",\"name\":\"Synthetic sidebar workflow\",\"status\":\"completed\",\"origin\":{\"kind\":\"manual\"},\"definitionId\":\"11111111-1111-4111-8111-111111111111\",\"revision\":1,\"bundleDigest\":\"sha256:399845247d2268dedf333b712e834fedb90e522ff88fd7165f58964d5d702b6a\",\"journalVersion\":1,\"attention\":{\"running\":0,\"awaitingDecision\":0,\"failed\":0,\"unknown\":0,\"budgetLimited\":0},\"budget\":{\"launchesUsed\":0,\"launchLimit\":4294967295},\"createdAt\":\"{{timestamp}}\",\"updatedAt\":\"{{timestamp}}\",\"archivedAt\":null}",
-                  "{\"links\":[],\"has_unresolved_attempts\":false,\"has_more\":false}",
+                  "{\"links\":[],\"has_more\":false}",
                   "{\"executors\":[\"local\"],\"api_providers\":[],\"chats\":[]}"
                 ]
               ],

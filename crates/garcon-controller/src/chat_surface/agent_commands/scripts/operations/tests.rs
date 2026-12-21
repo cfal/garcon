@@ -608,3 +608,91 @@ fn parent_scope_denies_only_a_resolved_outside_target() {
     assert!(!check(ExecutorScope::ThisExecutor, parent(), Some("other")));
     assert!(check(ExecutorScope::Direct, parent(), Some("other")));
 }
+
+#[test]
+fn script_scope_checks_every_chat_target_and_defers_unknown_chats() {
+    use serde_json::json;
+
+    let first = id("1796000000000001");
+    let target = id("1796000000000002");
+    let calls = [
+        json!({"kind":"get_turn","chat_id":target,"turn_id":"synthetic"}),
+        json!({"kind":"retire_child","chat_id":target}),
+        json!({"kind":"resume_chat","chat_id":target,"prompt":"Synthetic","notify":false}),
+        json!({"kind":"stop_chat","chat_id":target}),
+        json!({"kind":"delete_chat","chat_id":target}),
+        json!({"kind":"read_chat","chatId":target}),
+        json!({"kind":"fork_chat","chat_id":target}),
+        json!({"kind":"add_row","chat_id":target,"body":"Synthetic"}),
+        json!({"kind":"chat_status","chat_id":target}),
+        json!({"kind":"rename_chat","chat_id":target,"title":"Synthetic"}),
+        json!({"kind":"archive_chat","chat_id":target}),
+        json!({"kind":"unarchive_chat","chat_id":target}),
+        json!({"kind":"pin_chat","chat_id":target}),
+        json!({"kind":"unpin_chat","chat_id":target}),
+        json!({"kind":"set_chat_tags","chat_id":target,"tags":["synthetic"]}),
+        json!({"kind":"export_chat","chat_id":target}),
+        json!({"kind":"export_handoff","chat_id":target}),
+        json!({"kind":"send_message","recipients":[first,target],"body":"Synthetic","hide_sender":false}),
+        json!({"kind":"watch_turns","turns":[
+            {"chat_id":first,"turn_id":"first"},
+            {"chat_id":target,"turn_id":"second"}
+        ]}),
+        json!({"kind":"send_message","recipients":[target,first],"body":"Synthetic","hide_sender":false}),
+        json!({"kind":"watch_turns","turns":[
+            {"chat_id":target,"turn_id":"second"},
+            {"chat_id":first,"turn_id":"first"}
+        ]}),
+        json!({"kind":"reply_parent","body":"Synthetic"}),
+    ];
+    for input in calls {
+        let call: ScriptCall = serde_json::from_value(input).unwrap();
+        for scope in [
+            ExecutorScope::ThisExecutor,
+            ExecutorScope::Direct,
+            ExecutorScope::AllExecutors,
+        ] {
+            for executor in [None, Some("origin"), Some("other")] {
+                let allowed = Operations::call_in_scope(
+                    &call,
+                    scope,
+                    "origin",
+                    || Some(target.clone()),
+                    |chat| {
+                        if chat == &first {
+                            return Some("origin".into());
+                        }
+                        assert_eq!(chat, &target);
+                        executor.map(str::to_owned)
+                    },
+                );
+                assert_eq!(
+                    allowed,
+                    scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                    "{call:?} {scope:?} {executor:?}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
+fn start_chat_scope_checks_explicit_executor_and_accepts_default() {
+    for executor in [None, Some("origin"), Some("other")] {
+        let call = serde_json::from_value(serde_json::json!({
+            "kind":"start_chat","prompt":"Synthetic","executor_id":executor
+        }))
+        .unwrap();
+        for scope in [
+            ExecutorScope::ThisExecutor,
+            ExecutorScope::Direct,
+            ExecutorScope::AllExecutors,
+        ] {
+            assert_eq!(
+                Operations::call_in_scope(&call, scope, "origin", || None, |_| unreachable!()),
+                scope != ExecutorScope::ThisExecutor || executor != Some("other"),
+                "{scope:?} {executor:?}"
+            );
+        }
+    }
+}

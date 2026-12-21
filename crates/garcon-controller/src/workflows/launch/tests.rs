@@ -807,6 +807,72 @@ fn selected_route(executor: &str) -> WorkflowData {
 }
 
 #[tokio::test]
+async fn dynamic_signal_admission_defers_only_script_outages() {
+    let context = Rc::new(FakeContext::new());
+    let admission = WorkspaceLaunchAdmission {
+        launch: context.clone(),
+    };
+    let mut producer = action("producer", WorkflowActionKind::Agent);
+    producer.settings.dynamic_project = true;
+    producer
+        .signals
+        .insert("finding".into(), WorkflowSchema::new());
+    let sibling = action("writer", WorkflowActionKind::Agent);
+    let mut run = snapshot(
+        target(),
+        String::new(),
+        inputs(json!({
+            "project":{"kind":"project","executorId":"local","projectPath":"/new"}
+        })),
+    );
+    run.program.inputs = WorkflowSchema::from([("project".into(), WorkflowFieldType::Project)]);
+    run.program.actions = vec![producer.clone(), sibling.clone()];
+    let plan = snapshot_plan(&context, &run).await;
+    assert!(plan.is_launchable());
+    run.targets = plan.targets();
+    run.consent.preview_digest = plan.preview_digest(&WorkflowBudget {
+        max_launches: run.budget.launches,
+    });
+    let mut batch = LaunchBatch::new(&run);
+    let check = LaunchCheck {
+        run_id: "run",
+        data: &run.inputs,
+        scheduled: false,
+        approved_scopes: &[],
+        action: &producer,
+        fork_source: None,
+    };
+    context.scripts_unavailable.replace(Some("local".into()));
+    let error = admission.recheck(&mut batch, &check).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::WORKFLOW_EVALUATION_UNAVAILABLE);
+    assert_eq!(error.status, 503);
+    assert!(error.retryable);
+    admission
+        .recheck(
+            &mut batch,
+            &LaunchCheck {
+                action: &sibling,
+                ..check
+            },
+        )
+        .await
+        .unwrap();
+    let folder = ("local".to_owned(), "/new".to_owned());
+    context
+        .folders
+        .borrow_mut()
+        .insert(folder.clone(), Err("permission-denied".into()));
+    let error = admission.recheck(&mut batch, &check).await.unwrap_err();
+    assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+    assert!(!error.retryable);
+    context.folders.borrow_mut().remove(&folder);
+    context.scripts_unavailable.replace(None);
+    let approved = admission.recheck(&mut batch, &check).await.unwrap();
+    assert_eq!(approved.project_path, "/new");
+    admission.confirm(&check, &approved).unwrap();
+}
+
+#[tokio::test]
 async fn prospective_selection_never_authorizes_a_missing_working_directory() {
     let context = FakeContext::new();
     let key = ("local".to_owned(), "/new".to_owned());
@@ -1071,7 +1137,9 @@ async fn manual_preview_consent_covers_the_same_dynamic_route_only() {
             .await
             .unwrap(),
     );
-    let admission = WorkspaceLaunchAdmission { launch: context };
+    let admission = WorkspaceLaunchAdmission {
+        launch: context.clone(),
+    };
     let mut batch = LaunchBatch::new(&run);
     let mut check = LaunchCheck {
         run_id: "run",
@@ -1083,6 +1151,15 @@ async fn manual_preview_consent_covers_the_same_dynamic_route_only() {
     };
     admission.recheck(&mut batch, &check).await.unwrap();
     assert!(batch.pending_bypass.is_none());
+    context.folder_lookups.borrow_mut().clear();
+    admission.recheck(&mut batch, &check).await.unwrap();
+    let repeated = context.folder_lookups.take();
+    assert_eq!(repeated, [("local".to_owned(), "/new".to_owned())]);
+    admission
+        .recheck(&mut LaunchBatch::new(&run), &check)
+        .await
+        .unwrap();
+    assert!(context.folder_lookups.borrow().len() > repeated.len());
     check.data = &other;
     assert!(admission.recheck(&mut batch, &check).await.is_err());
     assert_eq!(
@@ -1300,4 +1377,53 @@ async fn retry_matches_equivalent_defaults_and_preserves_typed_project_inputs() 
         digests.push(plan.preview_digest(&budget));
     }
     assert_ne!(digests[0], digests[1]);
+}
+
+#[tokio::test]
+async fn resume_rechecks_the_provider_revision_and_canonical_chat_folder() {
+    use garcon_contract::{
+        chat_id::ChatId, preambles::ChatPreambleSelection, trimmed_string::NonEmptyTrimmedString,
+    };
+
+    let context = Rc::new(FakeContext::new());
+    let admission = WorkspaceLaunchAdmission {
+        launch: context.clone(),
+    };
+    let mut chat = garcon_chats::store::NewChatRegistryEntry::new(
+        ChatId::parse_str("1700000000000001").unwrap(),
+        "agent-a".into(),
+        "remote-a".into(),
+        "/project".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    )
+    .entry;
+    chat.api_provider_id = NonEmptyTrimmedString::new("provider-a");
+    chat.model_endpoint_id = NonEmptyTrimmedString::new("endpoint-a");
+    chat.permission_mode = PermissionMode::BypassPermissions;
+    let original = admission.resolve_resume(&chat).await.unwrap();
+    assert_eq!(original.provider_revision, Some(1));
+    assert!(resume_bypass_allowed(false, Some(&original), &original));
+    assert!(!resume_bypass_allowed(true, Some(&original), &original));
+
+    context.provider_revision.replace(2);
+    let edited = admission.resolve_resume(&chat).await.unwrap();
+    assert_eq!(edited.provider_revision, Some(2));
+    assert!(!resume_bypass_allowed(false, Some(&original), &edited));
+
+    for (resolution, code) in [
+        (Ok("/moved".into()), ErrorCode::WORKFLOW_PREVIEW_CHANGED),
+        (Err("missing".into()), ErrorCode::WORKFLOW_CONFLICT),
+    ] {
+        context
+            .folders
+            .borrow_mut()
+            .insert(("local".into(), chat.project_path.clone()), resolution);
+        assert_eq!(
+            admission.resolve_resume(&chat).await.unwrap_err().code,
+            code
+        );
+    }
 }

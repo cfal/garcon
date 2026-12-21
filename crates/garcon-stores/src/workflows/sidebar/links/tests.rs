@@ -786,3 +786,191 @@ fn link_queries_use_reverse_attempt_index_without_sorting() {
     assert!(older.contains("PRIMARY KEY (run_id=? AND id=?)"), "{older}");
     assert!(!older.contains("TEMP B-TREE"), "{older}");
 }
+
+fn projection_database() -> Connection {
+    let db = database();
+    db.execute_batch(&crate::workflows::schema::WORKFLOW_SCHEMA.join(";"))
+        .unwrap();
+    ensure_run(&db, "run");
+    db.execute("INSERT INTO workflow_budgets VALUES ('run','',4,0)", [])
+        .unwrap();
+    db
+}
+
+fn projected(db: &Connection) -> RunLinkCandidates {
+    crate::workflows::store::files::project(db, "run", None).unwrap();
+    super::super::read_links(db, "run").unwrap()
+}
+
+#[test]
+fn external_resumes_count_both_deliveries_and_keep_older_activity_without_ownership() {
+    use crate::workflows::{journal::turns, store::Changes};
+    use garcon_contract::workflows::{
+        WorkflowDelivery, WorkflowTurnKind, WorkflowTurnReceipt, WorkflowTurnResult,
+        WorkflowTurnStatus,
+    };
+
+    let db = projection_database();
+    insert_operation(&db, "run", "resume", 1, "resume_agent");
+    for number in 1..=257 {
+        insert_attempt(
+            &db,
+            &AttemptSpec {
+                run_id: "run",
+                operation_id: "resume",
+                number,
+                status: "succeeded",
+                executor_id: Some("executor"),
+                chat_id: Some("external"),
+                chat_confirmed: true,
+                late_outcome_json: None,
+            },
+        );
+    }
+    db.execute_batch(
+        "UPDATE workflow_attempts SET settings_json='{}',
+        accepted_turn=CASE WHEN number=1 THEN 'first' ELSE 'later' END,
+        receipt_json=json_object('delivery',CASE WHEN number=1 THEN 'started' ELSE 'steered' END);
+        INSERT INTO turn_evidence(chat_id,turn_id,outcome) VALUES
+          ('external','first',NULL),('external','later','{}')",
+    )
+    .unwrap();
+    let receipt = WorkflowTurnReceipt {
+        receipt_id: "request".into(),
+        chat_id: "external".into(),
+        turn_id: "first".into(),
+        kind: WorkflowTurnKind::Chat,
+        delivery: WorkflowDelivery::Started,
+    };
+    db.execute(
+        "UPDATE workflow_attempts SET turn_reserved=1, receipt_json=? WHERE number=1",
+        [serde_json::to_string(&receipt).unwrap()],
+    )
+    .unwrap();
+    let initial = projected(&db);
+    assert_eq!(initial.links.len(), 1);
+    let link = &initial.links[0];
+    assert_eq!(link.chat_id, "external");
+    assert_eq!(link.attempt, 257);
+    assert_eq!(link.attempt_count, 257);
+    assert!(link.active);
+    assert!(super::link_bytes(link) >= serde_json::to_vec(link).unwrap().len());
+    assert!(!initial.has_unresolved_attempts);
+    turns::detach(&db, "run", RunStatus::Completed, "t2").unwrap();
+    assert!(!projected(&db).links[0].active);
+    turns::detach(&db, "run", RunStatus::Stopped, "t3").unwrap();
+    assert!(projected(&db).links[0].active);
+    assert!(turns::owned(&db, "external").unwrap().is_none());
+    db.execute("UPDATE execution_state SET status='stopped'", [])
+        .unwrap();
+    assert!(projected(&db).has_unresolved_attempts);
+    turns::recover(&db).unwrap();
+    let recovered = projected(&db);
+    assert!(recovered.has_unresolved_attempts);
+    assert!(!recovered.links[0].active);
+    let interrupted = WorkflowTurnResult::Chat {
+        chat_id: receipt.chat_id.clone(),
+        turn_id: receipt.turn_id.clone(),
+        delivery: receipt.delivery,
+        status: WorkflowTurnStatus::Interrupted,
+        error: Some("Stopped".into()),
+        text: None,
+        checkpoint: None,
+    };
+    turns::save(
+        &db,
+        &mut Changes::default(),
+        "run",
+        &receipt,
+        interrupted,
+        None,
+        "t4",
+    )
+    .unwrap();
+    let settled = projected(&db);
+    assert!(!settled.has_unresolved_attempts);
+    assert!(!settled.links[0].active);
+}
+
+#[test]
+fn read_claims_and_unknown_resolution_refresh_flags_without_invalidating_links() {
+    let db = projection_database();
+    insert_operation(&db, "run", "launch", 1, "agent");
+    insert_attempt(
+        &db,
+        &AttemptSpec {
+            run_id: "run",
+            operation_id: "launch",
+            number: 1,
+            status: "claimed",
+            executor_id: Some("executor"),
+            chat_id: Some("chat"),
+            chat_confirmed: true,
+            late_outcome_json: None,
+        },
+    );
+    assert!(projected(&db).links[0].active);
+    db.execute(
+        "UPDATE workflow_attempts SET status='succeeded',settled_at='t1'",
+        [],
+    )
+    .unwrap();
+    let settled = projected(&db);
+    assert!(!settled.links[0].active);
+    for (ordinal, id, check) in [(2, "unchecked", false), (3, "checked", true)] {
+        insert_operation(&db, "run", id, ordinal, "get_turn");
+        db.execute(
+            "UPDATE workflow_operations SET data_json=? WHERE id=?",
+            params![serde_json::json!({"check":check}).to_string(), id],
+        )
+        .unwrap();
+        insert_attempt(
+            &db,
+            &AttemptSpec {
+                run_id: "run",
+                operation_id: id,
+                number: 1,
+                status: "claimed",
+                executor_id: None,
+                chat_id: None,
+                chat_confirmed: false,
+                late_outcome_json: None,
+            },
+        );
+        let verify = |claimed: bool, pending| {
+            assert!(
+                !db.prepare("SELECT 1 FROM changed_attempts")
+                    .unwrap()
+                    .exists([])
+                    .unwrap()
+            );
+            let current = projected(&db);
+            assert_eq!(current.has_unresolved_attempts, pending);
+            assert_eq!(
+                db.query_row(
+                    "SELECT claimed FROM workflow_runs WHERE id='run'",
+                    [],
+                    |row| row.get::<_, bool>(0)
+                )
+                .unwrap(),
+                claimed
+            );
+            assert_eq!(current.links, settled.links);
+        };
+        verify(true, true);
+        db.execute(
+            "UPDATE workflow_attempts SET status=?,settled_at='t1' WHERE operation_id=?",
+            params![if check { "unknown" } else { "succeeded" }, id],
+        )
+        .unwrap();
+        verify(false, check);
+        if check {
+            db.execute(
+                "UPDATE workflow_attempts SET late_outcome_json='{}' WHERE operation_id=?",
+                [id],
+            )
+            .unwrap();
+            verify(false, false);
+        }
+    }
+}

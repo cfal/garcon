@@ -18,7 +18,7 @@
 		onclose,
 		onsaved,
 	}: {
-		action?: 'import' | 'duplicate';
+		action?: 'import' | 'duplicate' | 'defaults';
 		defaultsEditor?: import('svelte').Snippet;
 		session: WorkflowDraftSession;
 		asCopy?: boolean;

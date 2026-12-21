@@ -89,10 +89,12 @@ impl WorkflowJournal {
                         }
                         preflight(db, &run_id, children.as_deref())?;
                         let state = runs::run_state(db, &run_id)?;
-                        let effects = runs::outstanding(db, &run_id, state.status, state.archived)?;
                         if matches!(state.status, RunStatus::Active | RunStatus::Blocked)
-                            || effects.claimed_attempts != 0
-                            || effects.unknown_attempts != 0
+                            || runs::pending_stop(db, &run_id, state.status)?
+                            || db.prepare_cached(&format!(
+                                "SELECT 1 FROM workflow_attempts WHERE run_id=? AND (status='claimed' OR {}) LIMIT 1",
+                                runs::UNRESOLVED
+                            ))?.exists([&run_id])?
                         {
                             return Err(conflict(
                                 "Finish the run and resolve outstanding effects before deleting it.",

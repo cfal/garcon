@@ -216,9 +216,7 @@ impl WorkflowDriver {
         let child = match self
             .deps
             .registry
-            .as_ref()
-            .map(|registry| registry.reserve_workflow_child(chat_id.clone(), &run.run_id))
-            .transpose()
+            .reserve_workflow_child(chat_id.clone(), &run.run_id)
         {
             Ok(child) => child,
             Err(error) => {
@@ -229,9 +227,7 @@ impl WorkflowDriver {
                 return;
             }
         };
-        if let Some(child) = child
-            && live.fence.bind_child(child).is_err()
-        {
+        if live.fence.bind_child(child).is_err() {
             return;
         }
         let reservation = Reservation {
@@ -316,8 +312,8 @@ impl WorkflowDriver {
                 WorkflowTurnKind::Chat
             },
             events,
-            blocking: prepared.kind != WorkflowOperationKind::StartAgent,
-            check: prepared.data.get("check") != Some(&serde_json::Value::Bool(false)),
+            blocking: prepared.kind.blocks_on_turn(&prepared.data),
+            check: WorkflowOperationKind::checks_turn(&prepared.data),
         };
         match dispatched {
             Ok(dispatch) if dispatch.turn != watched.turn => {

@@ -312,7 +312,12 @@ impl UserInputAdmissionOptions {
     pub(crate) fn script_preamble_profile(&self) -> ScriptTurnProfile {
         if self.managed_script_origin && self.script_profile != ScriptTurnProfile::Interactive {
             ScriptTurnProfile::EmitOnly
-        } else if self.cli_authority.is_some() || self.workflow_control_guard.is_some() {
+        } else if self.cli_authority.is_some()
+            || self
+                .workflow_control_guard
+                .as_ref()
+                .is_some_and(|guard| guard.reserved_turn.is_none())
+        {
             ScriptTurnProfile::Unattended
         } else {
             self.script_profile
@@ -325,6 +330,30 @@ mod script_preamble_tests {
     use super::*;
 
     #[test]
+    fn managed_resume_guidance_respects_the_turn_profile() {
+        use crate::workflow_control::{WorkflowControlCheck, WorkflowTurnReservation};
+        for (profile, guidance) in [
+            (
+                ScriptTurnProfile::Interactive,
+                ScriptTurnProfile::Interactive,
+            ),
+            (ScriptTurnProfile::Unattended, ScriptTurnProfile::EmitOnly),
+        ] {
+            let mut guard = WorkflowControlCheck::new(|| Ok(()));
+            guard.reserved_turn = Some(WorkflowTurnReservation {
+                turn_id: "reserved".into(),
+                script_profile: profile,
+            });
+            let mut options = RunAgentTurnOptions::default();
+            guard.bind_run(&mut options);
+            assert_eq!(options.script_profile, profile);
+            assert!(options.managed_script_origin);
+            let admission = UserInputAdmissionOptions::from_run_options(&options, None);
+            assert_eq!(admission.script_preamble_profile(), guidance);
+        }
+    }
+
+    #[test]
     fn synthetic_controls_cannot_inherit_interactive_script_guidance() {
         let mut options = RunAgentTurnOptions {
             script_profile: ScriptTurnProfile::Interactive,
@@ -334,6 +363,11 @@ mod script_preamble_tests {
             UserInputAdmissionOptions::from_run_options(options, None).script_preamble_profile()
         };
         assert_eq!(profile(&options), ScriptTurnProfile::Interactive);
+        options.workflow_control_guard = Some(crate::workflow_control::WorkflowControlCheck::new(
+            || Ok(()),
+        ));
+        assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
+        options.workflow_control_guard = None;
         options.literal_script_reply = true;
         assert_eq!(profile(&options), ScriptTurnProfile::Unattended);
         options.literal_script_reply = false;

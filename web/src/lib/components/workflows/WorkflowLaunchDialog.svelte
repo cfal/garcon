@@ -61,14 +61,26 @@
 		),
 	);
 	const modelSteps = $derived(actions.filter(({ settings }) => settings.inheritsModel));
-	const inheritedModel = $derived(
-		modelSteps.some(({ settings }) => !settings.agentId || settings.agentId === defaults?.modelSpec?.agentId)
-			? defaults?.modelSpec
-			: undefined,
+	const savedModelSteps = $derived(
+		modelSteps.filter(
+			({ settings }) => !settings.agentId || settings.agentId === defaults?.modelSpec?.agentId,
+		),
 	);
+	const inheritedModel = $derived(savedModelSteps.length ? defaults?.modelSpec : undefined);
 	let modelPending = $state(false);
-	const savedProject = untrack(() => (needsProject ? defaults?.projectSpec : undefined));
-	const executorId = savedProject?.executorId ?? initial?.executorId ?? 'local';
+	const { executorId, projectPath: initialPath } = untrack(() => {
+		const workspaceExecutor = initial?.executorId ?? 'local';
+		if (!needsProject) return { executorId: workspaceExecutor, projectPath: '' };
+		if (defaults?.projectSpec) return defaults.projectSpec;
+		if (
+			inheritedModel &&
+			inheritedModel.executorId !== workspaceExecutor &&
+			savedModelSteps.some(({ settings }) => settings.inheritsProject)
+		) {
+			return { executorId: inheritedModel.executorId, projectPath: '' };
+		}
+		return { executorId: workspaceExecutor, projectPath: initial?.projectPath ?? '' };
+	});
 	let inputValues = $state(untrack(() => launchValues(inputSchema, defaults, previousInputs)));
 	const inputsResult = $derived(convertFields(inputSchema, inputValues));
 	function agentAvailable({ executorId, agentId }: WorkflowTarget): boolean {
@@ -89,9 +101,7 @@
 	const launch: WorkflowLaunchState = new WorkflowLaunchState(
 		{
 			executorId,
-			projectPath: untrack(() =>
-				needsProject ? (savedProject?.projectPath ?? initial?.projectPath ?? '') : '',
-			),
+			projectPath: initialPath,
 			agentId: untrack(() =>
 				needsAgent
 					? (defaults?.agentId ??

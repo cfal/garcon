@@ -1264,12 +1264,15 @@ mod browser_fork;
 
 #[tokio::test]
 async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
+    use garcon_contract::script_permissions::ScriptTurnProfile;
     use garcon_execution::workflow_control::WorkflowResumeOptions;
     use garcon_interface::producer::{AgentProducerEvent, AgentRunOutcome};
     LocalSet::new()
         .run_until(async {
             for scenario in [
                 "idle",
+                "scheduled-idle",
+                "busy-default",
                 "checked-not-steerable",
                 "checked-unknown",
                 "held-queued-steer",
@@ -1295,26 +1298,33 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     .await
                     .unwrap();
                 let producer = harness.transcripts.open_producer(SOURCE, "test").unwrap();
-                let active = (scenario != "idle").then(|| {
+                let script_profile = if scenario == "scheduled-idle" {
+                    ScriptTurnProfile::Unattended
+                } else {
+                    ScriptTurnProfile::Interactive
+                };
+                let active = (!matches!(scenario, "idle" | "scheduled-idle")).then(|| {
                     harness.transcripts.begin_run(SOURCE, Some(TURN)).unwrap();
                     harness
                         .queue
                         .reserve_direct_turn(&id(SOURCE), &child_turn())
                         .unwrap()
                 });
+                let caller = WorkflowControlIdentity {
+                    run_id: "run-00000000000000000000000000000001".into(),
+                    operation_id: "synthetic-operation".into(),
+                    attempt: 1,
+                    approved_by: "browser:local".into(),
+                };
                 let submitting = controls.resume_observed(
-                    WorkflowControlIdentity {
-                        run_id: "run-00000000000000000000000000000001".into(),
-                        operation_id: "synthetic-operation".into(),
-                        attempt: 1,
-                        approved_by: "browser:local".into(),
-                    },
-                    target,
+                    caller.clone(),
+                    target.clone(),
                     "Synthetic prompt".into(),
                     fence,
                     WorkflowResumeOptions {
+                        script_profile,
                         turn_id: "reserved".into(),
-                        allow_steer: true,
+                        allow_steer: scenario != "busy-default",
                         approved_bypass: false,
                     },
                 );
@@ -1355,6 +1365,26 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                 .await
                 .unwrap();
                 match scenario {
+                    "busy-default" => {
+                        let refused = match result {
+                            Err(error @ ManagedDispatchError::Refused(_)) => error,
+                            _ => panic!("A default resume of a busy chat must be refused"),
+                        };
+                        assert_eq!(refused.to_string(), "Workflow target is busy");
+                        assert!(harness.ports.effects.borrow().is_empty());
+                        assert_eq!(harness.ports.target_captures.get(), 0);
+                        assert!(
+                            controls
+                                .accepted_resume_turn(&caller, &target, "Synthetic prompt")
+                                .await
+                                .is_none()
+                        );
+                        harness
+                            .queue
+                            .assert_direct_turn_reservation_active(active.as_ref().unwrap())
+                            .unwrap();
+                        assert_eq!(controls.capture_stop_turn(&target).as_deref(), Some(TURN));
+                    }
                     "checked-not-steerable" | "held-control-capture" => {
                         assert!(matches!(result, Err(ManagedDispatchError::Refused(_))));
                         assert!(
@@ -1385,6 +1415,17 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                                     evidence: ManagedTurnEvidence::Interrupted
                                 })
                             ));
+                        } else {
+                            tokio::time::timeout(
+                                Duration::from_secs(5),
+                                harness.ports.launched.notified(),
+                            )
+                            .await
+                            .unwrap();
+                            assert_eq!(
+                                harness.ports.dispatched_script_profile.get(),
+                                script_profile
+                            );
                         }
                         drop(receipt);
                     }
@@ -1396,6 +1437,11 @@ async fn observed_resume_reserves_idle_turn_and_never_queues_a_steer() {
                     .unwrap();
                 assert!(control.entries.is_empty() && control.control_entries.is_empty());
                 if let Some(owner) = replacement.or(active) {
+                    assert_eq!(runs(&harness.ports), 0);
+                    assert_eq!(
+                        harness.ports.dispatched_script_profile.get(),
+                        ScriptTurnProfile::Unattended
+                    );
                     assert!(harness.queue.owns_execution(SOURCE));
                     harness.queue.release_direct_turn(&owner).await.unwrap();
                 }

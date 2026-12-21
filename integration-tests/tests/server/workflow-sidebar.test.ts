@@ -6,6 +6,7 @@ import type {
   WorkflowRun, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSidebarResponse,
   WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
+import type { SetChatArchivedRequest, SetChatPinnedRequest } from '../../../contract/chat-order-contracts.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import type { WorkflowsInvalidatedMessage } from '../../../contract/ws-revision-invalidations.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
@@ -69,6 +70,15 @@ async function launch(
 
 function sidebar(fixture: IntegrationFixture): Promise<WorkflowSidebarResponse> {
   return fixture.client.get<WorkflowSidebarResponse>(sidebarPath);
+}
+
+function runOrder(snapshot: WorkflowSidebarResponse, runIds: readonly string[]): WorkflowSidebarResponse['orders'] {
+  const only = (ids: string[]) => ids.filter(id => runIds.includes(id));
+  return {
+    pinned: only(snapshot.orders.pinned),
+    normal: only(snapshot.orders.normal),
+    archived: only(snapshot.orders.archived),
+  };
 }
 
 function invalidationsSince(client: GarconTestClient, afterIndex: number): WorkflowsInvalidatedMessage[] {
@@ -221,8 +231,10 @@ test('confirmed shell attempts expose failed and retried links and deleting arch
     const definition = await publish(fixture, 'Sidebar shell retry', shellSource);
     const run = await launch(fixture, definition, 2);
     const running = await waitForRunDetail(fixture, run.runId, detail => {
-      const attempt = detail.trace[0]?.attempts[0];
-      return attempt?.status === 'running' && attempt.chatId !== undefined;
+      const operation = detail.trace[0];
+      const attempt = operation?.attempts[0];
+      return attempt?.status === 'running' && attempt.chatId !== undefined
+        && operation?.receipt?.chatId === attempt.chatId;
     });
     const shellOperation = running.trace[0];
     const runningAttempt = shellOperation?.attempts[0];
@@ -246,6 +258,7 @@ test('confirmed shell attempts expose failed and retried links and deleting arch
       attempt: runningAttempt.number,
       chatId: runningAttempt.chatId,
       attemptCount: 1,
+      active: true,
     }]);
     const runningRevision = runningSidebar.revision;
 
@@ -362,6 +375,66 @@ test('confirmed shell attempts expose failed and retried links and deleting arch
     }
     for (const chatId of chatIds) expect(await fixture.client.deleteChat(chatId)).toEqual({ success: true });
     expect((await fixture.client.listChats()).sessions.map(session => session.id)).toEqual([]);
+  }, fixtureOptions);
+}, 120_000);
+
+test('chat order routes refuse run IDs and run pins with manual order survive a restart', async () => {
+  await withIntegrationFixture('workflow-sidebar-run-order', async fixture => {
+    const { client } = fixture;
+    const definition = await publish(fixture, 'Sidebar settled run',
+      'async def run(wf, inputs):\n    return "settled"\nworkflow(name="Sidebar settled run", run=run)');
+    const launchSettled = async () => {
+      const run = await launch(fixture, definition, 1);
+      await waitForRunDetail(fixture, run.runId, detail => detail.run.status === 'completed');
+      return run.runId;
+    };
+    const [oldest, lower, upper, pinned, archived] = [
+      await launchSettled(), await launchSettled(), await launchSettled(), await launchSettled(), await launchSettled(),
+    ];
+    const runIds = [oldest, lower, upper, pinned, archived];
+    const flagsOf = (snapshot: WorkflowSidebarResponse) => snapshot.runs
+      .map(item => ({ runId: item.runId, isPinned: item.isPinned, isArchived: item.isArchived }))
+      .sort((left, right) => left.runId.localeCompare(right.runId));
+    const expectedFlags = [
+      { runId: oldest, isPinned: false, isArchived: false },
+      { runId: lower, isPinned: false, isArchived: false },
+      { runId: upper, isPinned: false, isArchived: false },
+      { runId: pinned, isPinned: true, isArchived: false },
+      { runId: archived, isPinned: false, isArchived: true },
+    ].sort((left, right) => left.runId.localeCompare(right.runId));
+    expect(runOrder(await sidebar(fixture), runIds))
+      .toEqual({ pinned: [], normal: [archived, pinned, upper, lower, oldest], archived: [] });
+    expect(await client.togglePinned(pinned)).toEqual({ success: true, isPinned: true });
+    expect(await client.reorderChat({ chatId: oldest, placement: { kind: 'relative', referenceChatId: upper, position: 'before' } }))
+      .toEqual({ success: true, chatId: oldest, orderGroup: 'normal', changed: true });
+    await client.post<WorkflowRunResponse>(`${base}/runs/archive`, { requestId: crypto.randomUUID(), runId: archived });
+    const before = await sidebar(fixture);
+    expect(runOrder(before, runIds)).toEqual({ pinned: [pinned], normal: [oldest, upper, lower], archived: [archived] });
+    expect(flagsOf(before)).toEqual(expectedFlags);
+
+    type Refusal = { status: number; body: { errorCode: string; error: string } };
+    const notFound = (error: string): Refusal => ({ status: 404, body: { errorCode: 'SESSION_NOT_FOUND', error } });
+    const refused: Array<[() => Promise<unknown>, Refusal]> = [
+      [() => client.toggleArchive(archived), notFound('Session not found')],
+      [() => client.toggleArchive(oldest), notFound('Session not found')],
+      [() => client.put('/api/v1/chats/archive', { chatId: archived, isArchived: false } satisfies SetChatArchivedRequest), notFound('Chat not found')],
+      [() => client.put('/api/v1/chats/archive', { chatId: oldest, isArchived: true } satisfies SetChatArchivedRequest), notFound('Chat not found')],
+      [() => client.togglePinned(archived), { status: 400, body: { errorCode: 'VALIDATION_FAILED', error: 'Archived runs cannot be pinned' } }],
+      [() => client.put('/api/v1/chats/pin', { chatId: archived, isPinned: true } satisfies SetChatPinnedRequest), notFound('Chat not found')],
+    ];
+    for (const [request, expected] of refused) {
+      expect(await rejectionOf(request())).toMatchObject(expected);
+    }
+    const routed = await sidebar(fixture);
+    expect(routed.orders).toEqual(before.orders);
+    expect(routed.revision).toBe(before.revision);
+    expect(flagsOf(routed)).toEqual(expectedFlags);
+
+    await fixture.restartGarcon();
+    const after = await sidebar(fixture);
+    expect(after.orders).toEqual(before.orders);
+    expect(runOrder(after, runIds)).toEqual({ pinned: [pinned], normal: [oldest, upper, lower], archived: [archived] });
+    expect(flagsOf(after)).toEqual(expectedFlags);
   }, fixtureOptions);
 }, 120_000);
 

@@ -207,25 +207,119 @@ describe('WorkflowRunSurface', () => {
 		session.dispose();
 	});
 
-	it('tracks Script approval activity for a running attempt without opening the chat', async () => {
+	it.each(['agent', 'resume_agent'] as const)(
+		'tracks Script approval activity for a blocking %s without opening the chat',
+		async (kind) => {
+			const chatId = '1700000000000001';
+			const trace = reviewLoopTrace();
+			trace[0] = {
+				...trace[0],
+				kind,
+				status: 'running',
+				attempts: [{ number: 1, status: 'running', chatId }],
+			};
+			const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
+			session.sessions.byId = {
+				[chatId]: chat(chatId, { isProcessing: true, activityStatus: 'pending-user-action' }),
+			};
+			const open = { name: /Open chat.*write/ };
+			await fireEvent.click(await screen.findByRole('button', open));
+			expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
+			expect(document.querySelector('[data-workflow-decision]')).toBeNull();
+			session.sessions.patchChat(chatId, { activityStatus: 'working' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+			session.sessions.patchChat(chatId, { activityStatus: 'pending-user-action' });
+			expect(await screen.findByRole('button', open)).toBeTruthy();
+			session.sessions.patchChat(chatId, { isProcessing: false, processingPhase: null });
+			await session.refresh();
+			expect(screen.getByRole('button', open)).toBeTruthy();
+			session.sessions.patchChat(chatId, { activityStatus: 'complete' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+		},
+	);
+
+	it.each(['start-agent', 'resume_agent', 'get_turn'] as const)(
+		'shows one Script approval for %s with a pending receipt read',
+		async (kind) => {
+			const chatId = '1700000000000001';
+			const receipt = {
+				kind: 'chat',
+				chatId,
+				turnId: 'current',
+				receiptId: 'accepted',
+				delivery: 'started',
+			} as const;
+			const submit = {
+				...reviewLoopTrace()[0],
+				kind,
+				receipt,
+				attempts: [{ number: 1, status: 'completed' as const, chatId }],
+			};
+			const read = {
+				...submit,
+				id: 'read',
+				kind: 'get_turn' as const,
+				status: 'pending' as const,
+				attempts: [],
+			};
+			const history = {
+				...read,
+				id: 'old',
+				status: 'completed' as const,
+				receipt: { ...receipt, turnId: 'old' },
+				turn: {
+					kind: 'chat' as const,
+					chatId,
+					turnId: 'old',
+					delivery: 'started' as const,
+					status: 'completed' as const,
+					text: 'done',
+					checkpoint: null,
+					error: null,
+				},
+			};
+			const trace = kind === 'get_turn' ? [history, read] : [history, submit, read];
+			const session = mount(detail({ trace }));
+			session.sessions.byId = { [chatId]: chat(chatId, { activityStatus: 'pending-user-action' }) };
+			const open = { name: /Open chat.*write/ };
+			await fireEvent.click(await screen.findByRole('button', open));
+			expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
+			session.sessions.patchChat(chatId, { activityStatus: 'working' });
+			await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+			session.dispose();
+		},
+	);
+
+	it('ignores settled receipts when an unrelated turn later requests approval', async () => {
 		const chatId = '1700000000000001';
-		const trace = reviewLoopTrace();
-		trace[0] = { ...trace[0], status: 'running', attempts: [{ number: 1, status: 'running', chatId }] };
-		const session = mount(detail({ run: { ...detail().run, status: 'running' }, trace }));
-		session.sessions.byId = { [chatId]: chat(chatId, { isProcessing: true, activityStatus: 'pending-user-action' }) };
-		const open = { name: /Open chat.*write/ };
-		await fireEvent.click(await screen.findByRole('button', open));
-		expect(session.showChatInWindow).toHaveBeenCalledWith(chatId, 'window-main');
-		expect(document.querySelector('[data-workflow-decision]')).toBeNull();
-		session.sessions.patchChat(chatId, { activityStatus: 'working' });
-		await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
-		session.sessions.patchChat(chatId, { activityStatus: 'pending-user-action' });
-		expect(await screen.findByRole('button', open)).toBeTruthy();
-		session.sessions.patchChat(chatId, { isProcessing: false, processingPhase: null });
+		const receipt = {
+			kind: 'chat',
+			chatId,
+			turnId: 'finished',
+			receiptId: 'accepted',
+			delivery: 'started',
+		} as const;
+		const submit = { ...reviewLoopTrace()[0], kind: 'start-agent' as const, receipt };
+		const read = {
+			...submit,
+			id: 'read',
+			kind: 'get_turn' as const,
+			turn: {
+				kind: 'chat' as const,
+				chatId,
+				turnId: 'finished',
+				delivery: 'started' as const,
+				status: 'completed' as const,
+				text: 'done',
+				error: null,
+				checkpoint: null,
+			},
+		};
+		const session = mount(detail({ trace: [submit, read] }));
+		session.sessions.byId = { [chatId]: chat(chatId, { activityStatus: 'pending-user-action' }) };
 		await session.refresh();
-		expect(screen.getByRole('button', open)).toBeTruthy();
-		session.sessions.patchChat(chatId, { activityStatus: 'complete' });
-		await waitFor(() => expect(screen.queryByRole('button', open)).toBeNull());
+		expect(screen.queryByText(/Review agent permission requests/)).toBeNull();
+		session.dispose();
 	});
 
 	it('routes a pending agent permission to the running chat separately from workflow decisions', async () => {

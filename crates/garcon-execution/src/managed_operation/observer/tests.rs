@@ -1134,13 +1134,14 @@ async fn direct_handoff_requires_idle_until_the_managed_script_reply_finishes() 
             |chat| assert_direct_handoff_idle(&control, false, Some(&fixture.observer), chat);
         let mut watch = fixture
             .observer
-            .watch_turn(key(), ManagedSignalIntake::None)
+            .watch_workflow_turn(key(), ManagedSignalIntake::None)
             .unwrap();
         fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
         let script = fixture
             .observer
             .begin_script(CHAT, RUN, 1, &Default::default())
             .unwrap();
+        assert!(!script.lifetime().is_cancelled());
         fixture.end(RUN, finished(None));
         fixture.ledger.drain_commit_notifications().await;
         assert!(!fixture.ledger.is_run_active(CHAT, None));
@@ -1167,7 +1168,7 @@ async fn direct_handoff_requires_idle_until_the_managed_script_reply_finishes() 
 async fn queued_handoff_wakes_once_after_the_managed_watch_settles_or_is_dropped() {
     use crate::queued_handoffs::queued_handoff_barrier;
     use garcon_contract::chat_command_contracts::AgentHandoffRequest;
-    for abandon in [false, true] {
+    for (workflow, abandon) in [(false, false), (false, true), (true, false), (true, true)] {
         run(async |fixture| {
             let source = fixture.observer.chats.get_chat(CHAT).unwrap();
             let request: AgentHandoffRequest = serde_json::from_value(json!({
@@ -1177,10 +1178,16 @@ async fn queued_handoff_wakes_once_after_the_managed_watch_settles_or_is_dropped
             .unwrap();
             let barrier =
                 |target| queued_handoff_barrier(Some(&fixture.observer), CHAT, target, &source);
-            let mut watch = fixture
-                .observer
-                .watch_turn(key(), ManagedSignalIntake::None)
-                .unwrap();
+            let mut watch = if workflow {
+                fixture
+                    .observer
+                    .watch_workflow_turn(key(), ManagedSignalIntake::None)
+            } else {
+                fixture
+                    .observer
+                    .watch_turn(key(), ManagedSignalIntake::None)
+            }
+            .unwrap();
             fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
             let script = fixture
                 .observer
@@ -1201,7 +1208,10 @@ async fn queued_handoff_wakes_once_after_the_managed_watch_settles_or_is_dropped
             assert_eq!(wakes.get(), 0);
             if abandon {
                 drop(watch);
-                assert!(script.lifetime().is_cancelled());
+                assert_eq!(script.lifetime().is_cancelled(), !workflow);
+                if workflow {
+                    script.launch("independent-reply").unwrap();
+                }
             } else {
                 script.launch("reply").unwrap();
                 fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
@@ -1310,8 +1320,9 @@ async fn detached_passive_script_can_continue_and_does_not_block_handoff() {
             .unwrap();
         fixture.end(RUN, finished(None));
         fixture.ledger.drain_commit_notifications().await;
-        assert!(fixture.observer.pending(CHAT).is_none());
+        assert!(fixture.observer.pending(CHAT).is_some());
         drop(watch);
+        assert!(fixture.observer.pending(CHAT).is_none());
         assert!(!script.lifetime().is_cancelled());
         script.launch("reply").unwrap();
     })
@@ -1346,6 +1357,7 @@ async fn steering_refuses_untracked_scripts_and_cannot_cancel_a_passive_reply() 
         let _script = fixture.observer.track_script(CHAT,RUN,2,&mut lifetime).unwrap();
         fixture.end(RUN,finished(Some("draft")));
         fixture.ledger.drain_commit_notifications().await;
+        assert!(fixture.observer.pending(CHAT).is_none());
         fixture.observer.stop_target(&key());
         assert!(!lifetime.is_cancelled());
         fixture.observer.script(CHAT,RUN,2).unwrap().launch("reply").unwrap();
@@ -1600,6 +1612,61 @@ async fn detaching_during_a_linked_reply_fences_only_that_run_until_launch() {
             .unwrap();
         fixture.end("follow-up", AgentRunOutcome::Interrupted);
         assert_eq!(settle(&mut next).await.1, ManagedTurnEvidence::Interrupted);
+    })
+    .await;
+}
+
+#[tokio::test]
+async fn workflow_detachment_wakes_handoff_even_when_a_steer_still_waits() {
+    use crate::{
+        agent_handoff_command::assert_direct_handoff_idle,
+        control_state::empty_stored_chat_execution_control,
+        queued_handoffs::queued_handoff_barrier,
+    };
+    use garcon_contract::chat_command_contracts::AgentHandoffRequest;
+    run(async |fixture| {
+        let observer = &fixture.observer;
+        let source = observer.chats.get_chat(CHAT).unwrap();
+        let request: AgentHandoffRequest = serde_json::from_value(json!({
+            "target":{"agentId":"other","model":"model"},
+            "expectedAgentOwnershipEpoch":"managed-epoch"
+        }))
+        .unwrap();
+        let barrier = || queued_handoff_barrier(Some(observer), CHAT, &request.target, &source);
+        let control = empty_stored_chat_execution_control("server");
+        let direct = || assert_direct_handoff_idle(&control, false, Some(observer), CHAT);
+        let owner = observer
+            .watch_workflow_turn(key(), ManagedSignalIntake::None)
+            .unwrap();
+        fixture.ledger.begin_run(CHAT, Some(RUN)).unwrap();
+        let mut steer = observer.observe_active(key()).unwrap();
+        let mut lifetime = tokio_util::sync::CancellationToken::new();
+        let _approval = observer.track_script(CHAT, RUN, 1, &mut lifetime).unwrap();
+        fixture.end(RUN, finished(Some("Provisional")));
+        fixture.ledger.drain_commit_notifications().await;
+        assert!(direct().is_err());
+        let wakes = Rc::new(Cell::new(0));
+        let count = wakes.clone();
+        barrier()
+            .unwrap()
+            .resume_handoff_on_settlement(move || count.set(count.get() + 1));
+        drop(owner);
+        assert_eq!(wakes.get(), 1);
+        direct().unwrap();
+        assert!(barrier().is_none());
+        assert!(!lifetime.is_cancelled());
+        observer
+            .script(CHAT, RUN, 1)
+            .unwrap()
+            .launch("reply")
+            .unwrap();
+        assert!(barrier().is_none());
+        fixture.ledger.begin_run(CHAT, Some("reply")).unwrap();
+        fixture.rows(vec![assistant("Final")]);
+        fixture.end("reply", finished(Some("Final")));
+        let evidence = settle(&mut steer).await.1;
+        assert!(matches!(evidence, ManagedTurnEvidence::AgentSucceeded {text,..} if text=="Final"));
+        assert_eq!(wakes.get(), 1);
     })
     .await;
 }

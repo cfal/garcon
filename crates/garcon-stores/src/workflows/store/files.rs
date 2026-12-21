@@ -1,12 +1,14 @@
-use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows, run_references};
+use super::{Changes, WorkflowCommit, WorkflowStore, require_schema, rows};
 use crate::{
     error::StoreError,
-    private_sqlite::open_private_sqlite_database,
+    private_sqlite::{open_private_sqlite_database, with_existing_private_sqlite_file},
     workflows::{
+        codes::run_status,
         errors::{FaultResult, WorkflowResult, WorkflowStoreError, conflict, invalid, not_found},
+        records::RunReferences,
         runs,
         schema::JOURNAL_SCHEMA,
-        sidebar::links::collect_run_links,
+        sidebar::links::{collect_run_links, unresolved_attempts},
     },
 };
 use garcon_base::private_file::directory_builder;
@@ -94,44 +96,55 @@ fn attach(db: &Connection, root: &Path, id: &str, create: bool) -> FaultResult<b
     if path.is_symlink() || dir.join("journal.sqlite-journal").is_symlink() {
         return Err(StoreError::from("Invalid journal file.").into());
     }
-    let journal = open_private_sqlite_database(&path, || Ok(()))?;
-    configure(&journal)?;
     if !exists {
+        let journal = open_private_sqlite_database(&path, || Ok(()))?;
+        configure(&journal)?;
         let tx = journal.unchecked_transaction()?;
         tx.execute_batch(&JOURNAL_SCHEMA.join(";\n"))?;
         tx.commit()?;
-    } else if !journal
-        .prepare("SELECT 1 FROM execution_state WHERE id=?")?
-        .exists([id])?
-    {
-        return Err(WorkflowStoreError::incompatible_schema().into());
     }
-    require_schema(&journal, JOURNAL_SCHEMA)?;
-    if exists
-        && journal
-            .prepare("SELECT 1 FROM execution_state WHERE evaluator_version<>?")?
-            .exists([garcon_contract::workflows::WorkflowSemanticsVersion::Monty.as_str()])?
-    {
-        return Err(WorkflowStoreError::incompatible_schema().into());
+    let filename = path
+        .to_str()
+        .ok_or_else(|| invalid("Invalid workflow path."))?;
+    let mut attached = false;
+    let result = with_existing_private_sqlite_file(&path, || {
+        db.execute("ATTACH DATABASE ? AS execution", [filename])?;
+        attached = true;
+        Ok(())
+    })
+    .map_err(super::Fault::from)
+    .and_then(|()| validate_attachment(db, exists.then_some(id)));
+    if attached && result.is_err() {
+        db.execute_batch("DETACH DATABASE execution")?;
     }
-    drop(journal);
-    db.execute(
-        "ATTACH DATABASE ? AS execution",
-        [path
-            .to_str()
-            .ok_or_else(|| invalid("Invalid workflow path."))?],
-    )?;
+    result?;
+    Ok(!exists)
+}
+
+fn validate_attachment(db: &Connection, existing_id: Option<&str>) -> FaultResult<()> {
     db.execute_batch("PRAGMA execution.synchronous=FULL")?;
-    if db.query_row("PRAGMA execution.journal_mode", [], |row| {
-        row.get::<_, String>(0)
-    })? != "delete"
+    let mode: String =
+        db.query_row("PRAGMA execution.journal_mode=DELETE", [], |row| row.get(0))?;
+    if mode != "delete"
         || db.query_row("PRAGMA execution.synchronous", [], |row| {
             row.get::<_, i64>(0)
         })? != 2
+        || !db.query_row("PRAGMA foreign_keys", [], |row| row.get::<_, bool>(0))?
     {
-        return Err(StoreError::from("Unsupported journal durability.").into());
+        return Err(WorkflowStoreError::incompatible_schema().into());
     }
-    Ok(!exists)
+    require_schema(db, super::Schema::Execution)?;
+    if let Some(id) = existing_id
+        && (!db
+            .prepare("SELECT 1 FROM execution.execution_state WHERE id=?")?
+            .exists([id])?
+            || db
+                .prepare("SELECT 1 FROM execution.execution_state WHERE evaluator_version<>?")?
+                .exists([garcon_contract::workflows::WorkflowSemanticsVersion::Monty.as_str()])?)
+    {
+        return Err(WorkflowStoreError::incompatible_schema().into());
+    }
+    Ok(())
 }
 
 impl WorkflowStore {
@@ -191,9 +204,7 @@ impl WorkflowStore {
         deletion.completed = true;
         deletion.pending_archive = None;
         let id = deletion.run_id.as_str();
-        if self.attached.borrow().as_deref() == Some(id)
-            && let Err(error) = self.read(|db| self.detach(db))
-        {
+        if let Err(error) = self.read_run(id, |_| Ok(())) {
             return (Err(error), None);
         }
         let (result, commit) = self.write(|db, changes| {
@@ -203,7 +214,7 @@ impl WorkflowStore {
                  WHERE id=? AND (status IN ('active','blocked') OR unresolved)",
                 )?
                 .exists([id])?;
-            if protected {
+            if protected || runs::pending_stop(db, id, runs::run_state(db, id)?.status)? {
                 return Err(conflict(
                     "A live run or one with unresolved effects cannot be deleted.",
                 ));
@@ -232,26 +243,47 @@ impl WorkflowStore {
             Ok(())
         });
         (
-            result.and_then(|()| self.read(|db| cleanup(db, &self.root))),
+            result.and_then(|()| {
+                self.read(|db| {
+                    self.detach(db)?;
+                    cleanup(db, &self.root)
+                })
+            }),
             commit,
         )
     }
 }
 
-pub(in crate::workflows) fn project(db: &Connection, id: &str) -> FaultResult<()> {
+pub(in crate::workflows) fn project(
+    db: &Connection,
+    id: &str,
+    references: Option<&RunReferences>,
+) -> FaultResult<()> {
+    let references = references.map(serde_json::to_string).transpose()?;
     let summary = runs::run_summary(db, id)?;
     let attempts_changed = db.execute("DELETE FROM changed_attempts WHERE run_id=?", [id])? != 0;
+    let pending_stop = runs::pending_stop(db, id, summary.status)?;
+    let claimed = db
+        .prepare_cached(
+            "SELECT 1 FROM workflow_attempts WHERE run_id=? AND status='claimed'
+         UNION ALL SELECT 1 FROM turn_evidence WHERE outcome IS NULL AND detached=0",
+        )?
+        .exists([id])?;
     let encoded = serde_json::to_string(&summary)?;
     if !attempts_changed {
         let updated = db.execute(
-            "UPDATE workflow_runs SET status=(SELECT status FROM execution_state WHERE id=?1),
-             archived=?2, updated_at=?3, summary_json=?4,
-             references_json=CASE WHEN ?2 THEN NULL ELSE references_json END WHERE id=?1",
+            "UPDATE workflow_runs SET status=?2, archived=?3, updated_at=?4, summary_json=?5,
+             claimed=?6, unresolved=?7, references_json=CASE WHEN ?3 THEN NULL ELSE coalesce(?8,references_json) END
+             WHERE id=?1",
             params![
                 id,
+                run_status(summary.status),
                 summary.archived_at.is_some(),
                 summary.updated_at,
-                encoded
+                encoded,
+                claimed,
+                pending_stop || unresolved_attempts(db, id)?,
+                references,
             ],
         )?;
         if updated != 0 {
@@ -259,22 +291,21 @@ pub(in crate::workflows) fn project(db: &Connection, id: &str) -> FaultResult<()
         }
     }
     let links = collect_run_links(db, &CancellationToken::new(), id)?;
-    let references = run_references(db, id)?
-        .map(|r| serde_json::to_string(&r))
-        .transpose()?;
     db.execute(
         "INSERT INTO workflow_runs(id,evaluator_version,status,origin_kind,archived,updated_at,
            claimed,unresolved,summary_json,links_json,references_json)
          SELECT id,evaluator_version,status,origin_kind,archived,updated_at,
-           EXISTS(SELECT 1 FROM workflow_attempts WHERE run_id=?1 AND status='claimed') OR EXISTS(SELECT 1 FROM turn_evidence WHERE outcome IS NULL AND detached=0),
-           ?2,?3,?4,?5 FROM execution_state WHERE id=?1
+           ?2,?3,?4,?5,?6
+         FROM execution_state WHERE id=?1
          ON CONFLICT(id) DO UPDATE SET status=excluded.status, archived=excluded.archived,
            updated_at=excluded.updated_at, claimed=excluded.claimed, unresolved=excluded.unresolved,
            summary_json=excluded.summary_json, links_json=excluded.links_json,
-           references_json=excluded.references_json",
+           references_json=CASE WHEN excluded.archived THEN NULL
+             ELSE coalesce(excluded.references_json, workflow_runs.references_json) END",
         params![
             id,
-            links.has_unresolved_attempts,
+            claimed,
+            pending_stop || links.has_unresolved_attempts,
             encoded,
             serde_json::to_string(&links)?,
             references

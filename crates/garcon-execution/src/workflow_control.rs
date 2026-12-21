@@ -144,8 +144,14 @@ impl WorkflowControlFence {
 }
 
 #[derive(Clone)]
+pub(crate) struct WorkflowTurnReservation {
+    pub turn_id: String,
+    pub script_profile: garcon_contract::script_permissions::ScriptTurnProfile,
+}
+
+#[derive(Clone)]
 pub struct WorkflowControlCheck {
-    pub(crate) reserved_turn: Option<String>,
+    pub(crate) reserved_turn: Option<WorkflowTurnReservation>,
     check: Rc<dyn Fn() -> ExecutionOperationResult<()>>,
     fence_wait: Option<WorkflowFenceWait>,
 }
@@ -173,6 +179,16 @@ impl WorkflowControlCheck {
             check: Rc::new(check),
             fence_wait: None,
         }
+    }
+
+    pub(crate) fn bind_run(self, options: &mut crate::session_types::RunAgentTurnOptions) {
+        options.managed_script_origin = true;
+        options.script_profile = self
+            .reserved_turn
+            .as_ref()
+            .map(|turn| turn.script_profile)
+            .unwrap_or_default();
+        options.workflow_control_guard = Some(self);
     }
 
     pub(crate) fn with_fence_wait(mut self, wait: Option<WorkflowFenceWait>) -> Self {

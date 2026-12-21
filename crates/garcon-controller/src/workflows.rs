@@ -372,7 +372,7 @@ fn compose_live(
         workspace,
         managed,
         admission: Rc::new(WorkspaceLaunchAdmission { launch }) as Rc<dyn LaunchAdmission>,
-        registry: Some(registry.clone()),
+        registry: registry.clone(),
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });

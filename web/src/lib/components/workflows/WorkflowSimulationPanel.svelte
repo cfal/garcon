@@ -19,13 +19,13 @@
 		session,
 		visible,
 		traceId,
-		stacked = false,
+		forceStacked = false,
 		onShowSource,
 	}: {
 		session: WorkflowDraftSession;
 		visible: boolean;
 		traceId: string;
-		stacked?: boolean;
+		forceStacked?: boolean;
 		onShowSource: (ref: WorkflowSourceRef) => void;
 	} = $props();
 	const graphId = $props.id();
@@ -38,14 +38,14 @@
 	const showList = $derived(visible && model.nodes.length > 0 && !graphAvailable);
 	let element = $state<HTMLElement | null>(null);
 	let width = $state(0);
-	const split = $derived(!stacked && width >= SPLIT_MIN_PX);
+	const split = $derived(!forceStacked && width >= SPLIT_MIN_PX);
 	const bounds = $derived(workflowSplitBounds(width));
 </script>
 
 <section
 	bind:this={element}
 	class="flex h-full min-h-0 bg-background"
-	class:flex-col={stacked}
+	class:flex-col={!split}
 	aria-label={m.workflow_simulation_title()}
 	data-workflow-simulation
 	data-workflow-simulation-layout={split ? 'split' : 'stacked'}
@@ -95,7 +95,7 @@
 	{/if}
 	<div
 		class="min-h-0 min-w-0 flex-1 overflow-auto border-border"
-		class:border-t={stacked}
+		class:border-t={!split}
 		data-workflow-simulation-controls
 	>
 		{#if session.manifest && (!session.manifest.bundle || session.manifest.stale || session.manifest.capturing)}

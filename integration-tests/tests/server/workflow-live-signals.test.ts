@@ -1,19 +1,20 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
 import type {
-  WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
-  WorkflowTraceOperation,
+  SidebarAttemptLink, WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
+  WorkflowSidebarResponse, WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
 import { withTimeout } from '../../support/deferred.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
-import { messagesOfType } from '../../support/chat-assertions.js';
+import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { resultFromModelInput } from '../../support/garcon-script.js';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { waitForStableState } from '../../support/wait-for-stable-state.js';
 import { disableExecutorScripts, saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail, workspaceControllerActions } from '../../support/workflow-runs.js';
 
 const source = `async def run(wf, inputs):
@@ -87,6 +88,13 @@ test('a trusted workflow reads and sends once with executor Script rules set to 
     await seeded.received;
     seeded.releaseText('Synthetic target ready.');
     expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
+    const placementOf = async () => {
+      const session = (await fixture.client.listChats()).sessions.find(item => item.id === chatId);
+      if (!session) throw new Error('Missing contacted chat');
+      return { parentChatId: session.parentChatId, lineage: session.lineage, orderGroup: session.orderGroup };
+    };
+    const placement = await placementOf();
+    expect(placement).toMatchObject({ parentChatId: null, lineage: null, orderGroup: 'normal' });
 
     const data = `async def run(wf, inputs):
     listing = await wf.list_chats(limit=10)
@@ -112,22 +120,51 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
       });
+      const sidebarPath = '/api/v1/workflows/runs/sidebar';
+      const contactOf = async () => {
+        const snapshot = await fixture.client.get<WorkflowSidebarResponse>(sidebarPath);
+        const entry = snapshot.runs.find(item => item.runId === run.runId);
+        if (!entry) throw new Error('Missing contacting run in the workflow sidebar');
+        return { entry, links: snapshot.runs.flatMap(item => item.links).filter(link => link.chatId === chatId) };
+      };
+      const unowned = { childChatIds: [], ownedChatIds: [], linksTruncated: false };
       const awaiting = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
       const sent = await withTimeout(delivery.received, 20_000, () => 'No run-attributed workflow delivery reached the synthetic model.');
       expect(sent.lastUserText).toBe('Synthetic workflow delivery.');
-      const receipt = awaiting.trace.find(op => op.kind === 'resume_agent')?.receipt;
+      const resume = awaiting.trace.find(op => op.kind === 'resume_agent');
+      const receipt = resume?.receipt;
+      const attempt = resume?.attempts[0];
       expect(receipt).toMatchObject({ kind: 'chat', delivery: 'started', chatId });
+      if (!resume || !receipt || !attempt) throw new Error('Missing confirmed workflow resume');
+      const settledLink = { operationId: resume.id, attempt: attempt.number, chatId, attemptCount: 1 } satisfies SidebarAttemptLink;
+      const activeLink = { ...settledLink, active: true };
+      const held = await contactOf();
+      expect(held.links).toEqual([activeLink]);
+      expect(held.entry).toMatchObject(unowned);
+      expect(held.entry.links).toEqual([activeLink]);
+      expect(await placementOf()).toEqual(placement);
       delivery.releaseText('Synthetic workflow delivery received.');
+      expect((await fixture.client.waitForTurnTerminal(chatId, receipt.turnId)).type).toBe('agent-run-finished');
       await post('/runs/decide', {
         runId: run.runId, operationId: awaiting.pending[0].operationId, requestId: crypto.randomUUID(), choice: 'yes', fields: {},
       });
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
       expect(done.result).toEqual({ listed: chatId, limit: 10, chat_id: chatId, count: 1, status: 'started' });
       expect(done.budget.launchesUsed).toBe(1);
+      const settled = await waitForStableState('the contacted chat link to settle', contactOf,
+        contact => contact.links.every(link => link.active !== true),
+        { timeoutMs: 30_000, intervalMs: 50 });
+      expect(settled.links).toEqual([settledLink]);
+      expect(settled.entry).toMatchObject(unowned);
+      expect(settled.entry.links).toEqual([settledLink]);
+      expect(await placementOf()).toEqual(placement);
       await post('/runs/delete', {
         runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
       });
-      expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
+      const remaining = (await fixture.client.listChats()).sessions;
+      expect(remaining.map(chat => chat.id)).toContain(chatId);
+      expect(remaining.find(chat => chat.id === chatId)).toMatchObject(placement);
+      expect((await fixture.client.get<WorkflowSidebarResponse>(sidebarPath)).runs).toEqual([]);
       expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText === 'Synthetic workflow delivery.')).toHaveLength(1);
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');
@@ -544,6 +581,58 @@ workflow(name="Guided review", run=run)`);
       expect(claudeModelInputText(env.model.requests().at(-1)!)).toContain('Focus on coverage.');
       env.model.assertSettled();
     }, { serverEnvironment: env.serverEnvironment });
+  } finally {
+    held.release();
+    env.dispose();
+  }
+}, 120_000);
+
+test('a default workflow resume of an active turn is refused without steering or a receipt', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  const answer = 'UNSTEERED_ANSWER';
+  const held = env.model.scriptHeldTurn([claudeText(answer)]);
+  try {
+    await withIntegrationFixture('workflow-busy-default-resume', async fixture => {
+      const { client } = fixture;
+      const intent: WorkflowPreviewRequest = {
+        source: await saveWorkflowSource(client, singleFileWorkflowBundle(`async def run(wf, inputs):
+    original = await wf.start_chat("Prepare a synthetic review.")
+    return await wf.resume_chat(original["chat_id"], "Focus on coverage.")
+workflow(name="Busy review", run=run)`)), inputs: {}, budget: { maxLaunches: 2 },
+        target: { executorId: client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const base = '/api/v1/workflows';
+      const preview = await client.post<WorkflowPreviewResponse>(base + '/preview', intent);
+      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+      const { run } = await client.post<WorkflowRunResponse>(base + '/runs', {
+        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
+      });
+      const request = await withTimeout(held.requested, 20_000, () => 'Initial review never started');
+      const refused = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'needs-attention');
+      expect(refused.trace.map(op => op.kind)).toEqual(['start-agent', 'resume_agent']);
+      const receipt = refused.trace[0]?.receipt;
+      const resume = refused.trace[1];
+      if (!receipt) throw new Error('Missing confirmed review receipt');
+      expect(resume).toMatchObject({ status: 'failed', attempts: [{ status: 'failed', reason: expect.stringMatching(/busy/u) }] });
+      expect(resume?.attempts).toHaveLength(1);
+      expect(resume?.receipt).toBeUndefined();
+      expect(resume?.turn).toBeUndefined();
+      expect(refused.result).toBeUndefined();
+      const heldInputs = userContents((await client.getMessages(receipt.chatId)).messages);
+      expect(heldInputs).toEqual([expect.stringContaining('Prepare a synthetic review.')]);
+      held.release();
+      expect((await client.waitForTurnTerminal(receipt.chatId, receipt.turnId)).type).toBe('agent-run-finished');
+      const afterSettle = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'needs-attention');
+      expect(afterSettle.result).toBeUndefined();
+      expect(afterSettle.trace[1]?.status).toBe('failed');
+      expect(afterSettle.trace[1]?.receipt).toBeUndefined();
+      const { messages } = await client.getMessages(receipt.chatId);
+      expect(userContents(messages)).toEqual(heldInputs);
+      expect(assistantContents(messages)).toEqual([answer]);
+      expect(claudeModelInputText(request)).not.toContain('Focus on coverage.');
+      expect(env.model.requests()).toHaveLength(1);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     held.release();
     env.dispose();

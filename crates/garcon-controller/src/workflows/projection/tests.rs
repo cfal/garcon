@@ -338,6 +338,7 @@ fn sidebar_link(run_id: &str, sequence: u32, chat_id: &str) -> SidebarLink {
         attempt: 1,
         chat_id: chat_id.into(),
         attempt_count: 2,
+        active: false,
     }
 }
 
@@ -486,12 +487,14 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
                 attempt: 2,
                 chat_id: SIDEBAR_CHAT_A.into(),
                 attempt_count: 3,
+                active: true,
             },
             SidebarLink {
                 operation_id: operation_id(SIDEBAR_RUN_A, &[], 2),
                 attempt: 1,
                 chat_id: SIDEBAR_CHAT_B.into(),
                 attempt_count: 1,
+                active: false,
             },
         ],
     );
@@ -556,6 +559,8 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
     assert_eq!(first.links[0].attempt, 2);
     assert_eq!(first.links[0].chat_id, SIDEBAR_CHAT_A);
     assert_eq!(first.links[0].attempt_count, 3);
+    assert!(first.links[0].active);
+    assert!(!first.links[1].active);
     let second = &response.runs[1];
     assert_eq!(second.status, WorkflowRunStatus::Running);
     assert_eq!(second.attention.running, 1);
@@ -596,7 +601,8 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
                             "operationId": operation_id(SIDEBAR_RUN_A, &[], 1),
                             "attempt": 2,
                             "chatId": SIDEBAR_CHAT_A,
-                            "attemptCount": 3
+                            "attemptCount": 3,
+                            "active": true
                         },
                         {
                             "operationId": operation_id(SIDEBAR_RUN_A, &[], 2),
@@ -688,6 +694,7 @@ fn sidebar_projection_rejects_invalid_snapshots() {
         attempt: 1,
         chat_id: SIDEBAR_CHAT_B.into(),
         attempt_count: 2,
+        active: false,
     });
     assert_invalid(
         sidebar_snapshot(duplicate_tuple),

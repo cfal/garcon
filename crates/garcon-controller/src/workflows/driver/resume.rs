@@ -9,7 +9,9 @@ use super::{
 use garcon_base::interactive_deadline::interactive_deadline;
 use garcon_contract::{
     chat_id::ChatId,
-    workflows::{WorkflowData, WorkflowDelivery, WorkflowSettings, WorkflowTurnKind},
+    workflows::{
+        WorkflowData, WorkflowDelivery, WorkflowOperationKind, WorkflowSettings, WorkflowTurnKind,
+    },
 };
 use garcon_execution::{
     managed_operation::{ManagedDispatchError, ManagedTurnKey},
@@ -210,16 +212,6 @@ impl WorkflowDriver {
                 return;
             }
         };
-        if settings.provider_revision.is_some()
-            && let Err(error) = self
-                .deps
-                .journal
-                .save_settings(attempt.clone(), settings.clone())
-                .await
-        {
-            reject(&error.message).await;
-            return;
-        }
         let approved_bypass = settings
             .permission_mode
             .is_some_and(|mode| mode.is_bypass());
@@ -232,11 +224,22 @@ impl WorkflowDriver {
                 .ok()
                 .flatten();
             if !resume_bypass_allowed(run.scheduled, owned.as_ref(), &settings) {
+                if settings.provider_revision.is_some()
+                    && let Err(error) = self.deps.journal.save_settings(attempt, settings).await
+                {
+                    reject(&error.message).await;
+                    return;
+                }
                 reject("The run has no bypass approval for this chat and destination.").await;
                 return;
             }
         }
-        if let Err(error) = self.deps.journal.reserve_turn(attempt.clone()).await {
+        if let Err(error) = self
+            .deps
+            .journal
+            .prepare_resume(attempt.clone(), settings)
+            .await
+        {
             reject(&error.message).await;
             return;
         }
@@ -269,8 +272,9 @@ impl WorkflowDriver {
             reject("The selected chat changed before resume.").await;
             return;
         }
-        let allow_steer = !policy.idle_only && data.get("allow_steer") == Some(&Value::Bool(true));
+        let allow_steer = !policy.idle_only && candidate.kind.allows_steering(data);
         let request = ResumeRequest {
+            script_profile: run.script_profile,
             chat_id: chat_id.clone(),
             turn_id: turn_id.clone(),
             prompt,
@@ -338,8 +342,8 @@ impl WorkflowDriver {
                 delivery,
                 kind: WorkflowTurnKind::Chat,
                 events: accepted.events,
-                blocking: data.get("blocking") == Some(&Value::Bool(true)),
-                check: data.get("check") != Some(&Value::Bool(false)),
+                blocking: candidate.kind.blocks_on_turn(data),
+                check: WorkflowOperationKind::checks_turn(data),
             },
         )
         .await;

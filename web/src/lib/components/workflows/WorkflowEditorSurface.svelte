@@ -12,11 +12,9 @@
 	import WorkflowSimulationPanel from './WorkflowSimulationPanel.svelte';
 	import WorkflowSourceEditor from './WorkflowSourceEditor.svelte';
 	import WorkflowSourceTools from './WorkflowSourceTools.svelte';
-	import { retainedLayoutWidth } from './workflow-layout-width.js';
 	import { createWorkflowRenderer } from './workflow-surface-renderer.svelte.js';
 	import './workflows.css';
 
-	const WIDE_SIMULATION_PX = 640;
 	const EDITOR_PANES = ['source', 'simulation'] as const satisfies readonly WorkflowEditorPane[];
 	const TAB_CLASS =
 		'flex h-11 min-w-0 flex-1 items-center justify-center border-b-2 border-transparent px-4 text-sm font-medium text-muted-foreground transition-colors hover:bg-muted/50 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring data-[state=active]:border-primary data-[state=active]:font-semibold data-[state=active]:text-foreground';
@@ -37,8 +35,6 @@
 	const workflows = getWorkflowWorkspace();
 	const host = createWorkflowRenderer(() => visible);
 	const session = $derived(workflows.draft(draftId));
-	let width = $state(0);
-	const stacked = $derived(presentation === 'mobile' || width < WIDE_SIMULATION_PX);
 	const traceId = $derived(`workflow-${presentation}-${draftId}`);
 
 	function showSourceRef(ref: WorkflowSourceRef): void {
@@ -73,7 +69,7 @@
 		session={draft}
 		{visible}
 		{traceId}
-		{stacked}
+		forceStacked={presentation === 'mobile'}
 		onShowSource={showSourceRef}
 	/>
 {/snippet}
@@ -81,7 +77,6 @@
 <div
 	class="flex h-full min-h-0 flex-col bg-background"
 	style:display={visible ? undefined : 'none'}
-	{@attach retainedLayoutWidth((next) => (width = next))}
 	data-workflow-editor-surface={surfaceId}
 >
 	{#if !workflows.ownerReady}

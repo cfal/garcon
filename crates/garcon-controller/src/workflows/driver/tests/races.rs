@@ -27,6 +27,9 @@ fn stop_after_the_claim_and_before_dispatch_issues_no_effect() {
             .await;
         settle_quietly().await;
         assert_eq!(harness.managed.count(), 0);
+        let registry = &harness.driver.deps.registry;
+        let child = FIRST_CHILD.to_string();
+        assert!(registry.id_in_use(&child));
         let claimed = harness.stop().await;
         assert_eq!(claimed.len(), 1);
         harness.driver.cancel_run(RUN, claimed).await;
@@ -46,6 +49,34 @@ fn stop_after_the_claim_and_before_dispatch_issues_no_effect() {
         assert_eq!(harness.managed.count(), 0);
         assert!(harness.managed.stops().is_empty());
         assert_eq!(harness.run().await.summary.status, RunStatus::Stopped);
+        assert!(!registry.id_in_use(&child));
+        harness.close().await;
+    });
+}
+
+#[test]
+fn a_reserved_child_id_prevents_claim_and_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness.start(ONE_AGENT, 2).await;
+        let _reservation = harness
+            .driver
+            .deps
+            .registry
+            .reserve_workflow_child(chat_id_from_epoch_microseconds(FIRST_CHILD).unwrap(), RUN)
+            .unwrap();
+        harness.driver.wake(RUN);
+        harness
+            .until_operations("the committed intent", |ops| ops.len() == 1)
+            .await;
+        until("the idle driver", || {
+            let driver = harness.driver.state.borrow();
+            driver.passes.is_empty() && driver.attempts.is_empty()
+        })
+        .await;
+        assert!(harness.attempts().await.is_empty());
+        assert_eq!(harness.run().await.summary.budget.launches_used, 0);
+        assert_eq!(harness.managed.count(), 0);
         harness.close().await;
     });
 }
@@ -524,9 +555,7 @@ workflow(name="Siblings", run=run)
         let interrupt = harness.managed.hold_first_stop();
         let programs = Rc::new(ProgramValidator::new(Arc::new(FixedProgramEvaluator)));
         let service = WorkflowRunService {
-            registry: garcon_chats::store::ChatRegistry::open(harness.dir.path())
-                .await
-                .unwrap(),
+            registry: harness.driver.deps.registry.clone(),
             settings: garcon_stores::settings::SettingsStore::open(
                 harness.dir.path(),
                 Default::default(),

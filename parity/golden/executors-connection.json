@@ -648,12 +648,6 @@
                 "type": "index"
               },
               {
-                "name": "workflow_runs_sidebar_terminal",
-                "sql": "CREATE INDEX workflow_runs_sidebar_terminal ON workflow_runs(updated_at DESC, id ASC)\nWHERE archived = 0 AND status IN ('completed','failed','stopped','abandoned')",
-                "table": "workflow_runs",
-                "type": "index"
-              },
-              {
                 "name": "workflow_history",
                 "sql": "CREATE INDEX workflow_history ON workflow_runs(updated_at DESC,id ASC)",
                 "table": "workflow_runs",

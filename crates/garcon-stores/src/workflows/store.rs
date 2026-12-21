@@ -214,7 +214,12 @@ impl WorkflowStore {
             None
         } else {
             if let Some(id) = run_id {
-                files::project(&tx, id)?;
+                let references = changes
+                    .references
+                    .iter()
+                    .rfind(|(run_id, _)| run_id == id)
+                    .and_then(|(_, targets)| targets.as_ref());
+                files::project(&tx, id, references)?;
             }
             tx.execute(
                 "UPDATE workflow_meta SET revision = revision + 1 WHERE singleton = 1",
@@ -576,7 +581,7 @@ fn require_empty_database(database: &Connection) -> FaultResult<()> {
 }
 
 fn require_versioned_database(database: &Connection) -> FaultResult<()> {
-    require_schema(database, WORKFLOW_SCHEMA)?;
+    require_schema(database, Schema::Main)?;
     require_integrity(database)?;
     require_valid_summaries(database)?;
     require_valid_meta(database)
@@ -613,16 +618,25 @@ fn initialize_database(database: &Connection) -> FaultResult<()> {
         "INSERT INTO workflow_meta (singleton, store_id, revision) VALUES (1, ?, 0)",
         [uuid::Uuid::new_v4().to_string()],
     )?;
-    require_schema(&tx, WORKFLOW_SCHEMA)?;
+    require_schema(&tx, Schema::Main)?;
     require_integrity(&tx)?;
     tx.commit()?;
     Ok(())
 }
 
-fn require_schema(database: &Connection, schema: &[&str]) -> FaultResult<()> {
-    let mut statement = database.prepare(
-        "SELECT sql FROM sqlite_schema WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL",
-    )?;
+enum Schema {
+    Main,
+    Execution,
+}
+
+fn require_schema(database: &Connection, target: Schema) -> FaultResult<()> {
+    let (table, schema) = match target {
+        Schema::Main => ("main.sqlite_schema", WORKFLOW_SCHEMA),
+        Schema::Execution => ("execution.sqlite_schema", super::schema::JOURNAL_SCHEMA),
+    };
+    let mut statement = database.prepare(&format!(
+        "SELECT sql FROM {table} WHERE name NOT GLOB 'sqlite_*' AND sql IS NOT NULL",
+    ))?;
     let mut actual: Vec<String> = statement
         .query_map([], |row| row.get(0))?
         .collect::<rusqlite::Result<_>>()?;

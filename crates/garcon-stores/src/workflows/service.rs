@@ -597,17 +597,6 @@ impl WorkflowJournal {
             .await
     }
 
-    pub async fn sidebar_runs(
-        &self,
-        signal: &CancellationToken,
-    ) -> WorkflowResult<SidebarSnapshot> {
-        let worker_signal = signal.clone();
-        self.read_cancellable(signal, move |db, cache| {
-            sidebar::cached_sidebar_runs(db, &worker_signal, cache)
-        })
-        .await
-    }
-
     pub async fn events(
         &self,
         run_id: String,
@@ -1070,19 +1059,6 @@ impl WorkflowJournal {
         let worker_signal = signal.clone();
         self.read_cancellable(signal, move |db, cache| {
             sidebar::history_page(db, &worker_signal, cache, offset)
-        })
-        .await
-    }
-
-    pub async fn run_chat_ids(&self, run_id: String) -> WorkflowResult<Vec<String>> {
-        self.read_run(run_id.clone(), move |db| {
-            super::store::rows(
-                db,
-                "SELECT DISTINCT chat_id FROM workflow_attempts
-             WHERE run_id=? AND chat_confirmed=1 AND chat_id IS NOT NULL ORDER BY chat_id",
-                [run_id],
-                |row| row.get(0),
-            )
         })
         .await
     }

@@ -74,7 +74,8 @@ mod signals;
 mod timers;
 mod workspace;
 
-const RUN: &str = "run-1";
+const RUN: &str = "1700000000000000";
+const FIRST_CHILD: u64 = 1_700_000_000_000_001;
 const EXECUTOR: &str = "local";
 const WAIT_STEP: Duration = Duration::from_millis(5);
 const WAIT_STEPS: usize = 2_000;
@@ -892,6 +893,7 @@ async fn open_journal(dir: &Path) -> (Rc<WorkflowJournal>, OpenedJournal) {
 }
 
 fn compose(
+    registry: Rc<garcon_chats::store::ChatRegistry>,
     journal: &Rc<WorkflowJournal>,
     budget: Option<EvaluationBudget>,
     clock: Rc<ManualClock>,
@@ -920,7 +922,7 @@ fn compose(
         ..Default::default()
     });
     let allocation_fails = Rc::new(Cell::new(false));
-    let next_chat = Rc::new(Cell::new(1_700_000_000_000_001u64));
+    let next_chat = Rc::new(Cell::new(FIRST_CHILD));
     let next_id = Rc::new(Cell::new(0u64));
     let deps = DriverDeps {
         journal: journal.clone(),
@@ -928,7 +930,7 @@ fn compose(
         workspace: workspace.clone(),
         managed: managed.clone(),
         admission: admission.clone(),
-        registry: None,
+        registry,
         allocate_chat_id: Rc::new({
             let allocation_fails = allocation_fails.clone();
             move || -> Result<ChatId, AllocationError> {
@@ -972,14 +974,29 @@ impl Harness {
     async fn open_with(budget: Option<EvaluationBudget>) -> Self {
         let dir = tempfile::tempdir().expect("temporary workspace");
         let (journal, _) = open_journal(dir.path()).await;
-        Self::composed(dir, journal, budget)
+        Self::composed(dir, journal, budget).await
     }
 
-    fn composed(
+    async fn composed(
         dir: tempfile::TempDir,
         journal: Rc<WorkflowJournal>,
         budget: Option<EvaluationBudget>,
     ) -> Self {
+        let registry = garcon_chats::store::ChatRegistry::open(dir.path())
+            .await
+            .unwrap();
+        registry
+            .register_workflow_run(
+                ChatId::parse_str(RUN).unwrap(),
+                garcon_chats::registry_contracts::WorkflowRunEntry {
+                    definition_id: "example".into(),
+                    project_path: "/synthetic/project".into(),
+                    executor_id: EXECUTOR.into(),
+                    title: "Example".into(),
+                },
+            )
+            .await
+            .unwrap();
         let clock = Rc::new(ManualClock::new(START_MS));
         let Composed {
             driver,
@@ -987,7 +1004,7 @@ impl Harness {
             admission,
             allocation_fails,
             workspace,
-        } = compose(&journal, budget, clock.clone());
+        } = compose(registry, &journal, budget, clock.clone());
         Self {
             dir,
             journal,
@@ -1004,7 +1021,7 @@ impl Harness {
         self.driver.drain().await;
         self.journal.close().await;
         let (journal, opened) = open_journal(self.dir.path()).await;
-        (Self::composed(self.dir, journal, None), opened)
+        (Self::composed(self.dir, journal, None).await, opened)
     }
 
     async fn close(self) {

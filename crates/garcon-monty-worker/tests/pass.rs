@@ -1844,19 +1844,80 @@ fn workflow_stub_matches_direct_calls() {
 
     let stub = include_str!("../../../docs/garcon_workflow.pyi");
     let module = ruff_python_parser::parse_module(stub).unwrap();
-    let class = module
-        .syntax()
-        .body
+    fn class_body<'a>(body: &'a [Stmt], name: &str) -> &'a [Stmt] {
+        body.iter()
+            .find_map(|stmt| match stmt {
+                Stmt::ClassDef(c) if c.name.as_str() == name => Some(&c.body[..]),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("missing {name}"))
+    }
+
+    let body = &module.syntax().body;
+    let text = |expr: &ruff_python_ast::Expr| &stub[expr.start().to_usize()..expr.end().to_usize()];
+    let runtime = ruff_python_parser::parse_module(include_str!("../src/workflow.py")).unwrap();
+    let tickets = class_body(&runtime.syntax().body, "_g_tickets")
         .iter()
-        .find_map(|stmt| match stmt {
-            Stmt::ClassDef(c) if c.name.as_str() == "Workflow" => Some(c),
+        .filter_map(|stmt| match stmt {
+            Stmt::FunctionDef(f) if f.is_async => Some(f.name.as_str()),
             _ => None,
         })
-        .unwrap();
-    let text = |expr: &ruff_python_ast::Expr| &stub[expr.start().to_usize()..expr.end().to_usize()];
+        .collect::<BTreeSet<_>>();
+    let option_types = body
+        .iter()
+        .filter_map(|stmt| match stmt {
+            Stmt::ClassDef(c)
+                if c.name.as_str().starts_with("Ticket")
+                    && c.name.as_str().ends_with("Options") =>
+            {
+                Some(c.name.as_str())
+            }
+            _ => None,
+        })
+        .collect::<BTreeSet<_>>();
+    let mut positional = BTreeSet::new();
+    let mut keywords = BTreeSet::new();
+    for stmt in class_body(body, "_Tickets") {
+        let Stmt::FunctionDef(f) = stmt else { continue };
+        let name = f.name.as_str();
+        let args = &f.parameters;
+        assert!(
+            f.is_async
+                && matches!(&f.decorator_list[..], [d] if text(&d.expression) == "overload")
+                && args.posonlyargs.is_empty()
+                && args.vararg.is_none()
+                && args.kwonlyargs.is_empty(),
+            "{name}"
+        );
+        let result = text(f.returns.as_deref().unwrap());
+        match (&args.args[..], args.kwarg.as_ref()) {
+            ([_, options], None) => {
+                let ty = text(options.parameter.annotation.as_deref().unwrap());
+                assert!(
+                    options.default.is_none() && option_types.contains(ty),
+                    "{name}"
+                );
+                positional.insert((name, format!("Unpack[{ty}]"), result));
+            }
+            ([_], Some(options)) => {
+                let ty = text(options.annotation.as_deref().unwrap());
+                keywords.insert((name, ty.to_owned(), result));
+            }
+            _ => panic!("unexpected ticket arguments for {name}"),
+        }
+    }
+    assert_eq!(positional, keywords);
+    assert_eq!(
+        positional
+            .iter()
+            .map(|entry| entry.0)
+            .collect::<BTreeSet<_>>(),
+        tickets
+    );
+
     let mut methods = BTreeSet::new();
     let mut signatures = BTreeSet::new();
-    for stmt in &class.body {
+    for stmt in class_body(body, "Workflow") {
         let Stmt::FunctionDef(f) = stmt else { continue };
         let name = f.name.as_str();
         methods.insert(name);
@@ -1883,7 +1944,11 @@ fn workflow_stub_matches_direct_calls() {
                 assert!(optional(key, "bool"), "{name}.{key}");
             }
         }
-        if resume || name.starts_with("start_chat") || name.starts_with("run_shell") {
+        if name == "ask"
+            || resume
+            || name.starts_with("start_chat")
+            || name.starts_with("run_shell")
+        {
             assert!(optional("data", "dict[str, Value]"), "{name}.data");
         }
         if name.starts_with("start_chat") || name.starts_with("run_shell") {

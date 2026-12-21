@@ -292,12 +292,14 @@ fn sidebar_link_view(link: SidebarLink) -> SidebarAttemptLink {
         attempt,
         chat_id,
         attempt_count,
+        active,
     } = link;
     SidebarAttemptLink {
         operation_id,
         attempt,
         chat_id,
         attempt_count,
+        active,
     }
 }
 

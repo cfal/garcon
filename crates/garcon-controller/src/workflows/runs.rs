@@ -226,7 +226,10 @@ fn receipt(request: &WorkflowRequest, request_id: &str, intent_digest: String) -
 }
 
 pub(super) fn run_only_kind(action: &WorkflowAction) -> Option<WorkflowOperationKind> {
-    if action.settings.dynamic_model || action.settings.dynamic_project {
+    if action.settings.dynamic_model
+        || action.settings.dynamic_project
+        || !action.signals.is_empty()
+    {
         return None;
     }
     match action.kind {
@@ -1153,7 +1156,7 @@ impl WorkflowRuns for WorkflowRunService {
             .ok_or_else(|| invalid("The action is not declared by this run."))?;
         let kind = run_only_kind(action).ok_or_else(|| {
             invalid(
-                "A run-only operation needs a fixed target and a literal prompt or Shell command.",
+                "A run-only operation needs a fixed target and a literal prompt or Shell command, and cannot be a signal producer.",
             )
         })?;
         verified_snapshot_plan(self.launch.as_ref(), &detail.snapshot).await?;

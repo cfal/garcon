@@ -1,4 +1,4 @@
-use garcon_contract::{command_output::CommandCapture, workflows::WorkflowOperationKind};
+use garcon_contract::workflows::WorkflowOperationKind;
 use garcon_execution::managed_operation::{
     ManagedTurnEvidence, ManagedTurnKey, ManagedUnknownReason,
 };
@@ -6,7 +6,7 @@ use garcon_stores::workflows::{
     limits::MAX_PAYLOAD_BYTES,
     records::{AttemptOutcome, CheckpointCapture, Settlement},
 };
-use garcon_workflows::SuccessfulOutput;
+use garcon_workflows::bounded_agent_result;
 
 pub(super) fn capture(
     executor_id: &str,
@@ -47,29 +47,18 @@ pub(super) fn attempt_outcome(
             let Some(capture) = capture(executor_id, key, checkpoint) else {
                 return unknown("The settled checkpoint does not match the reserved turn.");
             };
-            let output = SuccessfulOutput::AgentWithChat {
-                text: &text,
-                chat_id: key.chat_id.as_str(),
-            };
-            let mut outcome = success(output, Some(capture));
-            if let AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded { result, .. },
-            } = &mut outcome
-            {
-                result["turn_id"] = key.turn_id.clone().into();
+            let mut result =
+                match bounded_agent_result(&text, key.chat_id.as_str(), MAX_PAYLOAD_BYTES) {
+                    Ok(result) => result,
+                    Err(reason) => return unknown(reason),
+                };
+            result["turn_id"] = key.turn_id.clone().into();
+            AttemptOutcome::Settled {
+                settlement: Settlement::Succeeded {
+                    result,
+                    checkpoint: Some(capture),
+                },
             }
-            outcome
-        }
-        ManagedTurnEvidence::CommandSettled { outcome } if kind == WorkflowOperationKind::Shell => {
-            if outcome.signal.is_some() || outcome.exit_code.is_some_and(|code| code != 0) {
-                return failed("The command ended unsuccessfully.");
-            }
-            if outcome.exit_code != Some(0) || outcome.capture != CommandCapture::Complete {
-                return unknown(
-                    "The command has no confirmed successful exit with complete output.",
-                );
-            }
-            success(SuccessfulOutput::Shell(&outcome.stdout), None)
         }
         ManagedTurnEvidence::Failed { .. } => {
             failed("The owning executor confirmed failure of the reserved turn.")
@@ -116,15 +105,6 @@ pub(super) fn unknown_reason(reason: ManagedUnknownReason) -> &'static str {
     }
 }
 
-fn success(output: SuccessfulOutput<'_>, checkpoint: Option<CheckpointCapture>) -> AttemptOutcome {
-    match output.bounded_result(MAX_PAYLOAD_BYTES) {
-        Ok(result) => AttemptOutcome::Settled {
-            settlement: Settlement::Succeeded { result, checkpoint },
-        },
-        Err(reason) => unknown(reason),
-    }
-}
-
 fn failed(message: &str) -> AttemptOutcome {
     AttemptOutcome::Settled {
         settlement: Settlement::Failed {
@@ -141,7 +121,7 @@ fn unknown(message: &str) -> AttemptOutcome {
 
 #[cfg(test)]
 mod tests {
-    use garcon_contract::chat_id::ChatId;
+    use garcon_contract::{chat_id::ChatId, command_output::CommandCapture};
     use garcon_execution::managed_operation::{ManagedCheckpoint, ManagedCommandOutcome};
 
     use super::*;
@@ -192,45 +172,21 @@ mod tests {
     }
 
     #[test]
-    fn an_incomplete_or_unknown_command_is_not_a_retryable_failure() {
-        let shell = |exit_code, capture| {
-            attempt_outcome(
-                "worker",
-                &turn("turn"),
-                WorkflowOperationKind::Shell,
-                ManagedTurnEvidence::CommandSettled {
-                    outcome: ManagedCommandOutcome {
-                        exit_code,
-                        capture,
-                        signal: None,
-                        stdout: String::new(),
-                        stderr: String::new(),
-                    },
+    fn command_evidence_cannot_settle_a_managed_agent_or_fork() {
+        for kind in [WorkflowOperationKind::Agent, WorkflowOperationKind::Fork] {
+            let evidence = ManagedTurnEvidence::CommandSettled {
+                outcome: ManagedCommandOutcome {
+                    exit_code: Some(0),
+                    capture: CommandCapture::Complete,
+                    signal: None,
+                    stdout: String::new(),
+                    stderr: String::new(),
                 },
-            )
-        };
-        assert!(matches!(
-            shell(Some(0), CommandCapture::Truncated),
-            AttemptOutcome::Unknown { .. }
-        ));
-        assert!(matches!(
-            shell(None, CommandCapture::Complete),
-            AttemptOutcome::Unknown { .. }
-        ));
-        assert!(matches!(
-            shell(Some(1), CommandCapture::Complete),
-            AttemptOutcome::Settled {
-                settlement: Settlement::Failed { .. }
-            }
-        ));
-        assert!(matches!(
-            shell(Some(0), CommandCapture::Complete),
-            AttemptOutcome::Settled {
-                settlement: Settlement::Succeeded {
-                    checkpoint: None,
-                    ..
-                }
-            }
-        ));
+            };
+            assert!(matches!(
+                attempt_outcome("worker", &turn("turn"), kind, evidence),
+                AttemptOutcome::Unknown { .. }
+            ));
+        }
     }
 }

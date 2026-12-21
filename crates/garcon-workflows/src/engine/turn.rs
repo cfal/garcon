@@ -29,11 +29,10 @@ impl Engine {
             || turn.trim().is_empty()
             || (resume && op.request.data.get("chat_id").and_then(Value::as_str) != Some(chat))
             || (delivery == WorkflowDelivery::Steered
-                && (!resume
+                && (!op.request.kind.allows_steering(&op.request.data)
                     || op.turn.as_ref().is_some_and(|previous| {
                         previous.result.delivery() == WorkflowDelivery::Started
-                    })
-                    || op.request.data.get("allow_steer") != Some(&Value::Bool(true))))
+                    })))
             || entry
                 .agent_chat_id
                 .as_ref()
@@ -123,7 +122,7 @@ impl Engine {
                 result.delivery(),
             )?;
         }
-        if status == WorkflowTurnStatus::Running && data.get("wait") != Some(&Value::Bool(false)) {
+        if status == WorkflowTurnStatus::Running && WorkflowOperationKind::waits_for_turn(data) {
             return Err(invalid());
         }
         let point = match &result {
@@ -135,7 +134,7 @@ impl Engine {
         {
             return Err(invalid());
         }
-        let checked = data.get("check") != Some(&Value::Bool(false));
+        let checked = WorkflowOperationKind::checks_turn(data);
         let mut value = crate::records::python(json!(result));
         let id = op.id.clone();
         if let Some(past) = self

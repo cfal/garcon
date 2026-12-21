@@ -761,23 +761,6 @@ fn claim_attempt(
     Ok(Some(number))
 }
 
-pub(crate) fn claim_read(
-    db: &Connection,
-    run_id: &str,
-    operation_id: &str,
-    now: &str,
-) -> FaultResult<u32> {
-    run_state(db, run_id)?.require_admitting()?;
-    let operation = operation_state(db, run_id, operation_id)?;
-    if operation.kind != WorkflowOperationKind::GetTurn {
-        return Err(invalid(
-            "Only a turn read can be claimed without a launch reservation.",
-        ));
-    }
-    claim_attempt(db, run_id, operation_id, &operation, None, now)?
-        .ok_or_else(|| invalid("A turn read cannot consume launch budget."))
-}
-
 pub(crate) fn claim(
     db: &Connection,
     changes: &mut Changes,

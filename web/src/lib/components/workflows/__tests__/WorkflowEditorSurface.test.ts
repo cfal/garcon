@@ -438,6 +438,38 @@ describe('WorkflowEditorSurface authoring layout', () => {
 		return rendered.container.querySelector<HTMLElement>('[data-workflow-simulation]')!;
 	}
 
+	const simulationLayouts = {
+		stacked: {
+			layout: 'stacked',
+			column: true,
+			boardStacked: true,
+			boardFlex: '',
+			controlsTopBorder: true,
+			splitter: false,
+		},
+		split: {
+			layout: 'split',
+			column: false,
+			boardStacked: false,
+			boardFlex: '0 1 50%',
+			controlsTopBorder: false,
+			splitter: true,
+		},
+	} as const;
+
+	function simulationLayout(simulation: HTMLElement) {
+		const board = simulation.querySelector<HTMLElement>('[data-workflow-simulation-graph]')!;
+		const controls = simulation.querySelector<HTMLElement>('[data-workflow-simulation-controls]')!;
+		return {
+			layout: simulation.dataset.workflowSimulationLayout,
+			column: simulation.classList.contains('flex-col'),
+			boardStacked: board.classList.contains('simulation-board-stacked'),
+			boardFlex: board.style.flex,
+			controlsTopBorder: controls.classList.contains('border-t'),
+			splitter: screen.queryByRole('separator', { name: 'Resize graph and scenario' }) !== null,
+		};
+	}
+
 	it('offers Editor and Simulate as tabs and swaps the visible pane', async () => {
 		const workflows = workspace();
 		const draft = workflows.createDraft();
@@ -534,6 +566,20 @@ describe('WorkflowEditorSurface authoring layout', () => {
 		expect(
 			simulation.querySelector('[data-workflow-simulation-controls] [data-workflow-scenario]'),
 		).not.toBeNull();
+		workflows.destroy();
+	});
+
+	it('stacks the whole simulation pane when only the pane is narrower than the split minimum', async () => {
+		vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockImplementation(function (
+			this: HTMLElement,
+		) {
+			return this.hasAttribute('data-workflow-editor-surface') ? 1100 : 500;
+		});
+		const workflows = workspace(undefined, undefined, resolving);
+		const draft = workflows.createDraft();
+		const rendered = await openEditor(workflows, draft, { presentation: 'window-main' });
+		const simulation = await showSimulation(rendered, draft);
+		expect(simulationLayout(simulation)).toEqual(simulationLayouts.stacked);
 		workflows.destroy();
 	});
 

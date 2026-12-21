@@ -1,3 +1,4 @@
+import { isTerminalRunStatus } from './workflow-run-status.js';
 import { stableJsonStringify, type JsonObject } from '$shared/json';
 import type {
 	WorkflowAbandonRequest,
@@ -15,7 +16,6 @@ import type {
 	WorkflowRunCommand,
 	WorkflowRunDetail,
 	WorkflowRunResponse,
-	WorkflowRunStatus,
 	WorkflowSourceRef,
 	WorkflowSettings,
 	WorkflowTraceOperation,
@@ -100,17 +100,6 @@ export interface WorkflowRunApi {
 	archive(request: WorkflowRunCommand): Promise<WorkflowRunResponse>;
 	previewBudget(request: WorkflowBudgetPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse>;
 	extendBudget(request: WorkflowExtendBudgetRequest): Promise<WorkflowRunResponse>;
-}
-
-const TERMINAL_RUN_STATUSES = new Set<WorkflowRunStatus>([
-	'completed',
-	'failed',
-	'stopped',
-	'abandoned',
-]);
-
-export function isTerminalRunStatus(status: WorkflowRunStatus): boolean {
-	return TERMINAL_RUN_STATUSES.has(status);
 }
 
 export function parseRunViewSnapshot(value: unknown): WorkflowRunViewSnapshot | null {

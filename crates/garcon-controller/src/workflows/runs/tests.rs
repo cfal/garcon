@@ -31,6 +31,8 @@ use crate::workflows::{
     test_support::{FakeLaunchContext, FixedProgramEvaluator, RefusingManagedExecution},
 };
 
+mod run_only;
+
 struct Harness {
     service: WorkflowRunService,
     launch: Rc<FakeLaunchContext>,
@@ -80,7 +82,7 @@ impl Harness {
             admission: Rc::new(WorkspaceLaunchAdmission {
                 launch: launch.clone(),
             }),
-            registry: Some(registry.clone()),
+            registry: registry.clone(),
             allocate_chat_id: Rc::new(move || chat_ids.allocate(|_| false)),
             new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
         });

@@ -68,26 +68,55 @@ function project(query = '', options: Partial<SidebarRowModelInput> = {}, data =
 	);
 }
 describe('shared sidebar order', () => {
-	it('counts active approvals once per chat, including linked chats, and clears revoked requests', () => {
+	it('tracks pending receipt approvals with zero running attempts and ignores stale contacts', () => {
 		const active = manualRun({
-			attention: { ...run.attention, running: 2 },
-			childChatIds: ['owned', 'idle'],
-			ownedChatIds: ['owned', 'idle'],
-			links: ['owned', 'existing'].map((chatId) => ({ operationId: chatId, chatId, attempt: 1, attemptCount: 1 })),
+			childChatIds: ['owned'],
+			ownedChatIds: ['owned'],
+			links: ['owned', 'existing', 'missing', 'archived', 'settled'].map((chatId) => ({
+				operationId: chatId,
+				chatId,
+				attempt: 1,
+				attemptCount: 2,
+				active: chatId !== 'settled',
+			})),
 		});
-		const pending = { isProcessing: true, activityStatus: 'pending-user-action' } as const;
-		const approvals = (revoked: boolean) => {
-			const { allChats } = sidebarEntries([
-				chat('owned', pending),
-				chat('existing', { ...pending, activityStatus: revoked ? 'working' : 'pending-user-action' }),
-				chat('idle', { isProcessing: false, activityStatus: 'pending-user-action' }),
-				chat('other', pending),
-			], { ...snapshot, runs: [active] }, '');
-			const entry = allChats.find((item) => 'run' in item);
-			return entry?.approvals;
+		const pending = { activityStatus: 'pending-user-action' } as const;
+		const approvals = (run: WorkflowSidebarRun, revoked = false) => {
+			const { allChats } = sidebarEntries(
+				[
+					chat('owned', pending),
+					chat('existing', { activityStatus: revoked ? 'working' : 'pending-user-action' }),
+					chat('archived', { ...pending, isArchived: true }),
+					chat('settled', pending),
+				],
+				{ ...snapshot, runs: [run] },
+				'',
+			);
+			return allChats.find((item) => 'run' in item)?.approvals;
 		};
-		expect(approvals(false)).toBe(3);
-		expect(approvals(true)).toBe(2);
+		expect(approvals(active)).toBe(2);
+		expect(approvals(active, true)).toBe(1);
+		expect(approvals({ ...active, status: 'completed' })).toBe(0);
+		expect(approvals({ ...active, isArchived: true })).toBe(0);
+	});
+
+	it('preserves unlisted owned approvals only while running with truncated links', () => {
+		const active = manualRun({
+			attention: { ...run.attention, running: 1 },
+			childChatIds: ['owned', 'settled'],
+			ownedChatIds: ['owned', 'settled'],
+			links: [{ operationId: 'old', chatId: 'settled', attempt: 1, attemptCount: 1 }],
+			linksTruncated: true,
+		});
+		const chats = ['owned', 'settled', 'external'].map((id) =>
+			chat(id, { activityStatus: 'pending-user-action' }),
+		);
+		const approvals = (run: WorkflowSidebarRun) =>
+			sidebarEntries(chats, { ...snapshot, runs: [run] }, '').allChats.find((item) => 'run' in item)
+				?.approvals;
+		expect(approvals(active)).toBe(1);
+		expect(approvals({ ...active, linksTruncated: false })).toBe(0);
+		expect(approvals({ ...active, attention: run.attention })).toBe(0);
 	});
 
 	it('projects a draft and its server confirmation once per session change without fetching runs', () => {

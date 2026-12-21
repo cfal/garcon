@@ -326,7 +326,10 @@ impl SessionCommands {
             LedgerAcceptResult::Duplicate { record }
         } else {
             let reserved = match &origin {
-                DirectRunOrigin::Workflow(_, guard) => guard.reserved_turn.clone(),
+                DirectRunOrigin::Workflow(_, guard) => guard
+                    .reserved_turn
+                    .as_ref()
+                    .map(|turn| turn.turn_id.clone()),
                 _ => None,
             };
             self.accept_http_run(&input, request, payload, reserved)
@@ -345,8 +348,7 @@ impl SessionCommands {
             }
             DirectRunOrigin::Cli(check) => check()?,
             DirectRunOrigin::Workflow(_, guard) | DirectRunOrigin::ScheduledWorkflow(guard) => {
-                run.options.managed_script_origin = true;
-                run.options.workflow_control_guard = Some(guard);
+                guard.bind_run(&mut run.options);
             }
             DirectRunOrigin::Script(guard, before_dispatch) => {
                 let record = match &accepted {

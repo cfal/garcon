@@ -372,16 +372,7 @@ export class WorkflowEditorLaunchState {
 	}
 
 	#editorOriginCurrent(origin: WorkflowLaunchOrigin): boolean {
-		const { workflows } = this.source;
-		return (
-			!this.#disposed &&
-			this.source.visible() &&
-			this.source.session() === origin.session &&
-			this.source.presentation() === origin.presentation &&
-			workflows.ownerReady &&
-			workflows.ownerEpoch === origin.epoch &&
-			workflows.draft(origin.session.id) === origin.session
-		);
+		return this.#stillCurrent(origin.epoch, origin.session, origin.presentation);
 	}
 
 	#launchOriginCurrent(origin: WorkflowLaunchOrigin): boolean {

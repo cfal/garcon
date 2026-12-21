@@ -28,7 +28,7 @@ use crate::journal::{
     Subscription,
 };
 use crate::limits::{Interrupt, Limits};
-use crate::output::SuccessfulOutput;
+use crate::output::bounded_agent_result;
 
 use crate::sandbox::{Host, Request};
 use garcon_eval_protocol::{
@@ -892,7 +892,7 @@ impl Engine {
             WorkflowOperationKind::Fork => WorkflowObservationKind::Agent,
             WorkflowOperationKind::StartAgent => WorkflowObservationKind::Receipt,
             WorkflowOperationKind::ResumeAgent
-                if op.request.data.get("blocking") != Some(&Value::Bool(true)) =>
+                if !op.request.kind.blocks_on_turn(&op.request.data) =>
             {
                 WorkflowObservationKind::Receipt
             }
@@ -1149,22 +1149,18 @@ impl Engine {
                 }
 
                 let mut simulated = None;
-                let output = match (&self.domain, &entry.agent_chat_id) {
-                    (Domain::Live { .. }, Some(chat_id)) => SuccessfulOutput::AgentWithChat {
-                        text,
-                        chat_id: chat_id.as_str(),
-                    },
-                    (Domain::Simulation, None) => SuccessfulOutput::AgentWithChat {
-                        text,
-                        chat_id: simulated.insert(simulated_chat(&id, attempt)?).as_str(),
-                    },
+                let chat_id = match (&self.domain, &entry.agent_chat_id) {
+                    (Domain::Live { .. }, Some(chat_id)) => chat_id.as_str(),
+                    (Domain::Simulation, None) => {
+                        simulated.insert(simulated_chat(&id, attempt)?).as_str()
+                    }
                     _ => {
                         return Err(Rejection::observation(format!(
                             "The chat identity for {id} does not match its workflow semantics or domain."
                         )));
                     }
                 };
-                match output.bounded_result(self.limits.max_value_bytes) {
+                match bounded_agent_result(text, chat_id, self.limits.max_value_bytes) {
                     Ok(result) => {
                         self.apply_agent(index, attempt, result, entry)?;
                         if let Some(chat) = simulated {

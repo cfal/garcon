@@ -584,7 +584,7 @@ impl<'a> LaunchBatch<'a> {
             actions: vec![action],
             inputs: Default::default(),
         };
-        let plan = plan_launch(
+        let plan = resolve_plan(
             context,
             &LaunchRequest {
                 program: &program,
@@ -598,6 +598,7 @@ impl<'a> LaunchBatch<'a> {
                     max_launches: snapshot.budget.launches,
                 },
             },
+            None,
         )
         .await?;
         if plan.executor_unavailable {
@@ -625,21 +626,27 @@ impl<'a> LaunchBatch<'a> {
         Ok(target)
     }
 
+    async fn verified_plan(
+        &mut self,
+        context: &dyn LaunchContext,
+    ) -> Result<&LaunchPlan, DomainError> {
+        match &mut self.plan {
+            Some(plan) => Ok(plan),
+            slot @ None => Ok(slot.insert(verified_snapshot_plan(context, self.snapshot).await?)),
+        }
+    }
+
     async fn admitted_target(
         &mut self,
         context: &dyn LaunchContext,
         action_id: &str,
     ) -> Result<ResolvedTarget, DomainError> {
-        let plan = match &self.plan {
-            Some(plan) => plan,
-            None => self
-                .plan
-                .insert(verified_snapshot_plan(context, self.snapshot).await?),
-        };
+        let confirmed = self.snapshot.consent.bypass_confirmed;
+        let plan = self.verified_plan(context).await?;
         let action = plan
             .action(action_id)
             .ok_or_else(|| not_found("The workflow action is not declared by this run."))?;
-        if action.requires_bypass && !self.snapshot.consent.bypass_confirmed {
+        if action.requires_bypass && !confirmed {
             return Err(consent_required());
         }
         if !context.executor_ready(&action.target.executor_id) {
@@ -785,8 +792,7 @@ impl LaunchAdmission for WorkspaceLaunchAdmission {
                     .any(|scope| scope.covers_bypass(&settings));
                 if !late {
                     let previewed = if batch.snapshot.consent.bypass_confirmed {
-                        let plan =
-                            verified_snapshot_plan(self.launch.as_ref(), batch.snapshot).await?;
+                        let plan = batch.verified_plan(self.launch.as_ref()).await?;
                         plan.preview
                             .actions
                             .iter()
