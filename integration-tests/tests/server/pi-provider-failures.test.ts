@@ -118,10 +118,13 @@ describe('scripted Pi provider failures', () => {
     }, withScriptedPi());
   }, 120_000);
 
-  test.each([
-    [413, 'failed to parse request'],
-    [400, 'decoded body exceeds 50331648 bytes'],
-  ] as const)('compacts an HTTP %i overflow and continues the same turn', async (status, message) => {
+  test('compacts an HTTP 413 overflow and continues the same turn', () =>
+    expectOverflowRecovery(413, 'failed to parse request'), 120_000);
+
+  test('compacts an HTTP 400 overflow and continues the same turn', () =>
+    expectOverflowRecovery(400, 'decoded body exceeds 50331648 bytes'), 120_000);
+
+  async function expectOverflowRecovery(status: number, message: string) {
     environment?.dispose();
     environment = startScriptedPiTestEnvironment({ compaction: { keepRecentTokens: 1 } });
     const testEnvironment = environment;
@@ -175,7 +178,7 @@ describe('scripted Pi provider failures', () => {
       expect(messagesOfType((await fixture.client.getMessages(chatId)).messages, 'compaction')).toHaveLength(1);
       testEnvironment.model.assertSettled();
     }, withScriptedPi());
-  }, 120_000);
+  }
 
   test.each([
     [500, 'scripted http failure'],
