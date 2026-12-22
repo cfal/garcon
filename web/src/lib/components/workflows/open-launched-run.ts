@@ -18,7 +18,6 @@ export async function openLaunchedRun(
 	const epoch = workflows.ownerEpoch;
 	try {
 		workflows.closeLibrary();
-		workflows.openRun(runId);
 		await workspace.openWorkflowSurface(workflowRunSurface(runId), windowId);
 	} catch {
 		if (workflows.ownerReady && workflows.ownerEpoch === epoch) {

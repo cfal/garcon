@@ -67,6 +67,7 @@ pub enum ReceiptKind {
     Stop,
     Abandon,
     Archive,
+    RenameRun,
 }
 
 impl ReceiptKind {
@@ -85,6 +86,7 @@ impl ReceiptKind {
             Self::Stop => "stop",
             Self::Abandon => "abandon",
             Self::Archive => "archive",
+            Self::RenameRun => "rename-run",
         }
     }
 }
@@ -113,6 +115,7 @@ receipted! {
     StoppedRun => Stop,
     AbandonedRun => Abandon,
     ArchivedRun => Archive,
+    RenamedRun => RenameRun,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -944,6 +947,20 @@ pub struct ArchiveRequest {
 pub struct ArchivedRun {
     pub pending_archive: Option<(String, Vec<String>)>,
     pub archived_at: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenameRunRequest {
+    pub receipt: Receipt,
+    pub run_id: String,
+    pub name: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RenamedRun {
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

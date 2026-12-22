@@ -10,6 +10,7 @@
 	import Square from '@lucide/svelte/icons/square';
 	import LoadingStatus from '../LoadingStatus.svelte';
 	import GitBranch from '@lucide/svelte/icons/git-branch';
+	import Workflow from '@lucide/svelte/icons/workflow';
 	import FolderOpen from '@lucide/svelte/icons/folder-open';
 	import ChevronDown from '@lucide/svelte/icons/chevron-down';
 	import GitSummaryButton from '$lib/components/git/GitSummaryButton.svelte';
@@ -43,6 +44,8 @@
 		agentCounts?: { total: number; running: number };
 		agents?: Snippet<[compact: boolean, folded: boolean, anchor: HTMLElement | null]>;
 		onAgents?: () => void;
+		owningRunId?: string | null;
+		onOwningRun?: () => void;
 		items: ComposerStatusBarPresentation;
 		projectPath: string;
 		onProjectPath?: () => void;
@@ -66,6 +69,8 @@
 		agentCounts,
 		agents,
 		onAgents,
+		owningRunId = null,
+		onOwningRun,
 		items,
 		projectPath,
 		onProjectPath,
@@ -112,6 +117,7 @@
 		branch: !processing && items.gitBranch && !!summary,
 		tasks: taskCount !== null,
 		agents: !!agentCounts?.total,
+		workflow: Boolean(owningRunId),
 		commit: items.commit && (!processing || processing.isVisible),
 		stop: !!stop,
 	});
@@ -156,6 +162,7 @@
 			if (id === 'path') onProjectPath?.();
 			else if (id === 'branch') branchSelector?.onToggle();
 			else if (id === 'agents') onAgents?.();
+			else if (id === 'workflow') onOwningRun?.();
 			else if (id === 'commit') onCommit();
 		});
 	}
@@ -278,6 +285,20 @@
 	<div class="ml-auto flex shrink-0 items-center empty:hidden" style:gap="{actionGap}px">
 		{@render scheduledTasks?.(!full.has('tasks'))}
 		{@render agents?.(!full.has('agents'), agentsFolded, agentsFolded ? anchor : null)}
+		{#if owningRunId && !folded.has('workflow')}
+			<button
+				type="button"
+				onclick={onOwningRun}
+				aria-label={m.chat_workflow_tray_label()}
+				title={m.chat_workflow_tray_label()}
+				class="{TRAY_ACTION_BUTTON_CLASS} w-[32px] shrink-0"
+				data-composer-control="workflow"
+				data-owning-run-trigger
+				data-owning-run-id={owningRunId}
+			>
+				<Workflow class="size-3.5" aria-hidden="true" />
+			</button>
+		{/if}
 		{#if visible.commit && !folded.has('commit')}
 			<GitSummaryButton {summary} {isRefreshing} {refreshIcon} {lastError} {onCommit}
 				compact={!full.has('commit')} bind:labelWidth={labels.commit} />
@@ -285,7 +306,7 @@
 		<ComposerStatusBarOverflow
 			bind:anchor
 			{menu} {folded}
-			{agentCounts} {summary} {lastError} {refreshIcon}
+			{agentCounts} {owningRunId} {summary} {lastError} {refreshIcon}
 			{projectPathLabel}
 			canChangePath={!!onProjectPath}
 			canChangeBranch={!!branchSelector}

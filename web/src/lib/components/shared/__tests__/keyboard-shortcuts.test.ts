@@ -10,6 +10,7 @@ function createMockAppShell() {
 		openSidebarSearch: vi.fn(),
 		requestNewChat: vi.fn(),
 		requestRenameSelectedChat: vi.fn(),
+		requestRenameRun: vi.fn(),
 		requestDeleteSelectedChat: vi.fn(),
 		openSettings: vi.fn(),
 	};
@@ -500,6 +501,43 @@ describe('KeyboardShortcuts', () => {
 		} finally {
 			input.remove();
 		}
+	});
+
+	it('renames the focused workflow run on Ctrl-R without touching the selected chat', () => {
+		const appShell = createMockAppShell();
+		const event = new KeyboardEvent('keydown', {
+			key: 'r',
+			ctrlKey: true,
+			bubbles: true,
+			cancelable: true,
+		});
+
+		render(KeyboardShortcutsHost, {
+			appShell,
+			navigation: createMockNavigation(),
+			focusOwner: 'workflow-run',
+		});
+		window.dispatchEvent(event);
+
+		expect(event.defaultPrevented).toBe(true);
+		expect(appShell.requestRenameRun).toHaveBeenCalledExactlyOnceWith('run-1');
+		expect(appShell.requestRenameSelectedChat).not.toHaveBeenCalled();
+	});
+
+	it('emits nothing for the delete-chat binding while a workflow run owns focus', () => {
+		const appShell = createMockAppShell();
+
+		render(KeyboardShortcutsHost, {
+			appShell,
+			navigation: createMockNavigation(),
+			focusOwner: 'workflow-run',
+		});
+
+		window.dispatchEvent(new KeyboardEvent('keydown', { key: 'D', ctrlKey: true, shiftKey: true }));
+
+		expect(appShell.requestDeleteSelectedChat).not.toHaveBeenCalled();
+		expect(appShell.requestRenameRun).not.toHaveBeenCalled();
+		expect(appShell.requestRenameSelectedChat).not.toHaveBeenCalled();
 	});
 
 	it('moves left between tabs on Ctrl-Shift-J while a workspace window owns focus', () => {

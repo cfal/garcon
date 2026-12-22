@@ -21,6 +21,7 @@ interface PanelActionOptions {
 	appShell: Pick<ReturnType<typeof getAppShell>, 'requestComposerFocus'>;
 	allowsConversationalActions(chatId: string): boolean;
 	selectDelegate: ConversationPanelActions['selectDelegate'];
+	openOwningRun: NonNullable<ConversationPanelActions['openOwningRun']>;
 	editQueuedInput(chatId: string, entry: QueueEntry): void;
 	openCommitForPanel(surfaceId: ChatViewSurfaceId, chatId: string): void;
 	onChooseProjectFolder(chatId: string): void;
@@ -46,6 +47,10 @@ export function createConversationPanelActions(options: PanelActionOptions): Con
 		selectDelegate(surfaceId, sourceChatId, targetChatId) {
 			if (!renderedPanel(surfaceId, sourceChatId)) return;
 			options.selectDelegate(surfaceId, sourceChatId, targetChatId);
+		},
+		openOwningRun(surfaceId, sourceChatId, runId) {
+			if (!renderedPanel(surfaceId, sourceChatId)) return;
+			options.openOwningRun(surfaceId, sourceChatId, runId);
 		},
 		freshSessionAction: (chatId) => controller.recovery.menuAction(chatId),
 		reload(surfaceId, chatId) {

@@ -1942,9 +1942,9 @@
 	"sidebar_order_refresh_pending": "Order refresh pending",
 	"sidebar_order_refresh_retry": "Refresh",
 	"sidebar_run_menu": "Actions for {name}",
+	"sidebar_run_rename": "Rename run",
 	"sidebar_run_delete": "Delete run",
-	"sidebar_run_delete_branch": "Delete run and child chats",
-	"sidebar_run_keep_children": "Child chats will remain as independent chats. This cannot be undone.",
+	"sidebar_run_delete_leaf_description": "This permanently deletes the run. This cannot be undone.",
 	"sidebar_run_remove_children": "This permanently deletes the run and every chat listed below, including descendants moved under other chats. Chats the run only contacted are kept.",
 	"sidebar_run_owned_count": "Chats to delete ({count})",
 	"sidebar_run_membership_changed": "The affected chats changed. Cancel and reopen this action to review the new list.",
@@ -2834,6 +2834,7 @@
 	"workspace_tile_busy": "The workspace is changing. Try tiling again in a moment.",
 	"workspace_drop_zone_add_tab": "Add as tab",
 	"workspace_drop_zone_replace_chat": "Replace existing chat",
+	"workspace_drop_zone_replace_run": "Replace workflow run",
 	"workspace_show_existing_chat": "Show existing chat",
 	"workspace_drop_zone_swap_chats": "Swap chats",
 	"workspace_drop_zone_too_small": "Too small to split.",
@@ -3275,6 +3276,7 @@
 	"pull_request_mark_unviewed": "Mark as not viewed",
 	"shared_view_message_count": "{count} of {total} messages",
 	"chat_subagent_management_label": "Agents",
+	"chat_workflow_tray_label": "Workflow",
 	"chat_permission_tool_label": "Tool:",
 	"pull_request_changed_files": [
 		{

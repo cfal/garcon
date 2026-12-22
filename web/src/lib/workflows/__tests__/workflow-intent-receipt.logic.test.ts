@@ -27,10 +27,14 @@ function storedRequestId(storage: MemoryIntentReceiptStorage): string | null {
 	return raw ? (JSON.parse(raw) as { requestId: string }).requestId : null;
 }
 
+function previewChanged() {
+	return new ApiError(409, 'The launch settings changed since they were previewed. Review the new preview.', 'WORKFLOW_PREVIEW_CHANGED');
+}
+
 describe('workflow intent receipts', () => {
 	it('classifies an idempotency conflict as an unknown outcome', () => {
 		expect(isDefiniteWorkflowRejection(new ApiError(409, 'Conflict', 'IDEMPOTENCY_CONFLICT'))).toBe(false);
-		expect(isDefiniteWorkflowRejection(new ApiError(409, 'Stale', 'WORKFLOW_PREVIEW_STALE'))).toBe(true);
+		expect(isDefiniteWorkflowRejection(previewChanged())).toBe(true);
 		expect(isDefiniteWorkflowRejection(new ApiError(503, 'Unavailable', 'WORKFLOW_STORE_UNAVAILABLE'))).toBe(false);
 	});
 
@@ -83,7 +87,7 @@ describe('workflow intent receipts', () => {
 		first.settle(older);
 		expect(storedRequestId(storage)).toBe(newer.requestId);
 		expect(first.pending?.requestId).toBe(newer.requestId);
-		first.settle(older, new ApiError(409, 'Stale', 'WORKFLOW_PREVIEW_STALE'));
+		first.settle(older, previewChanged());
 		expect(storedRequestId(storage)).toBe(newer.requestId);
 	});
 

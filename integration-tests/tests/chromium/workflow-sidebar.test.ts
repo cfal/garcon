@@ -11,19 +11,22 @@ import { Deferred } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser.js';
-import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
+import { workflowRunHref } from '../../../web/src/lib/workflows/runs/workflow-run-link.js';
+import {
+  instantSource,
+  launchAgentRun,
+  launchInstantRun,
+  launchWorkflow,
+  saveWorkflowSource,
+  seedChat,
+  singleFileWorkflowBundle,
+  waitForRunDetail,
+} from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
 const CHAT_LIST_PATH = '/api/v1/chats';
 const REMOVED_SIDEBAR_PATH = `${BASE}/runs/sidebar`;
 const CHATS_DIALOG = { name: 'Chats', exact: true } as const;
-
-function instantSource(name: string): string {
-  return `async def run(wf, inputs):
-    return "synthetic"
-workflow(name=${JSON.stringify(name)}, run=run)
-`;
-}
 
 function decisionSource(name: string): string {
   return `async def run(wf, inputs):
@@ -32,95 +35,15 @@ workflow(name=${JSON.stringify(name)}, run=run)
 `;
 }
 
-function agentSource(integration: IntegrationFixture, name: string, prompt: string): string {
-  const { agentId, provider } = integration.directAgents.openAi;
-  const model = [
-    `executor_id=${JSON.stringify(integration.client.executorId)}`,
-    `agent_id=${JSON.stringify(agentId)}`,
-    `model=${JSON.stringify(provider.model)}`,
-    `provider_id=${JSON.stringify(provider.providerId)}`,
-    `endpoint_id=${JSON.stringify(provider.endpointId)}`,
-  ].join(', ');
-  return `async def run(wf, inputs):
-    return (await wf.start_chat_blocking(${JSON.stringify(prompt)}, name="write", model=create_model_spec(${model})))["text"]
-workflow(name=${JSON.stringify(name)}, run=run)
-`;
-}
-
-async function publishWorkflow(
-  integration: IntegrationFixture,
-  name: string,
-  source: string,
-): Promise<WorkflowDefinition> {
-  return integration.client.post<WorkflowDefinition>(`${BASE}/definitions/publish`, {
-    requestId: crypto.randomUUID(),
-    definitionId: crypto.randomUUID(),
-    name,
-    bundle: singleFileWorkflowBundle(source),
-  });
-}
-
-async function launchWorkflow(
-  integration: IntegrationFixture,
-  definition: WorkflowDefinition,
-  inputs: Record<string, string> = {},
-  maxLaunches = 1,
-  agentId = 'shell',
-): Promise<WorkflowRun> {
-  return startWorkflowWithoutBypass(integration.client, {
-    source: { published: { definitionId: definition.definitionId, revision: definition.revision } },
-    inputs,
-    budget: { maxLaunches },
-    target: {
-      executorId: integration.client.executorId,
-      projectPath: integration.executionDirs.project,
-      agentId,
-    },
-  });
-}
-
-async function launchInstantRun(integration: IntegrationFixture, name: string): Promise<WorkflowRun> {
-  const definition = await publishWorkflow(integration, name, instantSource(name));
-  const run = await launchWorkflow(integration, definition);
-  await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
-  return run;
-}
-
 async function launchDecisionRun(integration: IntegrationFixture, name: string): Promise<WorkflowRun> {
-  const definition = await publishWorkflow(integration, name, decisionSource(name));
-  const run = await launchWorkflow(integration, definition);
+  const source = await saveWorkflowSource(integration.client, singleFileWorkflowBundle(decisionSource(name)), name);
+  const run = await launchWorkflow(integration, source);
   await waitForRunDetail(
     integration,
     run.runId,
     detail => detail.run.status === 'awaiting-decision' && detail.pending.length === 1,
   );
   return run;
-}
-
-async function launchAgentRun(
-  integration: IntegrationFixture,
-  name: string,
-  prompt: string,
-): Promise<{ run: WorkflowRun; chatId: string }> {
-  const definition = await publishWorkflow(integration, name, agentSource(integration, name, prompt));
-  const run = await launchWorkflow(integration, definition, {}, 1, integration.directAgents.openAi.agentId);
-  const detail = await waitForRunDetail(integration, run.runId, candidate => candidate.run.status === 'completed');
-  const chatId = detail.trace.flatMap(operation => operation.attempts).find(attempt => attempt.chatId)?.chatId;
-  if (!chatId) throw new Error(`Workflow run ${name} has no confirmed chat.`);
-  return { run, chatId };
-}
-
-async function seedChat(integration: IntegrationFixture, title: string): Promise<string> {
-  const chatId = integration.newChatId();
-  const started = await integration.client.startDirectChat({
-    chatId,
-    content: `Synthetic content for ${title}`,
-    projectPath: integration.executionDirs.project,
-    agent: integration.directAgents.openAi,
-  });
-  await integration.client.waitForTurnTerminal(chatId, started.turnId);
-  await integration.client.updateSessionName(chatId, title);
-  return chatId;
 }
 
 async function openSidebar(
@@ -310,7 +233,7 @@ async function expectMatchingRowHeights(sidebar: Locator, chatId: string, runId:
   expect(runBody?.height).toBe(chat.content);
 }
 
-async function expectNoChatOperations(page: Page, sidebar: Locator, runId: string): Promise<void> {
+async function expectNoChatOperations(sidebar: Locator, runId: string): Promise<void> {
   const row = workflowRow(sidebar, runId);
   await browserExpect(row).toBeVisible();
   await browserExpect(row.locator('[data-sidebar-virtual-row]')).toHaveCount(0);
@@ -324,8 +247,6 @@ async function expectNoChatOperations(page: Page, sidebar: Locator, runId: strin
       element => element.getAttribute('draggable') === 'true' || element.querySelector('[draggable="true"]') !== null,
     ),
   ).toBe(false);
-  await row.locator(`[data-sidebar-workflow-run="${runId}"]`).click({ button: 'right' });
-  await browserExpect(page.getByRole('menu')).toHaveCount(0);
 }
 
 async function sidebarRowOrder(sidebar: Locator): Promise<string[]> {
@@ -480,7 +401,10 @@ test('manual order survives chat refresh and a pending unified list refresh in a
 
 test('sidebar mixed chats and workflow runs filter, navigate, and keep chat operations off runs', async () => {
   await withChromiumFixture('workflow-sidebar-mixed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
-    await page.addInitScript(seedLocalSettings, { collapseDelegatedChatsByDefault: false });
+    await page.addInitScript(seedLocalSettings, {
+      collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
+    });
     phase('seeding chats and workflow runs');
     const chatAlpha = await seedChat(integration, 'Synthetic Release Chat');
     const chatBeta = await seedChat(integration, 'Synthetic Beta Chat');
@@ -501,26 +425,60 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await browserExpect(workflowRow(sidebar, decisionRun.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, pinned.run.runId)).toBeVisible();
-    await browserExpect(
-      workflowRow(sidebar, decisionRun.runId).locator('[data-sidebar-workflow-attention="awaitingDecision"]'),
-    ).toContainText('1 awaiting decision');
+    const decisionAttention = workflowRow(sidebar, decisionRun.runId).locator(
+      '[data-sidebar-workflow-attention="awaitingDecision"]',
+    );
+    await browserExpect(decisionAttention).toContainText('1 awaiting decision');
+    await browserExpect(decisionAttention.locator('svg')).toHaveCount(1);
+    await browserExpect(decisionAttention.locator('.sr-only')).toHaveCount(1);
+    const chatTimestamp = chatRow(sidebar, chatAlpha).locator('[data-slot="sidebar-chat-timestamp-badge"]');
+    const shown = (locator: Locator) => locator.evaluate(node =>
+      node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    );
+    const rightEdge = (locator: Locator) => locator.evaluate(node => node.getBoundingClientRect().right);
+    await page.mouse.move(0, 0);
+    await browserExpect.poll(() => Promise.all([shown(decisionAttention), shown(chatTimestamp)])).toEqual([true, true]);
+    await browserExpect.poll(async () =>
+      Math.abs(await rightEdge(decisionAttention) - await rightEdge(chatTimestamp)),
+    ).toBeLessThanOrEqual(2);
     const doneButton = workflowRow(sidebar, doneRun.runId).locator(
       `[data-sidebar-workflow-run="${doneRun.runId}"]`,
     );
     await browserExpect(doneButton).toHaveAccessibleName(/Completed/);
     await browserExpect(doneButton).toHaveAccessibleName(/Manual/);
+    await browserExpect(workflowRow(sidebar, doneRun.runId).locator('[data-sidebar-workflow-attention]')).toHaveCount(0);
+    const doneTitle = doneButton.locator('[data-slot="sidebar-workflow-run-title"]');
+    const doneTimestamp = doneButton.locator('[data-slot="sidebar-chat-timestamp-badge"]');
+    await browserExpect.poll(async () => {
+      const name = await doneTitle.locator(':scope > span[title]:first-child > span').first().boundingBox();
+      const icon = await doneTitle.locator('svg').first().boundingBox();
+      const stamp = await doneTimestamp.boundingBox();
+      const chatStamp = await chatTimestamp.boundingBox();
+      return Boolean(name && icon && stamp && chatStamp
+        && icon.x >= name.x + name.width - 1
+        && icon.x + icon.width <= stamp.x
+        && Math.abs(stamp.x + stamp.width - (chatStamp.x + chatStamp.width)) <= 2);
+    }).toBe(true);
 
     phase('checking run rows expose no chat operations');
     for (const run of [doneRun, decisionRun, linked.run, pinned.run]) {
-      await expectNoChatOperations(page, sidebar, run.runId);
+      await expectNoChatOperations(sidebar, run.runId);
     }
 
     phase('pinning and unpinning a registered execution');
     const runMenu = sidebar.locator(`[data-sidebar-run-menu="${doneRun.runId}"]`);
-    await runMenu.click();
-    await page.getByRole('menuitem', { name: 'Pin', exact: true }).click();
+    await workflowRow(sidebar, doneRun.runId).locator(`[data-sidebar-workflow-run="${doneRun.runId}"]`).click({ button: 'right' });
+    const menu = page.getByRole('menu');
+    await browserExpect(menu.getByRole('menuitem', { name: 'Pin', exact: true })).toBeVisible();
+    const renameItem = menu.getByRole('menuitem', { name: 'Rename', exact: true });
+    await browserExpect(renameItem).toBeVisible();
+    await browserExpect(renameItem.locator('svg')).toHaveCount(1);
+    await browserExpect(menu.getByRole('menuitem', { name: 'Share', exact: true })).toHaveCount(0);
+    await browserExpect(menu.getByRole('menuitem', { name: 'Select', exact: true })).toHaveCount(0);
+    await menu.getByRole('menuitem', { name: 'Pin', exact: true }).click();
     await browserExpect(chatRow(sidebar, doneRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'pinned');
     await expectRunStateBadge(chatRow(sidebar, doneRun.runId), 'Pinned');
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatAlpha}$`));
     await runMenu.click();
     await page.getByRole('menuitem', { name: 'Unpin', exact: true }).click();
     await browserExpect(chatRow(sidebar, doneRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'normal');
@@ -557,7 +515,7 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await workflowRow(sidebar, linked.run.runId).locator(`[data-sidebar-workflow-run="${linked.run.runId}"]`).click();
     await browserExpect(runSurface(page, `workflow-run:${linked.run.runId}`)).toBeVisible();
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toHaveAttribute('data-sidebar-workflow-selected', 'true');
-    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatBeta}$`));
+    await browserExpect(page).toHaveURL(`${integration.garcon.baseUrl}${workflowRunHref(linked.run.runId)}`);
     await chatRow(sidebar, chatAlpha).locator('[data-slot="chat-summary-header"]').click();
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatAlpha}$`));
     await chatRow(sidebar, pinned.chatId).locator('[data-slot="chat-summary-header"]').click();
@@ -608,12 +566,21 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await clearSidebarSearch(sidebar);
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
 
-    phase('stopping the waiting run from the sidebar');
+    phase('keeping Stop out of the run menu and stopping from the run surface');
     await sidebar.locator(`[data-sidebar-run-menu="${decisionRun.runId}"]`).click();
-    await page.getByRole('menuitem', {name:'Stop',exact:true}).click();
-    const stopDialog = page.getByRole('dialog', { name: 'Stop', exact: true });
-
-    await browserExpect(stopDialog).toBeVisible();
+    const decisionMenu = page.getByRole('menu');
+    await browserExpect(decisionMenu.getByRole('menuitem', { name: 'Stop', exact: true })).toHaveCount(0);
+    for (const name of ['Pin', 'Details']) {
+      const item = decisionMenu.getByRole('menuitem', { name, exact: true });
+      await browserExpect(item).toBeVisible();
+      expect(await item.locator('svg').count()).toBeGreaterThan(0);
+    }
+    await page.keyboard.press('Escape');
+    await browserExpect(decisionMenu).toHaveCount(0);
+    await workflowRow(sidebar, decisionRun.runId).locator(`[data-sidebar-workflow-run="${decisionRun.runId}"]`).click();
+    const decisionSurface = runSurface(page, `workflow-run:${decisionRun.runId}`);
+    await decisionSurface.locator('[data-workflow-stop]').click();
+    const stopDialog = page.getByRole('dialog', { name: 'Stop this run?' });
     const [stopReply] = await Promise.all([
       page.waitForResponse(
         response => new URL(response.url()).pathname === `${BASE}/runs/stop` && response.request().method() === 'POST',
@@ -630,7 +597,40 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await browserExpect(
       workflowRow(sidebar, decisionRun.runId).locator('[data-sidebar-workflow-attention="awaitingDecision"]'),
     ).toHaveCount(0);
-    await expectNoChatOperations(page, sidebar, decisionRun.runId);
+    await expectNoChatOperations(sidebar, decisionRun.runId);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('default idle visibility hides settled workflow child chats until selected', async () => {
+  await withChromiumFixture('workflow-sidebar-idle-child', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const hostChatId = await seedChat(integration, 'Synthetic Idle Host Chat');
+    const { run, chatId: childChatId } = await launchAgentRun(
+      integration,
+      'Synthetic Idle Child Run',
+      'Synthetic idle child prompt',
+    );
+    await integration.client.updateSessionName(childChatId, 'Synthetic Settled Workflow Child');
+
+    phase('hiding a settled idle workflow child by default');
+    const sidebar = await openSidebar(page, integration, `/chat/${hostChatId}`);
+    await browserExpect(workflowRow(sidebar, run.runId)).toBeVisible();
+    await browserExpect(chatRow(sidebar, childChatId)).toHaveCount(0);
+
+    phase('revealing via search and keeping the selected child after search clears');
+    await applySidebarSearch(sidebar, page, 'Synthetic Settled Workflow Child');
+    await browserExpect(chatRow(sidebar, childChatId)).toBeVisible();
+    await chatRow(sidebar, childChatId).locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${childChatId}$`));
+    await clearSidebarSearch(sidebar);
+    await browserExpect(chatRow(sidebar, childChatId)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, run.runId)).toBeVisible();
+
+    phase('hiding the child again after selecting another chat');
+    await chatRow(sidebar, hostChatId).locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${hostChatId}$`));
+    await browserExpect(chatRow(sidebar, childChatId)).toHaveCount(0);
+    await browserExpect(workflowRow(sidebar, run.runId)).toBeVisible();
     assertNoBrowserErrors();
   });
 }, 180_000);
@@ -929,6 +929,7 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
     await page.addInitScript(seedLocalSettings, {
       sidebarChatItemLayout: 'compact',
       collapseDelegatedChatsByDefault: false,
+      sidebarHideIdleDelegatedChats: false,
     });
     const chatId = await seedChat(integration, 'Synthetic Compact Chat');
     const doneRun = await launchInstantRun(integration, 'Synthetic Compact Completed');
@@ -953,6 +954,32 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
     await expectMatchingRowHeights(sidebar, chatId, doneRun.runId);
     await expectDesktopMenuHover(sidebar, doneRun.runId);
     await expectDesktopMenuHover(sidebar, linked.run.runId);
+    const compactButton = compactRun.locator(`[data-sidebar-workflow-run="${doneRun.runId}"]`);
+    const compactTrigger = sidebar.locator(`[data-sidebar-run-menu="${doneRun.runId}"]`);
+    const triggerShown = () => compactTrigger.evaluate(node =>
+      node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+    );
+    const compactMenu = page.getByRole('menu');
+    await compactRun.hover();
+    await browserExpect.poll(triggerShown).toBe(true);
+    await page.mouse.move(0, 0);
+    await browserExpect.poll(triggerShown).toBe(false);
+    await compactButton.click({ button: 'right' });
+    await browserExpect(compactMenu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(compactMenu).toHaveCount(0);
+    await browserExpect(compactButton).toBeFocused();
+    await compactButton.click();
+    await browserExpect(compactButton).toHaveAttribute('aria-current', 'page');
+    await page.mouse.move(0, 0);
+    await browserExpect.poll(() => Promise.all([
+      compactRun.locator('[data-slot="sidebar-chat-timestamp-badge"]').evaluate(node =>
+        node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      ),
+      compactTrigger.evaluate(node =>
+        node.checkVisibility({ opacityProperty: true, visibilityProperty: true }),
+      ),
+    ])).toEqual([true, false]);
     await expectRunHeaderParity(sidebar, chatId, doneRun.runId);
     await expectRunHeaderParity(sidebar, chatId, linked.run.runId);
     await expectSingleChildBadge(sidebar, linked.run.runId);
@@ -966,6 +993,8 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
     });
     expect(compactFit).toEqual({ fits: true, scroll: true });
 
+    await chatRow(sidebar, chatId).locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
     phase('checking the mobile drawer and navigation');
     await page.setViewportSize({ width: 390, height: 844 });
     await browserExpect(page.locator('.mobile-shell')).toHaveCount(1);
@@ -1019,13 +1048,13 @@ test('a run-only workspace scrolls through the entire history', async () => {
   await withChromiumFixture('workflow-sidebar-run-only', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const requests = trackListRequests(page);
     await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
-    const definition = await publishWorkflow(
-      integration,
+    const source = await saveWorkflowSource(
+      integration.client,
+      singleFileWorkflowBundle(instantSource('Synthetic Terminal Run')),
       'Synthetic Terminal Run',
-      instantSource('Synthetic Terminal Run'),
     );
     for (let index = 0; index < 51; index += 1) {
-      const run = await launchWorkflow(integration, definition);
+      const run = await launchWorkflow(integration, source);
       await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
     }
     const snapshot = await integration.client.listChats();
@@ -1039,7 +1068,7 @@ test('a run-only workspace scrolls through the entire history', async () => {
     expect(new Set(snapshot.sidebarOrder)).toEqual(new Set(snapshot.workflowRuns.map(run => run.runId)));
     for (const run of snapshot.workflowRuns) {
       expect(run.runId).toMatch(/^\d{16}$/);
-      expect(run.definitionId).toBe(definition.definitionId);
+      expect(run.definitionId).toBe(source.published.definitionId);
     }
     const viewport = sidebar.locator('[data-scroll-area-viewport]');
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
@@ -1047,7 +1076,7 @@ test('a run-only workspace scrolls through the entire history', async () => {
     if (!lastId) throw new Error('Missing last run');
     await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
     await browserExpect(workflowRow(sidebar, lastId)).toBeInViewport();
-    await applySidebarSearch(sidebar, page, `workflow:id:${definition.definitionId}`);
+    await applySidebarSearch(sidebar, page, `workflow:id:${source.published.definitionId}`);
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
     expect(requests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
@@ -1143,7 +1172,7 @@ test('search opens a workflow run from the keyboard without an Apply row or a se
     await browserExpect(workflowRow(sidebar, olderRun.runId)).toHaveAttribute('data-sidebar-workflow-selected', 'true');
     await browserExpect(sidebar.locator('[data-slot="active-search-banner"]')).toBeVisible();
     await browserExpect(workflowRow(sidebar, newerRun.runId)).toHaveCount(0);
-    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
+    await browserExpect(page).toHaveURL(`${integration.garcon.baseUrl}${workflowRunHref(olderRun.runId)}`);
 
     phase('moving the highlight with the arrow keys before opening the run');
     await clearSidebarSearch(sidebar);
@@ -1238,16 +1267,34 @@ test('mobile search opens a workflow run from a real touch on the result and clo
   });
 }, 180_000);
 
+const RUN_DELETE_LABEL = 'Delete';
+const RUN_DELETE_DIALOG_TITLE = 'Delete run';
+const RUN_DELETE_CONFIRM_LABEL = 'Delete';
+
 async function openRunConfirmation(
   sidebar: Locator,
   runId: string,
-  action: 'Delete run' | 'Delete run and child chats' | 'Archive',
+  action: 'Delete' | 'Archive',
 ): Promise<Locator> {
   const page = sidebar.page();
   await sidebar.locator(`[data-sidebar-run-menu="${runId}"]`).click();
-  await page.getByRole('menuitem', { name: action, exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: action, exact: true });
+  const menu = page.getByRole('menu');
+  if (action === RUN_DELETE_LABEL) {
+    const items = menu.getByRole('menuitem', { name: RUN_DELETE_LABEL, exact: true });
+    await browserExpect(items).toHaveCount(1);
+    await browserExpect(items.locator('svg')).toHaveCount(1);
+    await browserExpect(menu.getByRole('menuitem', { name: 'Delete run', exact: true })).toHaveCount(0);
+    await browserExpect(menu.getByRole('menuitem', { name: 'Delete run and child chats', exact: true })).toHaveCount(0);
+  }
+  await menu.getByRole('menuitem', { name: action, exact: true }).click();
+  const dialog = page.getByRole('dialog', {
+    name: action === RUN_DELETE_LABEL ? RUN_DELETE_DIALOG_TITLE : action,
+    exact: true,
+  });
   await browserExpect(dialog).toBeVisible();
+  if (action === RUN_DELETE_LABEL) {
+    await browserExpect(dialog.getByText(/Child chats will remain as independent chats/)).toHaveCount(0);
+  }
   return dialog;
 }
 
@@ -1256,46 +1303,208 @@ async function confirmRunAction(dialog: Locator, endpoint: 'delete' | 'archive')
     dialog.page().waitForResponse(response =>
       new URL(response.url()).pathname === `${BASE}/runs/${endpoint}` && response.request().method() === 'POST',
     ),
-    dialog.getByRole('button', { name: /^(Delete run( and child chats)?|Archive)$/ }).click(),
+    dialog.getByRole('button', { name: endpoint === 'delete' ? RUN_DELETE_CONFIRM_LABEL : 'Archive', exact: true }).click(),
   ]);
   expect(reply.ok()).toBe(true);
   await browserExpect(dialog).toHaveCount(0);
   return reply.request();
 }
 
-test('deleting an open run keeps its child chat and transcript accessible', async () => {
-  await withChromiumFixture('workflow-sidebar-delete-run', async ({ page, integration, assertNoBrowserErrors }) => {
-    const prompt = 'Synthetic preserved workflow prompt';
-    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic preserved child', prompt);
-    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
-    await workflowRow(sidebar, runId).locator('[data-sidebar-workflow-run]').click();
-    const surface = runSurface(page, `workflow-run:${runId}`);
-    await browserExpect(surface.getByRole('button', { name: 'Archive', exact: true })).toBeEnabled();
+test('renaming a run from its menu refreshes sidebar and open heading without renaming definition or chat', async () => {
+  await withChromiumFixture('workflow-sidebar-rename-run', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const originalName = 'Synthetic Run Before Rename';
+    const newName = 'Synthetic Run After Rename';
+    const chatTitle = 'Synthetic Linked Chat Keeps Name';
+    const { run, chatId } = await launchAgentRun(integration, originalName, 'Synthetic rename prompt');
+    await page.addInitScript(seedLocalSettings, {
+      sidebarHideIdleDelegatedChats: false,
+      sidebarIdleDelegateVisibility: 'all',
+      collapseDelegatedChatsByDefault: false,
+    });
+    const { runId } = run;
+    await integration.client.updateSessionName(chatId, chatTitle);
+    const definitionId = run.published?.definitionId;
+    if (!definitionId) throw new Error('Missing published definition for run rename test');
 
-    const cancelled = await openRunConfirmation(sidebar, runId, 'Delete run and child chats');
-    await cancelled.getByRole('button', { name: 'Cancel', exact: true }).click();
-    await browserExpect(cancelled).toHaveCount(0);
-    const dialog = await openRunConfirmation(sidebar, runId, 'Delete run');
-    await browserExpect(dialog.getByText(/Child chats will remain as independent chats/)).toBeVisible();
-    const request = await confirmRunAction(dialog, 'delete');
-    expect(request.postDataJSON()).toMatchObject({ runId, deleteChildChats: false });
-    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
-    await browserExpect.poll(async () =>
-      !(await surface.isVisible()) || await surface.getByText('This workflow run is unavailable.').isVisible(),
-    ).toBe(true);
+    phase('opening the run and its sidebar menu Rename dialog');
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    await browserExpect(workflowRow(sidebar, runId)).toBeVisible();
+    await workflowRow(sidebar, runId).locator(`[data-sidebar-workflow-run="${runId}"]`).click();
+    const surface = runSurface(page, `workflow-run:${runId}`);
+    await browserExpect(surface).toBeVisible();
+    await browserExpect(surface.getByRole('heading', { name: originalName, exact: true })).toBeVisible();
+    const runTitle = workflowRow(sidebar, runId).locator('[data-slot="sidebar-workflow-run-title"]');
+    await browserExpect(runTitle).toContainText(originalName);
+
+    phase('checking keyboard rename, Escape cancel, and guarded delete shortcuts on an open run');
+    await surface.getByRole('heading', { name: originalName, exact: true }).click();
+    await page.keyboard.press('Control+r');
+    const shortcutDialog = page.getByRole('dialog', { name: 'Rename run', exact: true });
+    await browserExpect(shortcutDialog).toHaveCount(1);
+    await browserExpect(shortcutDialog).toBeVisible();
+    const shortcutInput = shortcutDialog.getByRole('textbox', { name: 'Rename run', exact: true });
+    await browserExpect(shortcutInput).toHaveValue(originalName);
+    expect(await shortcutInput.evaluate(element =>
+      element instanceof HTMLInputElement
+      && element.selectionStart === 0
+      && element.selectionEnd === element.value.length,
+    )).toBe(true);
+    await page.keyboard.press('Escape');
+    await browserExpect(shortcutDialog).toHaveCount(0);
+    await browserExpect(runTitle).toContainText(originalName);
+
+    let deleteRequests = 0;
+    const countDeletes = (request: Request) => {
+      const pathname = new URL(request.url()).pathname;
+      if (pathname.startsWith('/api/v1/') && pathname.endsWith('/delete')) deleteRequests += 1;
+    };
+    page.on('request', countDeletes);
+    await page.keyboard.press('Control+Shift+D');
+    await settleFrames(page);
+    await browserExpect(page.getByRole('dialog', { name: /delete/i })).toHaveCount(0);
+    expect(deleteRequests).toBe(0);
     expect((await integration.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
+    await browserExpect(workflowRow(sidebar, runId)).toBeVisible();
+    await browserExpect(page).toHaveURL(`${integration.garcon.baseUrl}${workflowRunHref(runId)}`);
+
+    phase('checking sidebar-focused Ctrl+R and Ctrl+Shift+D after ellipsis menu Escape');
+    const menuTrigger = sidebar.locator(`[data-sidebar-run-menu="${runId}"]`);
+    const ellipsisMenu = page.getByRole('menu');
+    await browserExpect(menuTrigger).toBeVisible();
+    await menuTrigger.click();
+    await browserExpect(ellipsisMenu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(ellipsisMenu).toHaveCount(0);
+    await browserExpect(menuTrigger).toBeFocused();
+
+    await page.keyboard.press('Control+r');
+    const sidebarShortcutDialog = page.getByRole('dialog', { name: 'Rename run', exact: true });
+    await browserExpect(sidebarShortcutDialog).toBeVisible();
+    await browserExpect(sidebarShortcutDialog.getByRole('textbox', { name: 'Rename run', exact: true }))
+      .toHaveValue(originalName);
+    await page.keyboard.press('Escape');
+    await browserExpect(sidebarShortcutDialog).toHaveCount(0);
+
+    await menuTrigger.click();
+    await browserExpect(ellipsisMenu).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(ellipsisMenu).toHaveCount(0);
+    await browserExpect(menuTrigger).toBeFocused();
+    await page.keyboard.press('Control+Shift+D');
+    await settleFrames(page);
+    await browserExpect(page.getByRole('dialog', { name: /delete/i })).toHaveCount(0);
+    expect(deleteRequests).toBe(0);
+    expect((await integration.client.listChats()).sessions.map(chat => chat.id)).toContain(chatId);
+    await browserExpect(workflowRow(sidebar, runId)).toBeVisible();
+    await browserExpect(runTitle).toContainText(originalName);
+    await browserExpect(page).toHaveURL(`${integration.garcon.baseUrl}${workflowRunHref(runId)}`);
+    page.off('request', countDeletes);
+
+    await browserExpect(menuTrigger).toBeVisible();
+    await menuTrigger.click();
+    await page.getByRole('menuitem', { name: 'Rename', exact: true }).click();
+    const dialog = page.getByRole('dialog', { name: 'Rename run', exact: true });
+    await browserExpect(dialog).toBeVisible();
+    const input = dialog.getByRole('textbox', { name: 'Rename run', exact: true });
+    await browserExpect(input).toBeVisible();
+    await input.fill(newName);
+
+    phase('submitting rename and checking request and response contract');
+    const [reply] = await Promise.all([
+      page.waitForResponse(response =>
+        new URL(response.url()).pathname === `${BASE}/runs/rename` && response.request().method() === 'POST',
+      ),
+      dialog.getByRole('button', { name: 'Save', exact: true }).click(),
+    ]);
+    expect(reply.ok()).toBe(true);
+    expect(reply.request().postDataJSON()).toEqual({
+      requestId: expect.any(String), runId, name: newName,
+    });
+    expect((await reply.json()).run).toMatchObject({ runId, name: newName });
+    await browserExpect(dialog).toBeHidden();
+
+    phase('verifying live sidebar and open run heading refresh');
+    await browserExpect(runTitle).toContainText(newName);
+    await browserExpect(runTitle).not.toContainText(originalName);
+    await browserExpect(menuTrigger).toHaveAttribute('aria-label', `Actions for ${newName}`);
+    await browserExpect(surface).toBeVisible();
+    await browserExpect(surface.getByRole('heading', { name: newName, exact: true })).toBeVisible();
+
+    phase('verifying persistence on reload and independent definition and chat titles');
     await page.reload();
     await dismissWorkflowSetup(page);
-    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
-    const child = chatRow(sidebar, chatId);
-    await browserExpect(child).toHaveAttribute('data-sidebar-row-depth', '0');
-    await child.locator('[data-slot="chat-summary-header"]').click();
-    await browserExpect(page.locator('[data-chat-feed-content]').getByText(prompt, { exact: true })).toBeVisible();
+    await browserExpect(sidebar).toBeVisible();
+    await browserExpect(runTitle).toContainText(newName);
+    await browserExpect(menuTrigger).toHaveAttribute('aria-label', `Actions for ${newName}`);
+    const detail = await integration.client.get<WorkflowRunDetail>(
+      `${BASE}/runs/detail?runId=${encodeURIComponent(runId)}`,
+    );
+    expect(detail.run.name).toBe(newName);
+    const definitionDetail = await integration.client.get<{ definition: WorkflowDefinition }>(
+      `${BASE}/definitions/detail?id=${definitionId}`,
+    );
+    expect(definitionDetail.definition.name).toBe(originalName);
+    expect((await integration.client.getChatSnapshot(chatId)).chat.title).toBe(chatTitle);
+    await browserExpect(chatRow(sidebar, chatId)).toContainText(chatTitle);
     assertNoBrowserErrors();
   });
 }, 180_000);
 
-test('sidebar branch deletion confirms and removes only the reparented owned chat', async () => {
+test('deleting a leaf run confirms once and preserves unrelated chats', async () => {
+  await withChromiumFixture('workflow-sidebar-delete-run', async ({ page, integration, assertNoBrowserErrors }) => {
+    const { runId } = await launchInstantRun(integration, 'Synthetic leaf run');
+    const chatId = await seedChat(integration, 'Synthetic unrelated chat');
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    await browserExpect(workflowRow(sidebar, runId)).toBeVisible();
+    while (await page.locator('[data-workspace-window-id]').count() > 1) {
+      const before = await page.locator('[data-workspace-window-id]').count();
+      await page.getByRole('button', { name: 'Close window', exact: true }).and(page.locator(':enabled')).first().click();
+      await browserExpect.poll(() => page.locator('[data-workspace-window-id]').count()).toBe(before - 1);
+    }
+    const surface = runSurface(page, `workflow-run:${runId}`);
+    await workflowRow(sidebar, runId).locator(`[data-sidebar-workflow-run="${runId}"]`).click();
+    await browserExpect(surface).toBeVisible();
+    await browserExpect(page).toHaveURL(`${integration.garcon.baseUrl}${workflowRunHref(runId)}`);
+    await browserExpect(page.locator(`[data-conversation-panel-chat-id="${chatId}"]`)).toHaveCount(0);
+
+    let deleteRequests = 0;
+    page.on('request', request => {
+      if (new URL(request.url()).pathname === `${BASE}/runs/delete` && request.method() === 'POST') deleteRequests += 1;
+    });
+
+    const cancelled = await openRunConfirmation(sidebar, runId, RUN_DELETE_LABEL);
+    await cancelled.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await browserExpect(cancelled).toHaveCount(0);
+    await browserExpect(surface).toBeVisible();
+    await browserExpect(workflowRow(sidebar, runId)).toBeVisible();
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    expect(deleteRequests).toBe(0);
+
+    const dialog = await openRunConfirmation(sidebar, runId, RUN_DELETE_LABEL);
+    const request = await confirmRunAction(dialog, 'delete');
+    expect(request.postDataJSON()).toEqual({ requestId: expect.any(String), runId, expectedChildChatIds: [] });
+    expect(deleteRequests).toBe(1);
+    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
+    await browserExpect(surface).toHaveCount(0);
+    await browserExpect(page).not.toHaveURL(new RegExp(`workflowRun=${runId}`));
+    await browserExpect(page.getByText('This workflow run is unavailable.')).toHaveCount(0);
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    await page.reload();
+    await dismissWorkflowSetup(page);
+    await browserExpect(sidebar).toBeVisible();
+    await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
+    await browserExpect(surface).toHaveCount(0);
+    await browserExpect(page).not.toHaveURL(new RegExp(`workflowRun=${runId}`));
+    await browserExpect(page.getByText('This workflow run is unavailable.')).toHaveCount(0);
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+    const snapshot = await integration.client.listChats();
+    expect(snapshot.workflowRuns.map(run => run.runId)).not.toContain(runId);
+    expect(snapshot.sessions.map(chat => chat.id)).toEqual([chatId]);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('sidebar delete removes moved owned chats and keeps unrelated chats', async () => {
   await withChromiumFixture('workflow-sidebar-delete-branch', async ({ page, integration, assertNoBrowserErrors }) => {
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true,
@@ -1303,7 +1512,8 @@ test('sidebar branch deletion confirms and removes only the reparented owned cha
       sidebarHideIdleDelegatedChats: false,
     });
     const { client } = integration;
-    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic moved branch', 'Synthetic moved prompt');
+    const prompt = 'Synthetic moved prompt';
+    const { run: { runId }, chatId } = await launchAgentRun(integration, 'Synthetic moved branch', prompt);
     const title = 'Synthetic moved child';
     await client.updateSessionName(chatId, title);
     const parentChatId = await seedChat(integration, 'Synthetic independent parent');
@@ -1312,17 +1522,47 @@ test('sidebar branch deletion confirms and removes only the reparented owned cha
     await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, runId).locator(`[data-sidebar-workflow-jump-chat="${chatId}"]`)).toBeVisible();
 
-    const dialog = await openRunConfirmation(sidebar, runId, 'Delete run and child chats');
-    const listed = dialog.getByRole('listitem');
-    await browserExpect(listed).toHaveCount(1);
-    await browserExpect(listed.getByText(title, { exact: true })).toBeVisible();
-    await browserExpect(listed.getByText(chatId, { exact: true })).toBeVisible();
-    const request = await confirmRunAction(dialog, 'delete');
-    expect(request.postDataJSON()).toMatchObject({ runId, deleteChildChats: true, expectedChildChatIds: [chatId] });
+    await workflowRow(sidebar, runId).locator('[data-sidebar-workflow-run]').click();
+    const surface = runSurface(page, `workflow-run:${runId}`);
+    await browserExpect(surface.locator('[data-workflow-run-status="completed"]')).toBeVisible();
+    await chatRow(sidebar, chatId).locator('[data-slot="chat-summary-header"]').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Open in new window', exact: true }).click();
+    await page.getByRole('menuitem', { name: 'Open new window below', exact: true }).click();
+    const chatPanel = page.locator(`[data-conversation-panel-chat-id="${chatId}"]`).first();
+    await browserExpect(chatPanel).toBeVisible();
+    await browserExpect(chatPanel.getByText(prompt, { exact: true }).first()).toBeVisible();
+    await browserExpect(surface).toBeVisible();
+
+    const cancelled = await openRunConfirmation(sidebar, runId, RUN_DELETE_LABEL);
+    const cancelledItems = cancelled.getByRole('listitem');
+    await browserExpect(cancelledItems).toHaveCount(1);
+    await browserExpect(cancelledItems.getByText(title, { exact: true })).toBeVisible();
+    await browserExpect(cancelledItems.getByText(chatId, { exact: true })).toBeVisible();
+    await cancelled.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await browserExpect(cancelled).toHaveCount(0);
+    await browserExpect(surface).toBeVisible();
+    await browserExpect(chatPanel).toBeVisible();
+    await browserExpect(chatRow(sidebar, chatId)).toBeVisible();
+
+    const confirmed = await openRunConfirmation(sidebar, runId, RUN_DELETE_LABEL);
+    await browserExpect(confirmed.getByRole('listitem')).toHaveCount(1);
+    const request = await confirmRunAction(confirmed, 'delete');
+    expect(request.postDataJSON()).toEqual({
+      requestId: expect.any(String), runId, expectedChildChatIds: [chatId],
+    });
     await browserExpect(workflowRow(sidebar, runId)).toHaveCount(0);
     await browserExpect(chatRow(sidebar, chatId)).toHaveCount(0);
+    await browserExpect.poll(async () =>
+      !(await surface.isVisible()) || await surface.getByText('This workflow run is unavailable.').isVisible(),
+    ).toBe(true);
+    await browserExpect.poll(async () =>
+      !(await chatPanel.isVisible())
+      || await chatPanel.getByText(/unavailable|no longer exists|not available/i).first().isVisible(),
+    ).toBe(true);
     await browserExpect(chatRow(sidebar, parentChatId)).toBeVisible();
     expect((await client.listChats()).sessions.map(chat => chat.id)).toEqual([parentChatId]);
+    await chatRow(sidebar, parentChatId).locator('[data-slot="chat-summary-header"]').click();
+    await browserExpect(page.locator(`[data-conversation-panel-chat-id="${parentChatId}"]`).first()).toBeVisible();
     assertNoBrowserErrors();
   });
 }, 180_000);

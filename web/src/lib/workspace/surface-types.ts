@@ -85,6 +85,9 @@ export interface WorkflowRunSurfaceDescriptor {
 export type WorkflowSurfaceDescriptor =
 	WorkflowEditorSurfaceDescriptor | WorkflowRunSurfaceDescriptor;
 
+export type ConversationSurfaceDescriptor =
+	ChatViewSurfaceDescriptor | WorkflowRunSurfaceDescriptor;
+
 export interface BrowserSurfaceDescriptor {
 	readonly id: string;
 	readonly type: 'browser';
@@ -149,10 +152,16 @@ export interface WorkspaceLayoutSnapshot {
 	readonly unplacedTerminalIds: readonly string[];
 }
 
-export function workspaceChatViewCount(
+export function isConversationSurface(
+	surface: SurfaceDescriptor | null | undefined,
+): surface is ConversationSurfaceDescriptor {
+	return surface?.type === 'chat' || surface?.type === 'workflow-run';
+}
+
+export function workspaceConversationCount(
 	snapshot: Pick<WorkspaceLayoutSnapshot, 'surfaces'>,
 ): number {
-	return Object.values(snapshot.surfaces).filter((surface) => surface.type === 'chat').length;
+	return Object.values(snapshot.surfaces).filter(isConversationSurface).length;
 }
 
 export interface WorkspaceLayoutReader {
@@ -204,7 +213,7 @@ export type WorkspaceLayoutMutation =
 	| { type: 'replace-surface'; previousId: string; surface: SurfaceDescriptor }
 	| { type: 'swap-terminal-placements'; firstSurfaceId: string; secondSurfaceId: string }
 	| {
-			type: 'swap-window-chats';
+			type: 'swap-window-conversations';
 			firstWindowId: WorkspaceWindowId;
 			secondWindowId: WorkspaceWindowId;
 	  }
@@ -298,6 +307,12 @@ export function isWorkflowSurface(
 	surface: SurfaceDescriptor | null | undefined,
 ): surface is WorkflowSurfaceDescriptor {
 	return surface?.type === 'workflow-editor' || surface?.type === 'workflow-run';
+}
+
+export function isWorkflowRunSurface(
+	surface: SurfaceDescriptor | null | undefined,
+): surface is WorkflowRunSurfaceDescriptor {
+	return surface?.type === 'workflow-run';
 }
 
 export function isMobileOnlyCapable(surface: SurfaceDescriptor): boolean {

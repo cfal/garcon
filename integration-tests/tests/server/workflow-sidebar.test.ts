@@ -3,8 +3,8 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type { ChatListResponse } from '../../../contract/chat-list.js';
 import type {
-  WorkflowDefinition, WorkflowDeleteDefinitionRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
-  WorkflowRun, WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest,
+  WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDeleteDefinitionRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
+  WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import type { SetChatArchivedRequest, SetChatPinnedRequest } from '../../../contract/chat-order-contracts.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
@@ -229,11 +229,17 @@ test('the chat list starts without runs, tracks a waiting decision, and retains 
     });
     const deleteRun = (body: object) => fixture.client.post(`${base}/runs/delete`, body);
     expect(await rejectionOf(deleteRun({
-      requestId: crypto.randomUUID(), runId: run.runId, deleteChildChats: true,
+      requestId: crypto.randomUUID(), runId: run.runId,
     }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
     expect(await rejectionOf(deleteRun({
-      requestId: crypto.randomUUID(), runId: run.runId, deleteChildChats: true, expectedChildChatIds: [],
-    }))).toMatchObject({ status: 409 });
+      requestId: crypto.randomUUID(), runId: run.runId, expectedChildChatIds: null,
+    }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+    expect(await rejectionOf(deleteRun({
+      requestId: crypto.randomUUID(), runId: run.runId, deleteChildChats: false, expectedChildChatIds: [],
+    }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+    expect(await rejectionOf(deleteRun({
+      requestId: crypto.randomUUID(), runId: run.runId, expectedChildChatIds: [],
+    }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
     expect(await rejectionOf(fixture.client.post(`${base}/runs/archive`, {
       requestId: crypto.randomUUID(),
       runId: run.runId,
@@ -278,7 +284,7 @@ test('the chat list starts without runs, tracks a waiting decision, and retains 
   }, fixtureOptions);
 }, 90_000);
 
-test('confirmed shell attempts expose failed and retried links and deleting archived history preserves their chats', async () => {
+test('confirmed shell attempts expose failed and retried links and deleting archived history removes the owned branch', async () => {
   await withIntegrationFixture('workflow-sidebar-shell-links', async fixture => {
     const definition = await publish(fixture, 'Sidebar shell retry', shellSource);
     const run = await launch(fixture, definition, 2);
@@ -374,7 +380,6 @@ test('confirmed shell attempts expose failed and retried links and deleting arch
     expect(completedEntry).toMatchObject({
       childChatIds: expect.arrayContaining(chatIds), ownedChatIds: expect.arrayContaining(chatIds),
     });
-    const chatMessages = await Promise.all(chatIds.map(chatId => fixture.client.getMessages(chatId)));
     expect((await chatList(fixture)).sessions.map(session => session.id))
       .toEqual(expect.arrayContaining(chatIds));
     const archiveCursor = fixture.client.markEvents();
@@ -407,25 +412,46 @@ test('confirmed shell attempts expose failed and retried links and deleting arch
       runId: run.runId, definitionId: definition.definitionId, isArchived: true,
       childChatIds: expect.arrayContaining(chatIds), ownedChatIds: expect.arrayContaining(chatIds),
     }]);
-    expect(await rejectionOf(fixture.client.post(`${base}/runs/delete`, {
-      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
-    }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
     expect(restored.sessions.map(session => session.id)).toEqual(expect.arrayContaining(chatIds));
-    await fixture.client.post(`${base}/runs/delete`, {
-      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: false,
+    const unrelatedChatId = fixture.newChatId();
+    const unrelatedStart = await fixture.client.startChat({
+      chatId: unrelatedChatId, agentId: 'shell', model: 'notes', projectPath: fixture.executionDirs.project,
+      command: 'printf unrelated', permissionMode: 'default', thinkingMode: 'none', origin: 'interactive',
+      agentSettings: { ownerId: 'shell', schemaVersion: 1, values: {} },
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
     });
-    const detached = await chatList(fixture);
-    expectUnifiedList(detached);
-    expect(detached.workflowRuns).toEqual([]);
-    expect(detached.sidebarOrder).toEqual(expect.arrayContaining(chatIds));
-    expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs?archived=true`)).runs).toEqual([]);
-    const remaining = detached.sessions.map(session => session.id);
-    for (const chatId of chatIds) expect(remaining).toContain(chatId);
-    for (const [index, chatId] of chatIds.entries()) {
-      expect(await fixture.client.getMessages(chatId)).toEqual(chatMessages[index]);
+    expect((await fixture.client.waitForTurnTerminal(unrelatedChatId, unrelatedStart.turnId)).type).toBe('agent-run-finished');
+    await fixture.client.waitForProcessing(unrelatedChatId, false);
+    const unrelatedMessages = await fixture.client.getMessages(unrelatedChatId);
+    expect(unrelatedMessages.messages.length).toBeGreaterThan(0);
+    const deleteRun = (body: object) => fixture.client.post(`${base}/runs/delete`, body);
+    for (const expectedChildChatIds of [[], [chatIds[0]], [...chatIds, unrelatedChatId]]) {
+      expect(await rejectionOf(deleteRun({
+        runId: run.runId, requestId: crypto.randomUUID(), expectedChildChatIds,
+      }))).toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
     }
-    for (const chatId of chatIds) expect(await fixture.client.deleteChat(chatId)).toEqual({ success: true });
-    expect(await chatList(fixture)).toEqual({ sessions: [], total: 0, lastSelectedChatId: null, workflowRuns: [], sidebarOrder: [] });
+    expect(await rejectionOf(deleteRun({
+      runId: run.runId, requestId: crypto.randomUUID(), expectedChildChatIds: [chatIds[0], chatIds[0], chatIds[1]],
+    }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+    const stillPresent = await chatList(fixture);
+    expect(stillPresent.workflowRuns.map(item => item.runId)).toEqual([run.runId]);
+    expect(stillPresent.sessions.map(session => session.id).sort()).toEqual([...chatIds, unrelatedChatId].sort());
+    const deletion = { runId: run.runId, requestId: crypto.randomUUID(), expectedChildChatIds: chatIds };
+    await deleteRun(deletion);
+    const afterDelete = await chatList(fixture);
+    expectUnifiedList(afterDelete);
+    expect(afterDelete.workflowRuns).toEqual([]);
+    expect(afterDelete.sessions.map(session => session.id)).toEqual([unrelatedChatId]);
+    expect(afterDelete.sidebarOrder).toEqual([unrelatedChatId]);
+    expect((await fixture.client.get<WorkflowRunsResponse>(`${base}/runs?archived=true`)).runs).toEqual([]);
+    for (const chatId of chatIds) {
+      expect(await rejectionOf(fixture.client.getChatSnapshot(chatId))).toMatchObject({ status: 404 });
+    }
+    expect(await fixture.client.getMessages(unrelatedChatId)).toEqual(unrelatedMessages);
+    await deleteRun(deletion);
+    expect(await chatList(fixture)).toEqual(afterDelete);
+    expect(await rejectionOf(deleteRun({ ...deletion, expectedChildChatIds: [] }))).toMatchObject({ status: 409 });
+    expect(await chatList(fixture)).toEqual(afterDelete);
   }, fixtureOptions);
 }, 120_000);
 
@@ -647,3 +673,136 @@ test('an unreadable workflow journal fails the chat list once a run is registere
     expect(await readFile(join(fixture.dirs.workspace, 'workflows.sqlite'), 'utf8')).toBe(damaged);
   }, fixtureOptions);
 }, 90_000);
+
+test('renaming an awaiting-decision run refreshes lists and detail without reordering or renaming its workflow', async () => {
+  await withIntegrationFixture('workflow-sidebar-run-rename', async fixture => {
+    const { client } = fixture;
+    const drainInvalidations = async () => {
+      await Bun.sleep(150);
+      await client.ping();
+    };
+    const publishCursor = client.markEvents();
+    const definition = await publish(fixture, 'Sidebar decision', decisionSource);
+    await expectInvalidated(client, 1, publishCursor);
+
+    const target = await launch(fixture, definition, 1);
+    const sibling = await launch(fixture, definition, 1);
+    const beforeTarget = await waitForRunDetail(fixture, target.runId, detail =>
+      detail.run.status === 'awaiting-decision' && detail.pending.length === 1);
+    const beforeSibling = await waitForRunDetail(fixture, sibling.runId, detail =>
+      detail.run.status === 'awaiting-decision' && detail.pending.length === 1);
+    const initialName = beforeTarget.run.name;
+    expect(beforeSibling.run.name).toBe(initialName);
+
+    const beforeList = await chatList(fixture);
+    const beforeRuns = await client.get<WorkflowRunsResponse>(`${base}/runs`);
+    const siblingSidebarBefore = await sidebarRun(client, sibling.runId);
+    const definitionPath = `${base}/definitions/detail?id=${encodeURIComponent(definition.definitionId)}`;
+    const definitionBefore = await client.get<WorkflowDefinitionResponse>(definitionPath);
+    expectUnifiedList(beforeList);
+    await drainInvalidations();
+    const observedRevisions = invalidationsSince(client, 0).map(event => event.revision);
+    const revisionBeforeRename = Math.max(0, ...observedRevisions);
+
+    const firstRename = { requestId: crypto.randomUUID(), runId: target.runId, name: ' \t Synthetic run rename \n ' };
+    const firstCursor = client.markEvents();
+    const firstRenamed = await client.post<WorkflowRunResponse>(`${base}/runs/rename`, firstRename);
+    expect(Object.keys(firstRenamed)).toEqual(['run']);
+    expect(firstRenamed.run).toMatchObject({
+      runId: target.runId,
+      name: 'Synthetic run rename',
+      status: 'awaiting-decision',
+      archived: false,
+      createdAt: beforeTarget.run.createdAt,
+      updatedAt: beforeTarget.run.updatedAt,
+      journalVersion: beforeTarget.run.journalVersion,
+      bundleDigest: beforeTarget.run.bundleDigest,
+      published: beforeTarget.run.published,
+    });
+    await expectInvalidated(client, revisionBeforeRename + 1, firstCursor);
+
+    const firstDetail = await client.get<WorkflowRunDetail>(
+      `${base}/runs/detail?runId=${encodeURIComponent(target.runId)}`);
+    expect(firstDetail.run).toEqual(firstRenamed.run);
+    expect(firstDetail.pending).toEqual(beforeTarget.pending);
+    expect(firstDetail.inputs).toEqual(beforeTarget.inputs);
+    const afterFirstList = await chatList(fixture);
+    expectUnifiedList(afterFirstList);
+    expect(afterFirstList.sidebarOrder).toEqual(beforeList.sidebarOrder);
+    expect(afterFirstList.workflowRuns.map(item => item.runId))
+      .toEqual(beforeList.workflowRuns.map(item => item.runId));
+    expect(await sidebarRun(client, target.runId)).toMatchObject({
+      name: 'Synthetic run rename',
+      updatedAt: beforeTarget.run.updatedAt,
+      journalVersion: beforeTarget.run.journalVersion,
+    });
+    expect(await sidebarRun(client, sibling.runId)).toEqual(siblingSidebarBefore);
+    const firstRuns = await client.get<WorkflowRunsResponse>(`${base}/runs`);
+    expect(firstRuns.runs.map(item => item.runId)).toEqual(beforeRuns.runs.map(item => item.runId));
+    expect(firstRuns.runs.find(item => item.runId === target.runId)).toEqual(firstRenamed.run);
+
+    const maxByteTitle = 'é'.repeat(256);
+    const secondRename = { requestId: crypto.randomUUID(), runId: target.runId, name: `  ${maxByteTitle}  ` };
+    const secondCursor = client.markEvents();
+    const secondRenamed = await client.post<WorkflowRunResponse>(`${base}/runs/rename`, secondRename);
+    expect(Buffer.byteLength(maxByteTitle, 'utf8')).toBe(512);
+    expect(secondRenamed.run.name).toBe(maxByteTitle);
+    expect(secondRenamed.run.updatedAt).toBe(beforeTarget.run.updatedAt);
+    expect(secondRenamed.run.journalVersion).toBe(beforeTarget.run.journalVersion);
+    await expectInvalidated(client, revisionBeforeRename + 2, secondCursor);
+
+    const secondDetail = await client.get<WorkflowRunDetail>(
+      `${base}/runs/detail?runId=${encodeURIComponent(target.runId)}`);
+    expect(secondDetail.run).toEqual(secondRenamed.run);
+    const afterSecondList = await chatList(fixture);
+    const afterSecondRuns = await client.get<WorkflowRunsResponse>(`${base}/runs`);
+    expect(afterSecondList.sidebarOrder).toEqual(beforeList.sidebarOrder);
+    expect(afterSecondRuns.runs.map(item => item.runId)).toEqual(beforeRuns.runs.map(item => item.runId));
+
+    const quietCursor = client.markEvents();
+    const replayed = await client.post<WorkflowRunResponse>(`${base}/runs/rename`, firstRename);
+    expect(replayed.run).toEqual(secondRenamed.run);
+    for (const name of ['', 'x'.repeat(513)]) {
+      expect(await rejectionOf(client.post(`${base}/runs/rename`, {
+        requestId: crypto.randomUUID(), runId: target.runId, name,
+      }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+    }
+    await drainInvalidations();
+    expect(invalidationsSince(client, quietCursor)).toEqual([]);
+    expect(await chatList(fixture)).toEqual(afterSecondList);
+    expect(await client.get<WorkflowRunsResponse>(`${base}/runs`)).toEqual(afterSecondRuns);
+    expect((await client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(target.runId)}`)).run)
+      .toEqual(secondRenamed.run);
+
+    expect(await client.get<WorkflowDefinitionResponse>(definitionPath)).toEqual(definitionBefore);
+    expect((await client.get<WorkflowRunDetail>(`${base}/runs/detail?runId=${encodeURIComponent(sibling.runId)}`)).run)
+      .toEqual(beforeSibling.run);
+    const later = await launch(fixture, definition, 1);
+    const laterDetail = await waitForRunDetail(fixture, later.runId, detail =>
+      detail.run.status === 'awaiting-decision' && detail.pending.length === 1);
+    expect(laterDetail.run.name).toBe(initialName);
+    expect(laterDetail.run.name).not.toBe(maxByteTitle);
+    expect(await sidebarRun(client, target.runId)).toMatchObject({ name: maxByteTitle });
+    expect(await sidebarRun(client, later.runId)).toMatchObject({ name: initialName });
+
+    const orderBeforeRestart = (await chatList(fixture)).sidebarOrder;
+    const runsOrderBeforeRestart = (await client.get<WorkflowRunsResponse>(`${base}/runs`)).runs.map(item => item.runId);
+    await fixture.restartGarcon();
+
+    const restored = await chatList(fixture);
+    expectUnifiedList(restored);
+    expect(restored.sidebarOrder).toEqual(orderBeforeRestart);
+    expect(await sidebarRun(fixture.client, target.runId)).toMatchObject({
+      name: maxByteTitle, definitionId: definition.definitionId,
+    });
+    expect(await sidebarRun(fixture.client, sibling.runId)).toMatchObject({ name: initialName });
+    expect(await sidebarRun(fixture.client, later.runId)).toMatchObject({ name: initialName });
+    const restoredRuns = await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
+    expect(restoredRuns.runs.map(item => item.runId)).toEqual(runsOrderBeforeRestart);
+    expect(restoredRuns.runs.find(item => item.runId === target.runId)?.name).toBe(maxByteTitle);
+    const restoredDetail = await fixture.client.get<WorkflowRunDetail>(
+      `${base}/runs/detail?runId=${encodeURIComponent(target.runId)}`);
+    expect(restoredDetail.run.name).toBe(maxByteTitle);
+    expect(await fixture.client.get<WorkflowDefinitionResponse>(definitionPath)).toEqual(definitionBefore);
+  }, fixtureOptions);
+}, 120_000);

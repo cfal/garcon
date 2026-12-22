@@ -543,7 +543,8 @@ describe('workflow workspace run receipts', () => {
 			return response;
 		};
 		first.workspace.setOwner('owner-a');
-		const lost = first.workspace.openRun('run-a');
+		first.workspace.restoreSurfaces([workflowRunSurface('run-a')]);
+		const lost = first.workspace.run('run-a')!;
 		await lost.refresh();
 		expect(await lost.addOperation('op-write', 'fix', { note: 'Synthetic' })).toBe(false);
 		expect(lost.actionError).toMatchObject({ outcomeUnknown: true });
@@ -580,13 +581,15 @@ describe('workflow workspace run receipts', () => {
 			throw new TypeError('network');
 		};
 		workspace.setOwner('owner-a');
-		const session = workspace.openRun('run-a');
+		workspace.restoreSurfaces([workflowRunSurface('run-a')]);
+		const session = workspace.run('run-a')!;
 		await session.refresh();
 		await session.addOperation('op-write', 'fix', {});
 		expect(deps.runReceiptStorage.keys()).toHaveLength(1);
 		workspace.setOwner('owner-b');
 		expect(deps.runReceiptStorage.keys()).toEqual([]);
-		const other = workspace.openRun('run-a');
+		workspace.restoreSurfaces([workflowRunSurface('run-a')]);
+		const other = workspace.run('run-a')!;
 		await other.refresh();
 		await other.addOperation('op-write', 'fix', {});
 		expect(requestIds[1]).not.toBe(requestIds[0]);

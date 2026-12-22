@@ -7,6 +7,7 @@ import type {
 	WorkflowItemRequest,
 	WorkflowPreviewRequest,
 	WorkflowPublishRequest,
+	WorkflowRenameRunRequest,
 	WorkflowRetryRequest,
 	WorkflowDeleteRunRequest,
 	WorkflowDeleteDefinitionRequest,
@@ -97,16 +98,17 @@ export const stopWorkflowRun = runMutation<WorkflowRunCommand>('/stop');
 export const retryWorkflowOperation = runMutation<WorkflowRetryRequest>('/retry');
 export const abandonWorkflowOperation = runMutation<WorkflowAbandonRequest>('/abandon');
 export const archiveWorkflowRun = runMutation<WorkflowRunCommand>('/archive');
+export const renameWorkflowRun = runMutation<WorkflowRenameRunRequest>('/rename');
 export const extendWorkflowBudget = runMutation<WorkflowExtendBudgetRequest>('/extend-budget');
 
 export async function deleteWorkflowRun(request: WorkflowDeleteRunRequest) {
 	const ids = request.expectedChildChatIds;
-	if (request.deleteChildChats) {
-		if (!Array.isArray(ids) || new Set(ids).size !== ids.length || ids.some((id) => !liveWorkflowChatId(id))) {
-			throw new TypeError('Invalid expectedChildChatIds');
-		}
-	} else if (ids !== undefined) {
-		throw new TypeError('Unexpected expectedChildChatIds');
+	if (
+		!Array.isArray(ids) ||
+		new Set(ids).size !== ids.length ||
+		ids.some((id) => !liveWorkflowChatId(id))
+	) {
+		throw new TypeError('Invalid expectedChildChatIds');
 	}
 	return apiPost<null>(`${endpoint}/runs/delete`, request);
 }

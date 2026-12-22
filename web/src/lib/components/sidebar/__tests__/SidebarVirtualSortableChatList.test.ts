@@ -1,5 +1,5 @@
 import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
-import { fireEvent, render, screen, waitFor } from '@testing-library/svelte';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { tick } from 'svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { monitorForElements } from '@atlaskit/pragmatic-drag-and-drop/adapter/element-adapter';
@@ -3639,8 +3639,10 @@ describe('workflow rows in the virtual sidebar list', () => {
 			expect(jump.className).not.toMatch(/hover:|focus-within:/);
 			expect(title.querySelector('[data-slot="sidebar-chat-state-badge"]')).toBeTruthy();
 			if (status === 'completed') {
-				expect(time?.classList.contains('col-start-3')).toBe(true);
-				if (!isMobile) expect(time?.className).toContain('group-hover:opacity-0');
+				const slot = time?.parentElement;
+				expect(slot?.getAttribute('data-slot')).toBe('sidebar-workflow-run-status-slot');
+				expect(slot?.classList.contains('col-start-3')).toBe(true);
+				if (!isMobile) expect(slot?.className).toContain('group-hover:opacity-0');
 			} else expect(time).toBeNull();
 			expect(menu.closest('.sidebar-item-menu-anchor') !== null).toBe(!isMobile);
 			expect(row.querySelector('[data-sidebar-workflow-disclosure]')).toBeNull();
@@ -3710,7 +3712,8 @@ describe('workflow rows in the virtual sidebar list', () => {
 				else {
 					expect(anchor?.classList.contains('absolute')).toBe(true);
 					expect(anchor?.className).toContain('group-hover:opacity-100');
-					expect(anchor?.className).toContain('group-focus-within:opacity-100');
+					expect(anchor?.className).toContain('group-has-focus-visible:opacity-100');
+					expect(anchor?.className).not.toContain('group-focus-within:opacity-100');
 				}
 
 				const runs = document.querySelectorAll<HTMLElement>('[data-sidebar-workflow-run]');
@@ -3727,6 +3730,120 @@ describe('workflow rows in the virtual sidebar list', () => {
 			}
 		},
 	);
+	it('opens right-click menu at cursor from the run button and restores ellipsis anchor on Escape', async () => {
+		const openRun = vi.fn();
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow(), ...makeRows(1)],
+			workflowControls: makeWorkflowControls({ openRun }),
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		await tick();
+		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run="run-1"]')!;
+		action.focus();
+		expect(await fireEvent.contextMenu(action, { clientX: 120, clientY: 40 })).toBe(false);
+		expect(openRun).not.toHaveBeenCalled();
+
+		const menu = await screen.findByRole('menu');
+		const trigger = document.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')!;
+		const anchor = trigger.parentElement!;
+		expect(anchor.style.left).toBe('120px');
+		expect(anchor.style.top).toBe('40px');
+		expect(anchor.classList.contains('sidebar-item-menu-anchor')).toBe(false);
+		expect(trigger.getAttribute('tabindex')).toBe('-1');
+		expect(within(menu).getByRole('menuitem', { name: 'Rename' })).toBeTruthy();
+		expect(within(menu).queryByRole('menuitem', { name: 'Share' })).toBeNull();
+
+		await fireEvent.keyDown(menu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		expect(anchor.classList.contains('sidebar-item-menu-anchor')).toBe(true);
+		expect(trigger.getAttribute('tabindex')).toBe('0');
+		expect(trigger.querySelector('svg')).not.toBeNull();
+		await waitFor(() => expect(document.activeElement).toBe(trigger));
+	});
+
+	it('gives right-click and ellipsis identical items and keeps right-click off links and mobile', async () => {
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [
+				makeWorkflowRunRow(makeSidebarRun(), { jumpChatIds: ['linked-0', 'linked-1', 'linked-2'] }),
+			],
+			workflowControls: makeWorkflowControls(),
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		await tick();
+		const signature = (menu: HTMLElement) =>
+			within(menu)
+				.getAllByRole('menuitem')
+				.map((item) => [
+					item.textContent?.trim(),
+					item.querySelector('svg')?.getAttribute('class') ?? null,
+					item.getAttribute('data-variant'),
+				]);
+
+		await fireEvent.click(document.querySelector('[data-sidebar-run-menu="run-1"]')!);
+		const fromEllipsis = signature(await screen.findByRole('menu'));
+		expect(fromEllipsis.every(([, icon]) => icon !== null)).toBe(true);
+		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run="run-1"]')!;
+		await fireEvent.contextMenu(action, { clientX: 120, clientY: 40 });
+		expect(signature(await screen.findByRole('menu'))).toEqual(fromEllipsis);
+		await fireEvent.keyDown(screen.getByRole('menu'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+		const inlineJump = document.querySelector<HTMLElement>(
+			'[data-sidebar-workflow-jump-chat="linked-0"]',
+		)!;
+		const overflowJump = document.querySelector<HTMLElement>(
+			'[data-sidebar-workflow-jump-overflow]',
+		)!;
+		expect(await fireEvent.contextMenu(inlineJump, { clientX: 60, clientY: 20 })).toBe(true);
+		expect(await fireEvent.contextMenu(overflowJump, { clientX: 80, clientY: 20 })).toBe(true);
+		expect(screen.queryByRole('menu')).toBeNull();
+
+		await view.rerender({
+			rows: [makeWorkflowRunRow()],
+			workflowControls: makeWorkflowControls(),
+			isMobile: true,
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		await tick();
+		const mobileAction = document.querySelector<HTMLElement>(
+			'[data-sidebar-workflow-run="run-1"]',
+		)!;
+		expect(await fireEvent.contextMenu(mobileAction, { clientX: 60, clientY: 20 })).toBe(true);
+		expect(
+			document
+				.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')
+				?.getAttribute('aria-expanded'),
+		).toBe('false');
+	});
+
+	it('uses hover and focus-visible without focus-within for desktop ellipsis and timestamp', async () => {
+		render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow(makeSidebarRun({ status: 'completed' }))],
+			workflowControls: makeWorkflowControls(),
+			displayOptions: { chatItemLayout: 'single-line' },
+		});
+		await tick();
+		const anchor = document
+			.querySelector<HTMLElement>('[data-sidebar-run-menu="run-1"]')!
+			.closest('.sidebar-item-menu-anchor')!;
+		expect(anchor.className).toContain('group-hover:opacity-100');
+		expect(anchor.className).toContain('group-has-focus-visible:opacity-100');
+		expect(anchor.className).not.toContain('group-focus-within:opacity-100');
+
+		const timestamp = document.querySelector<HTMLElement>(
+			'[data-sidebar-workflow-key="run:run-1"] [data-slot="sidebar-chat-timestamp-badge"]',
+		)!;
+		expect(timestamp).toBeTruthy();
+		const slot = timestamp.parentElement!;
+		expect(slot.getAttribute('data-slot')).toBe('sidebar-workflow-run-status-slot');
+		expect(slot.className).toContain('group-hover:opacity-0');
+		expect(slot.className).toContain('group-has-focus-visible:opacity-0');
+		expect(slot.className).not.toContain('group-focus-within:opacity-0');
+	});
+
 	it('keeps the anchor row and pixel offset when a workflow row is pushed above', async () => {
 		const controls = makeWorkflowControls();
 		const displayOptions = { chatItemLayout: 'detailed' as const, showProjectPath: false };

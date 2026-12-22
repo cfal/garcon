@@ -71,7 +71,6 @@
 	import { composerStatusBarNeedsGit } from '$lib/chat/composer/composer-status-bar.js';
 	import {
 		chatViewSurfaceId,
-		type ChatViewSurfaceId,
 		type ChatViewSurfaceDescriptor,
 		type WorkspacePartitionNode,
 		type WorkspaceWindowId,
@@ -88,6 +87,7 @@
 	} from '$lib/chat/composer/chat-draft-append.js';
 	import FileDialogHost from '$lib/components/files/FileDialogHost.svelte';
 	import WorkspaceConversationHost from './WorkspaceConversationHost.svelte';
+	import { retainedChatSurfaceIds } from './retained-chat-surfaces.js';
 	import { createWorkspaceSurfaceCatalog } from './workspace-surface-catalog.svelte.js';
 	import {
 		renderedPortablePresentations,
@@ -237,14 +237,7 @@
 		),
 	);
 
-	const existingChatSurfaceIds = $derived.by(
-		() =>
-			new Set<ChatViewSurfaceId>(
-				Object.values(snapshot.surfaces).flatMap((surface) =>
-					surface.type === 'chat' ? [surface.id] : [],
-				),
-			),
-	);
+	const retainedSurfaceIds = $derived(retainedChatSurfaceIds(snapshot));
 	const visibleGitProjects = $derived.by<GitQuickProjectLease[]>(() => {
 		if (!composerStatusBarNeedsGit(localSettings)) return [];
 		return chatPresentations.flatMap(({ chatId }) => {
@@ -485,10 +478,10 @@
 	$effect(() => {
 		const visible = chatPresentations;
 		const hidden = fullscreenHiddenChats;
-		const existingSurfaceIds = existingChatSurfaceIds;
+		const surfaceIdsToRetain = retainedSurfaceIds;
 		untrack(() => {
 			conversationPanels.reconcile(visible, hidden);
-			conversationPanels.pruneRemovedSurfaces(existingSurfaceIds);
+			conversationPanels.pruneRemovedSurfaces(surfaceIdsToRetain);
 		});
 	});
 

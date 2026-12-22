@@ -14,6 +14,7 @@ impl ClaudeCli {
             return;
         };
         turn.clear_abort_timer();
+        self.flush_pending_compaction(session, &turn);
         if failure.is_some() || !turn.protocol.borrow().abort_requested() {
             self.control
                 .reject_session(&session.id, "Claude turn settled", Some("interrupt"));
@@ -111,10 +112,11 @@ impl ClaudeCli {
         }
         let message = format!("Claude CLI process exited with code {code}");
         self.control.reject_session(&session.id, &message, None);
-        self.cancel_pending_permissions(session);
         if let Some(turn) = turn {
             turn.mark_interrupt_request_failed();
             self.fail_session(session, message);
+        } else {
+            self.cancel_pending_permissions(session);
         }
     }
 

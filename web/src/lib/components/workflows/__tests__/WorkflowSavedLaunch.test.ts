@@ -27,7 +27,9 @@ const server = vi.hoisted(() => ({
 	previews: [] as WorkflowPreviewRequest[],
 	holdPreview: vi.fn<(signal: AbortSignal) => Promise<void> | undefined>(),
 	previewDigest: undefined as string | undefined,
+	bypass: false,
 	starts: [] as WorkflowStartRequest[],
+	holdStart: vi.fn<() => Promise<void> | undefined>(),
 	runs: new Map<string, string>(),
 	failures: [] as unknown[],
 }));
@@ -46,13 +48,15 @@ vi.mock('$lib/api/workflows.js', () => ({
 			semanticsVersion: 'garcon-workflows/4 monty-1.7.0',
 			actions: [],
 			controllerActions: { scope: 'workspace', capabilities: [] },
-			requiresBypassConfirmation: revision === 99,
+			requiresBypassConfirmation: server.bypass || revision === 99,
 			budget: request.budget,
 			diagnostics: [],
 		};
 	},
 	startWorkflow: async (request: WorkflowStartRequest): Promise<{ run: WorkflowRun }> => {
 		server.starts.push(request);
+		const pending = server.holdStart();
+		if (pending) await pending;
 		if (!server.runs.has(request.requestId)) server.runs.set(request.requestId, `run-${server.runs.size + 1}`);
 		const failure = server.failures.shift();
 		if (failure) throw failure;
@@ -79,6 +83,8 @@ afterEach(() => {
 	server.previews.length = 0;
 	server.holdPreview.mockReset();
 	server.previewDigest = undefined;
+	server.bypass = false;
+	server.holdStart.mockReset();
 	server.starts.length = 0;
 	server.runs.clear();
 	server.failures.length = 0;
@@ -109,6 +115,24 @@ async function previewAndStart(label = 'Run', topic?: string): Promise<void> {
 
 function folder(): HTMLInputElement {
 	return screen.getByRole('textbox', { name: 'Project Path' }) as HTMLInputElement;
+}
+
+const CHANGED_PREVIEW = 'The launch settings changed since they were previewed. Review the new preview.';
+
+function changedPreview(): ApiError {
+	return new ApiError(409, CHANGED_PREVIEW, 'WORKFLOW_PREVIEW_CHANGED');
+}
+
+async function refuseNextStart(bypass: boolean, replacement: Promise<void>): Promise<number> {
+	server.previewDigest = 'sha256:preview-moved';
+	server.bypass = bypass;
+	server.failures.push(changedPreview());
+	server.holdPreview.mockReturnValueOnce(replacement);
+	const previews = server.previews.length;
+	const start = element('[data-workflow-start]');
+	await waitFor(() => expect(start).toHaveProperty('disabled', false));
+	await fireEvent.click(start);
+	return previews;
 }
 
 describe('saved launch', () => {
@@ -907,6 +931,7 @@ describe('saved launch', () => {
 		const first = render(WorkflowSavedLaunchTestHost, props);
 		await previewAndStart();
 		await waitFor(() => expect(screen.getByRole('alert').textContent).toContain('may already have created a run'));
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
 		expect(server.previews[0]).toMatchObject({
 			source: { published: { definitionId: 'definition-synthetic', revision: 1 } },
 			inputs: { topic: 'Synthetic topic' },
@@ -1157,5 +1182,167 @@ describe('saved launch', () => {
 		await fireEvent.click(run);
 		expect(server.starts[0]).toMatchObject({ source: { published: { revision: 99 } }, confirmBypass: true });
 		expect(server.starts[0].budget).toEqual({});
+	});
+
+	it.each([
+		{ before: false, after: false },
+		{ before: false, after: true },
+		{ before: true, after: false },
+	])('refreshes a refused preview once ($before -> $after) and starts only on the next click', async ({ before, after }) => {
+		const replacement = Promise.withResolvers<void>();
+		const onstarted = vi.fn();
+		server.bypass = before;
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await preview('Synthetic topic');
+		expect(screen.getByRole('button', { name: before ? 'Run with bypass' : 'Run' })).toBeTruthy();
+		const previews = await refuseNextStart(after, replacement.promise);
+		await waitFor(() => expect(server.previews).toHaveLength(previews + 1));
+		expect(screen.getByRole('alert').textContent).toContain(CHANGED_PREVIEW);
+		expect(document.querySelector('[data-workflow-preview-summary]')).toBeNull();
+		expect(screen.getByRole('button', { name: 'Run' })).toHaveProperty('disabled', true);
+		expect(screen.queryByRole('button', { name: 'Run with bypass' })).toBeNull();
+		expect(server.starts).toHaveLength(1);
+		expect(onstarted).not.toHaveBeenCalled();
+
+		await act(async () => {
+			replacement.resolve();
+			await replacement.promise;
+		});
+		const next = screen.getByRole('button', { name: after ? 'Run with bypass' : 'Run' });
+		await waitFor(() => expect(next).toHaveProperty('disabled', false));
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
+		expect(document.querySelectorAll('[data-workflow-bypass-context]')).toHaveLength(after ? 1 : 0);
+		expect(screen.getByRole('alert').textContent).toContain(CHANGED_PREVIEW);
+		expect(server.starts).toHaveLength(1);
+		expect(server.previews).toHaveLength(previews + 1);
+		await fireEvent.click(next);
+		await waitFor(() => expect(onstarted).toHaveBeenCalledOnce());
+		expect(onstarted).toHaveBeenCalledWith(expect.objectContaining({ runId: expect.any(String) }));
+		expect(server.starts[0].previewDigest).not.toBe('sha256:preview-moved');
+		expect(server.starts[1]).toMatchObject({ previewDigest: 'sha256:preview-moved', confirmBypass: after });
+		expect(screen.queryByRole('alert')).toBeNull();
+	});
+
+	it('aborts the replacement preview when an input changes and previews only the new intent', async () => {
+		const replacement = Promise.withResolvers<void>();
+		const onstarted = vi.fn();
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await preview('Synthetic topic');
+		const previews = await refuseNextStart(false, replacement.promise);
+		await waitFor(() => expect(server.previews).toHaveLength(previews + 1));
+		const [signal] = server.holdPreview.mock.calls.at(-1)!;
+		await fireEvent.input(screen.getByRole('textbox', { name: /topic/ }), { target: { value: 'Changed topic' } });
+		expect(signal.aborted).toBe(true);
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
+		expect(screen.queryByRole('alert')).toBeNull();
+		await act(async () => {
+			replacement.resolve();
+			await replacement.promise;
+		});
+		await waitFor(() => expect(server.previews).toHaveLength(previews + 2));
+		expect(server.previews.at(-1)?.inputs).toEqual({ topic: 'Changed topic' });
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
+		const run = screen.getByRole('button', { name: 'Run' });
+		await waitFor(() => expect(run).toHaveProperty('disabled', false));
+		expect(server.starts).toHaveLength(1);
+		await fireEvent.click(run);
+		await waitFor(() => expect(server.starts).toHaveLength(2));
+		expect(server.starts[1].inputs).toEqual({ topic: 'Changed topic' });
+		expect(onstarted).toHaveBeenCalledOnce();
+	});
+
+	it('opens Run defaults when the replacement preview fails so that Preview can be used again', async () => {
+		const replacement = Promise.withResolvers<void>();
+		const onstarted = vi.fn();
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await preview('Synthetic topic');
+		const previews = await refuseNextStart(false, replacement.promise);
+		await waitFor(() => expect(server.previews).toHaveLength(previews + 1));
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(false);
+		await act(async () => {
+			replacement.reject(new TypeError('Failed to fetch'));
+			await replacement.promise.catch(() => undefined);
+		});
+		await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Failed to fetch'));
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(true);
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		expect(element('[data-workflow-preview]')).toHaveProperty('disabled', false);
+		expect(server.starts).toHaveLength(1);
+		await fireEvent.click(element('[data-workflow-preview]'));
+		await waitFor(() => expect(element('[data-workflow-start]')).toHaveProperty('disabled', false));
+		expect(screen.queryByRole('alert')).toBeNull();
+		await fireEvent.click(element('[data-workflow-start]'));
+		await waitFor(() => expect(onstarted).toHaveBeenCalledOnce());
+		expect(server.starts[1].previewDigest).toBe('sha256:preview-moved');
+	});
+
+	it.each([
+		{ path: 'a failed manual Preview', fails: 'preview', values: ['Synthetic topic'], manual: false },
+		{ path: 'a stale Run after a manual Preview', fails: 'start', values: ['Synthetic topic'], manual: true },
+		{ path: 'a stale Run after a restored input', fails: 'start', values: ['Changed', ''], manual: false },
+	])('keeps the failure from $path past the debounce until Preview is pressed again', async ({ fails, values, manual }) => {
+		const held = Promise.withResolvers<void>();
+		const onstarted = vi.fn();
+		render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await waitFor(() => expect(element('[data-workflow-start]')).toHaveProperty('disabled', false));
+		const topic = screen.getByRole('textbox', { name: /topic/ });
+		const previews = server.previews.length;
+		let failed = previews + 1;
+		if (fails === 'preview') server.holdPreview.mockReturnValueOnce(held.promise);
+		for (const value of values) await fireEvent.input(topic, { target: { value } });
+		if (fails === 'preview') await fireEvent.click(element('[data-workflow-preview]'));
+		else {
+			if (manual) await fireEvent.click(element('[data-workflow-preview]'));
+			await waitFor(() => expect(element('[data-workflow-start]')).toHaveProperty('disabled', false));
+			expect(server.previews).toHaveLength(previews + (manual ? 1 : 0));
+			failed = (await refuseNextStart(false, held.promise)) + 1;
+		}
+		await waitFor(() => expect(server.previews).toHaveLength(failed));
+		await act(async () => {
+			held.reject(new TypeError('Failed to fetch'));
+			await held.promise.catch(() => undefined);
+		});
+		await waitFor(() => expect(screen.getByRole('alert').textContent).toBe('Failed to fetch'));
+		await act(async () => {
+			await new Promise((resolve) => setTimeout(resolve, 450));
+		});
+		expect(server.previews).toHaveLength(failed);
+		expect(screen.getByRole('alert').textContent).toBe('Failed to fetch');
+		expect(element('[data-workflow-start]')).toHaveProperty('disabled', true);
+		expect(screen.getByText('Run defaults').closest('details')?.open).toBe(true);
+		await fireEvent.click(element('[data-workflow-preview]'));
+		await waitFor(() => expect(server.previews).toHaveLength(failed + 1));
+		await waitFor(() => expect(element('[data-workflow-start]')).toHaveProperty('disabled', false));
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(server.starts).toHaveLength(fails === 'start' ? 1 : 0);
+		expect(onstarted).not.toHaveBeenCalled();
+	});
+
+	it('requests no replacement preview after the dialog closed during a refused start', async () => {
+		const reply = Promise.withResolvers<void>();
+		server.holdStart.mockReturnValueOnce(reply.promise);
+		server.failures.push(changedPreview());
+		const onstarted = vi.fn();
+		const view = render(WorkflowSavedLaunchTestHost, {
+			receipt: receiptFor(), revision: 1, inputSchema: { topic: 'text' }, onstarted,
+		});
+		await previewAndStart();
+		await waitFor(() => expect(server.starts).toHaveLength(1));
+		const previews = server.previews.length;
+		view.unmount();
+		await act(async () => {
+			reply.resolve();
+			await reply.promise;
+		});
+		expect(server.previews).toHaveLength(previews);
+		expect(onstarted).not.toHaveBeenCalled();
 	});
 });

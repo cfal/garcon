@@ -84,7 +84,7 @@
 				recovery = { receipt, requestId: pending.requestId };
 			}
 			prepared = {
-				revision,
+				revision: { ...revision, name: head?.name ?? revision.name },
 				bundle: pinned,
 				program: result.program,
 				diagnostics: result.diagnostics,
@@ -100,7 +100,6 @@
 	async function started(next: WorkflowRun): Promise<void> {
 		if (controller.signal.aborted) return;
 		prepared = null;
-		workflows.openRun(next.runId);
 		try {
 			await workspace.openWorkflowSurface(
 				workflowRunSurface(next.runId),

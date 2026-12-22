@@ -4,6 +4,7 @@ import { join } from 'node:path';
 import { webkit, type Page } from 'playwright';
 import { expect } from 'playwright/test';
 import { authenticateChromiumContext } from '../../support/chromium-fixture.js';
+import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 import { withTimeout } from '../../support/deferred.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { type IntegrationFixture, type IntegrationFixtureOptions, withIntegrationFixture } from '../../support/integration-fixture.js';
@@ -129,7 +130,8 @@ test('WebKit resizes the simulation split and stacks the controls on phones', as
 
 test('WebKit hides a real waiting run with its tab and restores the pinned source after reload', async () => {
   await withWebKitPage('webkit-workflow-live', async (page, integration) => {
-    const chat = await openWorkspace(page, integration);
+    await openWorkspace(page, integration);
+    const files = 'singleton:files';
     const name = 'Synthetic WebKit review';
     const bundle = singleFileWorkflowBundle(`async def run(wf, inputs):
     return (await wf.ask("Continue?", name="review", choices=[{"id": "yes"}]))["choice"]
@@ -146,18 +148,21 @@ workflow(name="${name}", run=run)`);
     await expect(run.locator('[data-workflow-stop]')).toBeEnabled();
     await run.locator(`[data-workflow-node="${operation}"]`).click();
     const live = await paintedGraph(page, run, [operation]);
-    await selectTab(page, chat);
+    const runWindow = (await tabFor(page, id).getAttribute('id'))!.slice(0, -`-tab-${id}`.length);
+    await clickWorkspaceWindowAddAction(page, 'Open Files', runWindow);
+    await selectTab(page, files);
+    await expect(tabFor(page, id)).toHaveAttribute('aria-selected', 'false');
     await expectGraphNotPainted(page, live, run);
     bunExpect(await hitsOutsideGraph(page, Object.values(live.nodes), id)).toBe(true);
     await selectTab(page, id);
+    await expect(tabFor(page, files)).toHaveAttribute('aria-selected', 'false');
     await expect.poll(async () => (await paintedGraph(page, run, [operation])).transform).toBe(live.transform);
     bunExpect(await selectedNode(run)).toBe(operation);
     await run.getByRole('tab', { name: 'Pinned source', exact: true }).click();
     await expect(sourceContent(run)).toContainText(name);
     await expectGraphNotPainted(page, live, run);
     await page.reload();
-    await expect(tabFor(page, chat)).toHaveAttribute('aria-selected', 'true');
-    await selectTab(page, id);
+    await expect(tabFor(page, id)).toHaveAttribute('aria-selected', 'true');
     await expect(run.getByRole('tab', { name: 'Pinned source', exact: true })).toHaveAttribute('aria-selected', 'true');
     await expect(sourceContent(run)).toContainText(name);
     const pinned = sourceContent(run);

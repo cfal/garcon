@@ -1,6 +1,8 @@
 import { seedTranscript } from '$lib/chat/transcript/__tests__/transcript-fixture.js';
 import { ConversationUiState } from '$lib/chat/conversation/conversation-ui-state.svelte.js';
 import { tick } from 'svelte';
+import { SvelteMap } from 'svelte/reactivity';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
@@ -62,7 +64,10 @@ const runtime = vi.hoisted(() => ({
 	queue: null as ChatQueueState | null,
 	summary: null as GitQuickSummaryReady | null,
 	questionPanel: null as AsyncQuestionPanelPort | null,
+	workflowRunsMap: null as SvelteMap<string, readonly WorkflowSidebarRun[]> | null,
 }));
+
+runtime.workflowRunsMap = new SvelteMap([['current', [] as readonly WorkflowSidebarRun[]]]);
 
 vi.mock('$lib/context', () => ({
 	getExecutors: () => executors,
@@ -76,6 +81,9 @@ vi.mock('$lib/context', () => ({
 			};
 		},
 		childrenByParent: runtime.child ? new Map([[runtime.child.parentChatId, [runtime.child]]]) : new Map(),
+		get workflowRuns() {
+			return runtime.workflowRunsMap?.get('current') ?? [];
+		},
 		isChatProcessing: () => runtime.processing,
 	}),
 	getConversationUi: () => ({
@@ -246,6 +254,7 @@ function makeActions(): ConversationPanelActions {
 	return {
 		reload: vi.fn(),
 		selectDelegate: vi.fn(),
+		openOwningRun: vi.fn(),
 		decidePermission: vi.fn(),
 		exitPlanMode: vi.fn(),
 		fork: vi.fn(),
@@ -322,6 +331,7 @@ describe('ConversationPanel', () => {
 		runtime.queue = null;
 		runtime.summary = null;
 		runtime.questionPanel = null;
+		runtime.workflowRunsMap?.set('current', []);
 		feedActionCapture.current = null;
 		asyncQuestions.prune(new Set());
 		executors.applySnapshot([localExecutor]);
@@ -1123,4 +1133,187 @@ describe('ConversationPanel', () => {
 			expect(screen.getByRole('button', { name: /Commit/ })).toBeTruthy();
 		},
 	);
+
+	it('derives the Workflow button from ownedChatIds across reparenting and live ownership changes', async () => {
+		runtime.processing = false;
+		const current = { ...chat(), parentChatId: 'other-parent' };
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'contacting-run',
+				links: [{ operationId: 'resume', attempt: 1, chatId: current.id, attemptCount: 1 }],
+			}),
+			workflowRun({ runId: 'owner-a', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+
+		const initial = screen.getByRole('button', { name: 'Workflow' });
+		expect(initial.getAttribute('data-owning-run-id')).toBe('owner-a');
+		expect(screen.queryByRole('button', { name: 'Agents' })).toBeNull();
+
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owner-b', ownedChatIds: [current.id] }),
+		]);
+		await waitFor(() =>
+			expect(screen.getByRole('button', { name: 'Workflow' }).getAttribute('data-owning-run-id')).toBe('owner-b'),
+		);
+		expect(screen.getByRole('button', { name: 'Workflow' })).toBe(initial);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+		expect(actions.openOwningRun).toHaveBeenCalledWith(panel.surfaceId, current.id, 'owner-b');
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'owner-b',
+				links: [{ operationId: 'steer', attempt: 1, chatId: current.id, attemptCount: 1 }],
+			}),
+		]);
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull());
+	});
+
+	it('shows an owning archived run while hiding Workflow for a missing session chat', () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'archived-run', isArchived: true, ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const first = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.getByRole('button', { name: 'Workflow' }).getAttribute('data-owning-run-id')).toBe('archived-run');
+		first.unmount();
+
+		sessionBindings.byId = {};
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+	});
+
+	it('omits the Workflow tray button for chats only contacted through run links', () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.child = { ...chat(), id: 'child-only', parentChatId: current.id, title: 'Child' };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({
+				runId: 'contactor-run',
+				childChatIds: [],
+				ownedChatIds: [],
+				links: [{ operationId: 'steer', attempt: 1, chatId: current.id, attemptCount: 1, active: true }],
+			}),
+		]);
+		const { panel } = makePanel();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		expect(screen.getByRole('button', { name: 'Agents' })).toBeTruthy();
+		expect(screen.queryByRole('button', { name: 'Workflow' })).toBeNull();
+		expect(document.querySelector('[data-owning-run-trigger]')).toBeNull();
+	});
+
+	it('keeps Agents and Workflow both accessible when a chat has both', async () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.child = { ...chat(), id: 'child-1', parentChatId: current.id, title: 'Child' };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owning-run', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+
+		const agents = screen.getByRole('button', { name: 'Agents' });
+		const workflow = screen.getByRole('button', { name: 'Workflow' });
+		expect(agents.isConnected).toBe(true);
+		expect(workflow.getAttribute('data-owning-run-id')).toBe('owning-run');
+
+		await fireEvent.click(workflow);
+		expect(actions.openOwningRun).toHaveBeenCalledWith(panel.surfaceId, current.id, 'owning-run');
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+		expect(screen.queryByRole('combobox')).toBeNull();
+
+		await fireEvent.click(agents);
+		expect(await screen.findByRole('combobox')).toBeTruthy();
+		expect(actions.openOwningRun).toHaveBeenCalledOnce();
+	});
+
+	it('tolerates actions without an openOwningRun handler', async () => {
+		runtime.processing = false;
+		const current = chat();
+		sessionBindings.byId = { [current.id]: current };
+		runtime.workflowRunsMap?.set('current', [
+			workflowRun({ runId: 'owning-run', ownedChatIds: [current.id] }),
+		]);
+		const { panel } = makePanel();
+		const actions = makeActions();
+		delete actions.openOwningRun;
+		render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: current,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow' }));
+		expect(actions.selectDelegate).not.toHaveBeenCalled();
+	});
 });
+
+function workflowRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
+	return {
+		runId: 'run-a',
+		name: 'Run A',
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-01-02T00:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/project',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
+		...overrides,
+	};
+}

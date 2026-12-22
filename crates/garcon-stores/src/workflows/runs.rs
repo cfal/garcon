@@ -11,9 +11,9 @@ use super::{
     receipts::with_receipt,
     records::{
         AbandonRequest, AbandonedRun, ArchiveRequest, ArchivedRun, AttemptRef, BudgetExtended,
-        BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page, RunBudget, RunDetail,
-        RunFilter, RunMark, RunOutstanding, RunSnapshot, RunSource, RunStatus, RunSummary,
-        StartRunRequest, StartedRun, StopRequest, StoppedRun,
+        BudgetUsage, Cursor, ExtendBudgetRequest, JournalEventKind, Page, RenameRunRequest,
+        RenamedRun, RunBudget, RunDetail, RunFilter, RunMark, RunOutstanding, RunSnapshot,
+        RunSource, RunStatus, RunSummary, StartRunRequest, StartedRun, StopRequest, StoppedRun,
     },
     store::{
         Changes, RESERVATION_COLUMNS, append_event, json_column, optional_json_column, reservation,
@@ -734,4 +734,24 @@ pub(super) fn mark_archived(
     .execute(params![serde_json::to_string(&mark)?, now, run_id])?;
     changes.references(db, run_id)?;
     Ok(())
+}
+
+pub(crate) fn rename_run(db: &Connection, request: &RenameRunRequest) -> FaultResult<RenamedRun> {
+    with_receipt(db, &request.receipt, || {
+        validation::id("runId", &request.run_id)?;
+        let name = request.name.trim();
+        validation::name("name", name)?;
+        let current: String = db
+            .prepare_cached("SELECT name FROM execution_state WHERE id = ?1")?
+            .query_row([request.run_id.as_str()], |row| row.get(0))
+            .optional()?
+            .ok_or_else(|| not_found("The workflow run does not exist."))?;
+        if current != name {
+            db.prepare_cached("UPDATE execution_state SET name = ?1 WHERE id = ?2")?
+                .execute(params![name, request.run_id])?;
+        }
+        Ok(RenamedRun {
+            name: name.to_owned(),
+        })
+    })
 }

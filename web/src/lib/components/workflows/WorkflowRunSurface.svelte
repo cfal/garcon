@@ -6,7 +6,7 @@
 	import RefreshCw from '@lucide/svelte/icons/refresh-cw';
 	import X from '@lucide/svelte/icons/x';
 	import type { WorkflowObservation, WorkflowSourceRef } from '$shared/workflow-types';
-	import { getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
+	import { getChatSessions, getWorkflowWorkspace, getWorkspaceCoordinator } from '$lib/context';
 	import { appPath } from '$lib/deployment/paths';
 	import { workflowOriginHref } from '$lib/workflows/runs/workflow-origin-link.js';
 	import { startVisibilityPolling } from '$lib/components/shared/visibility-polling';
@@ -44,10 +44,18 @@
 	} = $props();
 	const workflows = getWorkflowWorkspace();
 	const workspace = getWorkspaceCoordinator();
+	const chatSessions = getChatSessions();
 	const host = createWorkflowRenderer(() => visible);
 	const session = $derived(workflows.run(runId));
 	const detail = $derived(session?.detail ?? null);
-	const run = $derived(detail?.run ?? null);
+	const summaryName = $derived(
+		chatSessions.workflowRuns.find((summary) => summary.runId === runId)?.name,
+	);
+	const run = $derived(
+		detail?.run && summaryName !== undefined && summaryName !== detail.run.name
+			? { ...detail.run, name: summaryName }
+			: (detail?.run ?? null),
+	);
 	const prompts = decisionPrompts(() => visible ? session : null);
 	const traceId = $derived(`workflow-run-${presentation}-${runId}`);
 	type RunDialog =

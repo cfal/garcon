@@ -194,13 +194,9 @@ function filteredChatIds(
 ): ReadonlySet<string> | undefined {
 	if (input.matchingChatIds) return input.matchingChatIds;
 	if (!hidesIdleDelegatedChats(input)) return undefined;
-	const runs = new Set(input.allChats.flatMap((entry) => ('run' in entry ? [entry.id] : [])));
 	return sidebarChatIdsWithoutIdleDelegates(
 		input.allChats,
-		(id) => {
-			const parent = forest.branches.get(id)!.parentId;
-			return parent === null || runs.has(parent);
-		},
+		(id) => forest.branches.get(id)!.parentId === null,
 		input.selectedChatId,
 		input.idleDelegateVisibility,
 	);

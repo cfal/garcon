@@ -1,7 +1,10 @@
 <script lang="ts">
 	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
+	import { onMount } from 'svelte';
 	import SidebarRunDialog from './SidebarRunDialog.svelte';
 	import { setRunConfirmation, type Confirmation } from './sidebar-run-confirmation';
+	import { createRandomId } from '$lib/utils/random-id.js';
+	import { getAppShell } from '$lib/context';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
 	import type { NewChatProjectTarget } from '$lib/chat/new-chat/new-chat-seed';
 	import * as m from '$lib/paraglide/messages.js';
@@ -72,10 +75,24 @@
 		(isLoading || chatListStatus === 'loading') && !hasVisibleRows,
 	);
 	let showCombinedEmpty = $derived(isFiltered && workflowControls !== undefined);
+	const appShell = getAppShell();
 	let pending = $state.raw<Confirmation | null>(null);
-	setRunConfirmation((request) => {
+	function requestRunDialog(request: Confirmation): void {
 		if (!pending) pending = request;
-	});
+	}
+	setRunConfirmation(requestRunDialog);
+	onMount(() =>
+		appShell.onRenameRunRequested((runId) => {
+			const run = workflowControls?.runs.find((candidate) => candidate.runId === runId);
+			if (!run) return;
+			requestRunDialog({
+				action: 'rename',
+				command: { runId, requestId: createRandomId() },
+				runName: run.name,
+				chats: new Map(),
+			});
+		}),
+	);
 </script>
 
 {#snippet listRetry()}

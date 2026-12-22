@@ -4,12 +4,14 @@ import {
 	type WorkspaceWindowDropZone,
 } from './window-drop-geometry.js';
 import {
+	isConversationSurface,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceLayoutReader,
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
 import { findWorkspaceChatPlacement } from './workspace-chat-placement.js';
+import { findWindowConversation } from './workspace-conversation-slot.js';
 import type {
 	WorkspaceSplitAdmissionResolver,
 	WorkspaceSplitBlockReason,
@@ -46,25 +48,22 @@ export interface WorkspaceWindowDropCommit {
 	target: WorkspaceWindowDropTarget;
 }
 
-export type WorkspaceWindowCenterDropResult = 'add-tab' | 'replace-chat';
+export type WorkspaceWindowCenterDropResult = 'add-tab' | 'replace-chat' | 'replace-run';
 
 export function resolveWorkspaceWindowCenterDropResult(
 	snapshot: WorkspaceLayoutSnapshot,
 	payload: WorkspaceDragPayload | null,
 	destinationWindowId: WorkspaceWindowId,
 ): WorkspaceWindowCenterDropResult {
-	const isChat =
+	const incomingConversation =
 		payload?.kind === 'chat' ||
 		(payload?.kind === 'surface-tab' &&
 			payload.sourceWindowId !== destinationWindowId &&
-			snapshot.surfaces[payload.surfaceId]?.type === 'chat');
-	if (!isChat) {
-		return 'add-tab';
-	}
-	const destination = windowNodeById(snapshot.desktopRoot, destinationWindowId);
-	return destination?.tabs.order.some((surfaceId) => snapshot.surfaces[surfaceId]?.type === 'chat')
-		? 'replace-chat'
-		: 'add-tab';
+			isConversationSurface(snapshot.surfaces[payload.surfaceId]));
+	if (!incomingConversation) return 'add-tab';
+	const conversation = findWindowConversation(snapshot, destinationWindowId);
+	if (!conversation) return 'add-tab';
+	return conversation.type === 'workflow-run' ? 'replace-run' : 'replace-chat';
 }
 
 export class WorkspaceWindowDndController {

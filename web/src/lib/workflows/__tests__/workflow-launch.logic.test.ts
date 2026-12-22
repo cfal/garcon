@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type {
 	WorkflowPreviewResponse,
 	WorkflowRun,
+	WorkflowRunResponse,
 	WorkflowStartRequest,
 } from '$shared/workflow-types';
 import { ApiError } from '$lib/api/client.js';
@@ -14,6 +15,11 @@ import { WorkflowIntentReceipt } from '../launch/workflow-intent-receipt.svelte.
 import { MemoryIntentReceiptStorage } from './workflow-receipt-storage.js';
 
 const SCOPE = '["owner-a","published","definition-synthetic",1]';
+const CHANGED_PREVIEW = 'The launch settings changed since they were previewed. Review the new preview.';
+
+function previewChanged(): ApiError {
+	return new ApiError(409, CHANGED_PREVIEW, 'WORKFLOW_PREVIEW_CHANGED');
+}
 
 function startReceipt(storage = new MemoryIntentReceiptStorage()): WorkflowStartReceipt {
 	return new WorkflowIntentReceipt(storage, SCOPE, parseStartIntent);
@@ -49,11 +55,12 @@ function run(runId: string): WorkflowRun {
 	};
 }
 
-function committingServer(failures: unknown[]) {
+function committingServer(failures: unknown[], currentDigest?: () => string) {
 	const runs = new Map<string, WorkflowRun>();
 	const requests: WorkflowStartRequest[] = [];
 	const start = vi.fn(async (request: WorkflowStartRequest) => {
 		requests.push(request);
+		if (currentDigest && request.previewDigest !== currentDigest()) throw previewChanged();
 		if (!runs.has(request.requestId)) runs.set(request.requestId, run(`run-${runs.size + 1}`));
 		const failure = failures.shift();
 		if (failure) throw failure;
@@ -175,18 +182,86 @@ describe('workflow launch receipts', () => {
 	});
 
 	it('mints a new request after a definite rejection and after a success', async () => {
-		const server = committingServer([new ApiError(409, 'Preview is stale', 'WORKFLOW_PREVIEW_STALE')]);
-		let current = preview({ requiresBypassConfirmation: true });
-		const state = launch(server, startReceipt(), () => current);
+		let current = 'sha256:preview-a';
+		const server = committingServer([], () => current);
+		const state = launch(server, startReceipt(), () =>
+			preview({ previewDigest: current, requiresBypassConfirmation: true }),
+		);
 		await state.runPreview();
+		current = 'sha256:preview-b';
 		await state.start();
 		expect(state.outcomeUnknown).toBe(false);
 		await state.start();
 		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
-		current = preview({ previewDigest: 'sha256:preview-b', requiresBypassConfirmation: true });
-		await state.runPreview();
 		await state.start();
 		expect(server.requests[2].requestId).not.toBe(server.requests[1].requestId);
+	});
+
+	it('replaces a refused preview once and sends the new digest only after another click', async () => {
+		let current = 'sha256:preview-a';
+		const server = committingServer([], () => current);
+		const previews = vi.fn(() =>
+			preview({ previewDigest: current, requiresBypassConfirmation: current !== 'sha256:preview-a' }),
+		);
+		const receipt = startReceipt();
+		const state = launch(server, receipt, previews);
+		await state.runPreview();
+		current = 'sha256:preview-b';
+		await state.start();
+		expect(server.requests.map((request) => request.previewDigest)).toEqual(['sha256:preview-a']);
+		expect(server.runs.size).toBe(0);
+		expect(previews).toHaveBeenCalledTimes(2);
+		expect(state.preview?.response.previewDigest).toBe('sha256:preview-b');
+		expect(state.error).toBe(CHANGED_PREVIEW);
+		expect(state.outcomeUnknown).toBe(false);
+		expect(receipt.pending).toBeNull();
+		expect(state.canStart).toBe(true);
+		await state.start();
+		expect(server.requests[1]).toMatchObject({
+			previewDigest: 'sha256:preview-b',
+			confirmBypass: true,
+		});
+		expect(server.requests[1].requestId).not.toBe(server.requests[0].requestId);
+		expect(state.error).toBeNull();
+		expect(previews).toHaveBeenCalledTimes(2);
+		expect(server.runs.size).toBe(1);
+	});
+
+	it.each([
+		['a lost reply', new ApiError(503, 'Store unavailable', 'WORKFLOW_STORE_UNAVAILABLE')],
+		['an idempotency conflict', new ApiError(409, 'Request was reused', 'IDEMPOTENCY_CONFLICT')],
+		[
+			'another definite rejection',
+			new ApiError(409, 'Explicit confirmation is needed.', 'WORKFLOW_CONSENT_REQUIRED'),
+		],
+	])('keeps the preview and requests no new one after %s', async (_name, failure) => {
+		const server = committingServer([failure]);
+		const previews = vi.fn(() => preview());
+		const state = launch(server, startReceipt(), previews);
+		await state.runPreview();
+		await state.start();
+		expect(state.preview?.response.previewDigest).toBe('sha256:preview-a');
+		expect(previews).toHaveBeenCalledTimes(1);
+		expect(state.canStart).toBe(true);
+	});
+
+	it('replaces a refused preview with one for the intent that is current', async () => {
+		const reply = Promise.withResolvers<WorkflowRunResponse>();
+		const server = committingServer([]);
+		server.start.mockImplementationOnce(() => reply.promise);
+		const previews = vi.fn(() => preview());
+		const state = launch(server, startReceipt(), previews);
+		await state.runPreview();
+		const pending = state.start();
+		state.projectPath = '/moved';
+		reply.reject(previewChanged());
+		await pending;
+		expect(previews).toHaveBeenCalledTimes(2);
+		expect(state.preview?.request.target.projectPath).toBe('/moved');
+		expect(state.canStart).toBe(true);
+		expect((await state.start())?.runId).toBe('run-1');
+		expect(server.requests[0].target.projectPath).toBe('/moved');
+		expect(previews).toHaveBeenCalledTimes(2);
 	});
 
 	it('keeps the uncertain receipt when the launch dialog is closed and reopened', async () => {

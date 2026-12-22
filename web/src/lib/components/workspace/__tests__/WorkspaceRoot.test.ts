@@ -414,7 +414,7 @@ function installContext({
 				];
 				for (const publication of publications) publication?.publish();
 				commit([
-					{ type: 'swap-window-chats', firstWindowId: source.windowId, secondWindowId: windowId },
+					{ type: 'swap-window-conversations', firstWindowId: source.windowId, secondWindowId: windowId },
 				]);
 				await focusSurface(destinationSurfaceId);
 				return destinationSurfaceId;

@@ -1,3 +1,4 @@
+import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { chat } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { BashToolUseMessage } from '$shared/chat-types';
@@ -18,7 +19,10 @@ import {
 	WORKFLOW_RUN_RECEIPT_LIMIT,
 	WorkflowRunReceipts,
 } from '$lib/workflows/runs/workflow-run-receipts.js';
-import { outstanding, pendingDecision, reviewLoopTrace, validateResponse } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { outstanding, pendingDecision, reviewLoopTrace, validateResponse, workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { subscribeWorkspaceEvents } from '$lib/events/workspace-router.js';
+import { openPushFixture } from '$lib/ws/__tests__/push-fixture.js';
 import { workflowDefinitionApi } from '$lib/workflows/definitions/workflow-definition-api.js';
 import { WorkflowSaveHeads } from '$lib/workflows/triggers/workflow-save-heads.svelte.js';
 import { WorkflowIntentReceipt } from '$lib/workflows/launch/workflow-intent-receipt.svelte.js';
@@ -77,6 +81,7 @@ function mount(
 	response: WorkflowRunDetail,
 	overrides: Partial<WorkflowRunApi> = {},
 	options: WorkflowRunSessionOptions = {},
+	sessions: ChatSessionsStore = new ChatSessionsStore(),
 ) {
 	const session = new WorkflowRunSession(
 		'run-synthetic',
@@ -93,17 +98,14 @@ function mount(
 		},
 		options,
 	);
-	const sessions = new ChatSessionsStore();
 	const conversation = new ConversationUiState();
 	const showChatInWindow = vi.fn();
-	const openRun = vi.fn();
 	const openWorkflowSurface = vi.fn();
 	const receipt = new WorkflowIntentReceipt(new MemoryIntentReceiptStorage(), 'rerun', parseStartIntent);
 	const workflows = {
 		ownerReady: true,
 		run: () => session,
 		saveHeads: new WorkflowSaveHeads(),
-		openRun,
 		publishedStartReceipt: () => receipt,
 	};
 	const workspace = {
@@ -120,7 +122,7 @@ function mount(
 		settings: createLocalSettingsStore(),
 		runId: 'run-synthetic',
 	});
-	return Object.assign(session, { rendered, sessions, conversation, showChatInWindow, openRun, openWorkflowSurface });
+	return Object.assign(session, { rendered, sessions, conversation, showChatInWindow, openWorkflowSurface });
 }
 
 function decisionForm(): HTMLFormElement {
@@ -371,11 +373,12 @@ describe('WorkflowRunSurface', () => {
 		await waitFor(() => expect(screen.queryByText(/Review agent permission requests/)).toBeNull());
 	});
 
-	function prepareRerun() {
+	function prepareRerun(options: { runName?: string; definitionName?: string } = {}) {
 		const run = {
 			...detail().run,
 			status: 'completed' as const,
 			published: { definitionId: 'example', revision: 4 },
+			...(options.runName !== undefined ? { name: options.runName } : {}),
 		};
 		const bundle: WorkflowBundle = {
 			semanticsVersion: WORKFLOW_SEMANTICS,
@@ -419,7 +422,11 @@ describe('WorkflowRunSurface', () => {
 			}),
 			{ getBundle: async () => ({ bundleDigest: run.bundleDigest, bundle }) },
 		);
-		const definition = { ...run.published, name: run.name, bundleDigest: run.bundleDigest };
+		const definition = {
+			...run.published,
+			name: options.definitionName ?? run.name,
+			bundleDigest: run.bundleDigest,
+		};
 		const head = vi.spyOn(workflowDefinitionApi, 'detail').mockResolvedValue({
 			definition: { ...definition, revision: 5, bundleDigest: 'sha256:newer' },
 			revisions: [definition],
@@ -459,7 +466,7 @@ describe('WorkflowRunSurface', () => {
 				'window-main',
 			),
 		);
-		expect(session.openRun).toHaveBeenCalledWith('run-new');
+		expect(session.openWorkflowSurface).toHaveBeenCalledTimes(1);
 		expect(start.mock.calls[0][0]).toMatchObject({
 			source: { published: run.published },
 			inputs,
@@ -496,7 +503,13 @@ describe('WorkflowRunSurface', () => {
 	it('retries the same Run again request after a lost response and definition deletion', async () => {
 		const { session, head, start } = await reopenAfterDeletion();
 		await rerun('Run Synthetic run', 'Retry start');
-		await waitFor(() => expect(session.openRun).toHaveBeenCalledWith('run-new'));
+		await waitFor(() =>
+			expect(session.openWorkflowSurface).toHaveBeenCalledWith(
+				{ id: 'workflow-run:run-new', type: 'workflow-run', runId: 'run-new' },
+				'window-main',
+			),
+		);
+		expect(session.openWorkflowSurface).toHaveBeenCalledTimes(1);
 		expect(head).toHaveBeenCalledTimes(2);
 		expect(start.mock.calls[1][0]).toEqual(start.mock.calls[0][0]);
 	});
@@ -523,6 +536,121 @@ describe('WorkflowRunSurface', () => {
 		expect(validate).toHaveBeenCalledWith({ draftRevision: 4, bundle }, expect.anything());
 		expect(await screen.findByText(/The saved workflow could not be loaded/)).toBeTruthy();
 		expect(document.querySelector('[data-workflow-launch]')).toBeNull();
+	});
+
+	it('keeps the original workflow name in Run again after the run display name changes', async () => {
+		const { session, start, run, inputs, launchTarget, launchBudget } = prepareRerun({
+			runName: 'Renamed run label',
+			definitionName: 'Original workflow name',
+		});
+		expect(await screen.findByRole('heading', { name: 'Renamed run label' })).toBeTruthy();
+		await rerun('Run an earlier save of Original workflow name', 'Start earlier save');
+		await waitFor(() => expect(start).toHaveBeenCalledOnce());
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+		expect(screen.queryByRole('dialog', { name: /Renamed run label/ })).toBeNull();
+		session.dispose();
+	});
+
+	it('keeps the original workflow name when Run again matches the current save', async () => {
+		const { head, start, run, inputs, launchTarget, launchBudget } = prepareRerun({
+			runName: 'Renamed run label',
+			definitionName: 'Original workflow name',
+		});
+		head.mockResolvedValue({
+			definition: {
+				definitionId: 'example',
+				name: 'Original workflow name',
+				revision: 4,
+				bundleDigest: run.bundleDigest,
+			},
+			revisions: [],
+		});
+		await rerun('Run Original workflow name', 'Run');
+		await waitFor(() => expect(start).toHaveBeenCalledOnce());
+		expect(start.mock.calls[0][0]).toMatchObject({
+			source: { published: run.published },
+			inputs,
+			target: launchTarget,
+			budget: launchBudget,
+		});
+	});
+
+	it.each([
+		{ status: 'completed' as const, archived: false, isArchived: false },
+		{ status: 'completed' as const, archived: true, isArchived: true },
+		{ status: 'running' as const, archived: false, isArchived: false },
+	])('updates the live run heading on workflows-invalidated without a journal change (%o)', async ({ status, archived, isArchived }) => {
+		let summaryName = 'Original run title';
+		const listChats = vi.fn(async () =>
+			chatListResponse({
+				workflowRuns: [
+					workflowSidebarRun('run-synthetic', {
+						name: summaryName,
+						isArchived,
+						journalVersion: 2,
+						updatedAt: '2026-12-11T00:00:00Z',
+					}),
+				],
+			}),
+		);
+		const sessions = new ChatSessionsStore({ listChats });
+		await sessions.refreshChats();
+
+		const response = detail({
+			run: {
+				...detail().run,
+				name: 'Original run title',
+				status,
+				archived,
+				published: { definitionId: 'example', revision: 4 },
+				journalVersion: 2,
+				updatedAt: '2026-12-11T00:00:00Z',
+			},
+		});
+		const getRun = vi.fn(async () => response);
+		const session = mount(response, { getRun }, {}, sessions);
+		await session.refresh();
+
+		const fixture = openPushFixture();
+		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, {
+			apiProviders: { invalidate: vi.fn() },
+			chatBoardInvalidations: { publish: vi.fn() },
+			executors: new ExecutorsStore(),
+			preambles: { refreshIfLoaded: vi.fn() },
+			preambleSelections: { publish: vi.fn() },
+			remoteSettings: { applySnapshot: vi.fn() },
+			scheduledPrompts: { refreshIfLoaded: vi.fn() },
+			snippets: { refreshIfLoaded: vi.fn() },
+			ticketsInvalidations: { publish: vi.fn() },
+			chatSessions: sessions,
+			workflows: { invalidate: vi.fn() },
+		});
+		try {
+			expect(await screen.findByRole('heading', { name: 'Original run title' })).toBeTruthy();
+			const fetchesBefore = getRun.mock.calls.length;
+
+			summaryName = 'Renamed run label';
+			fixture.send({ type: 'workflows-invalidated', revision: 1 });
+
+			await waitFor(() =>
+				expect(screen.getByRole('heading', { name: 'Renamed run label' })).toBeTruthy(),
+			);
+			expect(sessions.workflowRuns[0]?.name).toBe('Renamed run label');
+			expect(session.detail?.run.name).toBe('Original run title');
+			expect(session.detail?.run.journalVersion).toBe(2);
+			expect(session.detail?.run.updatedAt).toBe('2026-12-11T00:00:00Z');
+			expect(session.detail?.inputs).toEqual(response.inputs);
+			expect(getRun.mock.calls.length).toBe(fetchesBefore);
+		} finally {
+			unsubscribe();
+			fixture.close();
+			session.dispose();
+		}
 	});
 
 	it('displays the frozen revision and result without the unlimited budget sentinel', async () => {

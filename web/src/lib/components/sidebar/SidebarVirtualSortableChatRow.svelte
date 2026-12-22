@@ -83,6 +83,8 @@
 	}: SidebarVirtualSortableChatRowProps = $props();
 
 	let rowEl = $state<HTMLElement | null>(null);
+	let workflowItemEl = $state<HTMLDivElement | null>(null);
+	let runMenu = $state<ReturnType<typeof SidebarRunMenu>>();
 	const contentInset = $derived(sidebarChatInset(row, displayOptions.chatItemLayout));
 	const reorderIndex = $derived(reorderEnabled ? row.reorderScopeIds.indexOf(row.chat.id) : -1);
 	const canMoveEarlier = $derived(reorderIndex > 0);
@@ -181,7 +183,7 @@
 		<div class="min-w-0 flex-1">
 			<svelte:boundary>
 				{#if workflowRow && workflowControls}
-					<div class="group relative flex h-full items-center">
+					<div class="group relative flex h-full items-center" bind:this={workflowItemEl}>
 						<div class="h-full min-w-0 flex-1">
 							<SidebarWorkflowRunItem
 								row={workflowRow}
@@ -191,14 +193,17 @@
 								layout={displayOptions.chatItemLayout}
 								{listWidth}
 								{isMobile}
+								onContextMenu={(event) => runMenu?.handleRightClick(event)}
 							/>
 						</div>
 						<SidebarRunMenu
+							bind:this={runMenu}
 							row={workflowRow}
 							hasAdditionalLines={displayOptions.chatItemLayout !== 'single-line' ||
 								(displayOptions.showProjectPath && Boolean(workflowRow.run.projectPath.trim()))}
 							{isMobile}
 							controls={workflowControls}
+							itemEl={workflowItemEl}
 							onMoveUp={canMoveEarlier ? moveUp : undefined}
 							onMoveDown={canMoveLater ? moveDown : undefined}
 						/>

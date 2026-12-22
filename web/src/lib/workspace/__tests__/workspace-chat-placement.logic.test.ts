@@ -1,8 +1,16 @@
-import { expect, test, vi } from 'vitest';
-import { WorkspaceChatPlacementService } from '../workspace-chat-placement';
+import { describe, expect, test, vi } from 'vitest';
+import {
+	WorkspaceChatPlacementService,
+	findWorkspaceChatPlacement,
+} from '../workspace-chat-placement';
 import { canonicalWorkspaceSnapshot, CANONICAL_CHAT_SURFACE_ID } from '../canonical-layout';
 import { reduceWorkspaceLayout } from '../workspace-layout.svelte';
-import { chatViewSurfaceId, type WorkspaceWindowId } from '../surface-types';
+import {
+	chatViewSurfaceId,
+	portableSingletonDescriptor,
+	type WorkspaceWindowId,
+} from '../surface-types';
+import { createPlacementHarness } from './placement-test-harness';
 
 test('reuses a chat in another window while the anchor is reserved', async () => {
 	const initial = canonicalWorkspaceSnapshot();
@@ -95,3 +103,133 @@ test.each([
 		expect(prepareChatSurfaceTransfer).not.toHaveBeenCalled();
 	},
 );
+
+function delegateLayout(mutations: Parameters<typeof reduceWorkspaceLayout>[1] = []) {
+	return reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+		{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+		{ type: 'set-window-chat', windowId: 'window-files', chatId: 'chat-b' },
+		...mutations,
+	]);
+}
+
+const delegateSource = {
+	sourceSurfaceId: CANONICAL_CHAT_SURFACE_ID,
+	sourceChatId: 'chat-a',
+	windowId: 'window-main' as const,
+	mobile: false,
+	isCurrent: () => true,
+};
+
+describe('openDelegate', () => {
+	test('accepts a presented source and swaps the target Chat into its window', async () => {
+		const harness = createPlacementHarness({ initial: delegateLayout() });
+		const service = new WorkspaceChatPlacementService(harness.deps);
+
+		await expect(
+			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: true }),
+		).resolves.toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-b')).toEqual({
+			surfaceId: CANONICAL_CHAT_SURFACE_ID,
+			windowId: 'window-main',
+		});
+		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-a')?.windowId).toBe('window-files');
+		expect(harness.transfers).toEqual([
+			{
+				sourceSurfaceId: chatViewSurfaceId('window-files'),
+				destinationSurfaceId: CANONICAL_CHAT_SURFACE_ID,
+				chatId: 'chat-b',
+			},
+			{
+				sourceSurfaceId: CANONICAL_CHAT_SURFACE_ID,
+				destinationSurfaceId: chatViewSurfaceId('window-files'),
+				chatId: 'chat-a',
+			},
+		]);
+	});
+
+	test('focuses the target Chat where it is when swap is off', async () => {
+		const harness = createPlacementHarness({ initial: delegateLayout() });
+		const service = new WorkspaceChatPlacementService(harness.deps);
+
+		await expect(
+			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: false }),
+		).resolves.toBe(chatViewSurfaceId('window-files'));
+		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-b')?.windowId).toBe('window-files');
+		expect(findWorkspaceChatPlacement(harness.snapshot, 'chat-a')?.windowId).toBe('window-main');
+		expect(harness.transfers).toEqual([]);
+	});
+
+	test('shows the target Chat on the mobile screen when the source Chat is that screen', async () => {
+		const harness = createPlacementHarness({ initial: delegateLayout(), mobile: true });
+		const service = new WorkspaceChatPlacementService(harness.deps);
+
+		await expect(
+			service.openDelegate({
+				...delegateSource,
+				mobile: true,
+				targetChatId: 'chat-b',
+				swap: true,
+			}),
+		).resolves.toBe(chatViewSurfaceId('window-files'));
+		expect(harness.snapshot.mobileActiveSurfaceId).toBe(chatViewSurfaceId('window-files'));
+		expect(harness.transfers).toEqual([]);
+	});
+
+	test.each([
+		{
+			name: 'another tab is active in the source window',
+			mutations: [
+				{
+					type: 'register-surface' as const,
+					surface: portableSingletonDescriptor('git'),
+					windowId: 'window-main' as const,
+				},
+				{
+					type: 'activate-window-tab' as const,
+					windowId: 'window-main' as const,
+					surfaceId: 'singleton:git' as string,
+				},
+			],
+		},
+		{
+			name: 'the source window shows another Chat',
+			mutations: [
+				{ type: 'set-window-chat' as const, windowId: 'window-main' as const, chatId: 'chat-c' },
+			],
+		},
+	])('resolves null without publishing when $name', async ({ mutations }) => {
+		const initial = delegateLayout(mutations);
+		const harness = createPlacementHarness({ initial });
+		const service = new WorkspaceChatPlacementService(harness.deps);
+
+		await expect(
+			service.openDelegate({ ...delegateSource, targetChatId: 'chat-b', swap: true }),
+		).resolves.toBeNull();
+		expect(harness.snapshot).toBe(initial);
+		expect(harness.transfers).toEqual([]);
+	});
+
+	test('resolves null when the request is no longer current or the presentation mode changed', async () => {
+		const initial = delegateLayout();
+		const current = createPlacementHarness({ initial });
+		await expect(
+			new WorkspaceChatPlacementService(current.deps).openDelegate({
+				...delegateSource,
+				targetChatId: 'chat-b',
+				swap: true,
+				isCurrent: () => false,
+			}),
+		).resolves.toBeNull();
+		expect(current.snapshot).toBe(initial);
+
+		const switched = createPlacementHarness({ initial, mobile: true });
+		await expect(
+			new WorkspaceChatPlacementService(switched.deps).openDelegate({
+				...delegateSource,
+				targetChatId: 'chat-b',
+				swap: true,
+			}),
+		).resolves.toBeNull();
+		expect(switched.snapshot).toBe(initial);
+	});
+});

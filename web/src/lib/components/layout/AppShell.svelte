@@ -48,7 +48,7 @@
 	} from '$lib/context';
 	import * as m from '$lib/paraglide/messages.js';
 	import { WsConnectionNotificationPresenter } from '$lib/ws/connection-notifications';
-	import { resolveAdjacentChatId } from './app-shell-chat-navigation';
+	import { focusedConversationTarget, resolveAdjacentChatId } from './app-shell-chat-navigation';
 	import { bindAppShellRoute } from './app-shell-route-sync.svelte.js';
 	import NewChatDialog from '../chat/new-chat/NewChatDialog.svelte';
 	import FileDirtyUnloadGuard from '../files/FileDirtyUnloadGuard.svelte';
@@ -68,7 +68,6 @@
 	import { createAppShellMobileDrawer } from './app-shell-mobile-drawer.js';
 	import SidebarDisplayDialog from '../sidebar/SidebarDisplayDialog.svelte';
 	import { workflowRunSurface, type WorkspaceWindowEdge } from '$lib/workspace/surface-types.js';
-	import { windowNodeById } from '$lib/workspace/window-tree';
 	import type { WorkspaceSplitAdmissions } from '$lib/workspace/window-geometry-policy.js';
 	import { ChatDraftStore } from '$lib/chat/composer/chat-draft-store.svelte.js';
 	import { NewChatPromptDraftStore } from '$lib/chat/new-chat/new-chat-prompt-draft.js';
@@ -230,9 +229,6 @@
 		get isLoadingChats() {
 			return sessions.isLoadingChats;
 		},
-		get currentWindowId() {
-			return workspace.currentWindowId;
-		},
 		get focusedChatId() {
 			return workspace.focusedChatId;
 		},
@@ -318,12 +314,13 @@
 	}
 
 	function activeWorkflowRunId(): string | null {
-		const snapshot = workspace.layout.snapshot;
-		const activeSurfaceId = workspace.isMobile
-			? snapshot.mobileActiveSurfaceId
-			: windowNodeById(snapshot.desktopRoot, workspace.currentWindowId)?.tabs.activeId;
-		const surface = activeSurfaceId ? snapshot.surfaces[activeSurfaceId] : null;
-		return surface?.type === 'workflow-run' ? surface.runId : null;
+		const target = focusedConversationTarget({
+			snapshot: workspace.layout.snapshot,
+			currentWindowId: workspace.currentWindowId,
+			isMobile: workspace.isMobile,
+			hasChat: (chatId) => sessions.hasChat(chatId),
+		});
+		return target?.kind === 'run' ? target.runId : null;
 	}
 
 	function openSidebarChat(chatId: string): void {
@@ -340,7 +337,6 @@
 				await tick();
 			}
 			if (workflows.ownerEpoch !== ownerEpoch) return;
-			workflows.openRun(runId);
 			await workspace.openWorkflowSurface(workflowRunSurface(runId));
 		})().catch(reportWorkspaceOpenError);
 	}
@@ -536,10 +532,16 @@
 		const unsubscribers = [
 			appShell.onNewChatRequested(() => handleNewChat()),
 			appShell.onRenameSelectedChatRequested(() => {
+				const runId = workspace.focusOwner.kind === 'chat-list' ? activeWorkflowRunId() : null;
+				if (runId) {
+					appShell.requestRenameRun(runId);
+					return;
+				}
 				const selected = sessions.selectedChat;
 				if (selected) requestRenameChat(selected);
 			}),
 			appShell.onDeleteSelectedChatRequested(() => {
+				if (workspace.focusOwner.kind === 'chat-list' && activeWorkflowRunId()) return;
 				const selected = sessions.selectedChat;
 				if (selected) requestDeleteChat(selected);
 			}),

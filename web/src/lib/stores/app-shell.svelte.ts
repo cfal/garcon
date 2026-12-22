@@ -87,6 +87,7 @@ export class AppShellStore {
 	#newChat = createActionSignal();
 	#recenter = createActionSignal();
 	#renameSelected = createActionSignal();
+	#renameRun = createActionSignal<[runId: string]>();
 	#deleteSelected = createActionSignal();
 	#newChatDialogSeed = createActionSignal();
 	#sidebarSearch = createActionSignal();
@@ -347,6 +348,10 @@ export class AppShellStore {
 		return this.#renameSelected.subscribe(cb);
 	}
 
+	onRenameRunRequested(cb: (runId: string) => void): () => void {
+		return this.#renameRun.subscribe(cb);
+	}
+
 	onDeleteSelectedChatRequested(cb: () => void): () => void {
 		return this.#deleteSelected.subscribe(cb);
 	}
@@ -361,6 +366,10 @@ export class AppShellStore {
 
 	requestRenameSelectedChat(): void {
 		this.#renameSelected.emit();
+	}
+
+	requestRenameRun(runId: string): void {
+		this.#renameRun.emit(runId);
 	}
 
 	requestDeleteSelectedChat(): void {

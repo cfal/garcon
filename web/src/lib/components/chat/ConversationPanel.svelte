@@ -4,6 +4,7 @@
 	import { panelSubagents, revealPanelSubagentTool } from '$lib/chat/transcript/panel-subagents.js';
 	import type { SubagentManagementEntry } from '$lib/chat/transcript/subagent-management.js';
 	import { agentCounts } from './agent-picker';
+	import { owningWorkflowRun } from './owning-workflow-run.js';
 	import ScheduledTasksButton from './ScheduledTasksButton.svelte';
 	import AgentsButton from './AgentsButton.svelte';
 	import ConversationFeed from './transcript/ConversationFeed.svelte';
@@ -180,6 +181,11 @@
 			: nativeEntries,
 	);
 	const counts = $derived(agentCounts(sessions.childrenByParent.get(chatId) ?? [], subagents));
+	const owningRunId = $derived(
+		authoritativeChat
+			? (owningWorkflowRun(sessions.workflowRuns, chatId)?.runId ?? null)
+			: null,
+	);
 	const enabledCount = $derived(taskCounts?.enabled ?? 0);
 	const onJumpToTool = $derived.by(() => {
 		const source = panel;
@@ -289,6 +295,12 @@
 		tray?.close();
 		agentsButton?.close();
 		tasksButton?.close();
+	}
+
+	function openOwningWorkflowRun(): void {
+		const runId = owningRunId;
+		if (!runId || !authoritativeChat) return;
+		actions?.openOwningRun?.(surfaceId, chatId, runId);
 	}
 
 	function setFeedPresentation(port: ConversationFeedPresentationPort | null): void {
@@ -498,6 +510,8 @@
 		identity={surfaceId + ':' + chatId}
 		taskCount={showTasks ? enabledCount : null}
 		agentCounts={counts}
+		owningRunId={owningRunId}
+		onOwningRun={openOwningWorkflowRun}
 		onAgents={() => agentsButton?.openPicker()}
 		chatMaxWidth={localSettings.chatMaxWidth}
 		processing={isProcessing

@@ -1,4 +1,4 @@
-const foldOrder = ['path', 'branch', 'commit', 'agents'] as const;
+const foldOrder = ['path', 'branch', 'commit', 'workflow', 'agents'] as const;
 const expandOrder = ['tasks', 'agents', 'stop', 'commit'] as const;
 export type FoldableTrayAction = typeof foldOrder[number];
 type LabelledAction = typeof expandOrder[number];
