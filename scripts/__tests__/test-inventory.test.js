@@ -115,14 +115,16 @@ test('every repository test file belongs to exactly one primary lane', () => {
 });
 
 test('native Linux and Windows CI require the three workspace-write shutdown topologies', () => {
-  for (const [workflow, job, profile, cargoFlags, guards, executorBuild] of [
-    ['rust-parity', 'rust-parity', 'release', ' --release', [], 'cargo build --locked --release --workspace'],
-    ['rust-windows', 'windows-smoke', 'debug', '', ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'],
+  const parityBuild = 'cargo build --locked --profile ci-test --workspace --bins --example workspace-shutdown-process';
+  for (const [workflow, job, profile, fixtureBuild, guards, executorBuild] of [
+    ['rust-parity', 'rust-parity', 'ci-test', parityBuild, [], parityBuild],
+    ['rust-windows', 'windows-smoke', 'debug', 'cargo build --locked -p garcon-controller --example workspace-shutdown-process',
+      ['if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }'],
       'cargo build --locked -p garcon-controller -p garcon-executor -p garcon-cli'],
   ]) {
     const { jobs } = Bun.YAML.parse(readFileSync(resolve(root, `.github/workflows/${workflow}.yml`), 'utf8'));
     const commands = [
-      `cargo build --locked${cargoFlags} -p garcon-controller --example workspace-shutdown-process`,
+      fixtureBuild,
       ...guards,
       `bun scripts/test-workspace-writes-shutdown.ts target/${profile}`,
     ];
@@ -132,7 +134,7 @@ test('native Linux and Windows CI require the three workspace-write shutdown top
     const built = jobs[job].steps.findIndex(step => step.if === undefined
       && step.run?.split('\n').includes(executorBuild));
     expect(built, `${workflow}/${job} builds garcon-executor`).toBeGreaterThanOrEqual(0);
-    expect(built, `${workflow}/${job} builds garcon-executor first`).toBeLessThan(jobs[job].steps.indexOf(steps[0]));
+    expect(built, `${workflow}/${job} builds garcon-executor first`).toBeLessThanOrEqual(jobs[job].steps.indexOf(steps[0]));
   }
 });
 

@@ -163,6 +163,9 @@ panic = "unwind"
 
 [profile.ci-test]
 inherits = "release"
-opt-level = 1
+opt-level = 0
 debug-assertions = true
 overflow-checks = true
+
+[profile.ci-test.package."*"]
+opt-level = 1

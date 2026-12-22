@@ -171,17 +171,21 @@ grep -q '^test result: ok\. 10 passed; 0 failed; 0 ignored;' "$RUNNER_TEMP/code-
 `,
 };
 
-function expectParityTestProfiles(steps) {
-  const build = steps.findIndex(step => step.run === 'cargo build --locked --release --workspace');
+const paritySteps = jobs => Object.values(jobs).flatMap(job => job.steps);
+
+function expectParityTestProfiles(jobs) {
+  const release = jobs['release-checks'].steps;
+  const build = release.findIndex(step => step.run === 'cargo build --locked --release --workspace');
   expect(build).toBeGreaterThanOrEqual(0);
-  expect(steps[build + 1]).toEqual(codeModeReleaseStep);
-  const commands = steps.filter(step => step.name !== codeModeReleaseStep.name).flatMap(step =>
+  expect(release[build + 1]).toEqual(codeModeReleaseStep);
+  const commands = paritySteps(jobs).filter(step => step.name !== codeModeReleaseStep.name).flatMap(step =>
     (step.run ?? '').split('\n').filter(line => /^\s*cargo test\b/.test(line)).map(line => ({ step, line })));
   expect(commands.length).toBeGreaterThan(0);
   for (const { step, line } of commands) {
     expect(step['working-directory']).toBeUndefined();
     expect(line).toMatch(/ --profile ci-test(?: |$)/);
     expect(line).not.toMatch(/ --release(?: |$)/);
+    expect(line).not.toMatch(/ (?:-p|--package)[ =]/);
   }
 }
 
@@ -216,9 +220,10 @@ describe('Rust packaging', () => {
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
       'ci-test': {
         inherits: 'release',
-        'opt-level': 1,
+        'opt-level': 0,
         'debug-assertions': true,
         'overflow-checks': true,
+        package: { '*': { 'opt-level': 1 } },
       },
     });
   });
@@ -326,9 +331,8 @@ echo "test result: ok. $passed passed; 0 failed;"
 
   test('Rust Parity runs workspace tests on the overflow-checked CI profile without differential replay', async () => {
     const parity = await readWorkflow('rust-parity');
-    const steps = parity.jobs['rust-parity'].steps;
-    expectParityTestProfiles(steps);
-    expect(steps.map(step => step.run ?? '').join('\n')).not.toMatch(/unit replay-all|known-differences-inventory/);
+    expectParityTestProfiles(parity.jobs);
+    expect(paritySteps(parity.jobs).map(step => step.run ?? '').join('\n')).not.toMatch(/unit replay-all|known-differences-inventory/);
   });
 
   test.each([
@@ -337,14 +341,17 @@ echo "test result: ok. $passed passed; 0 failed;"
       ? { ...step, run: step.run.replaceAll('--release', '--profile ci-test') } : step)],
     ['runs the Code Mode stack step before the release build', steps => {
       const step = steps.find(({ name }) => name === codeModeReleaseStep.name);
-      return [step, ...steps.filter(other => other !== step)];
+      return step ? [step, ...steps.filter(other => other !== step)] : steps;
     }],
     ['runs the workspace unit tests on release', steps => steps.map(step => step.name === 'Run Rust unit tests'
       ? { ...step, run: step.run.replace('cargo test --locked --profile ci-test', 'cargo test --locked --release') } : step)],
+    ['recompiles the workspace for one package', steps => steps.map(step => step.name === 'Run the long transcript render comparisons'
+      ? { ...step, run: step.run.replace('--profile ci-test', '--profile ci-test -p garcon-chats') } : step)],
   ])('rejects a Rust Parity workflow that %s', async (_, plant) => {
-    const steps = (await readWorkflow('rust-parity')).jobs['rust-parity'].steps;
-    const planted = plant(steps);
-    expect(planted).not.toEqual(steps);
+    const { jobs } = await readWorkflow('rust-parity');
+    const planted = Object.fromEntries(Object.entries(jobs).map(([name, job]) =>
+      [name, { ...job, steps: plant(job.steps) }]));
+    expect(planted).not.toEqual(jobs);
     expect(() => expectParityTestProfiles(planted)).toThrow();
   });
 
@@ -413,7 +420,7 @@ echo "test result: ok. $passed passed; 0 failed;"
     expect(commands).toContain('cargo clippy --locked --release --all-targets -- -D warnings');
     expect(commands).toContain('cargo clippy --locked --release --target x86_64-pc-windows-gnu --all-targets -- -D warnings');
     expect(job.steps.find(step => step.name === 'Set up Rust').with.targets).toBe('x86_64-pc-windows-gnu');
-    expect(parity.jobs['rust-parity'].steps.map(step => step.run ?? '').join('\n')).not.toMatch(/cargo (?:fmt|clippy)\b/);
+    expect(paritySteps(parity.jobs).map(step => step.run ?? '').join('\n')).not.toMatch(/cargo (?:fmt|clippy)\b/);
   });
 });
 

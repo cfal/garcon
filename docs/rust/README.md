@@ -105,12 +105,14 @@ Docker image's Rust stage build it into `target/dist/` (or
 `target/<triple>/dist/`), and the [benchmark driver](../../parity/bench.ts) reads
 that directory. Source launches stay on `release`, which links much faster.
 CI runs workspace tests with `ci-test`, which inherits from `release`,
-sets optimization level 1 and enables debug assertions and integer overflow
+leaves workspace crates unoptimized, builds dependencies at optimization
+level 1, and enables debug assertions and integer overflow
 checks. The Codex Code Mode parser's
 stack tests also run on `release`, because its production stack budgets
 depend on debug assertions. A test latency bound relaxes only for an
 unoptimized build, read from `garcon_base::UNOPTIMIZED_BUILD` rather than
-`cfg!(debug_assertions)`, so `ci-test` keeps the release bound. The CI
+`cfg!(debug_assertions)`. `ci-test` therefore uses the relaxed bounds; run
+the test with `--release` to check the release bound. The CI
 `rust-dist` job runs the native scenario replay, distribution checks and the
 remote continuity suites against the `dist` binaries, including the
 standalone `garcon-controller`.
