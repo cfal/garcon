@@ -685,6 +685,29 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		expect(store.workflowRuns.map((run) => run.runId)).toEqual(['run-reconnected']);
 	});
 
+	it('reconciles a retained list after disconnect before applying first-connection deduplication', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
+			.mockResolvedValueOnce(
+				chatListResponse({ sessions: [chat('chat-a'), chat('chat-background')] }),
+			);
+		const store = new ChatSessionsStore({ listChats });
+		store.setConnected(true);
+		await store.refreshChats();
+		await store.refreshAfterReconnect(true);
+		expect(listChats).toHaveBeenCalledOnce();
+
+		store.setConnected(false);
+		store.setConnected(true);
+		await store.refreshAfterReconnect(true);
+
+		expect(listChats).toHaveBeenCalledTimes(2);
+		expect(store.order).toEqual(['chat-a', 'chat-background']);
+		await store.refreshAfterReconnect(true);
+		expect(listChats).toHaveBeenCalledTimes(2);
+	});
+
 	it('does not duplicate an active first-connect retry recovery', async () => {
 		vi.useFakeTimers();
 		const listChats = vi.fn()
