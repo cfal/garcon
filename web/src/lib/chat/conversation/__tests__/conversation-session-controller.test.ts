@@ -1096,6 +1096,43 @@ describe('ConversationSessionController', () => {
 		expect(controller.clearHistory.isOpen).toBe(false);
 	});
 
+	it('blocks Clear during a catalog authority gap and resumes with a fresh target', async () => {
+		const { deps } = createClearDeps();
+		const controller = new ConversationSessionController(deps);
+		controller.handleChatSwitchIfChanged('chat-1');
+		const head = { transcriptViewId: 'panel-view', lastOrdinal: 12 };
+		deps.composerState.inputText = 'Unsent draft';
+		controller.clearHistory.requestBeforeMessage('chat-1', head, 7);
+		const chat = deps.sessions.byId['chat-1'];
+		if (!chat) throw new Error('Missing clear target fixture');
+
+		delete deps.sessions.byId['chat-1'];
+		controller.handleChatSwitchIfChanged('chat-1');
+		expect(controller.clearHistory.isOpen).toBe(false);
+		await controller.clearHistory.confirm();
+		expect(clearChat).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('Unsent draft');
+
+		deps.sessions.byId['chat-1'] = chat;
+		controller.clearHistory.requestBeforeMessage('chat-1', head, 7);
+		const pending = deferred<Awaited<ReturnType<typeof clearChat>>>();
+		vi.mocked(clearChat).mockReturnValue(pending.promise);
+		const confirmation = controller.clearHistory.confirm();
+		delete deps.sessions.byId['chat-1'];
+		controller.handleChatSwitchIfChanged('chat-1');
+		expect(controller.clearHistory.busy).toBe(true);
+		pending.resolve({ success: true, chatId: 'chat-1', transcriptViewId: 'replacement-view' });
+		await confirmation;
+
+		expect(clearChat).toHaveBeenCalledExactlyOnceWith({
+			chatId: 'chat-1',
+			...head,
+			target: { kind: 'before-message', ordinal: 7 },
+		});
+		expect(deps.chatState.recoverViewReplacement).toHaveBeenCalledWith('chat-1', 'panel-view');
+		expect(deps.composerState.inputText).toBe('Unsent draft');
+	});
+
 	it('captures the clear target and preserves a newer draft during confirmation', async () => {
 		const { deps } = createClearDeps();
 		deps.composerState.inputText = '/clear';

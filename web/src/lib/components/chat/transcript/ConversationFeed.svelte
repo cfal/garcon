@@ -168,17 +168,24 @@
 	}
 	const hiddenBashCommandMatcherFor = createHiddenBashCommandMatcherCache();
 	const rootModelCatalog = getModelCatalog();
-	const modelCatalog = $derived(rootModelCatalog.forExecutor(chatContext.executorId));
+	const messageActionsAuthoritative = $derived(chatContext.executorBindingAuthoritative ?? true);
+	const modelCatalog = $derived(
+		rootModelCatalog.forExecutor(messageActionsAuthoritative ? chatContext.executorId : null),
+	);
 
-	const supportsForkAtMessage = $derived(modelCatalog.supportsForkAtMessage(agentId));
-	const canClearBefore = $derived(modelCatalog.getAgent(agentId)?.executionPolicy === 'literal');
+	const supportsForkAtMessage = $derived(
+		messageActionsAuthoritative && modelCatalog.supportsForkAtMessage(agentId),
+	);
+	const canClearBefore = $derived(
+		messageActionsAuthoritative && modelCatalog.getAgent(agentId)?.executionPolicy === 'literal',
+	);
 	const canShowForkAtMessage = $derived(
 		canShowForkAtMessageAction({
 			supportsForkAtMessage,
 		}),
 	);
 	const canUseForkAtMessage = $derived(
-		canUseForkAtMessageAction({
+		messageActionsAuthoritative && canUseForkAtMessageAction({
 			supportsForkAtMessage,
 			supportsForkWhileRunning: modelCatalog.supportsForkWhileRunning(agentId),
 			isProcessing,
@@ -561,8 +568,8 @@
 						{onExitPlanMode}
 						onForkChat={canShowForkAtMessage ? onForkChat : undefined}
 						onClearBefore={canClearBefore ? onClearBefore : undefined}
-						{onAppendToDraft}
-						{onGenerateTitleFromMessage}
+						onAppendToDraft={messageActionsAuthoritative ? onAppendToDraft : undefined}
+						onGenerateTitleFromMessage={messageActionsAuthoritative ? onGenerateTitleFromMessage : undefined}
 						canForkAtMessageNow={canUseForkAtMessage}
 						onToggleToolGroup={toggleToolGroup}
 						{scriptActivityState}

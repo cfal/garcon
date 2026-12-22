@@ -123,7 +123,12 @@ export class ConversationSessionController {
 					freshSession({ chatId, clientRequestId, binding }),
 				),
 		);
-		this.clearHistory = new ConversationClearController(deps);
+		this.clearHistory = new ConversationClearController({
+			chatState: deps.chatState,
+			composerState: deps.composerState,
+			sessions: deps.sessions,
+			hasCatalogChat: (chatId) => deps.sessions.byId[chatId] !== undefined,
+		});
 		this.executorHandoff = new ExecutorHandoffProjectState((executorId, selection) => {
 			if (!deps.canSubmitToExecutor(executorId)) return false;
 			const catalog = deps.modelCatalogForExecutor(executorId);
@@ -356,6 +361,7 @@ export class ConversationSessionController {
 		this.#agentTarget.prune();
 		if (this.executorHandoff.target && this.executorHandoff.target.chatId !== chatId)
 			this.executorHandoff.cancel();
+		this.clearHistory.retireWithoutCatalogAuthority();
 		if (chatId === this.#lastChatId) {
 			this.#reconcileExecutionSelection(chatId);
 			return;

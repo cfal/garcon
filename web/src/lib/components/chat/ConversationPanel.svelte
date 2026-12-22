@@ -72,15 +72,30 @@
 	}: Props = $props();
 
 	const sessions = getChatSessions();
+	const chatId = $derived(chat.id);
+	const authoritativeChat = $derived(sessions.byId[chatId]);
 	const scheduledPrompts = getScheduledPrompts();
 	const conversationUi = getConversationUi();
 	const localSettings = getLocalSettings();
 	const rootModelCatalog = getModelCatalog();
-	const modelCatalog = $derived(rootModelCatalog.forExecutor(chat.executorId));
+	const modelCatalog = $derived(
+		rootModelCatalog.forExecutor(authoritativeChat ? authoritativeChat.executorId : null),
+	);
 	const conversationActions = $derived.by(() => {
-		const agent = modelCatalog.getAgent(chat.agentId);
+		if (!authoritativeChat) return false;
+		const agent = modelCatalog.getAgent(authoritativeChat.agentId);
 		return Boolean(agent && agent.executionPolicy !== 'literal');
 	});
+	function authoritativeMutation<Args extends unknown[], Result>(
+		mutation: (...args: Args) => Result,
+	): (...args: Args) => Result | undefined {
+		return (...args) => authoritativeChat ? mutation(...args) : undefined;
+	}
+	const forkChat = authoritativeMutation((ordinal?: number) => actions?.fork(surfaceId, chatId, ordinal));
+	const clearBefore = authoritativeMutation((ordinal: number) => actions?.clearBefore(surfaceId, chatId, ordinal));
+	const appendToDraft = authoritativeMutation((block: string) => actions?.appendToDraft(surfaceId, chatId, block));
+	const generateTitleFromMessage = authoritativeMutation((message: string, ordinal?: number) =>
+		actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve());
 	const appShell = getAppShell();
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
@@ -93,10 +108,10 @@
 	}
 	const asyncQuestions = getAsyncQuestionController();
 	const questionTarget = $derived({
-		chatId: chat.id,
+		chatId,
 		transcriptViewId: panel.transcript.transcriptViewId,
-		expectedAgentId: chat.agentId,
-		expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? '',
+		expectedAgentId: authoritativeChat?.agentId ?? '',
+		expectedAgentOwnershipEpoch: authoritativeChat?.agentOwnershipEpoch ?? '',
 	});
 	const lastOwnershipBoundary = $derived(
 		panel.transcript.rowIndex.lastOwnershipBoundary,
@@ -113,7 +128,7 @@
 		return answers;
 	});
 	function canReplyToQuestion(ordinal: number): boolean {
-		return Boolean(chat.agentOwnershipEpoch && panel.transcript.transcriptViewId
+		return Boolean(authoritativeChat?.agentOwnershipEpoch && panel.transcript.transcriptViewId
 			&& !panel.transcript.hasLaterMessages && ordinal > lastOwnershipBoundary);
 	}
 	setAsyncQuestionPanel({
@@ -122,7 +137,8 @@
 		get excludedResendOrdinals() { return panel.transcript.excludedResendOrdinals; },
 		canReply: canReplyToQuestion,
 		canSubmit: (ordinal) => isVisible && canReplyToQuestion(ordinal)
-			&& executors.isReady(chat.executorId ?? 'local') && modelCatalog.isValidated,
+			&& authoritativeChat !== undefined
+			&& executors.isReady(authoritativeChat.executorId ?? 'local') && modelCatalog.isValidated,
 		recordedAnswer: (ordinal, questionId) => recordedQuestionAnswers.get(JSON.stringify([ordinal, questionId])),
 	});
 	$effect(() => {
@@ -130,7 +146,14 @@
 		if (transcriptViewId) untrack(() => asyncQuestions.retainView(chatId, transcriptViewId));
 	});
 
-	const chatId = $derived(chat.id);
+	const chatContext = $derived({
+		chatId,
+		executorId: authoritativeChat
+			? (authoritativeChat.executorId ?? 'local')
+			: (chat.executorId ?? 'local'),
+		projectPath: authoritativeChat ? authoritativeChat.projectPath : chat.projectPath,
+		executorBindingAuthoritative: Boolean(authoritativeChat),
+	});
 	const taskCounts = $derived(scheduledPrompts.countsByChatId.get(chatId));
 	const showTasks = $derived(localSettings.composerStatusBarAlwaysShowScheduledTasks || !!taskCounts);
 	const availabilityNotice = $derived(
@@ -140,9 +163,9 @@
 	const pendingPermissions = $derived(conversationUi.pendingPermissionsFor(chatId));
 	const loadingStatus = $derived(composerLoadingStatus(chatId, panel.lifecycle, pendingPermissions));
 	const scriptPolicyTarget = $derived(
-		isVisible && chat.status === 'running' && chat.agentOwnershipEpoch &&
+		isVisible && authoritativeChat?.status === 'running' && authoritativeChat.agentOwnershipEpoch &&
 		panel.transcript.transcriptViewId
-			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: chat.agentOwnershipEpoch }
+			? { chatId, transcriptViewId: panel.transcript.transcriptViewId, agentOwnershipEpoch: authoritativeChat.agentOwnershipEpoch }
 			: undefined,
 	);
 	const isProcessing = $derived(sessions.isChatProcessing(chatId));
@@ -178,10 +201,18 @@
 	const canInterrupt = $derived(
 		isProcessing && panel.lifecycle.loadingStatus?.can_interrupt !== false,
 	);
-	const canSteer = $derived(isProcessing && modelCatalog.supportsSteering(chat.agentId));
-	const executorId = $derived(chat.executorId ?? 'local');
-	const projectPath = $derived(chat.projectPath || null);
-	const gitProject = $derived(projectPath ? { executorId, projectPath } : null);
+	const canSteer = $derived(
+		authoritativeChat !== undefined && isProcessing &&
+		modelCatalog.supportsSteering(authoritativeChat.agentId),
+	);
+	const executorId = $derived(
+		authoritativeChat ? (authoritativeChat.executorId ?? 'local') : null,
+	);
+	const projectPath = $derived(authoritativeChat?.projectPath || null);
+	const presentationProjectPath = $derived(
+		authoritativeChat ? authoritativeChat.projectPath : chat.projectPath,
+	);
+	const gitProject = $derived(executorId && projectPath ? { executorId, projectPath } : null);
 	const quickGitSummary = $derived(quickGit.summaryFor(gitProject));
 	const quickGitBranchError = $derived(
 		projectPath &&
@@ -194,15 +225,17 @@
 	const quickGitRefreshing = $derived(quickGit.isRefreshingFor(gitProject));
 	const statusBar = $derived(
 		composerStatusBarPresentation(localSettings, {
-			projectPath,
+			projectPath: presentationProjectPath || null,
 			classification: quickGit.classificationFor(gitProject),
-			gitAvailable: executors.gitAvailable(executorId),
+			gitAvailable: executorId !== null && executors.gitAvailable(executorId),
 		}),
 	);
 	const canUpdateProjectPath = $derived(
-		!isProcessing &&
+		authoritativeChat !== undefined &&
+			executorId !== null &&
+			!isProcessing &&
 			executors.isReady(executorId) &&
-			(chat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(chat.agentId)),
+			(authoritativeChat.status === 'draft' || modelCatalog.supportsUpdateProjectPath(authoritativeChat.agentId)),
 	);
 	const dockShellClass = $derived(
 		cn(CHAT_DOCK_SHELL_BASE_CLASS, CHAT_MAX_WIDTH_DOCK_SHELL_CLASS[localSettings.chatMaxWidth]),
@@ -383,13 +416,9 @@
 	<div class="relative flex min-h-0 flex-1 flex-col">
 		<svelte:boundary>
 			<ConversationFeed
-				chatContext={{
-					chatId,
-					executorId: chat.executorId ?? 'local',
-					projectPath: chat.projectPath,
-				}}
+				{chatContext}
 				transcript={panel.transcript}
-				agentId={chat.agentId}
+				agentId={authoritativeChat?.agentId ?? chat.agentId}
 				bind:scrollContainer
 				onscroll={() => panel.scroll.handleScroll()}
 				onUserScrollIntent={(direction) => panel.scroll.noteUserScrollIntent(direction)}
@@ -402,13 +431,10 @@
 				pendingPermissionRequests={pendingPermissions}
 				{scriptPolicyTarget}
 				onRetry={() => actions?.reload(surfaceId, chatId)}
-				onForkChat={(ordinal) => actions?.fork(surfaceId, chatId, ordinal)}
-				onClearBefore={(ordinal) => actions?.clearBefore(surfaceId, chatId, ordinal)}
-				onAppendToDraft={conversationActions
-					? (block) => actions?.appendToDraft(surfaceId, chatId, block)
-					: undefined}
-				onGenerateTitleFromMessage={(message, ordinal) =>
-					actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve()}
+				onForkChat={authoritativeChat ? forkChat : undefined}
+				onClearBefore={authoritativeChat ? clearBefore : undefined}
+				onAppendToDraft={conversationActions ? appendToDraft : undefined}
+				onGenerateTitleFromMessage={authoritativeChat ? generateTitleFromMessage : undefined}
 				{isPreparingInitialScroll}
 				{isVisible}
 				{announcementsEnabled}
@@ -484,7 +510,7 @@
 			: undefined}
 		{ownsComposer}
 		items={statusBar}
-		projectPath={chat.projectPath}
+		projectPath={presentationProjectPath}
 		onProjectPath={canUpdateProjectPath && actions
 			? () => actions?.chooseProjectFolder(surfaceId, chatId)
 			: undefined}

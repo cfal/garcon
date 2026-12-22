@@ -318,6 +318,149 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		expect(listChats).toHaveBeenCalledTimes(3);
 	});
 
+	it('keeps only a display fallback for the selected chat during controller replacement', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({
+				sessions: [chat('chat-a', { projectPath: '/stale', preview: { lastMessage: 'stale preview' } })],
+			}))
+			.mockResolvedValueOnce(chatListResponse({
+				sessions: [chat('chat-a', { projectPath: '/fresh', preview: { lastMessage: '' } })],
+			}));
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('owner-a');
+		store.confirmController('server-a');
+		await store.refreshChats();
+		store.setSelectedChatId('chat-a');
+
+		store.confirmController('server-b');
+		expect(store.selectedChatId).toBe('chat-a');
+		expect(store.selectedChat).toBeNull();
+		expect(store.byId).toEqual({});
+		expect(store.order).toEqual([]);
+		expect(store.chatForPresentation('chat-a')?.projectPath).toBe('/stale');
+
+		await store.refreshAfterReconnect();
+		expect(store.selectedChatId).toBe('chat-a');
+		expect(store.selectedChat?.projectPath).toBe('/fresh');
+		expect(store.selectedChat?.lastMessage).toBeUndefined();
+		expect(store.order).toEqual(['chat-a']);
+	});
+
+	it('clears a retained selection when the replacement controller omits the chat', async () => {
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-b')] }));
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('owner-a');
+		store.confirmController('server-a');
+		await store.refreshChats();
+		store.setSelectedChatId('chat-a');
+
+		store.confirmController('server-b');
+		expect(store.selectedChatId).toBe('chat-a');
+		expect(store.selectedChat).toBeNull();
+		expect(store.chatForPresentation('chat-a')?.id).toBe('chat-a');
+		await store.refreshAfterReconnect();
+
+		expect(store.selectedChatId).toBeNull();
+		expect(store.selectedChat).toBeNull();
+		expect(store.order).toEqual(['chat-b']);
+	});
+
+	it('discards provisional selection state when the replacement catalog fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a'), chat('chat-old')] }))
+			.mockRejectedValueOnce(new ApiError(400, 'Replacement catalog failed'));
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('owner-a');
+		store.confirmController('server-a');
+		await store.refreshChats();
+		store.setSelectedChatId('chat-a');
+
+		store.confirmController('server-b');
+		expect(store.selectedChat).toBeNull();
+		expect(store.chatForPresentation('chat-a')?.id).toBe('chat-a');
+		expect(store.order).toEqual([]);
+		await store.refreshAfterReconnect();
+
+		expect(store.selectedChatId).toBeNull();
+		expect(store.selectedChat).toBeNull();
+		expect(store.chatForPresentation('chat-a')).toBeNull();
+		expect(store.byId).toEqual({});
+		expect(store.order).toEqual([]);
+		expect(store.chatListStatus).toBe('error');
+		expect(store.chatListError).toBe('Replacement catalog failed');
+	});
+
+	it('retains presentation through consecutive replacements until the last one fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const replacementB = deferred<ChatListResponse>();
+		const replacementC = deferred<ChatListResponse>();
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
+			.mockReturnValueOnce(replacementB.promise)
+			.mockReturnValueOnce(replacementC.promise);
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('owner-a');
+		store.confirmController('server-a');
+		await store.refreshChats();
+		store.setSelectedChatId('chat-a');
+
+		store.confirmController('server-b');
+		const refreshingB = store.refreshAfterReconnect();
+		store.confirmController('server-c');
+		const refreshingC = store.refreshAfterReconnect();
+		expect(store.chatForPresentation('chat-a')?.id).toBe('chat-a');
+		expect(store.selectedChatId).toBe('chat-a');
+
+		replacementB.resolve(chatListResponse({ sessions: [chat('chat-stale')] }));
+		await refreshingB;
+		expect(store.chatForPresentation('chat-a')?.id).toBe('chat-a');
+		replacementC.reject(new ApiError(400, 'Final replacement catalog failed'));
+		await refreshingC;
+
+		expect(store.selectedChatId).toBeNull();
+		expect(store.chatForPresentation('chat-a')).toBeNull();
+		expect(store.byId).toEqual({});
+		expect(store.order).toEqual([]);
+	});
+
+	it('keeps a fresh server entry when an older replacement catalog fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const replacement = deferred<ChatListResponse>();
+		const followUp = deferred<ChatListResponse>();
+		const fresh = chat('chat-a', { agentOwnershipEpoch: 'epoch-2', projectPath: '/fresh' });
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
+			.mockReturnValueOnce(replacement.promise)
+			.mockReturnValueOnce(followUp.promise);
+		const store = new ChatSessionsStore({ listChats });
+		store.setOwner('owner-a');
+		store.confirmController('server-a');
+		await store.refreshChats();
+		store.setSelectedChatId('chat-a');
+		store.confirmController('server-b');
+		const refreshing = store.refreshAfterReconnect();
+
+		store.upsertServerChat(fresh);
+		expect(store.selectedChat?.agentOwnershipEpoch).toBe('epoch-2');
+		replacement.reject(new ApiError(400, 'Old replacement catalog failed'));
+		await vi.waitFor(() => expect(listChats).toHaveBeenCalledTimes(3));
+
+		expect(store.selectedChatId).toBe('chat-a');
+		expect(store.selectedChat?.agentOwnershipEpoch).toBe('epoch-2');
+		expect(store.selectedChat?.projectPath).toBe('/fresh');
+		followUp.resolve(chatListResponse({ sessions: [fresh] }));
+		await refreshing;
+		expect(store.selectedChatId).toBe('chat-a');
+	});
+
 	it('keeps the first failure visible during a bounded retry that succeeds', async () => {
 		vi.useFakeTimers();
 		const notifyError = vi.fn();
@@ -540,6 +683,42 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 		await store.refreshAfterReconnect(false);
 		expect(listChats).toHaveBeenCalledTimes(2);
 		expect(store.workflowRuns.map((run) => run.runId)).toEqual(['run-reconnected']);
+	});
+
+	it('reconciles a retained list after disconnect before applying first-connection deduplication', async () => {
+		const quietRead = deferred<ChatListResponse>();
+		const listChats = vi
+			.fn()
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
+			.mockResolvedValueOnce(
+				chatListResponse({ sessions: [chat('chat-a'), chat('chat-background')] }),
+			)
+			.mockReturnValueOnce(quietRead.promise)
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-b')] }));
+		const store = new ChatSessionsStore({ listChats });
+		store.setConnected(true);
+		store.confirmController('server-a');
+		await store.refreshChats();
+		await store.refreshAfterReconnect(true);
+		expect(listChats).toHaveBeenCalledOnce();
+
+		store.setConnected(false);
+		store.setConnected(true);
+		await store.refreshAfterReconnect(true);
+
+		expect(listChats).toHaveBeenCalledTimes(2);
+		expect(store.order).toEqual(['chat-a', 'chat-background']);
+
+		const quiet = store.quietRefreshChats();
+		store.confirmController('server-b');
+		const recovering = store.refreshAfterReconnect(true);
+		quietRead.resolve(chatListResponse({ sessions: [chat('chat-stale')] }));
+		await Promise.all([quiet, recovering]);
+
+		expect(listChats).toHaveBeenCalledTimes(4);
+		expect(store.order).toEqual(['chat-b']);
+		await store.refreshAfterReconnect(true);
+		expect(listChats).toHaveBeenCalledTimes(4);
 	});
 
 	it('does not duplicate an active first-connect retry recovery', async () => {

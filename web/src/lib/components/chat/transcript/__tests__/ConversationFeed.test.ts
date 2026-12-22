@@ -11,6 +11,7 @@ import {
 import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import { makeRemoteSettingsSnapshot } from '$lib/stores/__tests__/remote-settings-snapshot-fixture.js';
 import { LOCAL_STORAGE_KEYS } from '$lib/utils/local-persistence.js';
+import { createModelCatalogStore } from '$lib/agents/model-catalog-store.svelte.js';
 import { createChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
@@ -388,6 +389,36 @@ describe('ConversationFeed', () => {
 				}
 			}
 		}
+	});
+
+	it('removes Fork from an open menu during provisional presentation and restores it with authority', async () => {
+		const modelCatalogStore = createModelCatalogStore();
+		vi.spyOn(modelCatalogStore, 'supportsForkAtMessage').mockReturnValue(true);
+		vi.spyOn(modelCatalogStore, 'supportsForkWhileRunning').mockReturnValue(true);
+		const onForkChat = vi.fn();
+		const chatContext = {
+			chatId: 'chat-1',
+			executorId: 'local',
+			projectPath: '/workspace',
+			executorBindingAuthoritative: true,
+		};
+		const { container, rerender } = render(ConversationFeedTestHost, {
+			transcriptScenario: 'row-ids', modelCatalogStore, onForkChat, chatContext,
+		});
+		await screen.findByText('Durable user message');
+		const trigger = container.querySelector<HTMLElement>(
+			'[data-chat-row-id="generation-1:1"] [data-slot="context-menu-trigger"]',
+		)!;
+		await fireEvent.contextMenu(trigger);
+		await screen.findByRole('menuitem', { name: 'Fork at message' });
+
+		await rerender({ chatContext: { ...chatContext, executorBindingAuthoritative: false } });
+		await waitFor(() => expect(screen.queryByRole('menuitem', { name: 'Fork at message' })).toBeNull());
+		expect(screen.getByRole('menuitem', { name: 'Copy text' })).toBeTruthy();
+
+		await rerender({ chatContext });
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Fork at message' }));
+		expect(onForkChat).toHaveBeenCalledExactlyOnceWith(1);
 	});
 
 	afterEach(() => {

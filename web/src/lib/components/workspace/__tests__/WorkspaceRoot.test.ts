@@ -488,6 +488,10 @@ function installContext({
 		attach: () => undefined,
 	};
 	const windowDnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
+	const sessionRecords: Record<string, ChatSessionRecord> = {
+		'chat-a': chat('chat-a', 'Chat A'),
+		'chat-b': chat('chat-b', 'Chat B'),
+	};
 	testContext.current = {
 		hostGeometry,
 		appShell: { isMobile: false, openNewChatDialog: vi.fn() },
@@ -511,11 +515,14 @@ function installContext({
 		sessions: {
 			selectedChatId: 'chat-a',
 			selectedChat: chat('chat-a', 'Chat A'),
-			byId: { 'chat-a': chat('chat-a', 'Chat A'), 'chat-b': chat('chat-b', 'Chat B') },
+			byId: sessionRecords,
 			isLoadingChats: false,
 			isChatProcessing: () => false,
 			processingPhase: () => null,
 			isArchiveMutationPending: () => false,
+			chatForPresentation(chatId: string) {
+				return sessionRecords[chatId] ?? null;
+			},
 		},
 		processingReconciler: { addPresentation: () => () => {} },
 		modelCatalog: {
@@ -1753,6 +1760,42 @@ describe('WorkspaceRoot', () => {
 		expect(screen.getAllByTestId('conversation-panel')).toHaveLength(1);
 		expect(screen.getByTestId('conversation-panel').dataset.chatId).toBe('chat-a');
 		expect(screen.getByTestId('chat-surface-stub').dataset.visible).toBe('true');
+	});
+
+	it('follows a same-ID owner change in the mobile panel without remounting', async () => {
+		installContext();
+		const previous = chat('chat-a', 'Chat A', {
+			executorId: 'executor-a',
+			agentOwnershipEpoch: 'epoch-1',
+		});
+		const replacement = chat('chat-a', 'Chat A', {
+			executorId: 'executor-b',
+			agentOwnershipEpoch: 'epoch-2',
+		});
+		const sessions = useChatCatalog([previous]);
+		sessions.confirmController('controller-1');
+		renderRoot(true);
+		const panel = screen.getByTestId('conversation-panel');
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-a');
+		expect(panel.dataset.epoch).toBe('epoch-1');
+
+		sessions.setConnected(false);
+		sessions.confirmController('controller-2');
+		sessions.setConnected(true);
+		await tick();
+		expect(sessions.selectedChat).toBeNull();
+		expect(screen.getByTestId('conversation-panel')).toBe(panel);
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-a');
+		expect(panel.dataset.epoch).toBe('epoch-1');
+
+		sessions.byId = { 'chat-a': replacement };
+		await tick();
+		expect(screen.getByTestId('conversation-panel')).toBe(panel);
+		expect(panelMounts).toHaveLength(1);
+		expect(panel.dataset.executor).toBe('executor-b');
+		expect(panel.dataset.epoch).toBe('epoch-2');
 	});
 
 	it('keeps empty mobile chat chrome interactive without binding the composer', async () => {

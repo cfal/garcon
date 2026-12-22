@@ -466,6 +466,7 @@
 	$effect(() => {
 		const chatId = sessions.selectedChatId;
 		void sessions.selectedChat;
+		if (controller.clearHistory.isOpen) void sessions.byId;
 		untrack(() => controller.handleChatSwitchIfChanged(chatId));
 	});
 

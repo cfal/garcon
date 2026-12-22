@@ -13,6 +13,7 @@ interface ChatMarkdownNavigationOptions {
 	readonly sourceChatId?: string;
 	readonly executorId: string;
 	readonly projectPath: string | null;
+	readonly executorBindingAuthoritative: boolean;
 }
 
 export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOptions) {
@@ -27,6 +28,7 @@ export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOpti
 		resolveChatReferenceTarget(chatId, options.sourceChatId, sessions.byId[chatId]);
 
 	const resolveImageFile: ResolveMarkdownImageFile = href => {
+		if (!options.executorBindingAuthoritative) return null;
 		const { executorId, projectPath } = options;
 		const fileRootPath = executors.get(executorId)?.projectBasePath;
 		if (!executors.filesAvailable(executorId) || !fileRootPath || !projectPath) return null;
@@ -40,6 +42,7 @@ export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOpti
 
 	function handleLinkNavigate(link: MarkdownLinkNavigateEvent): boolean | void {
 		if (link.kind !== 'file') return;
+		if (!options.executorBindingAuthoritative) return true;
 		const { executorId, projectPath } = options;
 		if (!executors.filesAvailable(executorId)) {
 			notifications.error(m.file_command_executor_unavailable(), { key: 'file-executor-unavailable' });
@@ -63,6 +66,7 @@ export function createChatMarkdownNavigation(options: ChatMarkdownNavigationOpti
 	}
 
 	function handleToolFileOpen(filePath: string): void {
+		if (!options.executorBindingAuthoritative) return;
 		const { executorId, projectPath } = options;
 		if (!projectPath || !executors.filesAvailable(executorId)) return;
 		const resolved = resolveFileOpenTarget(filePath, {

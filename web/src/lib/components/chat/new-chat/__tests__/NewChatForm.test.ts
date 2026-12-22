@@ -400,7 +400,7 @@ describe('NewChatForm', () => {
 		});
 		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
 		policyChanged = true;
-		remoteSettings.applySnapshot(makeSnapshot());
+		remoteSettings.applySnapshot(makeSnapshot({ version: 2 }));
 		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		await waitFor(() => expect(save.disabled).toBe(true));
 		expect(editor.isConnected).toBe(true);
@@ -424,7 +424,7 @@ describe('NewChatForm', () => {
 		);
 	});
 
-	it('preserves a Custom draft across unrelated settings events', async () => {
+	it('preserves a Custom draft across confirmed revalidation with unchanged policy', async () => {
 		stubMatchMedia(false);
 		const revalidated = Promise.withResolvers<WorkspaceScriptPolicySnapshot>();
 		let revalidating = false;
@@ -447,17 +447,56 @@ describe('NewChatForm', () => {
 			target: { value: 'ask' },
 		});
 		revalidating = true;
-		remoteSettings.applySnapshot(makeSnapshot({ pinnedChatIds: ['1700000000000001'] }));
+		remoteSettings.applySnapshot(makeSnapshot({ version: 2, pinnedChatIds: ['1700000000000001'] }));
 		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
 		await waitFor(() => expect(save.disabled).toBe(true));
 		expect(editor.isConnected).toBe(true);
 		revalidated.resolve({
-			policyRevision: 'workspace-1',
+			policyRevision: 'workspace-2',
 			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
 			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
 			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 		});
 		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(editor.isConnected).toBe(true);
+		expect(screen.getByRole('combobox', { name: 'Start chat' })).toHaveProperty('value', 'ask');
+		await fireEvent.click(save);
+		await screen.findByRole('button', { name: 'Script permissions: Custom' });
+		await fireEvent.click(screen.getByRole('button', { name: 'Start session' }));
+		expect(onStartChat).toHaveBeenCalledExactlyOnceWith(
+			expect.objectContaining({
+				chatScriptPermissions: {
+					mode: 'custom',
+					rules: { ...scriptPreset('read-only'), start_chat: 'ask' },
+				},
+			}),
+			PROSPECTIVE_CHAT_ID,
+		);
+	});
+
+	it('preserves a Custom draft across unrelated optimistic settings events', async () => {
+		stubMatchMedia(false);
+		vi.mocked(getWorkspaceScriptPolicy).mockResolvedValue({
+			policyRevision: 'workspace-1',
+			localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
+			initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+			initialCli: { scope: 'this-executor', rules: cliPreset('off') },
+		});
+		let remoteSettings!: RemoteSettingsStore;
+		const onStartChat = vi.fn();
+		await renderSubmittableForm(onStartChat, {
+			onRemoteSettings: (store) => (remoteSettings = store),
+		});
+		const editor = await openReadOnlyCustomEditor();
+		await fireEvent.change(screen.getByRole('combobox', { name: 'Start chat' }), {
+			target: { value: 'ask' },
+		});
+		const readsBeforeChange = vi.mocked(getWorkspaceScriptPolicy).mock.calls.length;
+		remoteSettings.applyOptimisticSnapshot(makeSnapshot({ pinnedChatIds: ['1700000000000001'] }));
+		await tick();
+		const save = within(editor).getByRole('button', { name: 'Save' }) as HTMLButtonElement;
+		expect(vi.mocked(getWorkspaceScriptPolicy)).toHaveBeenCalledTimes(readsBeforeChange);
+		expect(save.disabled).toBe(false);
 		expect(editor.isConnected).toBe(true);
 		await fireEvent.click(save);
 		await screen.findByRole('button', { name: 'Script permissions: Custom' });

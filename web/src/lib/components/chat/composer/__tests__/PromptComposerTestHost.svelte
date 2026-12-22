@@ -62,6 +62,7 @@
 	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import type { RecallPrompt } from '$lib/chat/composer/prompt-recall';
+	import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 	import type { InputFormatByModel } from '$shared/input-format';
 	import type { ComposerInputMode } from '$lib/chat/composer/markdown-input.js';
 	import {
@@ -76,6 +77,7 @@
 		executors?: readonly ExecutorSnapshot[];
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
+		currentSelectionMissing?: boolean;
 		projectPath?: string;
 		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
@@ -113,6 +115,8 @@
 		onAbort?: () => void;
 		onCommit?: () => void;
 		onChooseProjectFolder?: (chatId: string) => void;
+		onPermissionModeChange?: (mode: PermissionMode) => void;
+		onThinkingModeChange?: (mode: ThinkingMode) => void;
 		onAvailabilityNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 	}
 
@@ -123,6 +127,7 @@
 		executors: executorSnapshots,
 		catalog,
 		selectedChatId = 'chat-1',
+		currentSelectionMissing = false,
 		projectPath = '/workspace/project',
 		executionProjectPath,
 		selectedAgentId = 'claude',
@@ -160,6 +165,8 @@
 		onAbort = () => {},
 		onCommit = () => {},
 		onChooseProjectFolder,
+		onPermissionModeChange = () => {},
+		onThinkingModeChange = () => {},
 		onAvailabilityNoticeChange,
 	}: Props = $props();
 
@@ -370,10 +377,10 @@
 		},
 		isDraft: () => selectedStatus === 'draft',
 		get selectedChat() {
-			return selectedChat;
+			return currentSelectionMissing ? null : selectedChat;
 		},
 		get byId() {
-			return { [selectedChatId]: selectedChat };
+			return currentSelectionMissing ? {} : { [selectedChatId]: selectedChat };
 		},
 		startupByChatId: {},
 	} as never);
@@ -583,6 +590,8 @@
 	{directAdmissionPending}
 	{requiresQueuedSubmission}
 	{onChooseProjectFolder}
+	{onPermissionModeChange}
+	{onThinkingModeChange}
 	onAvailabilityNoticeChange={(notice) => {
 		composerNotice = notice;
 		onAvailabilityNoticeChange?.(notice);

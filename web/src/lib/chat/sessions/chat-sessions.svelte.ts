@@ -1,4 +1,5 @@
 import { RecentChatHistoryState } from './recent-chat-history.svelte.js';
+import { ChatPresentationFallbackState } from './chat-presentation-fallback.svelte.js';
 import { SvelteMap } from 'svelte/reactivity';
 import {
 	CHAT_LIST_RETRY_DELAYS_MS,
@@ -54,6 +55,7 @@ import type {
 	ChatTagReconciliationKind,
 } from './chat-sessions-contract.js';
 import {
+	groupChatChildrenByParent,
 	insertServerEntry,
 	normalizeExecutionFields,
 	reconcileActivityProjection,
@@ -78,6 +80,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	chatListError = $state<string | null>(null);
 	#deps: ChatSessionsStoreDeps;
 	#fetchController: AbortController | null = null;
+	readonly #presentationFallback = new ChatPresentationFallbackState();
 	readonly #fetchCoordinator = new ChatListFetchCoordinator({
 		onLoadingIntent: () => {
 			if (this.chatListStatus !== 'ready') this.isLoadingChats = true;
@@ -87,6 +90,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			this.isLoadingChats = false;
 		},
 		onClearList: () => this.#clearList(),
+		onReplaceController: () => this.#replaceControllerCatalog(),
 		execute: (showLoading, generation) => this.#runFetch(showLoading, generation),
 	});
 	#fetchActivityUpdates: Map<string, ActivityUpdate> | null = null;
@@ -129,16 +133,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 			.filter((chat): chat is ChatSessionRecord => Boolean(chat)),
 	);
 
-	#childrenByParent = $derived.by(() => {
-		const groups = new Map<string, ChatSessionRecord[]>();
-		for (const chat of this.#orderedChats) {
-			if (!chat.parentChatId) continue;
-			const siblings = groups.get(chat.parentChatId);
-			if (siblings) siblings.push(chat);
-			else groups.set(chat.parentChatId, [chat]);
-		}
-		return groups;
-	});
+	#childrenByParent = $derived(groupChatChildrenByParent(this.#orderedChats));
 
 	get childrenByParent(): ReadonlyMap<string, readonly ChatSessionRecord[]> {
 		return this.#childrenByParent;
@@ -172,6 +167,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 
 	get byId(): Record<string, ChatSessionRecord> {
 		return this.#byId;
+	}
+
+	chatForPresentation(chatId: string): ChatSessionRecord | null {
+		return this.#presentationFallback.forChat(chatId, this.#byId[chatId]);
 	}
 
 	set byId(records: Record<string, ChatSessionRecord>) {
@@ -212,6 +211,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	setSelectedChatId(chatId: string | null): void {
+		if (this.#presentationFallback.record?.id !== chatId) this.#presentationFallback.clear();
 		this.selectedChatId = chatId;
 		if (chatId) this.#recentHistory.visit(chatId);
 	}
@@ -235,15 +235,29 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#fetchCoordinator.confirmController(serverInstanceId);
 	}
 
+	#replaceControllerCatalog(): void {
+		this.#presentationFallback.retainThroughReplacement(
+			this.selectedChatId,
+			this.selectedChatId ? this.#baseById[this.selectedChatId] : undefined,
+		);
+		this.lastSelectedChatId = null;
+		this.#clearCatalog();
+	}
+
 	#clearList(): void {
+		this.#presentationFallback.clear();
+		this.selectedChatId = null;
+		this.lastSelectedChatId = null;
+		this.#clearCatalog();
+	}
+
+	#clearCatalog(): void {
 		for (const chat of Object.values(this.#baseById)) {
 			if (chat.status !== 'draft') this.#projectBindings.publish(chat.id, null);
 		}
 		this.#baseById = {};
 		this.#baseOrder = [];
 		this.#workflowList = EMPTY_WORKFLOW_LIST;
-		this.selectedChatId = null;
-		this.lastSelectedChatId = null;
 		this.startupByChatId = {};
 		this.#processingSnapshot = null;
 		this.#processingOverrides.clear();
@@ -252,6 +266,13 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.chatListError = null;
 		this.isLoadingChats = false;
 		this.#pruneSnapshotGenerations({});
+	}
+
+	#failFetch(): ChatListFetchOutcome {
+		if (this.#presentationFallback.failReplacement(this.selectedChatId, this.#baseById)) {
+			this.selectedChatId = null;
+		}
+		return 'failed';
 	}
 
 	async #runFetch(showLoading: boolean, fetchGeneration: number): Promise<ChatListFetchOutcome> {
@@ -285,6 +306,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					this.lastSelectedChatId =
 						typeof res.lastSelectedChatId === 'string' ? res.lastSelectedChatId : null;
 					this.#upsertFromServer((res.sessions ?? []).filter(entry => !removedChatIds.has(entry.id)), projectPathRevisions, fetchGeneration, activityUpdates);
+					this.#presentationFallback.clear();
 					this.#workflowList = {
 						workflowRuns: res.workflowRuns,
 						sidebarOrder: res.sidebarOrder,
@@ -305,7 +327,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 						const prefix = showLoading ? 'Failed to fetch chats' : 'Quiet refresh failed';
 						console.error(`[ChatSessionsStore] ${prefix}:`, err);
 						this.#deps.notifyError?.(m.notifications_refresh_chats_failed());
-						return 'failed';
+						return this.#failFetch();
 					}
 				} finally {
 					if (this.#fetchController === controller) this.#fetchController = null;
@@ -314,10 +336,10 @@ export class ChatSessionsStore implements ChatSessionsPort {
 					}
 				}
 				const retryDelay = CHAT_LIST_RETRY_DELAYS_MS[attempt];
-				if (retryDelay === undefined) return 'failed';
+				if (retryDelay === undefined) return this.#failFetch();
 				if (!(await this.#fetchCoordinator.waitForRetry(retryDelay))) return 'abandoned';
 			}
-			return 'failed';
+			return this.#failFetch();
 		} finally {
 			if (this.#fetchActivityUpdates === activityUpdates) this.#fetchActivityUpdates = null;
 			if (this.#fetchRemovedChatIds === removedChatIds) this.#fetchRemovedChatIds = null;
@@ -671,6 +693,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#baseOrder = [...draftOrder, ...nextOrder];
 		this.#pruneSnapshotGenerations(nextById);
 		if (this.selectedChatId && !nextById[this.selectedChatId]) {
+			this.#presentationFallback.clear();
 			this.selectedChatId = null;
 		}
 	}
@@ -687,6 +710,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 		this.#baseById = { ...this.#baseById, [id]: draft };
 		this.#baseOrder = this.#baseOrder.includes(id) ? this.#baseOrder : [id, ...this.#baseOrder];
 		this.startupByChatId = { ...this.startupByChatId, [id]: normalizedStartup };
+		this.#presentationFallback.clear();
 		this.selectedChatId = id;
 	}
 
@@ -717,6 +741,7 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	#mergeServerEntry(entry: ChatListEntry, clearStartup: boolean): void {
+		this.#presentationFallback.clearFor(entry.id);
 		const next = toRecord(entry);
 		const previous = this.#baseById[entry.id];
 		if (previous?.status === 'running') next.activityStatus = previous.activityStatus;
@@ -760,6 +785,9 @@ export class ChatSessionsStore implements ChatSessionsPort {
 	}
 
 	removeChat(chatId: string): void {
+		if (this.#presentationFallback.clearFor(chatId) && this.selectedChatId === chatId) {
+			this.selectedChatId = null;
+		}
 		this.#recentHistory.remove(chatId);
 		this.#fetchActivityUpdates?.delete(chatId);
 		this.#fetchRemovedChatIds?.add(chatId);

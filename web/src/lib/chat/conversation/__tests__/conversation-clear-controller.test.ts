@@ -16,6 +16,7 @@ it('captures a panel target without reading global selection or clearing any dra
 		},
 		composerState: { draftRevision: vi.fn(() => 1), clearAfterSubmit: vi.fn() },
 		sessions: { quietRefreshChats: vi.fn(async () => {}) },
+		hasCatalogChat: () => true,
 	} satisfies ConstructorParameters<typeof ConversationClearController>[0];
 	const controller = new ConversationClearController(deps);
 	const head = { transcriptViewId: 'panel-view', lastOrdinal: 12 };
@@ -47,6 +48,7 @@ it.each([400, 403, 409])('disarms a malformed HTTP %s reply and reconciles witho
 		},
 		composerState: { draftRevision: () => 1, clearAfterSubmit: vi.fn() },
 		sessions: { quietRefreshChats: vi.fn(async () => {}) },
+		hasCatalogChat: () => true,
 	} satisfies ConstructorParameters<typeof ConversationClearController>[0];
 	const controller = new ConversationClearController(deps);
 	controller.request('1780000000000001', true);
