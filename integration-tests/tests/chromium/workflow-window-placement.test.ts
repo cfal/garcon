@@ -1,7 +1,6 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import type { Locator, Page } from 'playwright';
-import type { WorkflowDefinition, WorkflowRun } from '../../../contract/workflow-types.js';
 import {
   authenticateChromiumContext,
   withChromiumFixture,
@@ -10,10 +9,10 @@ import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser.js';
 import {
+  launchAgentRun,
+  launchInstantRun,
+  seedChat,
   sidebarRun,
-  singleFileWorkflowBundle,
-  startWorkflowWithoutBypass,
-  waitForRunDetail,
 } from '../../support/workflow-runs.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
@@ -28,109 +27,6 @@ import {
 
 const MAIN = 'window-main';
 const RIGHT = 'window-right';
-
-function agentSource(integration: IntegrationFixture, name: string, prompt: string): string {
-  const { agentId, provider } = integration.directAgents.openAi;
-  const model = [
-    `executor_id=${JSON.stringify(integration.client.executorId)}`,
-    `agent_id=${JSON.stringify(agentId)}`,
-    `model=${JSON.stringify(provider.model)}`,
-    `provider_id=${JSON.stringify(provider.providerId)}`,
-    `endpoint_id=${JSON.stringify(provider.endpointId)}`,
-  ].join(', ');
-  return `async def run(wf, inputs):
-    return (await wf.start_chat_blocking(${JSON.stringify(prompt)}, name="write", model=create_model_spec(${model})))["text"]
-workflow(name=${JSON.stringify(name)}, run=run)
-`;
-}
-
-async function publishWorkflow(
-  integration: IntegrationFixture,
-  name: string,
-  source: string,
-): Promise<WorkflowDefinition> {
-  return integration.client.post<WorkflowDefinition>('/api/v1/workflows/definitions/publish', {
-    requestId: crypto.randomUUID(),
-    definitionId: crypto.randomUUID(),
-    name,
-    bundle: singleFileWorkflowBundle(source),
-  });
-}
-
-async function launchAgentRun(
-  integration: IntegrationFixture,
-  name: string,
-  prompt: string,
-): Promise<{ run: WorkflowRun; chatId: string }> {
-  const definition = await publishWorkflow(
-    integration,
-    name,
-    agentSource(integration, name, prompt),
-  );
-  const run = await startWorkflowWithoutBypass(integration.client, {
-    source: {
-      published: {
-        definitionId: definition.definitionId,
-        revision: definition.revision,
-      },
-    },
-    inputs: {},
-    budget: { maxLaunches: 1 },
-    target: {
-      executorId: integration.client.executorId,
-      projectPath: integration.executionDirs.project,
-      agentId: integration.directAgents.openAi.agentId,
-    },
-  });
-  const detail = await waitForRunDetail(
-    integration,
-    run.runId,
-    (candidate) => candidate.run.status === 'completed',
-  );
-  const chatId = detail.trace
-    .flatMap((operation) => operation.attempts)
-    .find((attempt) => attempt.chatId)?.chatId;
-  if (!chatId) throw new Error(`Workflow run ${name} has no confirmed chat.`);
-  return { run, chatId };
-}
-
-async function launchInstantRun(
-  integration: IntegrationFixture,
-  name: string,
-): Promise<WorkflowRun> {
-  const source = `async def run(wf, inputs):\n    return "synthetic"\nworkflow(name=${JSON.stringify(name)}, run=run)\n`;
-  const definition = await publishWorkflow(integration, name, source);
-  const run = await startWorkflowWithoutBypass(integration.client, {
-    source: {
-      published: {
-        definitionId: definition.definitionId,
-        revision: definition.revision,
-      },
-    },
-    inputs: {},
-    budget: { maxLaunches: 1 },
-    target: {
-      executorId: integration.client.executorId,
-      projectPath: integration.executionDirs.project,
-      agentId: 'shell',
-    },
-  });
-  await waitForRunDetail(integration, run.runId, (detail) => detail.run.status === 'completed');
-  return run;
-}
-
-async function seedChat(integration: IntegrationFixture, title: string): Promise<string> {
-  const chatId = integration.newChatId();
-  const started = await integration.client.startDirectChat({
-    chatId,
-    content: `Synthetic content for ${title}`,
-    projectPath: integration.executionDirs.project,
-    agent: integration.directAgents.openAi,
-  });
-  await integration.client.waitForTurnTerminal(chatId, started.turnId);
-  await integration.client.updateSessionName(chatId, title);
-  return chatId;
-}
 
 function twoChatLayout(
   leftChatId: string,

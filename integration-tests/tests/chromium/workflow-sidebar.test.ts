@@ -12,19 +12,21 @@ import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser.js';
 import { workflowRunHref } from '../../../web/src/lib/workflows/runs/workflow-run-link.js';
-import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
+import {
+  instantSource,
+  launchAgentRun,
+  launchInstantRun,
+  launchWorkflow,
+  saveWorkflowSource,
+  seedChat,
+  singleFileWorkflowBundle,
+  waitForRunDetail,
+} from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
 const CHAT_LIST_PATH = '/api/v1/chats';
 const REMOVED_SIDEBAR_PATH = `${BASE}/runs/sidebar`;
 const CHATS_DIALOG = { name: 'Chats', exact: true } as const;
-
-function instantSource(name: string): string {
-  return `async def run(wf, inputs):
-    return "synthetic"
-workflow(name=${JSON.stringify(name)}, run=run)
-`;
-}
 
 function decisionSource(name: string): string {
   return `async def run(wf, inputs):
@@ -33,95 +35,15 @@ workflow(name=${JSON.stringify(name)}, run=run)
 `;
 }
 
-function agentSource(integration: IntegrationFixture, name: string, prompt: string): string {
-  const { agentId, provider } = integration.directAgents.openAi;
-  const model = [
-    `executor_id=${JSON.stringify(integration.client.executorId)}`,
-    `agent_id=${JSON.stringify(agentId)}`,
-    `model=${JSON.stringify(provider.model)}`,
-    `provider_id=${JSON.stringify(provider.providerId)}`,
-    `endpoint_id=${JSON.stringify(provider.endpointId)}`,
-  ].join(', ');
-  return `async def run(wf, inputs):
-    return (await wf.start_chat_blocking(${JSON.stringify(prompt)}, name="write", model=create_model_spec(${model})))["text"]
-workflow(name=${JSON.stringify(name)}, run=run)
-`;
-}
-
-async function publishWorkflow(
-  integration: IntegrationFixture,
-  name: string,
-  source: string,
-): Promise<WorkflowDefinition> {
-  return integration.client.post<WorkflowDefinition>(`${BASE}/definitions/publish`, {
-    requestId: crypto.randomUUID(),
-    definitionId: crypto.randomUUID(),
-    name,
-    bundle: singleFileWorkflowBundle(source),
-  });
-}
-
-async function launchWorkflow(
-  integration: IntegrationFixture,
-  definition: WorkflowDefinition,
-  inputs: Record<string, string> = {},
-  maxLaunches = 1,
-  agentId = 'shell',
-): Promise<WorkflowRun> {
-  return startWorkflowWithoutBypass(integration.client, {
-    source: { published: { definitionId: definition.definitionId, revision: definition.revision } },
-    inputs,
-    budget: { maxLaunches },
-    target: {
-      executorId: integration.client.executorId,
-      projectPath: integration.executionDirs.project,
-      agentId,
-    },
-  });
-}
-
-async function launchInstantRun(integration: IntegrationFixture, name: string): Promise<WorkflowRun> {
-  const definition = await publishWorkflow(integration, name, instantSource(name));
-  const run = await launchWorkflow(integration, definition);
-  await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
-  return run;
-}
-
 async function launchDecisionRun(integration: IntegrationFixture, name: string): Promise<WorkflowRun> {
-  const definition = await publishWorkflow(integration, name, decisionSource(name));
-  const run = await launchWorkflow(integration, definition);
+  const source = await saveWorkflowSource(integration.client, singleFileWorkflowBundle(decisionSource(name)), name);
+  const run = await launchWorkflow(integration, source);
   await waitForRunDetail(
     integration,
     run.runId,
     detail => detail.run.status === 'awaiting-decision' && detail.pending.length === 1,
   );
   return run;
-}
-
-async function launchAgentRun(
-  integration: IntegrationFixture,
-  name: string,
-  prompt: string,
-): Promise<{ run: WorkflowRun; chatId: string }> {
-  const definition = await publishWorkflow(integration, name, agentSource(integration, name, prompt));
-  const run = await launchWorkflow(integration, definition, {}, 1, integration.directAgents.openAi.agentId);
-  const detail = await waitForRunDetail(integration, run.runId, candidate => candidate.run.status === 'completed');
-  const chatId = detail.trace.flatMap(operation => operation.attempts).find(attempt => attempt.chatId)?.chatId;
-  if (!chatId) throw new Error(`Workflow run ${name} has no confirmed chat.`);
-  return { run, chatId };
-}
-
-async function seedChat(integration: IntegrationFixture, title: string): Promise<string> {
-  const chatId = integration.newChatId();
-  const started = await integration.client.startDirectChat({
-    chatId,
-    content: `Synthetic content for ${title}`,
-    projectPath: integration.executionDirs.project,
-    agent: integration.directAgents.openAi,
-  });
-  await integration.client.waitForTurnTerminal(chatId, started.turnId);
-  await integration.client.updateSessionName(chatId, title);
-  return chatId;
 }
 
 async function openSidebar(
@@ -1126,13 +1048,13 @@ test('a run-only workspace scrolls through the entire history', async () => {
   await withChromiumFixture('workflow-sidebar-run-only', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     const requests = trackListRequests(page);
     await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
-    const definition = await publishWorkflow(
-      integration,
+    const source = await saveWorkflowSource(
+      integration.client,
+      singleFileWorkflowBundle(instantSource('Synthetic Terminal Run')),
       'Synthetic Terminal Run',
-      instantSource('Synthetic Terminal Run'),
     );
     for (let index = 0; index < 51; index += 1) {
-      const run = await launchWorkflow(integration, definition);
+      const run = await launchWorkflow(integration, source);
       await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
     }
     const snapshot = await integration.client.listChats();
@@ -1146,7 +1068,7 @@ test('a run-only workspace scrolls through the entire history', async () => {
     expect(new Set(snapshot.sidebarOrder)).toEqual(new Set(snapshot.workflowRuns.map(run => run.runId)));
     for (const run of snapshot.workflowRuns) {
       expect(run.runId).toMatch(/^\d{16}$/);
-      expect(run.definitionId).toBe(definition.definitionId);
+      expect(run.definitionId).toBe(source.published.definitionId);
     }
     const viewport = sidebar.locator('[data-scroll-area-viewport]');
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
@@ -1154,7 +1076,7 @@ test('a run-only workspace scrolls through the entire history', async () => {
     if (!lastId) throw new Error('Missing last run');
     await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
     await browserExpect(workflowRow(sidebar, lastId)).toBeInViewport();
-    await applySidebarSearch(sidebar, page, `workflow:id:${definition.definitionId}`);
+    await applySidebarSearch(sidebar, page, `workflow:id:${source.published.definitionId}`);
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
     expect(requests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
