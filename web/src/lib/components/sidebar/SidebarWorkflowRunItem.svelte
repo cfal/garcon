@@ -457,6 +457,7 @@
 						aria-label={label}
 						title={label}
 						data-sidebar-workflow-jump-chat={chatId}
+						data-sidebar-touch-drag-ignore
 						onclick={() => controls.openChat(chatId)}
 					>
 						<CornerDownRight class="size-3.5" aria-hidden="true" />
@@ -482,6 +483,7 @@
 							aria-label={linkMenuLabel}
 							title={linkMenuLabel}
 							data-sidebar-workflow-jump-overflow
+							data-sidebar-touch-drag-ignore
 						>
 							<CornerDownRight class="size-3.5" aria-hidden="true" />
 							<span class="text-[10px] leading-4 tabular-nums" aria-hidden="true">

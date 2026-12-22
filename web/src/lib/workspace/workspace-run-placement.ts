@@ -1,23 +1,28 @@
+import * as m from '$lib/paraglide/messages.js';
+import { createRandomId } from '$lib/utils/random-id.js';
 import {
-	chatViewSurfaceId,
 	isWorkflowRunSurface,
 	workflowRunSurface,
-	type ChatViewSurfaceId,
 	type MobileReturnTarget,
+	type WorkflowRunSurfaceDescriptor,
+	type WorkflowSurfaceDescriptor,
 	type WorkspaceLayoutMutation,
 	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
-	type WorkflowRunSurfaceDescriptor,
-	type WorkflowSurfaceDescriptor,
+	type WorkspacePartitionId,
+	type WorkspaceWindowEdge,
 	type WorkspaceWindowId,
 } from './surface-types.js';
-import { windowIdOfSurface } from './window-tree.js';
+import { windowIdOfSurface, windowNodeById } from './window-tree.js';
 import {
 	StaleConversationPlacement,
+	type ConversationContent,
 	type ConversationPlacementRequest,
 	conversationPlacementGuard,
+	conversationSwapMutation,
+	conversationSwapPublication,
 	isTargetConversationReserved,
-	resolveDisplacedWindowChat,
+	resolveExpectedConversationSwap,
 } from './workspace-conversation-slot.js';
 import {
 	deferredChatSurfaceTransferPublication,
@@ -25,12 +30,21 @@ import {
 } from './chat-surface-transfer.js';
 import type { WorkspaceCommitOptions, WorkspacePublication } from './workspace-commit.js';
 import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
+import type { WorkspaceSplitAdmissionResolver } from './window-geometry-policy.js';
+import { requireWorkspaceSplitAdmission } from './workspace-split-blocked-error.js';
 
 interface ReservationSet<T> {
 	has(value: T): boolean;
 }
 
 type WorkflowRunSurfaceId = WorkflowRunSurfaceDescriptor['id'];
+
+interface ConversationPlacementPlan {
+	readonly destination: WorkspaceWindowId | null;
+	readonly mutations: readonly WorkspaceLayoutMutation[];
+}
+
+const NO_PLACEMENT: ConversationPlacementPlan = { destination: null, mutations: [] };
 
 export interface OwningRunPlacement extends ConversationPlacementRequest {
 	runId: string;
@@ -42,12 +56,6 @@ export interface WorkspaceRunPlacement {
 	windowId: WorkspaceWindowId | null;
 }
 
-export interface WorkspaceRunSwap {
-	source: WorkspaceRunPlacement & { windowId: WorkspaceWindowId };
-	destination: { surfaceId: ChatViewSurfaceId; windowId: WorkspaceWindowId };
-	displacedChatId: string;
-}
-
 export function findWorkspaceRunPlacement(
 	snapshot: WorkspaceLayoutSnapshot,
 	runId: string,
@@ -57,23 +65,6 @@ export function findWorkspaceRunPlacement(
 	return {
 		surfaceId: surface.id,
 		windowId: windowIdOfSurface(snapshot.desktopRoot, surface.id),
-	};
-}
-
-export function resolveWorkspaceRunSwap(
-	snapshot: WorkspaceLayoutSnapshot,
-	runId: string,
-	windowId: WorkspaceWindowId,
-): WorkspaceRunSwap | null {
-	const placement = findWorkspaceRunPlacement(snapshot, runId);
-	const sourceWindowId = placement?.windowId;
-	if (!placement || !sourceWindowId || sourceWindowId === windowId) return null;
-	const displaced = resolveDisplacedWindowChat(snapshot, windowId);
-	if (!displaced) return null;
-	return {
-		source: { ...placement, windowId: sourceWindowId },
-		destination: { surfaceId: displaced.surfaceId, windowId: displaced.windowId },
-		displacedChatId: displaced.displacedChatId,
 	};
 }
 
@@ -95,6 +86,7 @@ interface WorkspaceRunPlacementServiceDeps {
 		options?: WorkspaceCommitOptions,
 	): Promise<boolean>;
 	prepareChatSurfaceTransfer(transfer: ChatSurfaceTransfer): WorkspacePublication | null;
+	resolveSplitAdmission: WorkspaceSplitAdmissionResolver;
 	returnStackForTransient(surfaceId: string): readonly MobileReturnTarget[];
 	present(surfaceId: string): void;
 }
@@ -117,7 +109,7 @@ export class WorkspaceRunPlacementService {
 		const current = this.deps.isMobile()
 			? await this.deps.commit((latest) => this.#mobilePresentationMutations(latest, surface))
 			: await this.#presentInWindow(surface, windowId);
-		if (current && this.deps.layout.surface(surface.id)) this.deps.present(surface.id);
+		if (current) this.#presentPlaced(surface);
 	}
 
 	async openOwningRun(request: OwningRunPlacement): Promise<WorkflowRunSurfaceId | null> {
@@ -126,11 +118,126 @@ export class WorkspaceRunPlacementService {
 		const validate = conversationPlacementGuard(() => this.deps.isMobile(), request);
 		try {
 			if (mobile) return await this.#showOnMobile(surface, validate);
-			return await this.#placeInWindow(surface, windowId, swap ? sourceChatId : null, validate);
+			const { current } = await this.#commitInWindow(
+				surface,
+				windowId,
+				swap ? { kind: 'chat', chatId: sourceChatId } : null,
+				(latest) => {
+					if (
+						this.deps.windowReservations.has(windowId) ||
+						this.deps.surfaceReservations.has(surface.id)
+					) {
+						return [];
+					}
+					return this.#presentationMutations(latest, surface, windowId);
+				},
+				validate,
+			);
+			if (current) this.#presentPlaced(surface);
+			return surface.id;
 		} catch (error) {
 			if (error instanceof StaleConversationPlacement) return null;
 			throw error;
 		}
+	}
+
+	showInWindow(runId: string, windowId: WorkspaceWindowId): Promise<WorkflowRunSurfaceId> {
+		return this.#dropInWindow(workflowRunSurface(runId), windowId, null);
+	}
+
+	swapIntoWindow(
+		runId: string,
+		windowId: WorkspaceWindowId,
+		expectedDisplaced: ConversationContent,
+	): Promise<WorkflowRunSurfaceId> {
+		return this.#dropInWindow(workflowRunSurface(runId), windowId, expectedDisplaced);
+	}
+
+	async openInNewWindow(
+		runId: string,
+		targetWindowId?: WorkspaceWindowId,
+		edge: WorkspaceWindowEdge = 'right',
+	): Promise<WorkspaceWindowId> {
+		const surface = workflowRunSurface(runId);
+		const newWindowId = `window-${createRandomId()}` as WorkspaceWindowId;
+		const partitionId = `partition-${createRandomId()}` as WorkspacePartitionId;
+		let plan: ConversationPlacementPlan = NO_PLACEMENT;
+		const current = await this.deps.commitWithPresentationTarget(
+			(latest) => {
+				plan = this.#newWindowPlan(latest, surface, targetWindowId, edge, newWindowId, partitionId);
+				return plan.mutations;
+			},
+			() => (plan.destination ? surface.id : null),
+		);
+		if (!plan.destination) throw new Error(m.workspace_open_failed());
+		if (current) this.#presentPlaced(surface);
+		return plan.destination;
+	}
+
+	async #dropInWindow(
+		surface: WorkflowRunSurfaceDescriptor,
+		windowId: WorkspaceWindowId,
+		expectedDisplaced: ConversationContent | null,
+	): Promise<WorkflowRunSurfaceId> {
+		const { current, placed } = await this.#commitInWindow(
+			surface,
+			windowId,
+			expectedDisplaced,
+			(latest) => this.#dropPlacement(latest, surface, windowId),
+		);
+		if (!placed) throw new Error(m.workspace_open_failed());
+		if (current) this.#presentPlaced(surface);
+		return surface.id;
+	}
+
+	#dropPlacement(
+		latest: WorkspaceLayoutSnapshot,
+		surface: WorkflowRunSurfaceDescriptor,
+		windowId: WorkspaceWindowId,
+	): readonly WorkspaceLayoutMutation[] {
+		if (this.deps.isMobile()) {
+			return this.deps.surfaceReservations.has(surface.id)
+				? []
+				: this.#mobilePresentationMutations(latest, surface);
+		}
+		const placed = windowIdOfSurface(latest.desktopRoot, surface.id) !== null;
+		const targetBlocked =
+			!placed &&
+			(!windowNodeById(latest.desktopRoot, windowId) || this.deps.windowReservations.has(windowId));
+		if (targetBlocked || this.deps.surfaceReservations.has(surface.id)) return [];
+		return this.#presentationMutations(latest, surface, windowId);
+	}
+
+	async #commitInWindow(
+		surface: WorkflowRunSurfaceDescriptor,
+		windowId: WorkspaceWindowId,
+		expectedDisplaced: ConversationContent | null,
+		fallback: (latest: WorkspaceLayoutSnapshot) => readonly WorkspaceLayoutMutation[],
+		validate?: (latest: WorkspaceLayoutSnapshot) => void,
+	): Promise<{ current: boolean; placed: boolean }> {
+		let publication: WorkspacePublication | null = null;
+		let placed = false;
+		const current = await this.deps.commitWithPresentationTarget(
+			(latest) => {
+				validate?.(latest);
+				const swap = resolveExpectedConversationSwap(
+					latest,
+					{ kind: 'run', runId: surface.runId },
+					windowId,
+					this.deps.isMobile() ? null : expectedDisplaced,
+					(placement) => !this.#isReserved(placement),
+				);
+				publication = swap
+					? conversationSwapPublication(swap, this.deps.prepareChatSurfaceTransfer)
+					: null;
+				const mutations = swap ? [conversationSwapMutation(swap)] : fallback(latest);
+				placed = mutations.length > 0;
+				return mutations;
+			},
+			() => (placed ? surface.id : null),
+			{ publication: deferredChatSurfaceTransferPublication(() => publication) },
+		);
+		return { current, placed };
 	}
 
 	async #presentInWindow(
@@ -155,6 +262,59 @@ export class WorkspaceRunPlacementService {
 		});
 	}
 
+	#newWindowPlan(
+		latest: WorkspaceLayoutSnapshot,
+		surface: WorkflowRunSurfaceDescriptor,
+		targetWindowId: WorkspaceWindowId | undefined,
+		edge: WorkspaceWindowEdge,
+		newWindowId: WorkspaceWindowId,
+		partitionId: WorkspacePartitionId,
+	): ConversationPlacementPlan {
+		if (this.deps.isMobile()) {
+			return this.deps.surfaceReservations.has(surface.id)
+				? NO_PLACEMENT
+				: {
+						destination: this.deps.resolveWindowId(latest, targetWindowId),
+						mutations: this.#mobilePresentationMutations(latest, surface),
+					};
+		}
+		if (this.deps.surfaceReservations.has(surface.id)) return NO_PLACEMENT;
+		const owner = windowIdOfSurface(latest.desktopRoot, surface.id);
+		if (owner) {
+			return this.deps.windowReservations.has(owner)
+				? NO_PLACEMENT
+				: {
+						destination: owner,
+						mutations: [{ type: 'activate-window-tab', windowId: owner, surfaceId: surface.id }],
+					};
+		}
+		const anchor = targetWindowId
+			? windowNodeById(latest.desktopRoot, targetWindowId)?.id
+			: this.deps.resolveWindowId(latest, undefined);
+		if (!anchor || this.deps.windowReservations.has(anchor)) return NO_PLACEMENT;
+		if (
+			!requireWorkspaceSplitAdmission(this.deps.resolveSplitAdmission, latest, {
+				targetWindowId: anchor,
+				edge,
+			})
+		) {
+			return NO_PLACEMENT;
+		}
+		return {
+			destination: newWindowId,
+			mutations: [
+				{
+					type: 'register-surface-in-new-window',
+					surface,
+					targetWindowId: anchor,
+					edge,
+					newWindowId,
+					partitionId,
+				},
+			],
+		};
+	}
+
 	#mobilePresentationMutations(
 		latest: WorkspaceLayoutSnapshot,
 		surface: WorkflowSurfaceDescriptor,
@@ -170,53 +330,6 @@ export class WorkspaceRunPlacementService {
 		return mutations;
 	}
 
-	async #placeInWindow(
-		surface: WorkflowRunSurfaceDescriptor,
-		windowId: WorkspaceWindowId,
-		expectedDisplacedChatId: string | null,
-		validate: (latest: WorkspaceLayoutSnapshot) => void,
-	): Promise<WorkflowRunSurfaceId> {
-		let transferPublication: WorkspacePublication | null = null;
-		return this.#commitPresentation(
-			surface,
-			(latest) => {
-				transferPublication = null;
-				validate(latest);
-				const swap =
-					expectedDisplacedChatId === null
-						? null
-						: resolveWorkspaceRunSwap(latest, surface.runId, windowId);
-				if (
-					swap &&
-					swap.displacedChatId === expectedDisplacedChatId &&
-					!this.#isReserved(swap.source) &&
-					!this.#isReserved(swap.destination)
-				) {
-					transferPublication = this.deps.prepareChatSurfaceTransfer({
-						sourceSurfaceId: swap.destination.surfaceId,
-						destinationSurfaceId: chatViewSurfaceId(swap.source.windowId),
-						chatId: swap.displacedChatId,
-					});
-					return [
-						{
-							type: 'swap-window-conversations',
-							firstWindowId: swap.source.windowId,
-							secondWindowId: windowId,
-						},
-					];
-				}
-				if (
-					this.deps.windowReservations.has(windowId) ||
-					this.deps.surfaceReservations.has(surface.id)
-				) {
-					return [];
-				}
-				return this.#presentationMutations(latest, surface, windowId);
-			},
-			{ publication: deferredChatSurfaceTransferPublication(() => transferPublication) },
-		);
-	}
-
 	async #commitPresentation(
 		surface: WorkflowRunSurfaceDescriptor,
 		mutations: WorkspaceMutationPlan,
@@ -227,8 +340,12 @@ export class WorkspaceRunPlacementService {
 			() => surface.id,
 			options,
 		);
-		if (current && this.deps.layout.surface(surface.id)) this.deps.present(surface.id);
+		if (current) this.#presentPlaced(surface);
 		return surface.id;
+	}
+
+	#presentPlaced(surface: WorkflowSurfaceDescriptor): void {
+		if (this.deps.layout.surface(surface.id)) this.deps.present(surface.id);
 	}
 
 	#presentationMutations(

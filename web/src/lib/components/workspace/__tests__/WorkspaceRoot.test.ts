@@ -14,6 +14,7 @@ import {
 	chatViewSurfaceId,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
+	workflowRunSurface,
 	type FocusOwner,
 	type PortableSingletonKind,
 	type WorkspaceLayoutMutation,
@@ -35,6 +36,11 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import * as m from '$lib/paraglide/messages.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { findWorkspaceChatPlacement } from '$lib/workspace/workspace-chat-placement.js';
+import {
+	WorkspaceSidebarDrop,
+	type SidebarConversationPlacement,
+} from '$lib/workspace/workspace-sidebar-drop.js';
+import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
@@ -396,22 +402,29 @@ function installContext({
 			return surfaceId;
 		}),
 		swapChatIntoWindow: vi.fn(
-			async (chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) => {
+			async (
+				chatId: string,
+				windowId: WorkspaceWindowId,
+				expectedDisplaced: ConversationContent,
+			) => {
 				const source = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (!source) throw new Error('Expected placed Chat');
 				const destinationSurfaceId = chatViewSurfaceId(windowId);
-				const publications = [
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
-						sourceSurfaceId: source.surfaceId,
-						destinationSurfaceId,
-						chatId,
-					}),
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
-						sourceSurfaceId: destinationSurfaceId,
-						destinationSurfaceId: source.surfaceId,
-						chatId: expectedChatId,
-					}),
-				];
+				const publications =
+					expectedDisplaced.kind === 'chat'
+						? [
+								chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+									sourceSurfaceId: source.surfaceId,
+									destinationSurfaceId,
+									chatId,
+								}),
+								chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+									sourceSurfaceId: destinationSurfaceId,
+									destinationSurfaceId: source.surfaceId,
+									chatId: expectedDisplaced.chatId,
+								}),
+							]
+						: [];
 				for (const publication of publications) publication?.publish();
 				commit([
 					{ type: 'swap-window-conversations', firstWindowId: source.windowId, secondWindowId: windowId },
@@ -421,7 +434,11 @@ function installContext({
 			},
 		),
 		openChatInNewWindow: vi.fn(
-			async (chatId: string, targetWindowId: WorkspaceWindowId, edge: WorkspaceWindowEdge) => {
+			async (
+				chatId: string,
+				targetWindowId: WorkspaceWindowId | undefined,
+				edge: WorkspaceWindowEdge,
+			) => {
 				const existing = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (existing) {
 					await focusSurface(existing.surfaceId);
@@ -431,7 +448,7 @@ function installContext({
 					{
 						type: 'open-chat-in-new-window',
 						chatId,
-						targetWindowId,
+						targetWindowId: targetWindowId ?? 'window-main',
 						edge,
 						newWindowId: 'window-chat-drop',
 						partitionId: 'partition-chat-drop',
@@ -457,6 +474,60 @@ function installContext({
 		mobileBack: vi.fn(async () => undefined),
 		focusChat: vi.fn(async () => undefined),
 	};
+	const runDropPlacement: SidebarConversationPlacement = {
+		showInWindow: vi.fn(async (runId: string, windowId: WorkspaceWindowId) => {
+			const surface = workflowRunSurface(runId);
+			const owner = windowIdOfSurface(layout.snapshot.desktopRoot, surface.id);
+			commit(
+				owner
+					? [{ type: 'activate-window-tab', windowId: owner, surfaceId: surface.id }]
+					: [{ type: 'register-surface', surface, windowId }],
+			);
+			await focusSurface(surface.id);
+			return surface.id;
+		}),
+		swapIntoWindow: vi.fn(async (runId: string, windowId: WorkspaceWindowId) => {
+			const surface = workflowRunSurface(runId);
+			const sourceWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, surface.id);
+			if (!sourceWindowId) throw new Error('Expected placed run');
+			commit([
+				{
+					type: 'swap-window-conversations',
+					firstWindowId: sourceWindowId,
+					secondWindowId: windowId,
+				},
+			]);
+			await focusSurface(surface.id);
+			return surface.id;
+		}),
+		openInNewWindow: vi.fn(
+			async (
+				runId: string,
+				targetWindowId: WorkspaceWindowId | undefined,
+				edge: WorkspaceWindowEdge,
+			) => {
+				commit([
+					{
+						type: 'register-surface-in-new-window',
+						surface: workflowRunSurface(runId),
+						targetWindowId: targetWindowId ?? 'window-main',
+						edge,
+						newWindowId: 'window-run-drop',
+						partitionId: 'partition-run-drop',
+					},
+				]);
+				return 'window-run-drop' as WorkspaceWindowId;
+			},
+		),
+	};
+	const chatDropPlacement: SidebarConversationPlacement = {
+		showInWindow: workspace.showChatInWindow,
+		swapIntoWindow: workspace.swapChatIntoWindow,
+		openInNewWindow: workspace.openChatInNewWindow,
+	};
+	Object.assign(workspace, {
+		sidebarDrop: new WorkspaceSidebarDrop(chatDropPlacement, runDropPlacement),
+	});
 	const terminals = {
 		hasRemoteHosts: false,
 		hosts: [{ id: 'local', label: 'Local', available: true, full: false }],
@@ -1207,7 +1278,10 @@ describe('WorkspaceRoot', () => {
 
 			await waitFor(() => {
 				if (enabled) {
-					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', 'chat-b');
+					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', {
+						kind: 'chat',
+						chatId: 'chat-b',
+					});
 					expect(workspace.showChatInWindow).not.toHaveBeenCalled();
 				} else {
 					expect(workspace.showChatInWindow).toHaveBeenCalledWith('chat-a', 'window-2');

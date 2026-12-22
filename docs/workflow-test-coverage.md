@@ -63,6 +63,7 @@ This document shows which tests protect each [workflow](workflow-engine.md) scen
 | The Workflow tray appears only on chats a run owns | `owning-workflow-run.logic.test.ts`, `ConversationPanel.test.ts` |
 | The tray follows the swap setting on desktop and replaces the visible chat on mobile | `workspace-run-placement.logic.test.ts`, Chromium `workflow-window-placement.test.ts` |
 | An ordinary sidebar selection focuses an open run or owned chat without swapping | Chromium `workflow-window-placement.test.ts` |
+| Desktop sidebar drags place runs in windows and respect the swap preference | Chromium `workflow-window-placement.test.ts` |
 | Each window keeps one chat or run through restore, merges and tab moves | `layout-schema.test.ts`, `workspace-layout.test.ts` |
 | Reload, browser Back and quick switches on desktop settle on the last selected run or chat | `app-shell-chat-navigation-controller.test.ts`, Chromium `workflow-window-placement.test.ts` |
 | On mobile, in-app Back and browser Back and Forward keep the address and visible chat or run in sync without moving desktop tabs | `mobile-run-back.test.ts`, Chromium `workflow-window-placement.test.ts` |

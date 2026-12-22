@@ -23,11 +23,11 @@
 	} from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 	import { createWorkspaceLayoutStore } from '$lib/workspace/workspace-layout.svelte.js';
 	import type { ExecutorSnapshot } from '$shared/executors';
-	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+	import type { SidebarEntry } from '$lib/sidebar/display/sidebar-workflow-rows';
 
 	interface SidebarVirtualSortableChatListHostProps {
 		rows: SidebarVirtualRow[];
-		reorderChats?: ChatSessionRecord[];
+		reorderChats?: readonly SidebarEntry[];
 		executors?: readonly ExecutorSnapshot[];
 		pendingChatIds?: string[];
 		selectedChatId?: string | null;

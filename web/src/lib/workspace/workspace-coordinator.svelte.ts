@@ -65,6 +65,7 @@ import {
 	type OwningRunPlacement,
 	WorkspaceRunPlacementService,
 } from './workspace-run-placement.js';
+import { WorkspaceSidebarDrop } from './workspace-sidebar-drop.js';
 import {
 	clampWorkspacePartitionRatio,
 	mapWorkspaceSplitAdmissions,
@@ -117,6 +118,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
 	readonly #chatPlacement: WorkspaceChatPlacementService;
 	readonly #runPlacement: WorkspaceRunPlacementService;
+	readonly sidebarDrop: WorkspaceSidebarDrop;
 	closeGuardRequest = $state<SurfaceCloseGuardRequest | null>(null);
 	#closeGuardResolve: ((confirmed: boolean) => void) | null = null;
 
@@ -192,9 +194,11 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				this.#presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
 			prepareChatSurfaceTransfer: (transfer) =>
 				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
+			resolveSplitAdmission: deps.resolveSplitAdmission,
 			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
+		this.sidebarDrop = new WorkspaceSidebarDrop(this.#chatPlacement, this.#runPlacement);
 		this.#fileDialog = new FileDialogCoordinator({
 			layout: deps.arbiter.layout,
 			files: deps.files,
@@ -488,10 +492,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	readonly openDelegate = (request: DelegatePlacement) => this.#chatPlacement.openDelegate(request);
-
-	swapChatIntoWindow(chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) {
-		return this.#chatPlacement.swapIntoWindow(chatId, windowId, expectedChatId);
-	}
 
 	async openChatInNewWindow(
 		chatId: string,

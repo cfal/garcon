@@ -11,6 +11,22 @@ export interface WorkspaceCommitOptions {
 	requiredPublication?: boolean;
 }
 
+export function combineWorkspacePublications(
+	publications: readonly (WorkspacePublication | null)[],
+): WorkspacePublication {
+	const present = publications.filter(
+		(publication): publication is WorkspacePublication => publication !== null,
+	);
+	return {
+		publish: () => {
+			for (const publication of present) publication.publish();
+		},
+		rollback: () => {
+			for (const publication of present) publication.rollback();
+		},
+	};
+}
+
 export type WorkspaceCommit = (
 	mutations: WorkspaceMutationPlan,
 	options?: WorkspaceCommitOptions,

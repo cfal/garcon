@@ -847,6 +847,20 @@ describe('WorkspaceCoordinator', () => {
 		expect(layout.surface(chatViewSurfaceId(otherWindowId))).toBeNull();
 	});
 
+	function dropExistingChat(
+		coordinator: WorkspaceCoordinator,
+		snapshot: WorkspaceLayoutSnapshot,
+		windowId: WorkspaceWindowId,
+	) {
+		return coordinator.sidebarDrop.drop({
+			snapshot,
+			target: { kind: 'chat', chatId: 'chat-a' },
+			windowId,
+			zone: 'center',
+			swapEnabled: true,
+		});
+	}
+
 	it('swaps both Chat bindings in one publication without transiently selecting the displaced chat', async () => {
 		const { coordinator, layout } = createHarness();
 		await coordinator.showChatInCurrentWindow('chat-a');
@@ -866,7 +880,7 @@ describe('WorkspaceCoordinator', () => {
 		coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
 		const before = layout.snapshot;
 		const revision = layout.revision;
-		await coordinator.swapChatIntoWindow('chat-a', destination, 'chat-b');
+		await dropExistingChat(coordinator, before, destination);
 		await tick();
 		expect(onChange.mock.calls.flat()).not.toContain('chat-b');
 		expect(coordinator.focusedChatId).toBe('chat-a');
@@ -904,7 +918,7 @@ describe('WorkspaceCoordinator', () => {
 		const destination = await coordinator.openChatInNewWindow('chat-b', 'window-main', 'right');
 		await coordinator.focusSurface('singleton:git');
 		const before = windowTabs(layout.snapshot, 'window-main');
-		await coordinator.swapChatIntoWindow('chat-a', destination, 'chat-b');
+		await dropExistingChat(coordinator, layout.snapshot, destination);
 		expect(windowTabs(layout.snapshot, 'window-main')).toEqual(before);
 		expect(layout.surface(chatViewSurfaceId('window-main'))).toMatchObject({ chatId: 'chat-b' });
 		expect(coordinator.currentWindowId).toBe(destination);
@@ -917,7 +931,7 @@ describe('WorkspaceCoordinator', () => {
 		await coordinator.enterWindowFullscreen('window-files');
 		const before = layout.snapshot;
 
-		await coordinator.swapChatIntoWindow('chat-a', 'window-files', 'chat-b');
+		await dropExistingChat(coordinator, before, 'window-files');
 
 		expect(layout.snapshot.desktopRoot).toBe(before.desktopRoot);
 		expect(layout.snapshot.fullscreenWindowId).toBe('window-files');
@@ -934,7 +948,7 @@ describe('WorkspaceCoordinator', () => {
 		await coordinator.showChatInWindow('chat-b', 'window-files');
 		const prepareChatSurfaceTransfer = vi.fn();
 		coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
-		const swapping = coordinator.swapChatIntoWindow('chat-a', 'window-files', 'chat-b');
+		const swapping = dropExistingChat(coordinator, layout.snapshot, 'window-files');
 		layout.publish(
 			layout.revision,
 			reduceWorkspaceLayout(layout.snapshot, [
@@ -956,6 +970,7 @@ describe('WorkspaceCoordinator', () => {
 			const { coordinator, layout } = createHarness();
 			await coordinator.showChatInCurrentWindow('chat-a');
 			await coordinator.showChatInWindow('chat-b', 'window-files');
+			const snapshot = layout.snapshot;
 			if (scenario === 'hidden') await coordinator.focusSurface('singleton:files');
 			if (scenario === 'empty' || scenario === 'changed') {
 				layout.publish(
@@ -976,7 +991,7 @@ describe('WorkspaceCoordinator', () => {
 			let target: WorkspaceWindowId = 'window-files';
 			if (scenario === 'missing') target = 'window-missing';
 			else if (scenario === 'same') target = 'window-main';
-			await coordinator.swapChatIntoWindow('chat-a', target, 'chat-b');
+			await dropExistingChat(coordinator, snapshot, target);
 			expect(layout.snapshot.surfaces).toEqual(before);
 			expect(coordinator.focusedChatId).toBe('chat-a');
 			expect(prepareChatSurfaceTransfer).not.toHaveBeenCalled();
@@ -998,9 +1013,7 @@ describe('WorkspaceCoordinator', () => {
 			.mockReturnValueOnce(publications[0])
 			.mockReturnValueOnce(publications[1]);
 		coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
-		await expect(
-			coordinator.swapChatIntoWindow('chat-a', 'window-files', 'chat-b'),
-		).rejects.toThrow();
+		await expect(dropExistingChat(coordinator, layout.snapshot, 'window-files')).rejects.toThrow();
 		expect(layout.snapshot).toBe(before);
 		expect(layout.revision).toBe(revision);
 		expect(coordinator.focusOwner).toEqual(focusOwner);
@@ -1019,7 +1032,7 @@ describe('WorkspaceCoordinator', () => {
 			const { coordinator, layout } = createHarness();
 			await coordinator.showChatInCurrentWindow('chat-a');
 			const destination = await coordinator.openChatInNewWindow('chat-b', 'window-main', 'right');
-			const swapping = coordinator.swapChatIntoWindow('chat-a', destination, 'chat-b');
+			const swapping = dropExistingChat(coordinator, layout.snapshot, destination);
 			let mutation: WorkspaceLayoutMutation;
 			let expectedWindowId: WorkspaceWindowId = 'window-main';
 			let expectedDestinationChatId = 'chat-b';
@@ -1073,7 +1086,7 @@ describe('WorkspaceCoordinator', () => {
 			await coordinator.focusSurface(chatViewSurfaceId(reservedWindow));
 			const prepareChatSurfaceTransfer = vi.fn();
 			coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer });
-			const swapping = coordinator.swapChatIntoWindow('chat-a', destination, 'chat-b');
+			const swapping = dropExistingChat(coordinator, layout.snapshot, destination);
 			const closing = coordinator.closeWindow(reservedWindow);
 			await expect(swapping).rejects.toThrow('Failed to open view');
 			expect(layout.surface(chatViewSurfaceId('window-main'))).toMatchObject({ chatId: 'chat-a' });
@@ -1491,6 +1504,52 @@ describe('WorkspaceCoordinator', () => {
 		confirmation.resolve(false);
 		await expect(closing).resolves.toBe(false);
 	});
+
+	it.each(['center', 'left'] as const)(
+		'reports a failed run drop without moving focus while a pending close reserves its window (%s)',
+		async (zone) => {
+			const confirmation = deferred<boolean>();
+			const { workspace: workflows } = workflowWorkspaceHarness();
+			const { coordinator, layout } = createHarness({
+				confirmDestructive: () => confirmation.promise,
+				workflows,
+			});
+			try {
+				const run = workflowRunSurface('run-a');
+				await coordinator.openWorkflowSurface(run, 'window-files');
+				await coordinator.placeFileSession('reserved-file', {
+					type: 'window',
+					windowId: 'window-files',
+				});
+				await coordinator.focusSurface(run.id);
+				await coordinator.focusSurface(chatViewSurfaceId('window-main'));
+				const before = layout.snapshot;
+				const focusOwner = coordinator.focusOwner;
+				const lastFocusedSurfaceId = coordinator.lastFocusedSurfaceId;
+				expect(windowTabs(before, 'window-files').activeId).toBe(run.id);
+
+				const dropping = coordinator.sidebarDrop.drop({
+					snapshot: before,
+					target: { kind: 'run', runId: 'run-a' },
+					windowId: 'window-main',
+					zone,
+					swapEnabled: true,
+				});
+				const closing = coordinator.closeWindow('window-files');
+
+				await expect(dropping).rejects.toMatchObject({ message: 'Failed to open view' });
+				confirmation.resolve(false);
+				await expect(closing).resolves.toBe(false);
+				expect(layout.snapshot).toBe(before);
+				expect(windowIdOfSurface(layout.snapshot.desktopRoot, run.id)).toBe('window-files');
+				expect(coordinator.focusOwner).toEqual(focusOwner);
+				expect(coordinator.lastFocusedSurfaceId).toBe(lastFocusedSurfaceId);
+				expect(coordinator.currentWindowId).toBe('window-main');
+			} finally {
+				workflows.destroy();
+			}
+		},
+	);
 
 	it('reuses an existing Chat despite fullscreen new-window admission', async () => {
 		const { coordinator, layout } = createHarness();

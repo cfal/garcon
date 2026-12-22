@@ -10,6 +10,7 @@ import {
 } from '../surface-types.js';
 import type { WorkspaceMutationPlan } from '../workspace-transition-arbiter.js';
 import { collectWindowNodes } from '../window-tree.js';
+import type { WorkspaceSplitAdmissionResolver } from '../window-geometry-policy.js';
 
 export interface PlacementHarnessOptions {
 	readonly initial: WorkspaceLayoutSnapshot;
@@ -76,9 +77,9 @@ export function createPlacementHarness(options: PlacementHarnessOptions) {
 		),
 		returnStackForTransient: () => snapshot.mobileReturnStack,
 		present,
-		resolveSplitAdmission: () => {
+		resolveSplitAdmission: (() => {
 			throw new Error('Unexpected split');
-		},
+		}) as WorkspaceSplitAdmissionResolver,
 		windowsFitHost: () => {
 			throw new Error('Unexpected measurement');
 		},

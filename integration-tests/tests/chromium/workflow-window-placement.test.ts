@@ -608,6 +608,251 @@ test('ordinary sidebar child chat click focuses an open child without swapping w
   );
 }, 180_000);
 
+async function dragSidebarRowToWindow(
+  page: Page,
+  sidebar: Locator,
+  rowKey: string,
+  windowId: string,
+  zone: 'center' | 'bottom',
+  previewZone: 'center' | 'bottom',
+  previewLabel: string,
+): Promise<void> {
+  const source = sidebar.locator(`[data-sidebar-virtual-row="${rowKey}"]`);
+  const target = windowSection(page, windowId);
+  await source.hover();
+  const from = await source.boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) throw new Error('Missing sidebar drag geometry.');
+  const startX = from.x + Math.min(96, from.width * 0.35);
+  const startY = from.y + from.height / 2;
+  const x = to.x + to.width / 2;
+  const y = to.y + to.height * (zone === 'bottom' ? 0.8 : 0.5);
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(startX + 24, startY, { steps: 4 });
+    await page.mouse.move(x, y, { steps: 16 });
+    await page.mouse.move(x + 1, y);
+    await expect(
+      target.locator(`[data-workspace-window-drop-result="${previewZone}"]`),
+    ).toHaveText(previewLabel);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(page.locator('[data-workspace-window-drop-result]')).toHaveCount(0);
+}
+
+const sidebarEntryIds = (sidebar: Locator): Promise<string[]> =>
+  sidebar
+    .locator('[data-sidebar-virtual-row]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-sidebar-virtual-row') ?? ''));
+
+function expectPrimaries(page: Page, expected: Record<string, string[]>): Promise<void> {
+  return expect.poll(() => persistedPrimaries(page)).toEqual(expected);
+}
+
+for (const sortMode of ['manual', 'recent'] as const) {
+  test(`sidebar workflow run center drag under ${sortMode} sort replaces chat and run slots without reordering`, async () => {
+    await withChromiumFixture(
+      `workflow-run-drag-center-replace-${sortMode}`,
+      async ({ page, integration, assertNoBrowserErrors }) => {
+        const chatId = await seedChat(integration, `Synthetic Drag Replace Host ${sortMode}`);
+        const otherChatId = await seedChat(integration, `Synthetic Drag Replace Peer ${sortMode}`);
+        const runA = await launchInstantRun(integration, `Synthetic Drag Replace Run A ${sortMode}`);
+        const runB = await launchInstantRun(integration, `Synthetic Drag Replace Run B ${sortMode}`);
+        const sidebar = await openSeededDesktop(
+          page,
+          integration,
+          twoChatLayout(chatId, otherChatId, true),
+          {
+            sidebarSortMode: sortMode,
+            swapDraggedOpenChats: true,
+            sidebarHideIdleDelegatedChats: false,
+          },
+          chatId,
+        );
+        const main = windowSection(page, MAIN);
+        await expectWindowCurrent(page, MAIN);
+        await expect(panelInWindow(page, MAIN, chatId)).toBeVisible();
+        for (const id of [chatId, otherChatId, runA.runId, runB.runId]) {
+          await expect(sidebar.locator(`[data-sidebar-virtual-row="${id}"]`)).toBeVisible();
+        }
+        const orderBefore = await sidebarEntryIds(sidebar);
+        const reorderRequests: string[] = [];
+        page.on('request', (request) => {
+          if (request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/chats/reorder') {
+            reorderRequests.push(request.url());
+          }
+        });
+        const expectMainRun = async (runId: string) => {
+          const surfaceId = workflowRunSurface(runId).id;
+          await expectRunRoute(page, runId);
+          await expectWindowCurrent(page, MAIN);
+          await expect(main).toHaveAttribute('data-workspace-window-active-surface', surfaceId);
+          await expect(runSurface(page, surfaceId)).toHaveCount(1);
+          await expect(runSurface(page, surfaceId)).toBeVisible();
+          await expect(chatPanel(chatId, page)).toHaveCount(0);
+          await expect(panelInWindow(page, RIGHT, otherChatId)).toBeVisible();
+          await expectPrimaries(page, { [MAIN]: [`run:${runId}`], [RIGHT]: [`chat:${otherChatId}`] });
+        };
+
+        await dragSidebarRowToWindow(
+          page, sidebar, runA.runId, MAIN, 'center', 'center', 'Replace existing chat',
+        );
+        await expectMainRun(runA.runId);
+        await dragSidebarRowToWindow(
+          page, sidebar, runB.runId, MAIN, 'center', 'center', 'Replace workflow run',
+        );
+        await expectMainRun(runB.runId);
+        await expect(runSurface(page, workflowRunSurface(runA.runId).id)).toHaveCount(0);
+        expect((await windowTabIds(page, MAIN)).sort()).toEqual(
+          [workflowRunSurface(runB.runId).id, 'singleton:files'].sort(),
+        );
+        await expectOnePrimaryTabPerWindow(page, 2);
+        expect(await sidebarEntryIds(sidebar)).toEqual(orderBefore);
+        expect(reorderRequests).toEqual([]);
+        assertNoBrowserErrors();
+      },
+    );
+  }, 180_000);
+}
+
+for (const swap of [false, true]) {
+  test(`sidebar workflow run center drag ${swap ? 'swaps and swaps back' : 'focuses'} an open run when chat swap is ${swap}`, async () => {
+    await withChromiumFixture(
+      `workflow-run-drag-center-swap-${swap}`,
+      async ({ page, integration, assertNoBrowserErrors }) => {
+        const chatId = await seedChat(integration, `Synthetic Drag Target Chat ${swap}`);
+        const run = await launchInstantRun(integration, `Synthetic Drag Open Run ${swap}`);
+        const runSurfaceId = workflowRunSurface(run.runId).id;
+        const sidebar = await openSeededDesktop(
+          page,
+          integration,
+          chatAndRunLayout(chatId, run.runId, !swap),
+          { sidebarSortMode: 'recent', swapDraggedOpenChats: swap, sidebarHideIdleDelegatedChats: false },
+          chatId,
+        );
+        const main = windowSection(page, MAIN);
+        const right = windowSection(page, RIGHT);
+        await expectWindowCurrent(page, MAIN);
+        await expectChatRoute(page, chatId);
+        if (!swap) {
+          await expect(right).toHaveAttribute('data-workspace-window-active-surface', 'singleton:files');
+          await expect(runSurface(page, runSurfaceId)).toHaveCount(0);
+        }
+
+        await dragSidebarRowToWindow(
+          page,
+          sidebar,
+          run.runId,
+          MAIN,
+          'center',
+          'center',
+          swap ? 'Swap chat and workflow run' : 'Show existing workflow run',
+        );
+        await expectRunRoute(page, run.runId);
+        await expect(runSurface(page, runSurfaceId)).toHaveCount(1);
+        await expect(runSurface(page, runSurfaceId)).toBeVisible();
+        if (swap) {
+          await expectWindowCurrent(page, MAIN);
+          await expect(main).toHaveAttribute('data-workspace-window-active-surface', runSurfaceId);
+          await expect(chatPanel(chatId, page)).toHaveCount(1);
+          await expect(panelInWindow(page, RIGHT, chatId)).toBeVisible();
+          await expectPrimaries(page, { [MAIN]: [`run:${run.runId}`], [RIGHT]: [`chat:${chatId}`] });
+
+          await dragSidebarRowToWindow(
+            page, sidebar, chatId, MAIN, 'center', 'center', 'Swap chat and workflow run',
+          );
+          await expectChatRoute(page, chatId);
+          await expectWindowCurrent(page, MAIN);
+          await expect(main).toHaveAttribute('data-workspace-window-active-surface', chatViewSurfaceId(MAIN));
+          await expect(panelInWindow(page, MAIN, chatId)).toBeVisible();
+          await expect(right).toHaveAttribute('data-workspace-window-active-surface', runSurfaceId);
+        } else {
+          await expectWindowCurrent(page, RIGHT);
+          await expect(right).toHaveAttribute('data-workspace-window-active-surface', runSurfaceId);
+          await expect(main).toHaveAttribute('data-workspace-window-active-surface', chatViewSurfaceId(MAIN));
+          await expect(panelInWindow(page, MAIN, chatId)).toBeVisible();
+          expect((await windowTabIds(page, RIGHT)).sort()).toEqual(
+            ['singleton:files', runSurfaceId].sort(),
+          );
+        }
+        await expect(runSurface(page, runSurfaceId)).toHaveCount(1);
+        await expectPrimaries(page, { [MAIN]: [`chat:${chatId}`], [RIGHT]: [`run:${run.runId}`] });
+        await expectOnePrimaryTabPerWindow(page, 2);
+        assertNoBrowserErrors();
+      },
+    );
+  }, 180_000);
+}
+
+test('sidebar workflow run edge drags split for an unopened run and focus an already placed run', async () => {
+  await withChromiumFixture(
+    'workflow-run-drag-edge-split-and-focus',
+    async ({ page, integration, assertNoBrowserErrors }) => {
+      const chatId = await seedChat(integration, 'Synthetic Drag Split Host');
+      const placed = await launchInstantRun(integration, 'Synthetic Drag Placed Run');
+      const unopened = await launchInstantRun(integration, 'Synthetic Drag Unopened Run');
+      const placedSurfaceId = workflowRunSurface(placed.runId).id;
+      const unopenedSurfaceId = workflowRunSurface(unopened.runId).id;
+      const sidebar = await openSeededDesktop(
+        page,
+        integration,
+        chatAndRunLayout(chatId, placed.runId),
+        { sidebarSortMode: 'recent', swapDraggedOpenChats: true, sidebarHideIdleDelegatedChats: false },
+        chatId,
+      );
+      const main = windowSection(page, MAIN);
+      const right = windowSection(page, RIGHT);
+      await expectWindowCurrent(page, MAIN);
+      await expect(right).toHaveAttribute('data-workspace-window-active-surface', placedSurfaceId);
+      const mainBefore = await main.boundingBox();
+      if (!mainBefore) throw new Error('Missing main window geometry.');
+
+      await dragSidebarRowToWindow(
+        page, sidebar, unopened.runId, MAIN, 'bottom', 'bottom', 'Open new window below',
+      );
+      await expect.poll(async () => (await persistedWindows(page)).length).toBe(3);
+      const windowIds = (await persistedWindows(page)).map((entry) => entry.id);
+      const createdId = windowIds.find((id) => id !== MAIN && id !== RIGHT);
+      if (!createdId) throw new Error('Missing new workflow run split window.');
+      const newWindow = windowSection(page, createdId);
+      await expectRunRoute(page, unopened.runId);
+      await expectWindowCurrent(page, createdId);
+      await expect(newWindow).toHaveAttribute('data-workspace-window-active-surface', unopenedSurfaceId);
+      expect(await windowTabIds(page, createdId)).toEqual([unopenedSurfaceId]);
+      await expect(panelInWindow(page, MAIN, chatId)).toBeVisible();
+      const newBox = await newWindow.boundingBox();
+      if (!newBox) throw new Error('Missing new window geometry.');
+      expect(Math.abs(newBox.x - mainBefore.x)).toBeLessThanOrEqual(2);
+      expect(newBox.y).toBeGreaterThanOrEqual(mainBefore.y + mainBefore.height / 2 - 4);
+
+      await dragSidebarRowToWindow(
+        page, sidebar, placed.runId, MAIN, 'bottom', 'center', 'Show existing workflow run',
+      );
+      await expectRunRoute(page, placed.runId);
+      await expectWindowCurrent(page, RIGHT);
+      await expect(right).toHaveAttribute('data-workspace-window-active-surface', placedSurfaceId);
+      await expect(main).toHaveAttribute('data-workspace-window-active-surface', chatViewSurfaceId(MAIN));
+      await expect(newWindow).toHaveAttribute('data-workspace-window-active-surface', unopenedSurfaceId);
+      await expect(runSurface(page, placedSurfaceId)).toHaveCount(1);
+      await expect(runSurface(page, unopenedSurfaceId)).toHaveCount(1);
+      await expectPrimaries(page, {
+        [MAIN]: [`chat:${chatId}`],
+        [RIGHT]: [`run:${placed.runId}`],
+        [createdId]: [`run:${unopened.runId}`],
+      });
+      await expect(page.locator('[data-workspace-window-id]')).toHaveCount(3);
+      expect((await persistedWindows(page)).map((entry) => entry.id).sort()).toEqual(
+        [MAIN, RIGHT, createdId].sort(),
+      );
+      await expectOnePrimaryTabPerWindow(page, 3);
+      assertNoBrowserErrors();
+    },
+  );
+}, 180_000);
+
+
 async function openMobilePage(
   touchContext: BrowserContext,
   integration: IntegrationFixture,

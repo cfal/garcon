@@ -10,11 +10,15 @@ import {
 	type WorkspaceWindowId,
 	type WorkspaceWindowTabState,
 } from './surface-types.js';
-import { mapWindows, windowNodeById } from './window-tree.js';
+import { collectWindowNodes, mapWindows, windowNodeById } from './window-tree.js';
 import { isDesktopWindowPresented } from './visible-presentations.js';
+import type { ChatSurfaceTransfer } from './chat-surface-transfer.js';
+import { combineWorkspacePublications, type WorkspacePublication } from './workspace-commit.js';
+
+type ConversationLayout = Pick<WorkspaceLayoutSnapshot, 'desktopRoot' | 'surfaces'>;
 
 export function findConversationInTabs(
-	snapshot: WorkspaceLayoutSnapshot,
+	snapshot: Pick<WorkspaceLayoutSnapshot, 'surfaces'>,
 	tabsOrder: readonly string[],
 ): ConversationSurfaceDescriptor | null {
 	for (const surfaceId of tabsOrder) {
@@ -25,7 +29,7 @@ export function findConversationInTabs(
 }
 
 export function findWindowConversation(
-	snapshot: WorkspaceLayoutSnapshot,
+	snapshot: ConversationLayout,
 	windowId: WorkspaceWindowId,
 ): ConversationSurfaceDescriptor | null {
 	const workspaceWindow = windowNodeById(snapshot.desktopRoot, windowId);
@@ -123,30 +127,112 @@ export function conversationPlacementGuard(
 	};
 }
 
-export function resolveDisplacedWindowChat(
-	snapshot: WorkspaceLayoutSnapshot,
-	windowId: WorkspaceWindowId,
-): {
-	surfaceId: ChatViewSurfaceId;
-	windowId: WorkspaceWindowId;
-	displacedChatId: string;
-} | null {
-	if (!isDesktopWindowPresented(snapshot, windowId)) return null;
-	const surfaceId = chatViewSurfaceId(windowId);
-	const surface = snapshot.surfaces[surfaceId];
-	if (
-		windowNodeById(snapshot.desktopRoot, windowId)?.tabs.activeId !== surfaceId ||
-		surface?.type !== 'chat' ||
-		!surface.chatId
-	) {
-		return null;
-	}
-	return { surfaceId, windowId, displacedChatId: surface.chatId };
-}
-
-type ConversationContent =
+export type ConversationContent =
 	| { readonly kind: 'chat'; readonly chatId: string }
 	| { readonly kind: 'run'; readonly runId: string };
+
+export interface PlacedConversation {
+	readonly surfaceId: string;
+	readonly windowId: WorkspaceWindowId;
+	readonly content: ConversationContent;
+}
+
+export interface ConversationSwap {
+	readonly moved: PlacedConversation;
+	readonly displaced: PlacedConversation;
+}
+
+export function conversationContentOf(
+	surface: SurfaceDescriptor | null | undefined,
+): ConversationContent | null {
+	if (surface?.type === 'workflow-run') return { kind: 'run', runId: surface.runId };
+	if (surface?.type !== 'chat' || surface.chatId === null) return null;
+	return { kind: 'chat', chatId: surface.chatId };
+}
+
+export function sameConversation(left: ConversationContent, right: ConversationContent): boolean {
+	if (left.kind === 'chat') return right.kind === 'chat' && right.chatId === left.chatId;
+	return right.kind === 'run' && right.runId === left.runId;
+}
+
+export function findConversationPlacement(
+	snapshot: ConversationLayout,
+	content: ConversationContent,
+): PlacedConversation | null {
+	for (const workspaceWindow of collectWindowNodes(snapshot.desktopRoot)) {
+		const conversation = findConversationInTabs(snapshot, workspaceWindow.tabs.order);
+		const current = conversationContentOf(conversation);
+		if (conversation && current && sameConversation(current, content)) {
+			return { surfaceId: conversation.id, windowId: workspaceWindow.id, content: current };
+		}
+	}
+	return null;
+}
+
+export function resolveDisplacedWindowConversation(
+	snapshot: WorkspaceLayoutSnapshot,
+	windowId: WorkspaceWindowId,
+): PlacedConversation | null {
+	if (!isDesktopWindowPresented(snapshot, windowId)) return null;
+	const surfaceId = windowNodeById(snapshot.desktopRoot, windowId)?.tabs.activeId;
+	const content = conversationContentOf(surfaceId ? snapshot.surfaces[surfaceId] : null);
+	if (!surfaceId || !content) return null;
+	return { surfaceId, windowId, content };
+}
+
+export function resolveConversationSwap(
+	snapshot: WorkspaceLayoutSnapshot,
+	moved: PlacedConversation,
+	windowId: WorkspaceWindowId,
+): ConversationSwap | null {
+	if (moved.windowId === windowId) return null;
+	const displaced = resolveDisplacedWindowConversation(snapshot, windowId);
+	return displaced ? { moved, displaced } : null;
+}
+
+export function resolveExpectedConversationSwap(
+	snapshot: WorkspaceLayoutSnapshot,
+	content: ConversationContent,
+	windowId: WorkspaceWindowId,
+	expectedDisplaced: ConversationContent | null,
+	isAvailable: (placement: PlacedConversation) => boolean,
+): ConversationSwap | null {
+	if (expectedDisplaced === null) return null;
+	const moved = findConversationPlacement(snapshot, content);
+	if (!moved || !isAvailable(moved)) return null;
+	const swap = resolveConversationSwap(snapshot, moved, windowId);
+	if (!swap || !sameConversation(swap.displaced.content, expectedDisplaced)) return null;
+	return isAvailable(swap.displaced) ? swap : null;
+}
+
+export function conversationSwapMutation(swap: ConversationSwap): WorkspaceLayoutMutation {
+	return {
+		type: 'swap-window-conversations',
+		firstWindowId: swap.moved.windowId,
+		secondWindowId: swap.displaced.windowId,
+	};
+}
+
+export function conversationSwapPublication(
+	swap: ConversationSwap,
+	prepareChatSurfaceTransfer: (transfer: ChatSurfaceTransfer) => WorkspacePublication | null,
+): WorkspacePublication {
+	const transferFrom = (from: PlacedConversation, to: WorkspaceWindowId): ChatSurfaceTransfer[] =>
+		from.content.kind === 'chat'
+			? [
+					{
+						sourceSurfaceId: chatViewSurfaceId(from.windowId),
+						destinationSurfaceId: chatViewSurfaceId(to),
+						chatId: from.content.chatId,
+					},
+				]
+			: [];
+	const transfers = [
+		...transferFrom(swap.moved, swap.displaced.windowId),
+		...transferFrom(swap.displaced, swap.moved.windowId),
+	];
+	return combineWorkspacePublications(transfers.map(prepareChatSurfaceTransfer));
+}
 
 export function movableWindowConversation(
 	snapshot: WorkspaceLayoutSnapshot,

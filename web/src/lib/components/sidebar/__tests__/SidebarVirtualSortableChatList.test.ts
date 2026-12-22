@@ -31,6 +31,10 @@ import {
 } from '$lib/sidebar/display/sidebar-row-model';
 import { chat, delegated, projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { migrateSidebarGrouping } from '$lib/sidebar/display/sidebar-preferences';
+import {
+	buildSidebarWorkflowRows,
+	sidebarEntries,
+} from '$lib/sidebar/display/sidebar-workflow-rows';
 import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
@@ -4077,6 +4081,140 @@ describe('manual reorder with workflow runs', () => {
 				placement: { kind: 'relative', referenceChatId: 'chat-0', position: 'before' },
 			}),
 		);
+	});
+});
+
+describe('workflow run window drag', () => {
+	it.each(['manual', 'recent'] as const)(
+		'drags a lone run row under %s sort and clears workspace ownership when removed',
+		async (sortMode) => {
+			vi.useFakeTimers();
+			const registered = { windowDnd: null as WorkspaceWindowDndController | null };
+			const runRow = makeWorkflowRunRow();
+			const view = render(SidebarVirtualSortableChatListHost, {
+				rows: [runRow],
+				reorderChats: [runRow.sortable.chat],
+				workflowControls: makeWorkflowControls(),
+				displayOptions: { sortMode },
+				onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+			});
+			await tick();
+			const dnd = registered.windowDnd!;
+			const rowEl = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="run-1"]')!;
+			const dataTransfer = new DataTransfer();
+			expect(rowEl.dataset.sidebarDragDisabled).toBeUndefined();
+
+			await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
+			vi.advanceTimersByTime(17);
+			await tick();
+			expect(dnd.payload).toEqual({ kind: 'workflow-run', runId: 'run-1', source: 'chat-list' });
+
+			await view.rerender({ rows: [] });
+			await tick();
+			expect(dnd.payload).toBeNull();
+
+			await fireEvent.dragEnd(document.body, { dataTransfer });
+			vi.advanceTimersByTime(17);
+		},
+	);
+
+	it('disables run window drags in multi-select and clears run ownership on list unmount', async () => {
+		vi.useFakeTimers();
+		const registered = { windowDnd: null as WorkspaceWindowDndController | null };
+		const view = render(SidebarVirtualSortableChatListHost, {
+			rows: [makeWorkflowRunRow()],
+			workflowControls: makeWorkflowControls(),
+			isMultiSelectMode: true,
+			displayOptions: { sortMode: 'recent' },
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+		});
+		await tick();
+		const dnd = registered.windowDnd!;
+		const rowEl = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="run-1"]')!;
+		const dataTransfer = new DataTransfer();
+		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
+		vi.advanceTimersByTime(17);
+		expect(dnd.payload).toBeNull();
+
+		await view.rerender({ isMultiSelectMode: false });
+		await tick();
+		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(dnd.payload?.kind).toBe('workflow-run');
+		view.unmount();
+		expect(dnd.payload).toBeNull();
+		await fireEvent.dragEnd(document.body, { dataTransfer });
+		vi.advanceTimersByTime(17);
+	});
+
+	it('keeps manual reorder and run controls working alongside run window drags', async () => {
+		vi.useFakeTimers();
+		const run = makeSidebarRun();
+		const { allChats } = sidebarEntries([chat('chat-a')], [run], [run.runId, 'chat-a'], '');
+		const model = buildSidebarRowModel(
+			projectionInput(allChats, { groupingFields: [], nestDelegatedChats: false }),
+		);
+		const rows = buildSidebarWorkflowRows(model, null).rows.map((row) =>
+			row.type === 'workflow-run'
+				? { ...row, jumpChatIds: ['linked-0', 'linked-1', 'linked-2'] }
+				: row,
+		);
+		const openChat = vi.fn();
+		const persist = vi.fn();
+		const registered = {
+			reorder: null as SidebarOrderController | null,
+			windowDnd: null as WorkspaceWindowDndController | null,
+		};
+		render(SidebarVirtualSortableChatListHost, {
+			rows,
+			reorderChats: allChats,
+			workflowControls: makeWorkflowControls({ openChat }),
+			displayOptions: { sortMode: 'manual', groupingFields: [], nestDelegatedChats: false },
+			onPersistReorder: persist,
+			onRegisterReorder: (value) => (registered.reorder = value),
+			onRegisterWindowDnd: (value) => (registered.windowDnd = value),
+		});
+		await tick();
+		const rowEl = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="run-1"]')!;
+		const chatRowEl = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="chat-a"]')!;
+		const jump = rowEl.querySelector<HTMLElement>('[data-sidebar-workflow-jump-chat="linked-0"]')!;
+		const dataTransfer = new DataTransfer();
+		const overflow = rowEl.querySelector<HTMLElement>('[data-sidebar-workflow-jump-overflow]')!;
+		expect(jump.hasAttribute('data-sidebar-touch-drag-ignore')).toBe(true);
+		expect(overflow?.hasAttribute('data-sidebar-touch-drag-ignore')).toBe(true);
+
+		let hit: Element | null = jump;
+		vi.spyOn(document, 'elementFromPoint').mockImplementation(() => hit);
+		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
+		vi.advanceTimersByTime(17);
+		expect(registered.windowDnd?.payload).toBeNull();
+		expect(registered.reorder?.activeChatId).toBeNull();
+		await fireEvent.click(jump);
+		expect(openChat).toHaveBeenCalledWith('linked-0');
+
+		hit = chatRowEl;
+		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 40, dataTransfer });
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(registered.reorder?.activeChatId).toBe('run-1');
+		expect(registered.windowDnd?.payload?.kind).toBe('workflow-run');
+
+		await nativeDrag(dataTransfer, 'dragover', chatRowEl, 70);
+		vi.advanceTimersByTime(17);
+		await tick();
+		await nativeDrag(dataTransfer, 'drop', chatRowEl, 70);
+		vi.advanceTimersByTime(17);
+		await tick();
+		expect(persist).toHaveBeenCalledTimes(1);
+		expect(persist).toHaveBeenCalledWith(
+			expect.objectContaining({
+				chatId: 'run-1',
+				placement: { kind: 'relative', referenceChatId: 'chat-a', position: 'after' },
+			}),
+		);
+		expect(registered.windowDnd?.payload).toBeNull();
+		expect(registered.reorder?.activeList).toBeNull();
 	});
 });
 

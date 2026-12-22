@@ -2,7 +2,7 @@ import type { WorkspaceWindowDndController } from '$lib/workspace/window-dnd.sve
 
 type WorkspaceChatDragPort = Pick<
 	WorkspaceWindowDndController,
-	'payload' | 'beginChatDrag' | 'endDrag'
+	'payload' | 'beginChatDrag' | 'beginWorkflowRunDrag' | 'endDrag'
 >;
 
 export class SidebarWorkspaceChatDragBridge {
@@ -12,11 +12,16 @@ export class SidebarWorkspaceChatDragBridge {
 		this.dnd.beginChatDrag(chatId);
 	}
 
-	endIfOwned(chatId: string | null): void {
+	beginRun(runId: string): void {
+		this.dnd.beginWorkflowRunDrag(runId);
+	}
+
+	endIfOwned(id: string | null): void {
+		const payload = this.dnd.payload;
+		if (!id || !payload) return;
 		if (
-			chatId &&
-			this.dnd.payload?.kind === 'chat' &&
-			this.dnd.payload.chatId === chatId
+			(payload.kind === 'chat' && payload.chatId === id) ||
+			(payload.kind === 'workflow-run' && payload.runId === id)
 		) {
 			this.dnd.endDrag();
 		}

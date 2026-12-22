@@ -271,16 +271,21 @@ describe('WorkspaceWindowDndController', () => {
 			sourceWindowId: 'window-main',
 			sourceIndex: 0,
 		} as const;
+		const incoming = [
+			{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
+			{ kind: 'workflow-run', runId: 'run-c', source: 'chat-list' },
+		] as const;
 		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, runTab, 'window-main')).toBe(
 			'replace-chat',
 		);
-		expect(
-			resolveWorkspaceWindowCenterDropResult(
-				showRun.snapshot,
-				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
-				'window-files',
-			),
-		).toBe('replace-run');
+		for (const payload of incoming) {
+			expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, payload, 'window-main')).toBe(
+				'replace-chat',
+			);
+			expect(
+				resolveWorkspaceWindowCenterDropResult(showRun.snapshot, payload, 'window-files'),
+			).toBe('replace-run');
+		}
 		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, chatTab, 'window-files')).toBe(
 			'replace-run',
 		);
@@ -316,13 +321,11 @@ describe('WorkspaceWindowDndController', () => {
 		expect(resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, runTab, 'window-git')).toBe(
 			'replace-run',
 		);
-		expect(
-			resolveWorkspaceWindowCenterDropResult(
-				twoRuns.snapshot,
-				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
-				'window-files',
-			),
-		).toBe('replace-run');
+		for (const payload of incoming) {
+			expect(
+				resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, payload, 'window-files'),
+			).toBe('replace-run');
+		}
 
 		const conversationless = createWorkspaceLayoutStore();
 		conversationless.publish(
@@ -341,13 +344,11 @@ describe('WorkspaceWindowDndController', () => {
 		expect(
 			resolveWorkspaceWindowCenterDropResult(conversationless.snapshot, runTab, 'window-git'),
 		).toBe('add-tab');
-		expect(
-			resolveWorkspaceWindowCenterDropResult(
-				conversationless.snapshot,
-				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
-				'window-git',
-			),
-		).toBe('add-tab');
+		for (const payload of incoming) {
+			expect(
+				resolveWorkspaceWindowCenterDropResult(conversationless.snapshot, payload, 'window-git'),
+			).toBe('add-tab');
+		}
 	});
 
 	it('blocks opening the sole tab from a window beside itself', () => {
@@ -431,30 +432,49 @@ describe('WorkspaceWindowDndController', () => {
 		});
 	});
 
-	it('rechecks Chat reuse before applying stale edge admission', () => {
-		const layout = createWorkspaceLayoutStore();
-		const resolveSplitAdmission = () => ({ allowed: false, reason: 'resource-ceiling' }) as const;
-		const dnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
-		const target = windowElement('window-files');
-		dnd.beginChatDrag('chat-a');
-		dnd.handleWindowDragOver(
-			'window-files',
-			dragEvent('dragover', target, { clientX: 5, clientY: 50 }),
-		);
-		expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'resource-ceiling' });
+	it.each(['chat', 'run'] as const)(
+		'rechecks %s reuse before applying stale edge admission',
+		(kind) => {
+			const layout = createWorkspaceLayoutStore();
+			const resolveSplitAdmission = () => ({ allowed: false, reason: 'resource-ceiling' }) as const;
+			const dnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
+			const target = windowElement('window-files');
+			if (kind === 'chat') dnd.beginChatDrag('chat-a');
+			else dnd.beginWorkflowRunDrag('run-a');
+			dnd.handleWindowDragOver(
+				'window-files',
+				dragEvent('dragover', target, { clientX: 5, clientY: 50 }),
+			);
+			expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'resource-ceiling' });
 
-		layout.publish(
-			layout.revision,
-			reduceWorkspaceLayout(layout.snapshot, [
-				{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
-			]),
-		);
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					kind === 'chat'
+						? { type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' }
+						: ({
+								type: 'register-surface',
+								surface: workflowRunSurface('run-a'),
+								windowId: 'window-main',
+							} as const),
+				]),
+			);
 
-		expect(dnd.hasChatPlacement('chat-a')).toBe(true);
-		expect(
-			dnd.handleWindowDrop('window-files', dragEvent('drop', target, { clientX: 5, clientY: 50 })),
-		).toMatchObject({ payload: { kind: 'chat', chatId: 'chat-a' } });
-	});
+			expect(dnd.activeTarget).toMatchObject({ blockedReason: 'resource-ceiling' });
+			expect(
+				dnd.handleWindowDrop(
+					'window-files',
+					dragEvent('drop', target, { clientX: 5, clientY: 50 }),
+				),
+			).toMatchObject({
+				payload:
+					kind === 'chat'
+						? { kind: 'chat', chatId: 'chat-a' }
+						: { kind: 'workflow-run', runId: 'run-a' },
+				target: { zone: 'left', blockedReason: undefined },
+			});
+		},
+	);
 
 	it('preserves edge-specific admission while leaving center drops available', () => {
 		const layout = createWorkspaceLayoutStore();
@@ -582,6 +602,85 @@ describe('WorkspaceWindowDndController', () => {
 			payload: { surfaceId: 'singleton:git' },
 			target: { kind: 'tab', windowId: 'window-main', index: 0, position: 'before' },
 		});
+	});
+
+	it('routes run drags to window zones and never to chat content or tab drop targets', () => {
+		const layout = twoWindowLayout();
+		const dnd = new WorkspaceWindowDndController(layout, (_snapshot, request) =>
+			request.edge === 'left' ? { allowed: false, reason: 'too-small' } : { allowed: true },
+		);
+		const pane = windowElement('window-main');
+		const contentDrop = vi.fn();
+		const tab = document.createElement('button');
+		tab.getBoundingClientRect = () => new DOMRect(100, 0, 80, 32);
+		document.body.append(tab);
+
+		dnd.beginChatDrag('chat-a');
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 50, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).not.toBeNull();
+		dnd.beginWorkflowRunDrag('run-a');
+		dnd.registerChatDropTarget('window-main', pane, contentDrop);
+		expect(dnd.payload).toEqual({ kind: 'workflow-run', runId: 'run-a', source: 'chat-list' });
+		expect(dnd.activeTarget).toBeNull();
+		expect(dnd.hasRunPlacement('run-a')).toBe(false);
+		expect(dnd.hasChatDropTarget('window-main')).toBe(false);
+
+		dnd.handleTabDragOver('window-main', 'chat-view:window-main', dragEvent('dragover', tab));
+		expect(
+			dnd.handleTabDrop('window-main', 'chat-view:window-main', dragEvent('drop', tab)),
+		).toBeNull();
+		expect(dnd.activeTarget).toBeNull();
+
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 50, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).toEqual({
+			kind: 'window',
+			windowId: 'window-main',
+			zone: 'center',
+			blockedReason: undefined,
+		});
+		dnd.handleWindowDragOver(
+			'window-main',
+			dragEvent('dragover', pane, { clientX: 5, clientY: 50 }),
+		);
+		expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'too-small' });
+		expect(
+			dnd.handleWindowDrop('window-main', dragEvent('drop', pane, { clientX: 5, clientY: 50 })),
+		).toBeNull();
+
+		dnd.beginWorkflowRunDrag('run-a');
+		expect(
+			dnd.handleWindowDrop('window-main', dragEvent('drop', pane, { clientX: 50, clientY: 50 })),
+		).toMatchObject({
+			payload: { kind: 'workflow-run', runId: 'run-a' },
+			target: { kind: 'window', zone: 'center' },
+		});
+		expect(contentDrop).not.toHaveBeenCalled();
+		expect(dnd.payload).toBeNull();
+	});
+
+	it('distinguishes unplaced run surfaces from runs placed in a window', () => {
+		const layout = createWorkspaceLayoutStore();
+		layout.publish(
+			layout.revision,
+			reduceWorkspaceLayout(layout.snapshot, [
+				{ type: 'register-surface', surface: workflowRunSurface('run-unplaced') },
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-placed'),
+					windowId: 'window-main',
+				},
+			]),
+		);
+		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
+		expect(dnd.hasRunPlacement('run-placed')).toBe(true);
+		expect(dnd.hasRunPlacement('run-unplaced')).toBe(false);
+		expect(dnd.hasRunPlacement('run-missing')).toBe(false);
 	});
 
 	it('writes only an opaque marker to native transfer data', () => {

@@ -157,7 +157,10 @@ function registerSurfaceInNewWindow(
 	if (mutation.surface.type === 'chat') {
 		throw new Error('Chat views must be created with open-chat-in-new-window');
 	}
-	if (snapshot.surfaces[mutation.surface.id]) {
+	const promotedRun =
+		isWorkflowRunSurface(mutation.surface) &&
+		snapshot.mobileOnlySurfaceIds.includes(mutation.surface.id);
+	if (snapshot.surfaces[mutation.surface.id] && !promotedRun) {
 		throw new Error(`Surface already exists: ${mutation.surface.id}`);
 	}
 	if (!windowNodeById(snapshot.desktopRoot, mutation.targetWindowId)) {
@@ -181,6 +184,9 @@ function registerSurfaceInNewWindow(
 			mutation.partitionId,
 		),
 		surfaces: { ...snapshot.surfaces, [mutation.surface.id]: mutation.surface },
+		mobileOnlySurfaceIds: promotedRun
+			? snapshot.mobileOnlySurfaceIds.filter((id) => id !== mutation.surface.id)
+			: snapshot.mobileOnlySurfaceIds,
 		fullscreenWindowId: null,
 		unplacedTerminalIds: placedTerminalId
 			? snapshot.unplacedTerminalIds.filter((terminalId) => terminalId !== placedTerminalId)
