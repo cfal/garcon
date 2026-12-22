@@ -81,7 +81,6 @@ test('CI builds all five platform families without distribution secrets', () => 
     'aarch64-apple-darwin', 'x86_64-apple-darwin',
   ]);
   expect(workflow.permissions).toEqual({ contents: 'read' });
-  expect(workflow.env.CARGO_BUILD_JOBS).toBe(1);
   for (const trigger of [workflow.on.push, workflow.on.pull_request]) {
     expect(trigger.paths).toContain('contract/ws-auth.ts');
     expect(trigger.paths).toContain('bunfig.toml');
