@@ -138,6 +138,7 @@ impl ClaudeCli {
             }
             Some("status") if message["compact_result"] == "failed" => {
                 if let Some(turn) = turn.filter(|turn| turn.protocol.borrow().input_started()) {
+                    turn.pending_compaction.take();
                     let timestamp = match session.now_iso() {
                         Ok(timestamp) => timestamp,
                         Err(error) => {
@@ -145,7 +146,6 @@ impl ClaudeCli {
                             return true;
                         }
                     };
-                    turn.pending_compaction.take();
                     let reason = message["compact_error"]
                         .as_str()
                         .filter(|text| !text.is_empty())
@@ -163,8 +163,22 @@ impl ClaudeCli {
             }
             Some("compact_boundary") => {
                 if let Some(turn) = turn.filter(|turn| turn.protocol.borrow().input_started()) {
-                    turn.pending_compaction
-                        .set(Some(parse_compact_metadata(&message["compact_metadata"])));
+                    self.flush_pending_compaction(session, &turn);
+                    let timestamp = match session.now_iso() {
+                        Ok(timestamp) => timestamp,
+                        Err(error) => {
+                            self.fail_session(session, error.to_string());
+                            return true;
+                        }
+                    };
+                    let info = parse_compact_metadata(&message["compact_metadata"]);
+                    turn.pending_compaction.set(Some(CompactionMessage {
+                        timestamp,
+                        trigger: info.trigger,
+                        summary: String::new(),
+                        pre_tokens: info.pre_tokens,
+                        post_tokens: info.post_tokens,
+                    }));
                 }
             }
             _ => return false,
@@ -200,6 +214,7 @@ impl ClaudeCli {
         };
         let rows = convert_cli_message_to_chat_messages(message, &timestamp);
         if !rows.is_empty() {
+            self.flush_pending_compaction(session, &turn);
             turn.protocol.borrow_mut().add_output_messages(
                 rows.len(),
                 assistant
@@ -208,32 +223,39 @@ impl ClaudeCli {
                         .any(|row| matches!(row.value, ChatMessage::Assistant(_))),
             );
             self.publisher.messages(&session.id, &turn, rows);
+        } else if !assistant
+            && let Some(content) = compaction_summary_text(&message["message"]["content"])
+        {
+            self.publish_pending_compaction(
+                session,
+                &turn,
+                extract_compaction_summary(content),
+                message["uuid"].as_str(),
+            );
         }
-        if assistant {
-            return;
-        }
-        let Some(content) = compaction_summary_text(&message["message"]["content"]) else {
+    }
+
+    pub(crate) fn flush_pending_compaction(
+        &self,
+        session: &ClaudeRunningSession,
+        turn: &ClaudeActiveTurn,
+    ) {
+        self.publish_pending_compaction(session, turn, "", None);
+    }
+
+    fn publish_pending_compaction(
+        &self,
+        session: &ClaudeRunningSession,
+        turn: &ClaudeActiveTurn,
+        summary: &str,
+        summary_id: Option<&str>,
+    ) {
+        let Some(mut pending) = turn.pending_compaction.take() else {
             return;
         };
-        let Some(compaction) = turn.pending_compaction.take() else {
-            return;
-        };
-        let timestamp = match session.now_iso() {
-            Ok(timestamp) => timestamp,
-            Err(error) => {
-                self.fail_session(session, error.to_string());
-                return;
-            }
-        };
-        turn.protocol.borrow_mut().add_output_messages(1, false);
-        let mut row = NativeSourced::new(ChatMessage::Compaction(CompactionMessage {
-            timestamp,
-            trigger: compaction.trigger,
-            summary: extract_compaction_summary(content).to_owned(),
-            pre_tokens: compaction.pre_tokens,
-            post_tokens: compaction.post_tokens,
-        }));
-        if let Some(entry_id) = message["uuid"].as_str().filter(|id| !id.is_empty()) {
+        pending.summary = summary.to_owned();
+        let mut row = NativeSourced::new(ChatMessage::Compaction(pending));
+        if let Some(entry_id) = summary_id.filter(|id| !id.is_empty()) {
             attach_native_message_source(
                 &mut row,
                 Some(NativeMessageSourceInput {
@@ -243,7 +265,8 @@ impl ClaudeCli {
                 }),
             );
         }
-        self.publisher.messages(&session.id, &turn, vec![row]);
+        turn.protocol.borrow_mut().add_output_messages(1, false);
+        self.publisher.messages(&session.id, turn, vec![row]);
     }
 
     fn handle_conversation_reset(
@@ -335,6 +358,7 @@ impl ClaudeCli {
             protocol.add_output_messages(1, true);
         }
         drop(protocol);
+        self.flush_pending_compaction(session, &turn);
         if fallback {
             let timestamp = match session.now_iso() {
                 Ok(timestamp) => timestamp,

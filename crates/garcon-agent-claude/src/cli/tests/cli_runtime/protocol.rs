@@ -5,6 +5,115 @@ use super::*;
 const RESULT: &str = r#"{"type":"result","is_error":false,"result":"done"}"#;
 const IDLE: &str = r#"{"type":"system","subtype":"session_state_changed","state":"idle"}"#;
 
+fn compact_boundary(tokens: u32) -> serde_json::Value {
+    json!({
+        "type": "system", "subtype": "compact_boundary",
+        "compact_metadata": {"trigger": "auto", "pre_tokens": tokens}
+    })
+}
+
+fn compaction_row(tokens: u32) -> serde_json::Value {
+    json!({"type":"compaction","trigger":"auto","summary":"","preTokens":tokens})
+}
+
+#[tokio::test(start_paused = true)]
+async fn publishes_each_compaction_before_the_next_visible_output_even_without_a_summary() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run")),
+        );
+        let input = enqueue_input_started(&fixture.fake).await;
+        fixture.fake.push(compact_boundary(1000));
+        fixture.fake.push(compact_boundary(2000));
+        fixture.fake.push(json!({
+            "type":"control_request","request_id":"approval",
+            "request":{"subtype":"can_use_tool","tool_name":"Bash","tool_use_id":"tool",
+                "input":{"command":"printf ok"}}
+        }));
+        fixture.fake.push(compact_boundary(3000));
+        fixture
+            .fake
+            .push(json!({"type":"control_cancel_request","request_id":"approval"}));
+        fixture.fake.push(compact_boundary(4000));
+        enqueue_assistant_and_result(&fixture.fake, input["uuid"].as_str().unwrap(), "answer");
+        enqueue_provider_state(&fixture.fake, "idle");
+        turn.await.unwrap().unwrap();
+
+        assert_eq!(
+            published.types(),
+            [
+                "steerable",
+                "rows",
+                "rows",
+                "permission",
+                "rows",
+                "permission",
+                "rows",
+                "rows",
+                "run-ended"
+            ]
+        );
+        assert_matches(
+            &published.messages(),
+            &[
+                compaction_row(1000),
+                compaction_row(2000),
+                compaction_row(3000),
+                compaction_row(4000),
+                json!({"type":"assistant-message","content":"answer"}),
+            ],
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
+#[tokio::test(start_paused = true)]
+async fn compaction_without_a_summary_precedes_result_text_and_excludes_failed_attempts() {
+    let fixture = fixture();
+    let published = Events::default();
+    run(fixture.spawner.clone(), async {
+        let turn = start(
+            &fixture.runtime,
+            start_request(SESSION, published.operation("run")),
+        );
+        fixture.fake.wait_for_written_user_message().await;
+        fixture.fake.push(compact_boundary(1000));
+        fixture.fake.start_latest_input();
+        fixture.fake.push(compact_boundary(2000));
+        fixture
+            .fake
+            .push(json!({"type":"system","subtype":"status","compact_result":"failed"}));
+        fixture.fake.push(compact_boundary(3000));
+        fixture.fake.push(compact_boundary(4000));
+        fixture
+            .fake
+            .push(json!({"type":"result","result":"answer"}));
+        enqueue_provider_state(&fixture.fake, "idle");
+        turn.await.unwrap().unwrap();
+
+        assert_matches(
+            &published.messages(),
+            &[
+                json!({"type":"error","content":"Compaction failed"}),
+                compaction_row(3000),
+                compaction_row(4000),
+                json!({"type":"assistant-message","content":"answer"}),
+            ],
+        );
+        assert_eq!(published.types().last(), Some(&"run-ended"));
+        assert_eq!(
+            published.terminal(),
+            [("run".to_owned(), Outcome::Finished(Some("answer".into())))]
+        );
+        fixture.runtime.shutdown().await.unwrap();
+    })
+    .await;
+}
+
 #[tokio::test(start_paused = true)]
 async fn releases_an_s_process_without_retiring_another_chat_or_a_replacement() {
     for phase in ["idle", "active"] {
