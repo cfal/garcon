@@ -386,18 +386,6 @@
 			recovery.clear();
 		};
 	});
-	const missingSession = $derived.by(() => {
-		const key = sessionKey;
-		const target = untrack(() => sessionTarget);
-		if (!target || !recovery.missing(target.chatId)) return;
-		return {
-			kind: 'session-missing' as const,
-			retry: () => {
-				if (sessionKey === key) void recovery.check(target.chatId, target.view);
-			},
-			recover: recovery.inlineAction(target.chatId),
-		};
-	});
 	const directAdmissionPending = $derived(
 		controller.isDirectAdmissionPending(sessions.selectedChatId),
 	);
@@ -800,7 +788,6 @@
 		<PromptComposer
 			{isVisible}
 			{isPresented}
-			{missingSession}
 			{directAdmissionPending}
 			{pendingAgentSwitchLabel}
 			onCancelPendingAgentSwitch={() => {

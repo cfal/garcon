@@ -90,7 +90,6 @@
 		recallPrompts = [],
 		recallIdentity = null,
 		onExcludeResendCandidate,
-		missingSession,
 		directAdmissionPending = false,
 		pendingAgentSwitchLabel = null,
 		onCancelPendingAgentSwitch,
@@ -279,7 +278,7 @@
 			projectResolution: selectedProjectResolution,
 			catalog: modelCatalog,
 			providerAvailable,
-		}) ?? missingSession,
+		}),
 	);
 	const showProjectNotice = $derived(availabilityNotice?.kind === 'project-unavailable');
 	const fileMenuVisible = $derived(isVisible && conversationInput && filesAvailable && ui.showFileMenu && !showProjectNotice);
@@ -630,7 +629,7 @@
 	const targetBlocked = $derived.by(() => {
 		if (commandTarget === 'unavailable') return true;
 		if (commandTarget === 'controller') return false;
-		if (restoringQueuedSettings || missingSession !== undefined) return true;
+		if (restoringQueuedSettings) return true;
 		const chat = sessions.selectedChat;
 		if (commandTarget === 'executor' && chat) {
 			return !executors.isReady(chat.executorId ?? 'local') ||
