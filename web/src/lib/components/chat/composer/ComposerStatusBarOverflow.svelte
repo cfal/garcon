@@ -2,6 +2,7 @@
 	import type { Snippet } from 'svelte';
 	import Ellipsis from '@lucide/svelte/icons/ellipsis';
 	import Network from '@lucide/svelte/icons/network';
+	import Workflow from '@lucide/svelte/icons/workflow';
 	import GitCommitHorizontal from '@lucide/svelte/icons/git-commit-horizontal';
 	import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '$lib/components/ui/dropdown-menu';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
@@ -20,6 +21,7 @@
 		menu: OverflowMenuState;
 		folded: ReadonlySet<TrayAction>;
 		agentCounts?: { total: number; running: number };
+		owningRunId?: string | null;
 		summary: GitQuickSummaryReady | null;
 		lastError: string | null;
 		projectPathLabel: string;
@@ -31,7 +33,7 @@
 	let {
 		anchor = $bindable(),
 		menu, folded, onSelect,
-		agentCounts, summary, lastError, refreshIcon,
+		agentCounts, owningRunId = null, summary, lastError, refreshIcon,
 		projectPathLabel, canChangePath, canChangeBranch,
 	}: Props = $props();
 
@@ -81,6 +83,11 @@
 			{#if folded.has('agents') && agentCounts}
 				<DropdownMenuItem data-composer-control="agents" onSelect={() => onSelect('agents')}>
 					<Network />{m.chat_subagent_management_label()} · {agentLabel}
+				</DropdownMenuItem>
+			{/if}
+			{#if folded.has('workflow') && owningRunId}
+				<DropdownMenuItem data-composer-control="workflow" data-owning-run-id={owningRunId} onSelect={() => onSelect('workflow')}>
+					<Workflow />{m.chat_workflow_tray_label()}
 				</DropdownMenuItem>
 			{/if}
 			{#if folded.has('commit')}

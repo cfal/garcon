@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
-import { deleteWorkflowRun, stopWorkflowRun } from '$lib/api/workflows';
+import { archiveWorkflowRun, deleteWorkflowRun } from '$lib/api/workflows';
 import { afterEach, expect, it, vi } from 'vitest';
 import { projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { buildSidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
@@ -13,13 +13,13 @@ import SidebarHost from './SidebarHost.svelte';
 
 vi.mock('$lib/api/workflows', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api/workflows')>()),
-	stopWorkflowRun: vi.fn(),
+	archiveWorkflowRun: vi.fn(),
 	deleteWorkflowRun: vi.fn(),
 }));
 
 afterEach(() => {
 	cleanup();
-	vi.mocked(stopWorkflowRun).mockReset();
+	vi.mocked(archiveWorkflowRun).mockReset();
 	vi.mocked(deleteWorkflowRun).mockReset();
 });
 
@@ -27,7 +27,7 @@ const headId = '1700000000000004';
 const runId = '1700000000000001';
 const child = '1700000000000002';
 const descendant = '1700000000000003';
-const action = 'Delete run and child chats';
+const action = 'Delete';
 
 function run(id: string, ownedChatIds: string[]): WorkflowSidebarRun {
 	return {
@@ -101,7 +101,7 @@ function renderRoster(initialRuns: WorkflowSidebarRun[]) {
 	};
 }
 
-it('disables branch deletion when the accepted roster changes ownership', async () => {
+it('disables deletion when the accepted roster changes ownership', async () => {
 	const { update } = renderRoster([run(runId, [child])]);
 	const confirm = await openBranch();
 	expect(confirm.hasAttribute('disabled')).toBe(false);
@@ -130,15 +130,15 @@ it('blocks a confirmation when its run leaves the accepted roster', async () => 
 	expect(screen.getByRole('button', { name: action })).toBe(confirm);
 });
 
-it('does not gate Stop on an unrelated ownership change', async () => {
+it('keeps Archive enabled when the target run ownership changes', async () => {
 	const { update } = renderRoster([run(headId, []), run(runId, [child])]);
-	await fireEvent.click(screen.getByRole('button', { name: 'Actions for Recent' }));
-	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop' }));
+	await fireEvent.click(screen.getByRole('button', { name: 'Actions for Release' }));
+	await fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }));
 	await update([run(headId, []), run(runId, [child, descendant])]);
-	const confirm = await screen.findByRole('button', { name: 'Stop' });
+	const confirm = await screen.findByRole('button', { name: 'Archive' });
 	expect(confirm.hasAttribute('disabled')).toBe(false);
 	await fireEvent.click(confirm);
 	await waitFor(() =>
-		expect(stopWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ runId: headId })),
+		expect(archiveWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ runId })),
 	);
 });

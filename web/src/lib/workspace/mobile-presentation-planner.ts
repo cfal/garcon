@@ -85,19 +85,18 @@ export class MobilePresentationPlanner {
 		const recentWindowSurfaceId = workspaceWindows
 			.flatMap((workspaceWindow) => workspaceWindow.tabs.mru)
 			.find(isAvailable);
-		const currentMobileSurfaceId = isAvailable(snapshot.mobileActiveSurfaceId)
-			? snapshot.mobileActiveSurfaceId
-			: null;
 		const activeId =
 			recentSurfaceId ??
 			sourceWindowRecentSurfaceId ??
 			activeWindowSurfaceId ??
 			recentWindowSurfaceId ??
-			currentMobileSurfaceId;
-		if (!activeId) throw new Error('No mobile return surface is available');
+			snapshot.mobileActiveSurfaceId;
 		return {
 			activeId,
-			returnStack: [],
+			returnStack:
+				activeId === snapshot.mobileActiveSurfaceId && isExcluded(snapshot.mobileActiveSurfaceId)
+					? snapshot.mobileReturnStack
+					: [],
 		};
 	}
 

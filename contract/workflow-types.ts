@@ -527,8 +527,21 @@ export interface WorkflowRunAdditions {
 }
 export interface WorkflowRunCommand { requestId: string; runId: string }
 export interface WorkflowDeleteRunRequest extends WorkflowRunCommand {
-  deleteChildChats: boolean;
-  expectedChildChatIds?: string[];
+  expectedChildChatIds: string[];
+}
+export interface WorkflowRenameRunRequest extends WorkflowRunCommand {
+  name: string;
+}
+export const WORKFLOW_RUN_NAME_MAX_BYTES = 512;
+const runNameEncoder = new TextEncoder();
+
+export function isWorkflowRunNameWithinLimit(name: string): boolean {
+  return runNameEncoder.encode(name).byteLength <= WORKFLOW_RUN_NAME_MAX_BYTES;
+}
+
+export function normalizeWorkflowRunName(value: string): string | null {
+  const name = value.trim();
+  return name && isWorkflowRunNameWithinLimit(name) ? name : null;
 }
 export interface WorkflowDeleteDefinitionRequest {
   definitionId: string;

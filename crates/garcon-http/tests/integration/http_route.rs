@@ -1574,6 +1574,7 @@ async fn native_routes_cover_the_original_inventory() {
                 "POST /api/v1/workflows/runs/retry",
                 "POST /api/v1/workflows/runs/abandon",
                 "POST /api/v1/workflows/runs/archive",
+                "POST /api/v1/workflows/runs/rename",
                 "POST /api/v1/workflows/runs/budget-preview",
                 "POST /api/v1/workflows/runs/delete",
                 "POST /api/v1/workflows/runs/extend-budget",

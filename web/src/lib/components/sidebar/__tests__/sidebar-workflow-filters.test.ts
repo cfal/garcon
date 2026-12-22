@@ -1,12 +1,6 @@
 import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
-import {
-	buildSidebarWorkflowRows,
-	sidebarEntries,
-} from '$lib/sidebar/display/sidebar-workflow-rows';
-import { buildSidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
-import { projectionInput } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { togglePinned } from '$lib/api/chats';
-import { archiveWorkflowRun, deleteWorkflowRun, stopWorkflowRun } from '$lib/api/workflows';
+import { archiveWorkflowRun, deleteWorkflowRun } from '$lib/api/workflows';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { SidebarChatListProjection } from '$lib/sidebar/display/sidebar-row-model';
@@ -25,7 +19,6 @@ vi.mock('$lib/api/chats', async (importOriginal) => ({
 vi.mock('$lib/api/workflows', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api/workflows')>()),
 	archiveWorkflowRun: vi.fn(),
-	stopWorkflowRun: vi.fn(),
 	deleteWorkflowRun: vi.fn(),
 }));
 vi.mock('$lib/paraglide/messages.js', async (importOriginal) => {
@@ -33,9 +26,6 @@ vi.mock('$lib/paraglide/messages.js', async (importOriginal) => {
 	return {
 		...original,
 		sidebar_run_menu: () => 'Run actions',
-		sidebar_run_delete: () => 'Delete run',
-		sidebar_run_delete_branch: () => 'Delete run and child chats',
-		sidebar_run_keep_children: () => 'Keep chats',
 		sidebar_run_owned_count: ({ count }: { count: number }) => `Chats to delete (${count})`,
 		sidebar_run_membership_changed: () => 'Review the new list.',
 		sidebar_workflow_filter_no_matches: () => 'No matching chats or workflow runs',
@@ -420,12 +410,10 @@ describe('sidebar workflow mark all as read', () => {
 });
 
 describe('unified sidebar run menu', () => {
-	const branchAction = 'Delete run and child chats';
 	afterEach(() => {
 		vi.mocked(togglePinned).mockReset();
 		vi.mocked(deleteWorkflowRun).mockReset();
 		vi.mocked(archiveWorkflowRun).mockReset();
-		vi.mocked(stopWorkflowRun).mockReset();
 	});
 	function renderRun(run: WorkflowSidebarRun, isMobile = false) {
 		const { controls, calls } = makeControls();
@@ -471,6 +459,44 @@ describe('unified sidebar run menu', () => {
 		},
 	);
 
+	it('closes right-click pin cleanly so the ellipsis trigger opens the menu again', async () => {
+		const run = makeRun({ status: 'completed' });
+		renderRun(run);
+		vi.mocked(togglePinned).mockResolvedValueOnce({ success: true, isPinned: true });
+		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
+		expect(await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 })).toBe(false);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+		expect(togglePinned).toHaveBeenCalledExactlyOnceWith(run.runId);
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+
+		const trigger = screen.getByRole('button', { name: 'Run actions' });
+		await waitFor(() => {
+			expect(trigger.getAttribute('data-state')).toBe('closed');
+			expect(trigger.getAttribute('tabindex')).toBe('0');
+			expect(trigger).toHaveProperty('disabled', false);
+		});
+		await fireEvent.click(trigger);
+		expect(await screen.findByRole('menuitem', { name: 'Pin' })).toBeTruthy();
+	});
+
+	it('ignores right-click on a run row while a pin mutation is pending', async () => {
+		const run = makeRun({ status: 'completed' });
+		renderRun(run);
+		const pending = Promise.withResolvers<{ success: boolean; isPinned: boolean }>();
+		vi.mocked(togglePinned).mockReturnValueOnce(pending.promise);
+		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
+		const trigger = screen.getByRole('button', { name: 'Run actions' });
+		await waitFor(() => expect(trigger).toHaveProperty('disabled', true));
+
+		const action = document.querySelector<HTMLElement>('[data-sidebar-workflow-run]')!;
+		await fireEvent.contextMenu(action, { clientX: 40, clientY: 20 });
+		expect(trigger.getAttribute('aria-expanded')).toBe('false');
+		expect(trigger.getAttribute('data-state')).toBe('closed');
+		pending.resolve({ success: true, isPinned: true });
+		await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
+	});
+
 	it('reports a failed pin and refreshes history without replaying the toggle', async () => {
 		const { calls, error } = renderRun(makeRun({ status: 'completed' }));
 		vi.mocked(togglePinned).mockRejectedValueOnce(new Error('Lost response'));
@@ -492,7 +518,9 @@ describe('unified sidebar run menu', () => {
 				links: [{ chatId: 'ordinary', operationId: 'contact', attempt: 1, attemptCount: 1 }],
 			});
 			renderRun(run, true);
-			const confirm = await openAction(branchAction);
+			const confirm = await openAction('Delete');
+			expect(screen.getByRole('dialog', { name: 'Delete run' })).toBeTruthy();
+			expect(confirm.classList.contains('workflow-button-destructive')).toBe(true);
 			const list = screen.getByRole('list', { name: `Chats to delete (${ownedChatIds.length})` });
 			expect(list.classList.contains('overflow-y-auto')).toBe(true);
 			expect(within(list).getAllByRole('listitem')).toHaveLength(ownedChatIds.length);
@@ -507,25 +535,66 @@ describe('unified sidebar run menu', () => {
 				expect(deleteWorkflowRun).toHaveBeenCalledExactlyOnceWith({
 					runId: run.runId,
 					requestId: expect.any(String),
-					deleteChildChats: true,
 					expectedChildChatIds: ownedChatIds,
 				}),
 			);
 		},
 	);
-	it('does not infer destructive scope from direct children or linked chats', async () => {
-		renderRun(makeRun({ status: 'completed', childChatIds: ['ordinary'], ownedChatIds: [] }));
+	it('warns without an empty list for a leaf run and guards stale ownership', async () => {
+		const run = makeRun({
+			status: 'completed',
+			childChatIds: ['ordinary'],
+			ownedChatIds: [],
+			links: [{ chatId: 'ordinary', operationId: 'contact', attempt: 1, attemptCount: 1 }],
+		});
+		const { update } = renderRun(run);
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
-		await screen.findByRole('menuitem', { name: 'Delete run' });
-		expect(screen.queryByRole('menuitem', { name: branchAction })).toBeNull();
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.filter((item) => item.textContent?.trim() === 'Delete')).toHaveLength(1);
+		expect(screen.queryByRole('menuitem', { name: 'Delete run' })).toBeNull();
+		await fireEvent.click(screen.getByRole('menuitem', { name: 'Delete' }));
+
+		const dialog = await screen.findByRole('dialog', { name: 'Delete run' });
+		expect(within(dialog).queryByRole('list')).toBeNull();
+		expect(dialog.textContent).not.toContain('every chat listed below');
+		expect(dialog.textContent).not.toContain('ordinary');
+		expect(dialog.textContent).toContain(run.name);
+		expect(dialog.textContent).toContain(run.runId);
+		expect(dialog.textContent).toContain('This permanently deletes the run.');
+
+		await update({ ...run, ownedChatIds: ['new-child'] });
+		expect(await screen.findByRole('alert')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Delete' }).hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		expect(deleteWorkflowRun).not.toHaveBeenCalled();
+
+		await update(run);
+		expect(screen.getByRole('alert')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Delete' }).hasAttribute('disabled')).toBe(true);
+		await fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+		expect(deleteWorkflowRun).not.toHaveBeenCalled();
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		const nextConfirm = await openAction('Delete');
+		expect(nextConfirm.hasAttribute('disabled')).toBe(false);
+		expect(screen.queryByRole('alert')).toBeNull();
+		await fireEvent.click(nextConfirm);
+		await waitFor(() =>
+			expect(deleteWorkflowRun).toHaveBeenCalledExactlyOnceWith({
+				runId: run.runId,
+				requestId: expect.any(String),
+				expectedChildChatIds: [],
+			}),
+		);
 	});
 	it('keeps the reviewed list after the row unmounts and blocks changed ownership', async () => {
 		const run = makeRun({ status: 'completed', ownedChatIds: ['moved'] });
 		const { update } = renderRun(run);
-		const confirm = await openAction(branchAction);
+		const confirm = await openAction('Delete');
 		await update(run, false);
 		expect(document.querySelector('[data-sidebar-run-menu]')).toBeNull();
-		expect(screen.getByRole('button', { name: branchAction })).toBe(confirm);
+		expect(screen.getByRole('button', { name: 'Delete' })).toBe(confirm);
 		expect(confirm.hasAttribute('disabled')).toBe(false);
 		await update({ ...run, ownedChatIds: ['replacement'] }, false);
 		expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain(
@@ -540,17 +609,21 @@ describe('unified sidebar run menu', () => {
 	it('requires a new confirmation when ownership changes and keeps the first list visible', async () => {
 		const run = makeRun({ status: 'completed', ownedChatIds: ['moved'] });
 		const { update } = renderRun(run);
-		const confirm = await openAction(branchAction);
+		const confirm = await openAction('Delete');
 		await update({ ...run, ownedChatIds: ['moved', 'new'] });
 		expect(screen.getByRole('alert').textContent).toContain('Review the new list');
 		expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).not.toContain(
 			'new',
 		);
 		expect(confirm.hasAttribute('disabled')).toBe(true);
+		await update({ ...run, ownedChatIds: ['moved'] });
+		expect(screen.getByRole('alert')).toBeTruthy();
+		expect(confirm.hasAttribute('disabled')).toBe(true);
 		await fireEvent.click(confirm);
 		expect(deleteWorkflowRun).not.toHaveBeenCalled();
+		await update({ ...run, ownedChatIds: ['moved', 'new'] });
 		await fireEvent.click(screen.getByRole('button', { name: 'Cancel' }));
-		const next = await openAction(branchAction);
+		const next = await openAction('Delete');
 		expect(screen.getByRole('list', { name: 'Chats to delete (2)' }).textContent).toContain(
 			'Chat new',
 		);
@@ -568,42 +641,48 @@ describe('unified sidebar run menu', () => {
 			ownedChatIds: ['child', 'moved'],
 		});
 		const { update, error } = renderRun(run);
-		const confirm = await openAction(branchAction);
+		const confirm = await openAction('Delete');
 		vi.mocked(deleteWorkflowRun).mockRejectedValueOnce(new Error('Interrupted'));
 		await fireEvent.click(confirm);
 		await waitFor(() => expect(error).toHaveBeenCalledWith('Interrupted'));
-		await waitFor(() => expect(screen.queryByRole('button', { name: branchAction })).toBeNull());
+		await waitFor(() => expect(screen.queryByRole('button', { name: 'Delete' })).toBeNull());
 		await update({ ...run, isArchived: true, childChatIds: [], ownedChatIds: ['moved'] });
 		expect(deleteWorkflowRun).toHaveBeenCalledOnce();
-		const next = await openAction(branchAction);
+		const next = await openAction('Delete');
 		const list = screen.getByRole('list', { name: 'Chats to delete (1)' });
 		expect(within(list).getByText('moved')).toBeTruthy();
 		expect(within(list).queryByText('child')).toBeNull();
 		await fireEvent.click(next);
 		await waitFor(() => expect(deleteWorkflowRun).toHaveBeenCalledTimes(2));
 		const [first, second] = vi.mocked(deleteWorkflowRun).mock.calls;
-		expect(first[0].expectedChildChatIds).toEqual(['child', 'moved']);
-		expect(second[0].expectedChildChatIds).toEqual(['moved']);
+		expect(first[0]).toEqual({
+			runId: run.runId,
+			requestId: expect.any(String),
+			expectedChildChatIds: ['child', 'moved'],
+		});
+		expect(second[0]).toEqual({
+			...first[0],
+			requestId: expect.any(String),
+			expectedChildChatIds: ['moved'],
+		});
 		expect(second[0].requestId).not.toBe(first[0].requestId);
 	});
-	it.each(['Stop', 'Archive'] as const)(
-		'reuses the %s command only within the open confirmation',
-		async (name) => {
-			const command = name === 'Stop' ? vi.mocked(stopWorkflowRun) : vi.mocked(archiveWorkflowRun);
-			const { error } = renderRun(makeRun({ status: name === 'Stop' ? 'running' : 'completed' }));
-			command.mockRejectedValueOnce(new Error('Lost response'));
-			const confirm = await openAction(name);
-			await fireEvent.click(confirm);
-			await waitFor(() => expect(error).toHaveBeenCalledWith('Lost response'));
-			await fireEvent.click(confirm);
-			await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
-			expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
-			await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
-			await fireEvent.click(await openAction(name));
-			await waitFor(() => expect(command).toHaveBeenCalledTimes(3));
-			expect(command.mock.calls[2][0].requestId).not.toBe(command.mock.calls[0][0].requestId);
-		},
-	);
+	it('reuses the Archive command only within the open confirmation', async () => {
+		const name = 'Archive';
+		const command = vi.mocked(archiveWorkflowRun);
+		const { error } = renderRun(makeRun({ status: 'completed' }));
+		command.mockRejectedValueOnce(new Error('Lost response'));
+		const confirm = await openAction(name);
+		await fireEvent.click(confirm);
+		await waitFor(() => expect(error).toHaveBeenCalledWith('Lost response'));
+		await fireEvent.click(confirm);
+		await waitFor(() => expect(command).toHaveBeenCalledTimes(2));
+		expect(command.mock.calls[1]).toEqual(command.mock.calls[0]);
+		await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
+		await fireEvent.click(await openAction(name));
+		await waitFor(() => expect(command).toHaveBeenCalledTimes(3));
+		expect(command.mock.calls[2][0].requestId).not.toBe(command.mock.calls[0][0].requestId);
+	});
 	it.each([
 		['abandoned', 0, false, true],
 		['abandoned', 1, false, false],
@@ -631,7 +710,7 @@ describe('unified sidebar run menu', () => {
 			});
 			await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
 			await screen.findByRole('menuitem', { name: 'Expand delegated chats' });
-			expect(screen.queryByRole('menuitem', { name: /Delete run/ })).toBeNull();
+			expect(screen.queryByRole('menuitem', { name: 'Delete' })).toBeNull();
 			const archive = screen.queryByRole('menuitem', { name: 'Archive' });
 			if (!allowed) {
 				expect(archive).toBeNull();
@@ -647,67 +726,6 @@ describe('unified sidebar run menu', () => {
 				}),
 			);
 			expect(calls.refresh).toHaveBeenCalledOnce();
-		},
-	);
-	it.each([false, true])(
-		'requires fresh review only for child deletion after failure with unchanged membership (deleteChildChats=%s)',
-		async (deleteChildChats) => {
-			const { controls, calls } = makeControls();
-			const error = vi.fn();
-			const runs = [
-				makeRun({ status: 'completed', childChatIds: ['child'], ownedChatIds: ['child'] }),
-			];
-			const entries = sidebarEntries([sidebarChat('child')], runs, ['run-1', 'child'], '');
-			const rowModel = buildSidebarWorkflowRows(
-				buildSidebarChatListProjection(projectionInput(entries.allChats)).rowModel,
-				null,
-			);
-			render(SidebarHost, {
-				props: {
-					chats: [sidebarChat('child')],
-					workflowControls: { ...controls, runs },
-					projection: { rowModel },
-					notifications: { error },
-					autoLoadSavedSearches: false,
-				},
-			});
-			await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
-			const name = deleteChildChats ? 'Delete run and child chats' : 'Delete run';
-			await fireEvent.click(await screen.findByRole('menuitem', { name }));
-			expect(deleteWorkflowRun).not.toHaveBeenCalled();
-			vi.mocked(deleteWorkflowRun).mockRejectedValueOnce(new Error('Run is busy'));
-			await fireEvent.click(await screen.findByRole('button', { name }));
-			await waitFor(() => expect(error).toHaveBeenCalledWith('Run is busy'));
-			expect(deleteWorkflowRun).toHaveBeenCalledWith({
-				runId: 'run-1',
-				requestId: expect.any(String),
-				deleteChildChats,
-				...(deleteChildChats ? { expectedChildChatIds: ['child'] } : {}),
-			});
-			if (!deleteChildChats)
-				expect(vi.mocked(deleteWorkflowRun).mock.calls[0][0]).not.toHaveProperty(
-					'expectedChildChatIds',
-				);
-			expect(calls.refresh).toHaveBeenCalledOnce();
-			if (deleteChildChats) {
-				await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
-				const next = await openAction(name);
-				expect(screen.getByRole('list', { name: 'Chats to delete (1)' }).textContent).toContain(
-					'child',
-				);
-				expect(deleteWorkflowRun).toHaveBeenCalledOnce();
-				await fireEvent.click(next);
-			} else {
-				await fireEvent.click(screen.getByRole('button', { name }));
-			}
-			await waitFor(() => expect(deleteWorkflowRun).toHaveBeenCalledTimes(2));
-			const [first, retry] = vi.mocked(deleteWorkflowRun).mock.calls;
-			if (deleteChildChats) {
-				expect(retry[0].requestId).not.toBe(first[0].requestId);
-				expect(retry[0]).toEqual({ ...first[0], requestId: expect.any(String) });
-			} else {
-				expect(retry).toEqual(first);
-			}
 		},
 	);
 });

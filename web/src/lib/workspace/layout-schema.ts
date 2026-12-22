@@ -8,6 +8,7 @@ import {
 	PORTABLE_SINGLETON_KINDS,
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
 	chatViewSurfaceId,
+	isConversationSurface,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
 	workflowEditorSurface,
@@ -29,6 +30,7 @@ import {
 	mapWindows,
 	removeWindowAndCollapse,
 } from './window-tree.js';
+import { tabsWithOrder } from './workspace-window-tabs.js';
 
 export type WorkspaceLayoutRestoreSource = 'absent' | 'valid' | 'fallback';
 
@@ -128,30 +130,22 @@ function restoreWindow(
 		Math.max(0, WORKSPACE_LAYOUT_MAX_TAB_REFS - state.visitedTabRefs),
 	);
 	state.visitedTabRefs += orderRefs.length;
-	const order: string[] = [];
-	let chatPlaced = false;
+	const candidates = new Map<string, SurfaceDescriptor>();
 	for (const rawRef of orderRefs) {
 		const ref = parseV2Ref(rawRef);
 		if (!ref) continue;
-		if (ref.type === 'chat') {
-			if (chatPlaced) continue;
-			chatPlaced = true;
-			const surfaceId = chatViewSurfaceId(id);
-			state.surfaces[surfaceId] = { id: surfaceId, type: 'chat', chatId: ref.chatId };
-			order.push(surfaceId);
-			continue;
-		}
-		const surfaceId = globalRefKey(ref);
-		if (state.seenGlobalSurfaceIds.has(surfaceId)) continue;
-		state.seenGlobalSurfaceIds.add(surfaceId);
-		state.surfaces[surfaceId] = descriptorForGlobalRef(ref);
-		order.push(surfaceId);
+		const descriptor: SurfaceDescriptor =
+			ref.type === 'chat'
+				? { id: chatViewSurfaceId(id), type: 'chat', chatId: ref.chatId }
+				: descriptorForGlobalRef(ref);
+		if (!candidates.has(descriptor.id)) candidates.set(descriptor.id, descriptor);
 	}
-	if (order.length === 0) return null;
-	const orderSet = new Set(order);
+	if (candidates.size === 0) return null;
 	const activeRef = parseV2Ref(node.active);
 	const activeKey = activeRef ? restoredRefSurfaceId(activeRef, id) : null;
-	const activeId = activeKey && orderSet.has(activeKey) ? activeKey : order[0];
+	const orderIds = [...candidates.keys()];
+	const orderSet = new Set(orderIds);
+	const activeId = activeKey && orderSet.has(activeKey) ? activeKey : orderIds[0];
 	const persistedMru: string[] = [];
 	const persistedMruSet = new Set<string>();
 	if (Array.isArray(node.mru)) {
@@ -164,12 +158,31 @@ function restoreWindow(
 			persistedMruSet.add(surfaceId);
 		}
 	}
-	const mru = [
+	const candidateMru = [
 		activeId,
 		...persistedMru.filter((surfaceId) => surfaceId !== activeId),
-		...order.filter((surfaceId) => surfaceId !== activeId && !persistedMruSet.has(surfaceId)),
+		...orderIds.filter((surfaceId) => surfaceId !== activeId && !persistedMruSet.has(surfaceId)),
 	];
-	return { type: 'window', id, tabs: { order, activeId, mru } };
+	const winnerId = candidateMru
+		.filter((surfaceId) => isConversationSurface(candidates.get(surfaceId)))
+		.find((surfaceId) => !state.seenGlobalSurfaceIds.has(surfaceId));
+	const order: string[] = [];
+	for (const [surfaceId, surface] of candidates) {
+		if (isConversationSurface(surface)) {
+			if (surfaceId !== winnerId) continue;
+		} else if (state.seenGlobalSurfaceIds.has(surfaceId)) {
+			continue;
+		}
+		if (surface.type !== 'chat') state.seenGlobalSurfaceIds.add(surfaceId);
+		state.surfaces[surfaceId] = surface;
+		order.push(surfaceId);
+	}
+	if (order.length === 0) return null;
+	return {
+		type: 'window',
+		id,
+		tabs: tabsWithOrder({ order, activeId, mru: candidateMru }, order),
+	};
 }
 
 function restoreNode(node: unknown, state: TreeBuildState, depth = 1): DesktopWorkspaceNode | null {
@@ -218,7 +231,10 @@ function appendTabsToWindow(
 	});
 }
 
-function enforceWindowResourceCeiling(root: DesktopWorkspaceNode): DesktopWorkspaceNode {
+function enforceWindowResourceCeiling(
+	root: DesktopWorkspaceNode,
+	surfaces: Readonly<Record<string, SurfaceDescriptor>>,
+): DesktopWorkspaceNode {
 	let next = root;
 	while (collectWindowNodes(next).length > WORKSPACE_WINDOW_RESOURCE_CEILING) {
 		const windows = collectWindowNodes(next);
@@ -226,7 +242,9 @@ function enforceWindowResourceCeiling(root: DesktopWorkspaceNode): DesktopWorksp
 		const collapsed = removeWindowAndCollapse(next, overflow.id);
 		if (!collapsed) break;
 		const first = collectWindowNodes(collapsed)[0];
-		const movable = overflow.tabs.order.filter((surfaceId) => !surfaceId.startsWith('chat-view:'));
+		const movable = overflow.tabs.order.filter(
+			(surfaceId) => !isConversationSurface(surfaces[surfaceId]),
+		);
 		next = appendTabsToWindow(collapsed, first.id, movable);
 	}
 	return next;
@@ -290,7 +308,7 @@ function parseV2(value: Record<string, unknown>): WorkspaceLayoutParseResult {
 	};
 	const restored = restoreNode(value.root, state);
 	if (!restored) return { source: 'fallback', snapshot: canonicalWorkspaceSnapshot() };
-	const root = enforceWindowResourceCeiling(restored);
+	const root = enforceWindowResourceCeiling(restored, state.surfaces);
 	pruneUnplacedDescriptors(root, state);
 	repairDuplicateChatAssignments(root, state);
 	const firstWindow = collectWindowNodes(root)[0];

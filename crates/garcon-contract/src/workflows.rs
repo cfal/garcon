@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -35,6 +35,7 @@ pub type WorkflowSchema = BTreeMap<String, WorkflowFieldType>;
 pub const WORKFLOW_FIELDS_CHOICE_ID: &str = "";
 pub const WORKFLOW_MAX_BUNDLE_FILES: usize = 64;
 pub const WORKFLOW_MAX_BUNDLE_PATH_BYTES: usize = 512;
+pub const WORKFLOW_MAX_NAME_BYTES: usize = 512;
 pub const WORKFLOW_MAX_BUNDLE_BYTES: usize = 1024 * 1024;
 pub const WORKFLOW_BRANCH_MEMBER_MAX_BYTES: usize = 64;
 pub const WORKFLOW_INPUT_JSON_MAX_BYTES: usize = 16 * 1024;
@@ -1103,12 +1104,6 @@ pub struct WorkflowExtendBudgetRequest {
     pub confirm_bypass: bool,
 }
 
-fn present_chat_ids<'de, D: Deserializer<'de>>(
-    deserializer: D,
-) -> Result<Option<Vec<ChatId>>, D::Error> {
-    Vec::<ChatId>::deserialize(deserializer).map(Some)
-}
-
 fn unique_chat_ids(ids: &[ChatId]) -> Result<HashSet<&ChatId>, &'static str> {
     let mut seen = HashSet::with_capacity(ids.len());
     for id in ids {
@@ -1119,68 +1114,32 @@ fn unique_chat_ids(ids: &[ChatId]) -> Result<HashSet<&ChatId>, &'static str> {
     Ok(seen)
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "WorkflowDeleteRunRequestWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDeleteRunRequest {
     pub request_id: String,
-    pub delete_child_chats: bool,
-    pub expected_child_chat_ids: Option<Vec<ChatId>>,
     pub run_id: String,
+    #[serde(
+        serialize_with = "serialize_unique_chat_ids",
+        deserialize_with = "deserialize_unique_chat_ids"
+    )]
+    pub expected_child_chat_ids: Vec<ChatId>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WorkflowDeleteRunRequestWire {
-    request_id: String,
-    delete_child_chats: bool,
-    #[serde(default, deserialize_with = "present_chat_ids")]
-    expected_child_chat_ids: Option<Vec<ChatId>>,
-    run_id: String,
+fn serialize_unique_chat_ids<S: Serializer>(
+    ids: &[ChatId],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    unique_chat_ids(ids).map_err(serde::ser::Error::custom)?;
+    ids.serialize(serializer)
 }
 
-impl WorkflowDeleteRunRequest {
-    fn check(&self) -> Result<(), &'static str> {
-        if self.delete_child_chats != self.expected_child_chat_ids.is_some() {
-            return Err("expectedChildChatIds must be supplied exactly when deleting child chats");
-        }
-        if let Some(ids) = &self.expected_child_chat_ids {
-            unique_chat_ids(ids)?;
-        }
-        Ok(())
-    }
-}
-
-impl TryFrom<WorkflowDeleteRunRequestWire> for WorkflowDeleteRunRequest {
-    type Error = &'static str;
-
-    fn try_from(wire: WorkflowDeleteRunRequestWire) -> Result<Self, Self::Error> {
-        let request = Self {
-            request_id: wire.request_id,
-            delete_child_chats: wire.delete_child_chats,
-            expected_child_chat_ids: wire.expected_child_chat_ids,
-            run_id: wire.run_id,
-        };
-        request.check()?;
-        Ok(request)
-    }
-}
-
-impl Serialize for WorkflowDeleteRunRequest {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        self.check().map_err(serde::ser::Error::custom)?;
-        let mut wire = serializer.serialize_struct(
-            "WorkflowDeleteRunRequest",
-            3 + usize::from(self.delete_child_chats),
-        )?;
-        wire.serialize_field("requestId", &self.request_id)?;
-        wire.serialize_field("deleteChildChats", &self.delete_child_chats)?;
-        if let Some(ids) = &self.expected_child_chat_ids {
-            wire.serialize_field("expectedChildChatIds", ids)?;
-        }
-        wire.serialize_field("runId", &self.run_id)?;
-        wire.end()
-    }
+fn deserialize_unique_chat_ids<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ChatId>, D::Error> {
+    let ids = Vec::<ChatId>::deserialize(deserializer)?;
+    unique_chat_ids(&ids).map_err(D::Error::custom)?;
+    Ok(ids)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1196,6 +1155,29 @@ pub struct WorkflowDeleteDefinitionRequest {
 pub struct WorkflowRunCommand {
     pub request_id: String,
     pub run_id: String,
+}
+
+pub fn validate_workflow_run_name(name: &str) -> Result<(), &'static str> {
+    let trimmed = name.trim();
+    if trimmed.is_empty() || trimmed.len() > WORKFLOW_MAX_NAME_BYTES {
+        return Err("name must be 1 to 512 bytes.");
+    }
+    Ok(())
+}
+
+fn read_workflow_run_name<'de, D: Deserializer<'de>>(deserializer: D) -> Result<String, D::Error> {
+    let name = String::deserialize(deserializer)?;
+    validate_workflow_run_name(&name).map_err(D::Error::custom)?;
+    Ok(name)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct WorkflowRenameRunRequest {
+    pub request_id: String,
+    pub run_id: String,
+    #[serde(deserialize_with = "read_workflow_run_name")]
+    pub name: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -1394,33 +1376,84 @@ mod tests {
     }
 
     #[test]
-    fn deleting_child_chats_requires_unique_confirmed_membership() {
+    fn deleting_a_run_requires_its_unique_confirmed_owned_chats() {
         let mut body =
-            json!({"requestId":"delete", "runId":"1783725900001111", "deleteChildChats":false});
+            json!({"requestId":"delete", "runId":"1783725900001111", "expectedChildChatIds":[]});
         let request: WorkflowDeleteRunRequest = crate::strict_json::decode(&body).unwrap();
         assert_eq!(serde_json::to_value(&request).unwrap(), body);
-        for invalid in [Value::Null, json!([]), json!(["1783725900000123"])] {
-            let mut extra = body.clone();
-            extra["expectedChildChatIds"] = invalid;
-            assert!(crate::strict_json::decode::<WorkflowDeleteRunRequest>(&extra).is_err());
+        for field in ["requestId", "runId", "expectedChildChatIds"] {
+            let mut missing = body.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(
+                crate::strict_json::decode::<WorkflowDeleteRunRequest>(&missing).is_err(),
+                "{field}"
+            );
         }
-        body["deleteChildChats"] = json!(true);
-        assert!(crate::strict_json::decode::<WorkflowDeleteRunRequest>(&body).is_err());
-        for invalid in [
-            Value::Null,
-            json!(["invalid"]),
-            json!(["1783725900000123", "1783725900000123"]),
+        for (field, value) in [
+            ("expectedChildChatIds", Value::Null),
+            ("expectedChildChatIds", json!("1783725900000123")),
+            ("expectedChildChatIds", json!(["invalid"])),
+            (
+                "expectedChildChatIds",
+                json!(["1783725900000123", "1783725900000123"]),
+            ),
+            ("deleteChildChats", json!(true)),
+            ("deleteChildChats", json!(false)),
+            ("deleteChildren", json!(true)),
         ] {
-            body["expectedChildChatIds"] = invalid;
-            assert!(crate::strict_json::decode::<WorkflowDeleteRunRequest>(&body).is_err());
+            let mut invalid = body.clone();
+            invalid[field] = value;
+            assert!(
+                crate::strict_json::decode::<WorkflowDeleteRunRequest>(&invalid).is_err(),
+                "{field}"
+            );
         }
-        for ids in [json!([]), json!(["1783725900000123", "1783725900000456"])] {
-            body["expectedChildChatIds"] = ids;
-            let mut request: WorkflowDeleteRunRequest = crate::strict_json::decode(&body).unwrap();
-            assert_eq!(serde_json::to_value(&request).unwrap(), body);
-            request.delete_child_chats = false;
-            assert!(serde_json::to_value(request).is_err());
+        body["expectedChildChatIds"] = json!(["1783725900000123", "1783725900000456"]);
+        let mut request: WorkflowDeleteRunRequest = crate::strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), body);
+        request
+            .expected_child_chat_ids
+            .push(request.expected_child_chat_ids[0].clone());
+        assert!(serde_json::to_value(request).is_err());
+    }
+
+    #[test]
+    fn run_rename_requires_bounded_name_and_exact_fields() {
+        let mut body =
+            json!({"requestId":"rename","runId":"1783725900001111","name":"Review pass"});
+        let request: WorkflowRenameRunRequest = crate::strict_json::decode(&body).unwrap();
+        assert_eq!(serde_json::to_value(&request).unwrap(), body);
+        for field in ["requestId", "runId", "name"] {
+            let mut missing = body.clone();
+            missing.as_object_mut().unwrap().remove(field);
+            assert!(crate::strict_json::decode::<WorkflowRenameRunRequest>(&missing).is_err());
         }
+        for (field, value) in [
+            ("name", Value::Null),
+            ("name", json!(7)),
+            ("name", json!("")),
+            ("name", json!(" \t\n\u{00a0}")),
+            ("name", json!("é".repeat(257))),
+            ("name", json!("x".repeat(513))),
+            ("requestId", Value::Null),
+            ("runId", json!(42)),
+            ("title", json!("other")),
+            ("expectedChildChatIds", json!([])),
+        ] {
+            let mut invalid = body.clone();
+            invalid[field] = value;
+            assert!(crate::strict_json::decode::<WorkflowRenameRunRequest>(&invalid).is_err());
+        }
+        for valid in ["é".repeat(256), "x".repeat(512), "  padded  ".to_owned()] {
+            body["name"] = json!(valid);
+            let decoded: WorkflowRenameRunRequest = crate::strict_json::decode(&body).unwrap();
+            assert_eq!(decoded.name, valid);
+        }
+        let rejected = serde_json::from_value::<WorkflowRenameRunRequest>(
+            json!({"requestId":"r","runId":"id","name":"é".repeat(257)}),
+        )
+        .unwrap_err();
+        assert!(!rejected.to_string().contains('é'));
     }
 
     #[test]

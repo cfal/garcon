@@ -15,6 +15,7 @@
 	import type { GlobalShortcutOverrides } from '$lib/workspace/global-shortcuts.js';
 	import type { LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import type { FocusOwner } from '$lib/workspace/surface-types.js';
+	import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 	import type { Attachment } from 'svelte/attachments';
 	import {
 		managedWorkspaceScrollRegion,
@@ -27,6 +28,7 @@
 			openSidebarSearch: () => void;
 			requestNewChat: () => void;
 			requestRenameSelectedChat: () => void;
+			requestRenameRun: (runId: string) => void;
 			requestDeleteSelectedChat: () => void;
 			openSettings: () => void;
 		};
@@ -35,7 +37,7 @@
 			requestNavigateChatBelow: () => void;
 		};
 		onToggleCommandMenu?: () => void;
-		focusOwner?: 'chat-list' | 'chat' | 'file' | 'terminal' | 'browser';
+		focusOwner?: 'chat-list' | 'chat' | 'file' | 'terminal' | 'browser' | 'workflow-run';
 		transientKind?: TransientLayerKind | null;
 		transientSurface?: boolean;
 		transientSurfaceId?: string;
@@ -83,6 +85,7 @@
 		onLocalKeydown = () => undefined,
 		globalShortcuts = {},
 	}: KeyboardShortcutsHostProps = $props();
+	const runSurface = workflowRunSurface('run-1');
 	let transientElement = $state<HTMLElement | null>(null);
 	const primaryScrollRegion = managedWorkspaceScrollRegion('primary', (_element, direction) =>
 		onPrimaryScroll?.(direction),
@@ -103,6 +106,9 @@
 		},
 		get requestRenameSelectedChat() {
 			return appShell.requestRenameSelectedChat;
+		},
+		get requestRenameRun() {
+			return appShell.requestRenameRun;
 		},
 		get requestDeleteSelectedChat() {
 			return appShell.requestDeleteSelectedChat;
@@ -140,10 +146,12 @@
 			if (focusOwner === 'file') surfaceId = 'file:file-session';
 			else if (focusOwner === 'terminal') surfaceId = 'terminal:one';
 			else if (focusOwner === 'browser') surfaceId = 'browser:one';
+			else if (focusOwner === 'workflow-run') surfaceId = runSurface.id;
 			return { kind: 'surface' as const, surfaceId };
 		},
 		layout: {
 			surface: (surfaceId: string) => {
+				if (surfaceId === runSurface.id) return runSurface;
 				if (surfaceId === 'file:file-session')
 					return { id: surfaceId, type: 'file', fileSessionId: 'file-session' };
 				if (surfaceId === 'terminal:one')

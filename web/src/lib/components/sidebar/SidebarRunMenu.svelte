@@ -1,14 +1,25 @@
 <script lang="ts">
 	import { createRandomId } from '$lib/utils/random-id.js';
-	import { menuTriggerClass, mobileMenuTriggerClass, menuAnchorClass } from './sidebar-row-menu';
+	import {
+		menuTriggerClass,
+		mobileMenuTriggerClass,
+		workflowMenuAnchorClass,
+	} from './sidebar-row-menu';
 	import { cn } from '$lib/utils/cn';
 	import EllipsisVertical from '@lucide/svelte/icons/ellipsis-vertical';
+	import ArrowUp from '@lucide/svelte/icons/arrow-up';
+	import ArrowDown from '@lucide/svelte/icons/arrow-down';
+	import Pin from '@lucide/svelte/icons/pin';
+	import Archive from '@lucide/svelte/icons/archive';
+	import Trash2 from '@lucide/svelte/icons/trash-2';
+	import Edit2 from '@lucide/svelte/icons/pencil';
 	import SidebarBranchMenuItem from './SidebarBranchMenuItem.svelte';
 	import {
 		DropdownMenu,
 		DropdownMenuTrigger,
 		DropdownMenuContent,
 		DropdownMenuItem,
+		DropdownMenuSeparator,
 	} from '$lib/components/ui/dropdown-menu';
 	import Info from '@lucide/svelte/icons/info';
 	import { getRunConfirmation, runActions, type RunAction } from './sidebar-run-confirmation';
@@ -23,6 +34,7 @@
 		isMobile,
 		hasAdditionalLines,
 		controls,
+		itemEl = null,
 		onMoveUp,
 		onMoveDown,
 	}: {
@@ -30,6 +42,7 @@
 		isMobile: boolean;
 		hasAdditionalLines: boolean;
 		controls: SidebarWorkflowControls;
+		itemEl?: HTMLElement | null;
 		onMoveUp?: () => void;
 		onMoveDown?: () => void;
 	} = $props();
@@ -44,10 +57,9 @@
 	}
 	function openConfirmation(action: RunAction): void {
 		const chats = new Map<string, string>();
-		if (action === 'branch') {
+		if (action === 'delete') {
 			for (const id of run.ownedChatIds)
 				chats.set(id, controls.chatTitle(id).trim() || m.sidebar_chats_unnamed());
-			if (!chats.size) return;
 		}
 		requestRunDialog({
 			action,
@@ -69,22 +81,50 @@
 		}
 	}
 	let menuOpen = $state(false);
+	let rightClickPos = $state<{ x: number; y: number } | null>(null);
+	let isAtCursor = $derived(!isMobile && rightClickPos !== null);
 	let retainMenuContent = $state(false);
+	let menuFocusReturnTarget: HTMLButtonElement | null = null;
+	const cursorAnchorStyle = $derived(
+		rightClickPos ? `left:${rightClickPos.x}px;top:${rightClickPos.y}px` : '',
+	);
+
+	$effect.pre(() => {
+		if (isMobile) retainMenuContent = false;
+		else if (menuOpen) retainMenuContent = true;
+	});
+
+	export function handleRightClick(event: MouseEvent): void {
+		if (isMobile || busy) return;
+		event.preventDefault();
+		if (!itemEl) return;
+		const rect = itemEl.getBoundingClientRect();
+		menuFocusReturnTarget = null;
+		rightClickPos = { x: event.clientX - rect.left, y: event.clientY - rect.top };
+		menuOpen = true;
+	}
 </script>
 
 <div
 	class={isMobile
 		? 'flex self-stretch'
-		: cn(
-				'absolute z-20',
-				menuAnchorClass,
-				hasAdditionalLines ? 'top-1' : 'top-1/2 -translate-y-1/2',
-			)}
+		: isAtCursor
+			? 'absolute z-20'
+			: cn(
+					'absolute z-20',
+					workflowMenuAnchorClass,
+					hasAdditionalLines ? 'top-1' : 'top-1/2 -translate-y-1/2',
+				)}
+	style={isAtCursor ? cursorAnchorStyle : undefined}
 >
 	<DropdownMenu
 		bind:open={menuOpen}
 		onOpenChange={(open) => {
-			if (open) retainMenuContent = true;
+			if (open) {
+				menuFocusReturnTarget = !isMobile && !isAtCursor ? menuTrigger : null;
+			} else {
+				rightClickPos = null;
+			}
 		}}
 		onOpenChangeComplete={(open) => {
 			if (!open && !menuOpen) retainMenuContent = false;
@@ -92,50 +132,76 @@
 	>
 		<DropdownMenuTrigger
 			bind:ref={menuTrigger}
-			class={isMobile ? mobileMenuTriggerClass : menuTriggerClass}
+			class={isMobile
+				? mobileMenuTriggerClass
+				: isAtCursor
+					? 'block w-px h-px opacity-0 pointer-events-none'
+					: menuTriggerClass}
+			tabindex={isAtCursor ? -1 : 0}
 			data-sidebar-touch-drag-ignore
 			data-sidebar-run-menu={run.runId}
 			aria-label={m.sidebar_run_menu({ name: run.name })}
 			disabled={busy}
-			><EllipsisVertical class={isMobile ? 'size-4' : 'size-3.5'} /></DropdownMenuTrigger
+			oncontextmenu={isMobile ? undefined : handleRightClick}
 		>
+			{#if !isAtCursor}
+				<EllipsisVertical class={isMobile ? 'size-4' : 'size-3.5'} />
+			{/if}
+		</DropdownMenuTrigger>
 		{#if isMobile || menuOpen || retainMenuContent}
-			<DropdownMenuContent align="end" getFocusReturnTarget={() => menuTrigger}>
+			<DropdownMenuContent
+				align={isAtCursor ? 'start' : 'end'}
+				getFocusReturnTarget={() => menuFocusReturnTarget}
+			>
 				<SidebarBranchMenuItem
 					delegatedChatsCollapsed={row.sortable.branch || row.collapsible
 						? row.isCollapsed
 						: undefined}
 					onToggleDelegatedChats={row.collapsible ? () => controls.toggle(row.key) : undefined}
 				/>
-				{#if !run.isArchived}<DropdownMenuItem onclick={() => void pin()}
-						>{run.isPinned ? m.sidebar_chats_unpin() : m.sidebar_chats_pin()}</DropdownMenuItem
-					>{/if}
-				{#if onMoveUp}<DropdownMenuItem onclick={onMoveUp}>{m.sidebar_move_up()}</DropdownMenuItem
-					>{/if}
-				{#if onMoveDown}<DropdownMenuItem onclick={onMoveDown}
-						>{m.sidebar_move_down()}</DropdownMenuItem
-					>{/if}
+				{#if onMoveUp || onMoveDown}
+					{#if onMoveUp}
+						<DropdownMenuItem onclick={onMoveUp}
+							><ArrowUp class="size-4" />{m.sidebar_move_up()}</DropdownMenuItem
+						>
+					{/if}
+					{#if onMoveDown}
+						<DropdownMenuItem onclick={onMoveDown}
+							><ArrowDown class="size-4" />{m.sidebar_move_down()}</DropdownMenuItem
+						>
+					{/if}
+					<DropdownMenuSeparator />
+				{/if}
+				{#if !run.isArchived}
+					<DropdownMenuItem onSelect={() => void pin()}>
+						<Pin />
+						{run.isPinned ? m.sidebar_chats_unpin() : m.sidebar_chats_pin()}
+					</DropdownMenuItem>
+					{#if actions.archive}
+						<DropdownMenuItem onclick={() => openConfirmation('archive')}>
+							<Archive />
+							{m.workflow_archive()}
+						</DropdownMenuItem>
+					{/if}
+					<DropdownMenuSeparator />
+				{/if}
 				<DropdownMenuItem onclick={openDetails} data-sidebar-run-details-action={run.runId}>
 					<Info />
 					{m.sidebar_chats_details()}
 				</DropdownMenuItem>
-				{#if actions.stop}
-					<DropdownMenuItem onclick={() => openConfirmation('stop')}
-						>{m.workflow_stop()}</DropdownMenuItem
-					>
-				{/if}
-				{#if actions.archive}
-					<DropdownMenuItem onclick={() => openConfirmation('archive')}
-						>{m.workflow_archive()}</DropdownMenuItem
-					>
-				{/if}
+				<DropdownMenuItem
+					onclick={() => openConfirmation('rename')}
+					data-sidebar-run-rename-action={run.runId}
+				>
+					<Edit2 />
+					{m.sidebar_tooltips_edit_chat_name()}
+				</DropdownMenuItem>
 				{#if actions.delete}
-					<DropdownMenuItem onclick={() => openConfirmation('delete')}
-						>{m.sidebar_run_delete()}</DropdownMenuItem
-					>
-					{#if actions.branch}<DropdownMenuItem onclick={() => openConfirmation('branch')}
-							>{m.sidebar_run_delete_branch()}</DropdownMenuItem
-						>{/if}
+					<DropdownMenuSeparator />
+					<DropdownMenuItem variant="destructive" onclick={() => openConfirmation('delete')}>
+						<Trash2 />
+						{m.sidebar_tooltips_delete_chat()}
+					</DropdownMenuItem>
 				{/if}
 			</DropdownMenuContent>
 		{/if}

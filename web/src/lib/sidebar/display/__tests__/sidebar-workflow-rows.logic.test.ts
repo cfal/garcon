@@ -4,7 +4,11 @@ import { createSidebarProjectCollapseStore } from '../../projects/sidebar-projec
 import { describe, it, expect, onTestFinished, vi } from 'vitest';
 import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../sidebar-row-model';
-import { sidebarEntries, buildSidebarWorkflowRows, matchesWorkflowRun } from '../sidebar-workflow-rows';
+import {
+	sidebarEntries,
+	buildSidebarWorkflowRows,
+	matchesWorkflowRun,
+} from '../sidebar-workflow-rows';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
 function manualRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
 	return {
@@ -240,13 +244,7 @@ describe('shared sidebar order', () => {
 			{ ...data, sidebarOrder: ['pin', 'p', 'run-a', 'a', 'b'] },
 			'',
 		);
-		expect(refreshed.allChats.map((entry) => entry.id)).toEqual([
-			'pin',
-			'p',
-			'run-a',
-			'a',
-			'b',
-		]);
+		expect(refreshed.allChats.map((entry) => entry.id)).toEqual(['pin', 'p', 'run-a', 'a', 'b']);
 	});
 	it('keeps archived entries in their authoritative positions', () => {
 		const data = {
@@ -452,5 +450,143 @@ describe('shared drag gestures', () => {
 			]),
 		);
 		expect(model.rows.find((row) => row.key === 'chat:owned')?.tree).toBeUndefined();
+	});
+});
+
+describe('idle visibility for workflow children', () => {
+	function roster() {
+		const runItem = manualRun({
+			childChatIds: ['idle', 'unread', 'errored', 'busy'],
+			ownedChatIds: ['idle', 'unread', 'errored', 'busy', 'nested'],
+		});
+		const chats = [
+			chat('root'),
+			chat('idle'),
+			chat('unread', { isUnread: true }),
+			chat('errored', { isUnread: true, activityStatus: 'error' }),
+			chat('busy', { isProcessing: true }),
+			delegated('nested', 'idle', { isUnread: true, activityStatus: 'error' }),
+		];
+		const data = {
+			...snapshot,
+			runs: [runItem],
+			sidebarOrder: ['root', runItem.runId, 'idle', 'unread', 'errored', 'busy', 'nested'],
+		};
+		return { chats, data };
+	}
+
+	function modelFor(options: Partial<SidebarRowModelInput> = {}) {
+		const { chats, data } = roster();
+		const entries = projectEntries(chats, data, '');
+		const input = projectionInput(entries.allChats, {
+			groupingFields: [],
+			hideIdleDelegatedChats: true,
+			idleDelegateVisibility: 'unread-errors',
+			...options,
+		});
+		return buildSidebarWorkflowRows(buildSidebarChatListProjection(input).rowModel, null);
+	}
+
+	it.each([
+		['never', ['root', 'busy'], ['root', 'busy'], [], ['unread', 'idle', 'errored', 'nested']],
+		[
+			'unread-errors',
+			['root', 'idle', 'errored', 'busy', 'nested'],
+			['root', 'errored', 'busy', 'nested'],
+			['idle'],
+			['unread'],
+		],
+		[
+			'unread',
+			['root', 'idle', 'unread', 'errored', 'busy', 'nested'],
+			['root', 'unread', 'errored', 'busy', 'nested'],
+			['idle'],
+			[],
+		],
+	] as const)(
+		'applies %s mode to direct run children and keeps context ancestors non-actionable',
+		(idleDelegateVisibility, visibleIds, actionableIds, contextIds, absentIds) => {
+			const model = modelFor({ idleDelegateVisibility });
+			const rowKeys = model.rows.map((row) => row.key);
+
+			expect(new Set(model.visibleChatIds)).toEqual(new Set(visibleIds));
+			expect(new Set(model.actionableChatIds)).toEqual(new Set(actionableIds));
+			expect(model.rows.find((row) => row.type === 'workflow-run')).toMatchObject({
+				type: 'workflow-run',
+				collapsible: true,
+			});
+			for (const id of contextIds) {
+				const row = model.rows.find((item) => item.key === `chat:${id}`);
+				expect(row).toMatchObject({ contextOnly: true });
+			}
+			for (const id of actionableIds.filter((id) => id !== 'root')) {
+				expect(model.rows.find((item) => item.key === `chat:${id}`)).toMatchObject({
+					contextOnly: false,
+				});
+			}
+			for (const id of absentIds) expect(rowKeys).not.toContain(`chat:${id}`);
+		},
+	);
+
+	it('keeps a selected idle run child listed while selected and hides its branch when deselected', () => {
+		const runItem = manualRun({ childChatIds: ['leaf'], ownedChatIds: ['leaf'] });
+		const chats = [chat('root'), chat('leaf')];
+		const data = { ...snapshot, runs: [runItem], sidebarOrder: ['run-a', 'leaf', 'root'] };
+		const build = (selectedChatId: string | null) => {
+			const entries = projectEntries(chats, data, '');
+			return buildSidebarWorkflowRows(
+				buildSidebarChatListProjection(
+					projectionInput(entries.allChats, {
+						groupingFields: [],
+						hideIdleDelegatedChats: true,
+						idleDelegateVisibility: 'never',
+						selectedChatId,
+					}),
+				).rowModel,
+				null,
+			);
+		};
+		const hidden = build(null);
+		expect(hidden.rows.map((row) => row.key)).toEqual(['run:run-a', 'chat:root']);
+		expect(hidden.rows.find((row) => row.type === 'workflow-run')).toMatchObject({
+			collapsible: false,
+		});
+
+		const selected = build('leaf');
+		expect(selected.rows.map((row) => row.key)).toEqual(['run:run-a', 'chat:leaf', 'chat:root']);
+		expect(selected.rows.find((row) => row.key === 'chat:leaf')).toMatchObject({
+			depth: 1,
+			contextOnly: false,
+		});
+		expect(selected.actionableChatIds).toEqual(['leaf', 'root']);
+
+		const again = build(null);
+		expect(again.visibleChatIds).toEqual(['root']);
+	});
+
+	it('reveals hidden run children in search and lists them unfiltered in flat layout', () => {
+		const { chats, data } = roster();
+		const entries = projectEntries(chats, data, 'idle', new Set(['idle']));
+		const searchInput = projectionInput(entries.allChats, {
+			groupingFields: [],
+			hideIdleDelegatedChats: true,
+			matchingChatIds: entries.matchingChatIds,
+			collapsedProjectKeys: new Set(['delegation:run-a']),
+		});
+		const searched = buildSidebarWorkflowRows(
+			buildSidebarChatListProjection(searchInput).rowModel,
+			null,
+		);
+		expect(searched.rows.map((row) => row.key)).toEqual(['run:run-a', 'chat:idle']);
+		expect(searched.rows[0]).toMatchObject({ type: 'workflow-run', isCollapsed: false });
+		expect(searched.actionableChatIds).toEqual(['idle']);
+		expect(searched.visibleChatIds).toEqual(['idle']);
+
+		const flat = modelFor({ nestDelegatedChats: false });
+		expect(flat.rows.map((row) => row.key)).toContain('chat:idle');
+		expect(flat.rows.find((row) => row.type === 'workflow-run')).toMatchObject({
+			collapsible: false,
+		});
+		expect(flat.visibleChatIds).toContain('idle');
 	});
 });

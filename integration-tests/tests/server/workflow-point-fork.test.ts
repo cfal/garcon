@@ -1,9 +1,9 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
-import { mkdir, realpath, symlink } from 'node:fs/promises';
+import { mkdir, realpath, symlink, writeFile } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type {
-  SidebarAttemptLink, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
+  SidebarAttemptLink, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRetryRequest, WorkflowRunResponse,
 } from '../../../contract/workflow-types.js';
 import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import {
@@ -14,18 +14,9 @@ import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { saveWorkflowSource, sidebarRun, waitForRunDetail } from '../../support/workflow-runs.js';
+import { WORKFLOW_REVIEW_STARTER } from '../../../web/src/lib/workflows/simulation/workflow-presets.js';
 
 const entry = 'review.py';
-const source = `async def run(wf, inputs):
-    draft = await wf.start_chat_blocking("Prepare the first draft.", name="write")
-    while True:
-        answer = await wf.ask("Ready?", choices=[
-            {"id": "revise", "fields": {"feedback": "text"}}, {"id": "approve"}
-        ], name="review", data={"text": draft["text"]})
-        if answer["choice"] == "approve":
-            return draft["text"]
-        draft = await wf.fork(draft["checkpoint"], "Correct this draft.", name="fix", data={"feedback": answer["feedback"]})
-workflow(name="Point-in-time revision", run=run)`;
 
 test.each([
   ['canonical', ''],
@@ -49,9 +40,10 @@ test.each([
         projectPath += sep;
       }
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const topic = 'Synthetic release topic';
       const previewRequest: WorkflowPreviewRequest = {
-        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
-        inputs: {}, budget: { maxLaunches: 3 },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: WORKFLOW_REVIEW_STARTER } }),
+        inputs: { topic }, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
@@ -65,9 +57,14 @@ test.each([
         const detail = await waitForRunDetail(fixture, run.runId, d =>
           d.run.status === 'needs-attention' || d.pending.some(p => p.actionId === 'review' && p.occurrence === index + 1));
         expect(detail.trace.flatMap(op => op.attempts.filter(attempt => attempt.status === 'failed').map(attempt => attempt.reason))).toEqual([]);
+        const review = detail.pending.find(p => p.actionId === 'review');
+        expect(review?.prompt).toContain(`DRAFT_POINT_${index}`);
         return detail;
       };
       let current = await pendingReview(0);
+      const firstRequests = env.model.requests();
+      expect(firstRequests).toHaveLength(1);
+      expect(claudeModelInputText(firstRequests[0])).toContain(topic);
       const chats = new Set<string>();
       const expectedLinks: SidebarAttemptLink[] = [];
       const forkPoints: string[] = [];
@@ -103,7 +100,7 @@ test.each([
         expect((await fixture.client.waitForTurnTerminal(chatId, other.turnId)).type).toBe('agent-run-finished');
         const mark = env.model.requests().length;
         env.model.scriptTurn([claudeText(`DRAFT_POINT_${pass + 1}`)]);
-        const answer = { runId: run.runId, operationId: current.pending[0].operationId, choice: 'revise',
+        const answer = { runId: run.runId, operationId: current.pending[0].operationId, choice: 'changes_requested',
           fields: { feedback: `EDITS_FOR_PASS_${pass}` }, requestId: crypto.randomUUID() };
         await post('/runs/decide', answer);
         await post('/runs/decide', answer);
@@ -149,9 +146,9 @@ test.each([
         }
       }
       await post('/runs/decide', { runId: run.runId, operationId: current.pending[0].operationId,
-        choice: 'approve', fields: {}, requestId: crypto.randomUUID() });
+        choice: 'approved', fields: {}, requestId: crypto.randomUUID() });
       const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
-      expect(done.result).toBe('DRAFT_POINT_2');
+      expect(done.result).toMatchObject({ text: 'DRAFT_POINT_2' });
       expect(chats.size).toBe(3);
       expect(done.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
       await expectSidebar('completed');
@@ -182,6 +179,113 @@ test.each([
     }, {
       projectRoots: 'separate', serverEnvironment,
       ...(profile ? { prepareWorkspace: (dirs: { home: string }) => profile.install(dirs.home) } : {}),
+    });
+  } finally {
+    env.dispose();
+  }
+}, 150_000);
+
+test('an explicit retry after a failed fork CLI launch uses a fresh child at the original checkpoint', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  try {
+    const serverEnvironment = { ...env.serverEnvironment };
+    const profile = relocatedClaudeProfile(serverEnvironment, { failForksWithoutMarker: true });
+    await withIntegrationFixture('workflow-point-fork-cli-retry', async fixture => {
+      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+      const feedback = 'RETRY_DISTINCT_FEEDBACK';
+      const previewRequest: WorkflowPreviewRequest = {
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: WORKFLOW_REVIEW_STARTER } }),
+        inputs: { topic: 'Synthetic fork retry topic' }, budget: { maxLaunches: 3 },
+        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      };
+      const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
+      env.model.scriptTurn([claudeText('DRAFT_RETRY_0')]);
+      const { run } = await post<WorkflowRunResponse>('/runs', {
+        ...previewRequest, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation,
+        requestId: crypto.randomUUID(),
+      });
+      const firstReview = await waitForRunDetail(fixture, run.runId, d =>
+        d.pending.some(p => p.actionId === 'review' && p.occurrence === 1));
+      const sourceOperation = firstReview.trace.find(op => op.kind === 'agent');
+      const sourceChatId = sourceOperation?.attempts[0]?.chatId;
+      if (!sourceOperation || !sourceChatId) throw new Error('Missing draft attempt');
+      const sourceSessionId = await persistedAgentSessionId(fixture.dirs, sourceChatId);
+      const mark = env.model.requests().length;
+      await post('/runs/decide', {
+        runId: run.runId, operationId: firstReview.pending[0].operationId,
+        choice: 'changes_requested', fields: { feedback }, requestId: crypto.randomUUID(),
+      });
+      const failed = await waitForRunDetail(fixture, run.runId, d =>
+        d.trace.some(op => op.kind === 'fork' && op.attempts.some(a => a.status !== 'pending' && a.status !== 'running')));
+      expect(failed.run.status).toBe('needs-attention');
+      expect(failed.budget).toEqual({ launchesUsed: 2, maxLaunches: 3 });
+      const fork = failed.trace.find(op => op.kind === 'fork');
+      if (!fork) throw new Error('Missing fork operation');
+      expect(fork).toMatchObject({ status: 'failed', forkFrom: sourceOperation.id });
+      expect(fork.attempts).toHaveLength(1);
+      const failedAttempt = fork.attempts[0];
+      expect(failedAttempt).toMatchObject({ number: 1, status: 'failed', canRetry: true });
+      expect(failedAttempt.reason).toContain('confirmed failure');
+      const failedChatId = failedAttempt.chatId;
+      if (!failedChatId) throw new Error('Missing failed child chat');
+      expect(failedChatId).not.toBe(sourceChatId);
+      expect(env.model.requestsSince(mark)).toHaveLength(0);
+      const failedForkLaunches = (await profile.launches()).filter(l => l.fork);
+      expect(failedForkLaunches).toHaveLength(1);
+      expect(failedForkLaunches[0]).toMatchObject({ resume: sourceSessionId, at: expect.any(String), fork: true });
+      expect(failedForkLaunches[0].session).not.toBe(sourceSessionId);
+
+      await writeFile(profile.forkMarker, 'ready\n');
+      env.model.scriptTurn([claudeText('DRAFT_RETRY_1')]);
+      const retried = await post<WorkflowRunResponse>('/runs/retry', {
+        runId: run.runId, operationId: fork.id, attempt: 1, requestId: crypto.randomUUID(),
+      } satisfies WorkflowRetryRequest);
+      expect(retried.run.runId).toBe(run.runId);
+      const revised = await waitForRunDetail(fixture, run.runId, d =>
+        d.pending.some(p => p.actionId === 'review' && p.occurrence === 2)
+        || d.trace.some(op => op.id === fork.id && op.attempts.some(a =>
+          a.number === 2 && (a.status === 'failed' || a.status === 'unknown'))));
+      const retriedFork = revised.trace.find(op => op.id === fork.id);
+      const attempts = retriedFork?.attempts ?? [];
+      expect(attempts.map(a => [a.number, a.status])).toEqual([[1, 'failed'], [2, 'completed']]);
+      expect(attempts[0].canRetry).toBeUndefined();
+      expect(attempts[0].chatId).toBe(failedChatId);
+      expect(attempts[1].canRetry).toBeUndefined();
+      const retriedChatId = attempts[1].chatId;
+      if (!retriedChatId) throw new Error('Missing retried child chat');
+      expect(retriedChatId).not.toBe(failedChatId);
+      expect(retriedChatId).not.toBe(sourceChatId);
+      const revisedReview = revised.pending.find(p => p.actionId === 'review' && p.occurrence === 2);
+      expect(revisedReview?.prompt).toContain('DRAFT_RETRY_1');
+      if (!revisedReview) throw new Error('Missing second review decision');
+      expect(revised.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
+
+      const forkRequests = env.model.requestsSince(mark);
+      expect(forkRequests).toHaveLength(1);
+      const input = claudeModelInputText(forkRequests[0]);
+      expect(input).toContain('DRAFT_RETRY_0');
+      expect(input).toContain(feedback);
+      const retriedSessionId = await persistedAgentSessionId(fixture.dirs, retriedChatId);
+      const forkLaunches = (await profile.launches()).filter(l => l.fork);
+      expect(forkLaunches).toHaveLength(2);
+      expect(forkLaunches[1]).toEqual({
+        resume: sourceSessionId, session: retriedSessionId, at: failedForkLaunches[0].at, fork: true,
+      });
+      expect(forkLaunches[1].session).not.toBe(failedForkLaunches[0].session);
+
+      await post('/runs/decide', {
+        runId: run.runId, operationId: revisedReview.operationId,
+        choice: 'approved', fields: {}, requestId: crypto.randomUUID(),
+      });
+      const done = await waitForRunDetail(fixture, run.runId, d =>
+        d.run.status === 'completed' || d.run.status === 'needs-attention');
+      expect(done.run.status).toBe('completed');
+      expect(done.result).toMatchObject({ chat_id: retriedChatId, text: 'DRAFT_RETRY_1' });
+      expect(done.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
+      env.model.assertSettled();
+    }, {
+      projectRoots: 'separate', serverEnvironment,
+      prepareWorkspace: dirs => profile.install(dirs.home),
     });
   } finally {
     env.dispose();
@@ -293,8 +397,8 @@ test.each([
     await withIntegrationFixture(`workflow-point-fork-${change}`, async fixture => {
       const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
       const previewRequest: WorkflowPreviewRequest = {
-        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: source } }),
-        inputs: {}, budget: { maxLaunches: 3 },
+        source: await saveWorkflowSource(fixture.client, { entry, semanticsVersion: WORKFLOW_SEMANTICS, files: { [entry]: WORKFLOW_REVIEW_STARTER } }),
+        inputs: { topic: 'Synthetic release topic' }, budget: { maxLaunches: 3 },
         target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
       };
       const preview = await post<WorkflowPreviewResponse>('/preview', previewRequest);
@@ -332,7 +436,7 @@ test.each([
       const chatIds = (await fixture.client.listChats()).sessions.map(chat => chat.id).sort();
       const mark = env.model.requests().length;
       await post('/runs/decide', { runId: run.runId, operationId: pending.pending[0].operationId,
-        choice: 'revise', fields: { feedback: 'STALE_EDITS' }, requestId: crypto.randomUUID() });
+        choice: 'changes_requested', fields: { feedback: 'STALE_EDITS' }, requestId: crypto.randomUUID() });
       const refused = await waitForRunDetail(fixture, run.runId, d =>
         d.trace.some(op => op.kind === 'fork' && op.attempts.some(attempt => attempt.status === 'failed')));
       const fork = refused.trace.find(op => op.kind === 'fork');

@@ -8,6 +8,7 @@ import {
 import {
 	WORKSPACE_WINDOW_RESOURCE_CEILING,
 	portableSingletonDescriptor,
+	workflowRunSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceWindowId,
 } from '../surface-types.js';
@@ -246,6 +247,109 @@ describe('WorkspaceWindowDndController', () => {
 		).toBe('replace-chat');
 	});
 
+	it('previews center drops by the conversation type the drop displaces', () => {
+		const showRun = createWorkspaceLayoutStore();
+		showRun.publish(
+			showRun.revision,
+			reduceWorkspaceLayout(showRun.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: 'window-files',
+				},
+			]),
+		);
+		const runTab = {
+			kind: 'surface-tab',
+			surfaceId: 'workflow-run:run-a',
+			sourceWindowId: 'window-files',
+			sourceIndex: 0,
+		} as const;
+		const chatTab = {
+			kind: 'surface-tab',
+			surfaceId: 'chat-view:window-main',
+			sourceWindowId: 'window-main',
+			sourceIndex: 0,
+		} as const;
+		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, runTab, 'window-main')).toBe(
+			'replace-chat',
+		);
+		expect(
+			resolveWorkspaceWindowCenterDropResult(
+				showRun.snapshot,
+				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
+				'window-files',
+			),
+		).toBe('replace-run');
+		expect(resolveWorkspaceWindowCenterDropResult(showRun.snapshot, chatTab, 'window-files')).toBe(
+			'replace-run',
+		);
+
+		const otherRun = {
+			kind: 'surface-tab',
+			surfaceId: 'workflow-run:run-b',
+			sourceWindowId: 'window-git',
+			sourceIndex: 0,
+		} as const;
+		const twoRuns = createWorkspaceLayoutStore();
+		twoRuns.publish(
+			twoRuns.revision,
+			reduceWorkspaceLayout(twoRuns.snapshot, [
+				{
+					type: 'register-surface',
+					surface: workflowRunSurface('run-a'),
+					windowId: 'window-files',
+				},
+				{
+					type: 'register-surface-in-new-window',
+					surface: workflowRunSurface('run-b'),
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-git',
+					partitionId: 'partition-git',
+				},
+			]),
+		);
+		expect(resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, otherRun, 'window-files')).toBe(
+			'replace-run',
+		);
+		expect(resolveWorkspaceWindowCenterDropResult(twoRuns.snapshot, runTab, 'window-git')).toBe(
+			'replace-run',
+		);
+		expect(
+			resolveWorkspaceWindowCenterDropResult(
+				twoRuns.snapshot,
+				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
+				'window-files',
+			),
+		).toBe('replace-run');
+
+		const conversationless = createWorkspaceLayoutStore();
+		conversationless.publish(
+			conversationless.revision,
+			reduceWorkspaceLayout(conversationless.snapshot, [
+				{
+					type: 'register-surface-in-new-window',
+					surface: portableSingletonDescriptor('git'),
+					targetWindowId: 'window-main',
+					edge: 'right',
+					newWindowId: 'window-git',
+					partitionId: 'partition-git',
+				},
+			]),
+		);
+		expect(
+			resolveWorkspaceWindowCenterDropResult(conversationless.snapshot, runTab, 'window-git'),
+		).toBe('add-tab');
+		expect(
+			resolveWorkspaceWindowCenterDropResult(
+				conversationless.snapshot,
+				{ kind: 'chat', chatId: 'chat-c', source: 'chat-list' },
+				'window-git',
+			),
+		).toBe('add-tab');
+	});
+
 	it('blocks opening the sole tab from a window beside itself', () => {
 		const layout = twoWindowLayout();
 		const dnd = new WorkspaceWindowDndController(layout, resolveUnmeasuredWorkspaceSplit);
@@ -392,12 +496,21 @@ describe('WorkspaceWindowDndController', () => {
 	});
 
 	it('ignores a late leave from a previous window', () => {
-		const dnd = new WorkspaceWindowDndController(twoWindowLayout(), resolveUnmeasuredWorkspaceSplit);
+		const dnd = new WorkspaceWindowDndController(
+			twoWindowLayout(),
+			resolveUnmeasuredWorkspaceSplit,
+		);
 		const previous = windowElement('window-main');
 		const next = windowElement('window-files');
 		dnd.beginChatDrag('chat-a');
-		dnd.handleWindowDragOver('window-files', dragEvent('dragover', next, { clientX: 70, clientY: 50 }));
-		dnd.handleWindowDragLeave('window-main', dragEvent('dragleave', previous, { relatedTarget: next }));
+		dnd.handleWindowDragOver(
+			'window-files',
+			dragEvent('dragover', next, { clientX: 70, clientY: 50 }),
+		);
+		dnd.handleWindowDragLeave(
+			'window-main',
+			dragEvent('dragleave', previous, { relatedTarget: next }),
+		);
 		expect(dnd.activeTarget).toMatchObject({ windowId: 'window-files', zone: 'right' });
 	});
 

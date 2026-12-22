@@ -2031,8 +2031,7 @@ async fn a_deleted_launch_receipt_cannot_alias_a_new_run_after_restart() {
                 intent(WorkflowDeleteRunRequest {
                     request_id: "delete-original".into(),
                     run_id,
-                    delete_child_chats: false,
-                    expected_child_chat_ids: None,
+                    expected_child_chat_ids: Vec::new(),
                 })
             };
             service
@@ -2202,28 +2201,6 @@ async fn abandoned_unknown_attempt_allows_branch_archive_but_prevents_deletion()
                 .unwrap();
             let id = run.run_id;
             let child = ChatId::parse_str(&sidebar_chat(1)).unwrap();
-            let reservation = service
-                .registry
-                .reserve_workflow_child(child.clone(), &id)
-                .unwrap();
-            service
-                .registry
-                .register_chat(
-                    NewChatRegistryEntry::new(
-                        child.clone(),
-                        "synthetic".into(),
-                        "model".into(),
-                        "/repo".into(),
-                        ChatPreambleSelection {
-                            revision: 0,
-                            ordered_preamble_ids: vec![],
-                        },
-                    ),
-                    Some(&reservation),
-                )
-                .unwrap();
-            drop(reservation);
-            service.settings.ensure_in_normal(&child).await.unwrap();
             let op = sidebar_operation(&id, 0, "probe", WorkflowOperationKind::Agent);
             let operation_id = op.id.clone();
             service
@@ -2287,26 +2264,50 @@ async fn abandoned_unknown_attempt_allows_branch_archive_but_prevents_deletion()
             assert_eq!(outstanding.unknown_attempts, 1);
             assert_eq!(outstanding.claimed_attempts, 0);
             assert!(outstanding.can_archive);
+            let delete = |expected: Vec<ChatId>| {
+                intent(WorkflowDeleteRunRequest {
+                    request_id: "delete".into(),
+                    run_id: id.clone(),
+                    expected_child_chat_ids: expected,
+                })
+            };
+            let error = service
+                .delete_run(&request, delete(Vec::new()))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            assert!(!service.run_view(&id).await.unwrap().archived);
+            let reservation = service
+                .registry
+                .reserve_workflow_child(child.clone(), &id)
+                .unwrap();
+            service
+                .registry
+                .register_chat(
+                    NewChatRegistryEntry::new(
+                        child.clone(),
+                        "synthetic".into(),
+                        "model".into(),
+                        "/repo".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: vec![],
+                        },
+                    ),
+                    Some(&reservation),
+                )
+                .unwrap();
+            drop(reservation);
+            service.settings.ensure_in_normal(&child).await.unwrap();
             assert!(service.archive(&request, archive()).await.unwrap().archived);
             assert!(service.archive(&request, archive()).await.unwrap().archived);
             assert!(service.settings.is_archived(&id));
             assert!(service.settings.is_archived(&child));
-            for delete_child_chats in [false, true] {
-                let error = service
-                    .delete_run(
-                        &request,
-                        intent(WorkflowDeleteRunRequest {
-                            request_id: format!("delete-{delete_child_chats}"),
-                            run_id: id.clone(),
-                            delete_child_chats,
-                            expected_child_chat_ids: delete_child_chats
-                                .then(|| vec![child.clone()]),
-                        }),
-                    )
-                    .await
-                    .unwrap_err();
-                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
-            }
+            let error = service
+                .delete_run(&request, delete(vec![child.clone()]))
+                .await
+                .unwrap_err();
+            assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
             assert!(
                 service
                     .journal
@@ -2323,7 +2324,7 @@ async fn abandoned_unknown_attempt_allows_branch_archive_but_prevents_deletion()
 }
 
 #[tokio::test]
-async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children() {
+async fn archive_and_delete_preserve_contacted_chats_and_refuse_an_incomplete_owned_set() {
     use garcon_chats::store::NewChatRegistryEntry;
     use garcon_contract::{
         chat_id::ChatId,
@@ -2354,12 +2355,11 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                     run_id: id.clone(),
                 })
             };
-            let delete = || {
+            let delete = |expected: Vec<ChatId>| {
                 intent(WorkflowDeleteRunRequest {
                     request_id: "delete".into(),
                     run_id: id.clone(),
-                    delete_child_chats: false,
-                    expected_child_chat_ids: None,
+                    expected_child_chat_ids: expected,
                 })
             };
             assert!(
@@ -2368,7 +2368,12 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                     .await
                     .is_err()
             );
-            assert!(service.delete_run(&request, delete()).await.is_err());
+            assert!(
+                service
+                    .delete_run(&request, delete(Vec::new()))
+                    .await
+                    .is_err()
+            );
             let child = ChatId::parse_str("1783725900000123").unwrap();
             let contacted = ChatId::parse_str("1783725900000456").unwrap();
             let reservation = service
@@ -2402,8 +2407,7 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                     intent(WorkflowDeleteRunRequest {
                         request_id: "unavailable".into(),
                         run_id: id.clone(),
-                        delete_child_chats: true,
-                        expected_child_chat_ids: Some(vec![child.clone()]),
+                        expected_child_chat_ids: vec![child.clone()],
                     }),
                 )
                 .await
@@ -2461,12 +2465,21 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                 .unwrap();
             service.archive(&request, command("archive")).await.unwrap();
             assert!(!service.settings.is_archived(&child));
-            service.delete_run(&request, delete()).await.unwrap();
+            for expected in [Vec::new(), vec![child.clone()]] {
+                let error = service
+                    .delete_run(&request, delete(expected))
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_CONFLICT);
+            }
             assert!(service.registry.has_chat(&child));
             assert!(service.registry.has_chat(&contacted));
-            assert!(service.registry.snapshot().workflow_parents.is_empty());
-            assert!(!service.registry.has_entry(&id));
-            assert!(sidebar(service, &request).await.unwrap().is_empty());
+            assert_eq!(
+                service.registry.snapshot().workflow_parents[&child],
+                ChatId::parse_str(&id).unwrap()
+            );
+            assert!(service.registry.has_entry(&id));
+            assert_eq!(sidebar(service, &request).await.unwrap().len(), 1);
             harness.close().await;
         })
         .await;
@@ -2544,8 +2557,7 @@ async fn deletion_refresh_follows_registry_detach() {
                     intent(WorkflowDeleteRunRequest {
                         request_id: "delete-detach-refresh".into(),
                         run_id: run.run_id.clone(),
-                        delete_child_chats: false,
-                        expected_child_chat_ids: None,
+                        expected_child_chat_ids: Vec::new(),
                     }),
                 )
                 .await
@@ -2615,6 +2627,128 @@ async fn publication_rejects_invalid_input_keys_and_preserves_unused_defaults() 
             assert_eq!(
                 stored.bundle.run_defaults.unwrap().input_defaults["_former_reviewer2"]["model"],
                 "native"
+            );
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn renames_active_and_archived_runs_without_touching_launch_or_definition() {
+    LocalSet::new()
+        .run_until(async {
+            let harness = Harness::open().await;
+            let service = &harness.service;
+            let request = browser();
+            let preview = service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = service
+                .start(
+                    &request,
+                    intent(start_request("start-rename", 2, &preview.preview_digest)),
+                )
+                .await
+                .unwrap();
+            let run_id = run.run_id.clone();
+            let before = service
+                .run_detail(&request, run_id.clone(), None)
+                .await
+                .unwrap();
+            let rename = |request_id: &str, name: &str| {
+                intent(WorkflowRenameRunRequest {
+                    request_id: request_id.into(),
+                    run_id: run_id.clone(),
+                    name: name.into(),
+                })
+            };
+            let too_long = "é".repeat(257);
+            for invalid in ["", "   ", too_long.as_str()] {
+                let error = service
+                    .rename_run(&request, rename("bad-name", invalid))
+                    .await
+                    .unwrap_err();
+                assert_eq!(code(error.as_ref()), ErrorCode::WORKFLOW_VALIDATION_FAILED);
+            }
+            assert_eq!(service.run_view(&run_id).await.unwrap().name, run.name);
+
+            let active = service
+                .rename_run(&request, rename("rename-active", "Active renamed"))
+                .await
+                .unwrap();
+            assert_eq!(active.name, "Active renamed");
+            assert!(!active.archived);
+            let detail = service
+                .run_detail(&request, run_id.clone(), None)
+                .await
+                .unwrap();
+            assert_eq!(detail.run.name, "Active renamed");
+            assert_eq!(detail.inputs, before.inputs);
+            assert_eq!(detail.launch_target, before.launch_target);
+            assert_eq!(detail.run.bundle_digest, before.run.bundle_digest);
+
+            let command = |request_id: &str| {
+                intent(WorkflowRunCommand {
+                    request_id: request_id.into(),
+                    run_id: run_id.clone(),
+                })
+            };
+            service
+                .stop(&request, command("stop-rename"))
+                .await
+                .unwrap();
+            service
+                .archive(&request, command("archive-rename"))
+                .await
+                .unwrap();
+
+            let archived = service
+                .rename_run(&request, rename("rename-archived", "Archived renamed"))
+                .await
+                .unwrap();
+            assert_eq!(archived.name, "Archived renamed");
+            assert!(archived.archived);
+            let runs = sidebar(service, &request).await.unwrap();
+            assert_eq!(runs.len(), 1);
+            assert_eq!(runs[0].name, "Archived renamed");
+            assert!(runs[0].is_archived);
+
+            let second = service
+                .rename_run(&request, rename("rename-second", "Second name"))
+                .await
+                .unwrap();
+            assert_eq!(second.name, "Second name");
+            let revision = service.journal.revision();
+            let replayed = service
+                .rename_run(&request, rename("rename-archived", "Archived renamed"))
+                .await
+                .unwrap();
+            assert_eq!(replayed.name, "Second name");
+            assert_eq!(service.journal.revision(), revision);
+
+            let conflict = service
+                .rename_run(&request, rename("rename-archived", "Different"))
+                .await
+                .unwrap_err();
+            assert_eq!(code(conflict.as_ref()), ErrorCode::IDEMPOTENCY_CONFLICT);
+            assert_eq!(
+                service
+                    .run_detail(&request, run_id.clone(), None)
+                    .await
+                    .unwrap()
+                    .run
+                    .name,
+                "Second name"
+            );
+            assert_eq!(
+                service
+                    .definition(&request, "example".into(), None)
+                    .await
+                    .unwrap()
+                    .definition
+                    .name,
+                "Example"
             );
             harness.close().await;
         })

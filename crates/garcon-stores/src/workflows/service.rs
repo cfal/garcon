@@ -26,11 +26,11 @@ use super::{
         DeleteDefinitionRequest, DeletedDefinition, ExtendBudgetRequest, IntakeClosed,
         JournalCommit, JournalPage, LinkedOperation, OpenedJournal, OperationAdded,
         OperationRecord, Page, PendingTimer, PublishRequest, PublishedRevision, Receipt, Receipted,
-        ReconcileRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter, RunPageRecord,
-        RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement, SidebarSnapshot,
-        SignalBatchRequest, SignalOutcome, SignalRequest, StartRunRequest, StartedRun, StopRequest,
-        StoppedRun, StoredBundle, TimerFireOutcome, TimerPage, WorkspaceClaimOutcome,
-        WorkspaceSettlementRequest,
+        ReconcileRequest, RenameRunRequest, RetryAdmitted, RetryRequest, RunDetail, RunFilter,
+        RunPageRecord, RunReferences, RunSummary, SettleOutcome, SettleRequest, Settlement,
+        SidebarSnapshot, SignalBatchRequest, SignalOutcome, SignalRequest, StartRunRequest,
+        StartedRun, StopRequest, StoppedRun, StoredBundle, TimerFireOutcome, TimerPage,
+        WorkspaceClaimOutcome, WorkspaceSettlementRequest,
     },
     runs, sidebar,
     store::{Changes, WorkflowCommit, WorkflowStore, WorkflowStoreOptions},
@@ -1045,6 +1045,22 @@ impl WorkflowJournal {
             runs::archive(db, changes, &request, children, now)
         })
         .await
+    }
+
+    pub async fn rename_run(
+        &self,
+        receipt: Receipt,
+        run_id: String,
+        name: String,
+    ) -> WorkflowResult<RunSummary> {
+        let request = RenameRunRequest {
+            receipt,
+            run_id: run_id.clone(),
+            name,
+        };
+        self.update_run(run_id, move |db, _, _| runs::rename_run(db, &request))
+            .await
+            .map(|acknowledged| acknowledged.run)
     }
 
     pub async fn extend_budget(

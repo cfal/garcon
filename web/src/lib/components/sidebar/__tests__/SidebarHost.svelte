@@ -128,6 +128,9 @@
 		onRenameSelectedChatRequested() {
 			return () => {};
 		},
+		onRenameRunRequested() {
+			return () => {};
+		},
 		onDeleteSelectedChatRequested() {
 			return () => {};
 		},

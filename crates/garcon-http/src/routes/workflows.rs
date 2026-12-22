@@ -9,9 +9,9 @@ use garcon_contract::{
         WorkflowDefinition, WorkflowDefinitionResponse, WorkflowDefinitionsResponse,
         WorkflowDeleteDefinitionRequest, WorkflowDeleteRunRequest, WorkflowExtendBudgetRequest,
         WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
-        WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
-        WorkflowRunDetail, WorkflowRunOriginKind, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
+        WorkflowPublishRequest, WorkflowRenameRunRequest, WorkflowRetryRequest, WorkflowRun,
+        WorkflowRunCommand, WorkflowRunDetail, WorkflowRunOriginKind, WorkflowRunResponse,
+        WorkflowRunsResponse, WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -190,6 +190,7 @@ bounded_payloads! {
     WorkflowAbandonRequest => |_body| [],
     WorkflowExtendBudgetRequest => |_body| [],
     WorkflowBudgetPreviewRequest => |_body| [],
+    WorkflowRenameRunRequest => |_body| [],
 }
 
 fn oversized_payload(body: &impl BoundedPayload) -> serde_json::Result<Option<PayloadTooLarge>> {
@@ -292,6 +293,11 @@ pub trait WorkflowRuns {
         request: &WorkflowRequest,
         intent: WorkflowIntent<WorkflowRunCommand>,
     ) -> ExecutorResult<WorkflowRun>;
+    async fn rename_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowRenameRunRequest>,
+    ) -> ExecutorResult<WorkflowRun>;
     async fn budget_preview(
         &self,
         request: &WorkflowRequest,
@@ -327,6 +333,7 @@ enum RunAction {
     Retry,
     Abandon,
     Archive,
+    RenameRun,
     DeleteDefinition,
     DeleteRun,
     BudgetPreview,
@@ -416,6 +423,7 @@ pub fn create_workflow_run_routes_with_error(
         ("/runs/delete", Method::POST, DeleteRun),
         ("/definitions/delete", Method::POST, DeleteDefinition),
         ("/runs/archive", Method::POST, Archive),
+        ("/runs/rename", Method::POST, RenameRun),
         ("/runs/budget-preview", Method::POST, BudgetPreview),
         ("/runs/extend-budget", Method::POST, ExtendBudget),
     ] {
@@ -699,6 +707,7 @@ async fn handle_run_action(
         DeleteRun => mutation!(delete_run, committed),
         DeleteDefinition => mutation!(delete_definition, committed),
         Archive => mutation!(archive, committed_run),
+        RenameRun => mutation!(rename_run, committed_run),
         BudgetPreview => {
             let body = transport.body(request).await?;
             let service = require_runs(runs.as_deref(), unavailable)?;

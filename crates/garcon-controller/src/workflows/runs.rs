@@ -12,10 +12,10 @@ use garcon_contract::{
         WorkflowDiagnostic, WorkflowExtendBudgetRequest, WorkflowFieldType, WorkflowItemRequest,
         WorkflowLaunchSource, WorkflowOperationKind, WorkflowPreviewRequest,
         WorkflowPreviewResponse, WorkflowProgram, WorkflowProjectSpec, WorkflowPublishRequest,
-        WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
-        WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity,
-        WorkflowStartRequest, WorkflowTarget, workflow_data_digest, workflow_decision_choice,
-        workflow_json_digest,
+        WorkflowRenameRunRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
+        WorkflowRunDetail, WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion,
+        WorkflowSeverity, WorkflowStartRequest, WorkflowTarget, validate_workflow_run_name,
+        workflow_data_digest, workflow_decision_choice, workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -1269,9 +1269,6 @@ impl WorkflowRuns for WorkflowRunService {
         intent: WorkflowIntent<garcon_contract::workflows::WorkflowDeleteRunRequest>,
     ) -> ExecutorResult<()> {
         let body = intent.body;
-        if body.delete_child_chats != body.expected_child_chat_ids.is_some() {
-            return Err(invalid("Confirm the exact owned chats when deleting a branch.").into());
-        }
         self.delete_history(
             &body.run_id,
             body.expected_child_chat_ids,
@@ -1345,6 +1342,25 @@ impl WorkflowRuns for WorkflowRunService {
             Ok(run_view(&archived.run))
         })
         .await
+    }
+
+    async fn rename_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowRenameRunRequest>,
+    ) -> ExecutorResult<WorkflowRun> {
+        let WorkflowIntent { body, digest, .. } = intent;
+        validate_workflow_run_name(&body.name).map_err(invalid)?;
+        let renamed = self
+            .journal
+            .rename_run(
+                receipt(request, &body.request_id, digest),
+                body.run_id,
+                body.name,
+            )
+            .await
+            .map_err(store_error)?;
+        Ok(run_view(&renamed))
     }
 
     async fn budget_preview(

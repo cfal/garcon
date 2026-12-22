@@ -25,17 +25,37 @@ export function persistedAgentSessionId(directories: IntegrationDirectories, cha
   });
 }
 
-export function relocatedClaudeProfile(serverEnvironment: Record<string, string>) {
+export function relocatedClaudeProfile(
+  serverEnvironment: Record<string, string>,
+  options?: { failForksWithoutMarker?: boolean },
+) {
   let directory = '';
   let flagsLog = '';
+  let forkMarker = '';
   return {
     get directory(): string {
       return directory;
     },
+    get forkMarker(): string {
+      return forkMarker;
+    },
     async install(home: string): Promise<void> {
       directory = join(home, 'claude-relocated-profile');
       flagsLog = join(home, 'claude-relocated-profile.launches.log');
+      forkMarker = join(home, 'claude-fork-retry.marker');
       const wrapper = join(home, 'claude-relocated-profile-wrapper');
+      const forkGate = options?.failForksWithoutMarker
+        ? [
+            'case " $flags " in',
+            '  *" --fork-session "*)',
+            `    if [ ! -f ${shellQuote(forkMarker)} ]; then`,
+            "      printf '%s\\n' 'synthetic fork CLI startup failure' >&2",
+            '      exit 23',
+            '    fi',
+            '    ;;',
+            'esac',
+          ]
+        : [];
       await mkdir(directory, { recursive: true });
       await writeFile(wrapper, [
         '#!/bin/sh',
@@ -47,6 +67,7 @@ export function relocatedClaudeProfile(serverEnvironment: Record<string, string>
         '  esac',
         'done',
         `[ -n "$flags" ] && printf '%s\\n' "\${flags# }" >> ${shellQuote(flagsLog)}`,
+        ...forkGate,
         `exec ${shellQuote(CLAUDE_BINARY)} "$@"`,
         '',
       ].join('\n'), { mode: 0o700 });

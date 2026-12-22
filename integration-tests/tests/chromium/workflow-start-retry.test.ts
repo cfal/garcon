@@ -1,11 +1,11 @@
 import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { test } from 'bun:test';
-import { realpath } from 'node:fs/promises';
-import { sep } from 'node:path';
+import { mkdir, realpath, rename, symlink } from 'node:fs/promises';
+import { join, sep } from 'node:path';
 import { expect, type Locator, type Page, type Request, type Route } from 'playwright/test';
 import type {
   WorkflowDefinition, WorkflowDefinitionResponse, WorkflowLaunchSource,
-  WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRunResponse, WorkflowRunsResponse,
+  WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowPublishRequest, WorkflowRunResponse, WorkflowRunsResponse,
   WorkflowStartRequest,
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
@@ -132,6 +132,79 @@ test('a saved workflow can run directly without an Automation switch', async () 
       .toHaveAttribute('data-workflow-run-status', 'completed');
   });
 }, 120_000);
+
+test('a Run refused because its approved folder moved fetches one fresh preview and waits for a new click', async () => {
+  const starts: WorkflowStartRequest[] = [];
+  const previews: WorkflowPreviewRequest[] = [];
+  await withChromiumFixture('workflow-start-preview-changed', async ({ page, integration, withExpectedConsoleErrors }, phase) => {
+    const definition = await setup(page, integration);
+    const project = integration.executionDirs.project;
+    const [approved, replacement] = await Promise.all(['approved', 'replacement'].map(async (name) => {
+      await mkdir(join(project, name));
+      return realpath(join(project, name));
+    }));
+    const link = join(project, 'approved-link');
+    const repointed = join(project, 'repointed-link');
+    await symlink(approved, link, 'junction');
+    page.on('request', (request) => {
+      if (isPost(request, '/runs')) starts.push(request.postDataJSON());
+      if (isPost(request, '/preview')) previews.push(request.postDataJSON());
+    });
+    const launch = await openSavedLaunch(page, definition.definitionId);
+    const published = { definitionId: definition.definitionId, revision: definition.revision };
+    const reviewed = await preview(launch, link, approved, { published });
+    const previewsBefore = previews.length;
+    expect((await runs(integration)).runs).toEqual([]);
+
+    phase('repointing the approved folder without changing the launch request');
+    await symlink(replacement, repointed, 'junction');
+    await rename(repointed, link);
+    expect(await realpath(link)).toBe(replacement);
+    const refreshed = page.waitForResponse((reply) => isPost(reply.request(), '/preview'));
+    const start = launch.locator('[data-workflow-start]');
+    await withExpectedConsoleErrors([/Failed to load resource: the server responded with a status of 409 .*/], async () => {
+      const [refused] = await Promise.all([
+        page.waitForResponse((reply) => isPost(reply.request(), '/runs')),
+        start.click(),
+      ]);
+      expect(refused.status()).toBe(409);
+      expect(await refused.json()).toMatchObject({ errorCode: 'WORKFLOW_PREVIEW_CHANGED' });
+      await expect(start).toBeEnabled();
+    });
+    const reply = await withTimeout(refreshed, 20_000, () => 'The refused Run did not fetch a fresh preview');
+    expect(reply.ok(), await reply.text()).toBe(true);
+    const fresh: WorkflowPreviewResponse = await reply.json();
+    expect(fresh.previewDigest).not.toBe(reviewed.previewDigest);
+    expect(fresh.actions).toMatchObject([{ actionId: 'declared_command', kind: 'shell', projectPath: replacement }]);
+    await expect(launch.locator('[data-workflow-preview-summary]')).toBeVisible();
+    await expect(start).toBeEnabled();
+    await expect(launch.getByText('Review the new preview', { exact: false })).toBeVisible();
+    expect(starts).toEqual([expect.objectContaining({
+      previewDigest: reviewed.previewDigest, target: expect.objectContaining({ projectPath: link }),
+    })]);
+    expect(previews.slice(previewsBefore)).toEqual([previews[previewsBefore - 1]]);
+    expect((await runs(integration)).runs).toEqual([]);
+
+    phase('clicking Run again on the fresh preview');
+    const [accepted] = await Promise.all([
+      page.waitForResponse((reply) => isPost(reply.request(), '/runs')),
+      start.click(),
+    ]);
+    expect(accepted.ok(), await accepted.text()).toBe(true);
+    expect(accepted.request().postDataJSON()).toMatchObject({ previewDigest: fresh.previewDigest, confirmBypass: false });
+    const { run }: WorkflowRunResponse = await accepted.json();
+    expect(starts).toHaveLength(2);
+    expect(previews).toHaveLength(previewsBefore + 1);
+    await expect(launch).toHaveCount(0);
+    expect((await runs(integration)).runs.map((entry) => entry.runId)).toEqual([run.runId]);
+    const detail = await waitForRunDetail(integration, run.runId, (value) => value.run.status !== 'running');
+    expect(detail).toMatchObject({
+      run: { status: 'completed', published }, launchTarget: { projectPath: link }, result: RESULT,
+    });
+    await expect(runSurface(page, `workflow-run:${run.runId}`).locator('[data-workflow-run-status]'))
+      .toHaveAttribute('data-workflow-run-status', 'completed');
+  });
+}, 180_000);
 
 test('saved Start replays the original request after its committed reply is lost, the folder spelling changes and the head advances', async () => {
   const attempts: WorkflowStartRequest[] = [];

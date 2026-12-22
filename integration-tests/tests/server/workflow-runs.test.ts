@@ -12,18 +12,10 @@ import { saveWorkflowSource, sidebarRun, singleFileWorkflowBundle as bundle, wai
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
+import { WORKFLOW_REVIEW_STARTER, WORKFLOW_SCENARIO_PRESETS } from '../../../web/src/lib/workflows/simulation/workflow-presets.js';
 
 const base = '/api/v1/workflows';
-const review = bundle(`async def run(wf, inputs):
-    draft = await wf.start_chat_blocking("Draft.", name="write")
-    while True:
-        verdict = await wf.ask("Review.", choices=[
-            {"id": "accept"}, {"id": "revise", "fields": {"feedback": "text"}}
-        ], name="review", data={"draft": draft["text"]})
-        if verdict["choice"] == "accept":
-            return draft["text"]
-        draft = await wf.fork(draft["checkpoint"], "Revise.", name="fix", data={"feedback": verdict["feedback"]})
-workflow(name="Synthetic review", run=run)`);
+const review = bundle(WORKFLOW_REVIEW_STARTER);
 
 const fixtureFor = (actionId: string, occurrence: number, observation: WorkflowFixture['observation']): WorkflowFixture =>
   ({ actionId, occurrence, branchPath: [], observation });
@@ -84,28 +76,56 @@ test('scenario forks use exact prior completions and never create chats or live 
     const source = { draftRevision: 9, bundle: review };
     const valid = await fixture.client.post<WorkflowValidateResponse>(`${base}/validate`, source);
     expect(valid.program?.actions.map(a => a.id).sort()).toEqual(['fix', 'review', 'write']);
-    const scenario = [
-      fixtureFor('write', 1, { agent: { text: 'First' } }),
-      fixtureFor('review', 1, { decision: { choice: 'revise', fields: { feedback: 'Second' } } }),
-      fixtureFor('fix', 1, { agent: { text: 'Second' } }),
-      fixtureFor('review', 2, { decision: { choice: 'revise', fields: { feedback: 'Third' } } }),
-      fixtureFor('fix', 2, { agent: { text: 'Third' } }),
-    ];
-    const request: WorkflowSimulateRequest = { ...source, inputs: {}, limits: { maxOperations: 16 }, scenario };
     const simulate = (r: WorkflowSimulateRequest) => fixture.client.post<WorkflowSimulateResponse>(`${base}/simulate`, r);
-    const partial = await simulate(request);
-    expect(partial).toMatchObject({ kind: 'simulation', bundleDigest: valid.bundleDigest, status: 'awaiting-fixture',
-      pending: [{ actionId: 'review', occurrence: 3, branchPath: [] }] });
-    const complete = { ...request, scenario: [...scenario, fixtureFor('review', 3, { decision: { choice: 'accept', fields: {} } })] };
-    const trace = await simulate(complete);
-    expect(trace).toMatchObject({ result: 'Third', pending: [], status: 'completed', unusedFixtures: [], truncated: false });
+    const immediate = WORKFLOW_SCENARIO_PRESETS.find(preset => preset.id === 'approve-immediately');
+    const twice = WORKFLOW_SCENARIO_PRESETS.find(preset => preset.id === 'request-changes-twice');
+    if (!immediate || !twice) throw new Error('Missing shipped workflow scenario presets');
+
+    const firstTrace = await simulate({
+      ...source, inputs: { ...immediate.inputs }, limits: { maxOperations: 16 }, scenario: [...immediate.fixtures],
+    });
+    expect(firstTrace).toMatchObject({
+      kind: 'simulation', bundleDigest: valid.bundleDigest, status: 'completed', pending: [], unusedFixtures: [],
+      truncated: false, result: expect.objectContaining({ text: 'Synthetic draft A' }),
+    });
+    expect(firstTrace.trace.map(op => op.actionId)).toEqual(['write', 'review']);
+    expect(firstTrace.trace.every(op => op.forkFrom === undefined)).toBe(true);
+    expect(firstTrace.trace.flatMap(op => op.attempts).every(attempt => attempt.chatId === undefined)).toBe(true);
+    expect(await simulate({ ...source, inputs: { ...immediate.inputs }, limits: { maxOperations: 16 }, scenario: [...immediate.fixtures] }))
+      .toEqual(firstTrace);
+    expect(await simulate({
+      ...source, inputs: { ...immediate.inputs }, limits: { maxOperations: 16 }, scenario: [...immediate.fixtures.slice(0, 1)],
+    })).toMatchObject({ status: 'awaiting-fixture', pending: [{ actionId: 'review', occurrence: 1, branchPath: [] }] });
+
+    const scenario: WorkflowFixture[] = [...twice.fixtures];
+    const request: WorkflowSimulateRequest = {
+      ...source, inputs: { ...twice.inputs }, limits: { maxOperations: 16 }, scenario,
+    };
+    const trace = await simulate(request);
+    expect(trace).toMatchObject({
+      kind: 'simulation', bundleDigest: valid.bundleDigest, status: 'completed', pending: [], unusedFixtures: [],
+      truncated: false, result: expect.objectContaining({ text: 'Synthetic draft C' }),
+    });
+    expect(trace.trace.map(op => op.actionId)).toEqual(['write', 'review', 'fix', 'review', 'fix', 'review']);
     const [draft, , second, , third] = trace.trace;
     expect(second.forkFrom).toBe(draft.id);
     expect(third.forkFrom).toBe(second.id);
     expect(third.id).not.toBe(second.id);
     expect(trace.trace.flatMap(op => op.attempts).every(attempt => attempt.chatId === undefined)).toBe(true);
-    expect(await simulate(complete)).toEqual(trace);
+    expect(await simulate(request)).toEqual(trace);
+
+    const partial = await simulate({ ...request, scenario: scenario.slice(0, -1) });
+    expect(partial).toMatchObject({ kind: 'simulation', bundleDigest: valid.bundleDigest, status: 'awaiting-fixture',
+      pending: [{ actionId: 'review', occurrence: 3, branchPath: [] }] });
+    expect(partial.trace.filter(op => op.status === 'completed')).toHaveLength(5);
     expect((await simulate({ ...request, limits: { maxOperations: 2 } })).status).toBe('budget-limited');
+
+    expect(await rejectionOf(fixture.client.post<WorkflowSimulateResponse>(`${base}/simulate`, {
+      ...request,
+      scenario: [{ actionId: 'write', occurrence: 1, branchPath: [],
+        observation: { agent: { text: 'Synthetic draft A', checkpoint: 'forged-checkpoint' } } }],
+    }))).toMatchObject({ status: 400, body: { errorCode: 'WORKFLOW_VALIDATION_FAILED' } });
+
     const liveAfter = await fixture.client.get<WorkflowRunsResponse>(`${base}/runs`);
     expect(liveAfter.runs).toEqual(liveBefore.runs);
     expect((await fixture.client.listChats()).sessions.map(s => s.id)).toEqual(sessions.map(s => s.id));
@@ -286,11 +306,12 @@ workflow(name="Inspect data", inputs={"label": "text"}, run=run)`);
     });
     const ownedChatIds = (await sidebarRun(fixture.client, run.runId)).ownedChatIds;
     expect(ownedChatIds).toEqual([attempt.chatId]);
-    await fixture.client.post(base + '/runs/delete', {
-      runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: ownedChatIds,
-    });
+    const deletion = { runId: run.runId, requestId: crypto.randomUUID(), expectedChildChatIds: ownedChatIds };
+    await fixture.client.post(base + '/runs/delete', deletion);
     expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).not.toContain(attempt.chatId);
     expect((await fixture.client.get<WorkflowRunsResponse>(base + '/runs')).runs).toEqual([]);
+    await fixture.client.post(base + '/runs/delete', deletion);
+    expect((await fixture.client.listChats()).sessions).toEqual([]);
     expect(JSON.parse(await readFile(join(fixture.executionDirs.project, 'workflow-output.json'), 'utf8'))).toEqual({ label });
     if (fixture.executionDirs.project !== fixture.dirs.project) {
       expect(await Bun.file(join(fixture.dirs.project, 'workflow-output.json')).exists()).toBe(false);

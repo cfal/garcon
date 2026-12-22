@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { fitComposerStatusBar } from '../composer-status-bar-layout';
 
-const idle = { path: true, branch: true, tasks: true, agents: true, commit: true, stop: false };
+const idle = { path: true, branch: true, tasks: true, agents: true, workflow: false, commit: true, stop: false };
 const processing = { ...idle, path: false, branch: false, stop: true };
 const measure = (width: number, visible = idle) =>
 	fitComposerStatusBar({
@@ -70,5 +70,46 @@ describe('quick tray layout', () => {
 	it('never replaces a single foldable action with a menu', () => {
 		expect(measure(96, { ...processing, agents: false }).folded.size).toBe(0);
 		expect([...measure(100, { ...idle, branch: false, commit: false }).folded]).toEqual(['path', 'agents']);
+	});
+
+	it.each([
+		[232, []],
+		[231.99, ['path', 'branch']],
+		[192, ['path', 'branch']],
+		[191.99, ['path', 'branch', 'commit']],
+		[152, ['path', 'branch', 'commit']],
+		[151.99, ['path', 'branch', 'commit', 'workflow']],
+		[112, ['path', 'branch', 'commit', 'workflow']],
+		[111.99, ['path', 'branch', 'commit', 'workflow', 'agents']],
+	] as const)('places the workflow button with delegated actions at %spx', (width, folded) => {
+		const layout = measure(width, { ...idle, workflow: true });
+		expect([...layout.folded]).toEqual(folded);
+	});
+
+	it('keeps agents inline when both agents and workflow fit as two compact icons', () => {
+		const visible = {
+			...idle,
+			path: false,
+			branch: false,
+			commit: false,
+			tasks: false,
+			workflow: true,
+		};
+		expect(measure(72, visible).folded.size).toBe(0);
+		expect(measure(71.99, visible).folded.has('workflow')).toBe(true);
+	});
+
+	it('does not open an overflow menu for a lone workflow icon', () => {
+		const visible = {
+			...idle,
+			path: false,
+			branch: false,
+			commit: false,
+			agents: false,
+			tasks: false,
+			workflow: true,
+			stop: false,
+		};
+		expect(measure(32, visible).folded.size).toBe(0);
 	});
 });

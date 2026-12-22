@@ -30,13 +30,26 @@
 	setNotifications(new NotificationsStore());
 
 	let pending = $state.raw<Confirmation | null>(null);
+	let itemEl = $state<HTMLDivElement | null>(null);
 	setRunConfirmation((request) => {
 		if (!pending) pending = request;
 	});
 </script>
 
-<div class="group relative flex h-full items-center" style="width:360px;height:76px;">
-	<SidebarRunMenu {row} {isMobile} hasAdditionalLines={false} {controls} {onMoveUp} {onMoveDown} />
+<div
+	class="group relative flex h-full items-center"
+	style="width:360px;height:76px;"
+	bind:this={itemEl}
+>
+	<SidebarRunMenu
+		{row}
+		{isMobile}
+		hasAdditionalLines={false}
+		{controls}
+		{itemEl}
+		{onMoveUp}
+		{onMoveDown}
+	/>
 </div>
 
 {#if pending}

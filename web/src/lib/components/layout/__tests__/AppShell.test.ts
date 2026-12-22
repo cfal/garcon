@@ -1459,12 +1459,10 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('opens a workflow run surface from sidebar controls', async () => {
 		const workspace = installContext();
-		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		render(AppShell);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
 
-		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
 		await waitFor(() =>
 			expect(workspace.openedWorkflowSurfaces).toEqual([
 				{ surface: workflowRunSurface('run-a'), windowId: undefined },
@@ -1474,12 +1472,10 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('opens a workflow run from the search dialog callback', async () => {
 		const workspace = installContext();
-		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		render(AppShell);
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Workflow search result' }));
 
-		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
 		await waitFor(() =>
 			expect(workspace.openedWorkflowSurfaces).toEqual([
 				{ surface: workflowRunSurface('run-a'), windowId: undefined },
@@ -1531,7 +1527,7 @@ describe('AppShell responsive workspace binding', () => {
 
 	it('closes the mobile drawer before opening a workflow run', async () => {
 		const workspace = installContext();
-		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
+		const openWorkflowSurface = vi.spyOn(workspace, 'openWorkflowSurface');
 		const appShell = testContext.current!.appShell as AppShellStore;
 		appShell.sidebarOpen = true;
 		setViewportWidth(390, false);
@@ -1541,9 +1537,15 @@ describe('AppShell responsive workspace binding', () => {
 
 		await fireEvent.click(screen.getByRole('button', { name: 'Open run run-a' }));
 
-		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
+		await waitFor(() => expect(openWorkflowSurface).toHaveBeenCalledTimes(1));
+		expect(openWorkflowSurface).toHaveBeenCalledWith(workflowRunSurface('run-a'));
 		expect(appShell.setSidebarOpen).toHaveBeenCalledWith(false);
-		await waitFor(() => expect(workspace.openedWorkflowSurfaces).toHaveLength(1));
+		expect(appShell.sidebarOpen).toBe(false);
+		const closeOrder = vi.mocked(appShell.setSidebarOpen).mock.invocationCallOrder;
+		expect(Math.max(...closeOrder)).toBeLessThan(openWorkflowSurface.mock.invocationCallOrder[0]);
+		expect(workspace.openedWorkflowSurfaces).toEqual([
+			{ surface: workflowRunSurface('run-a'), windowId: undefined },
+		]);
 	});
 
 	it('ignores a workflow run open when the owner epoch changes during the mobile close', async () => {
@@ -1561,7 +1563,6 @@ describe('AppShell responsive workspace binding', () => {
 		await tick();
 		await Promise.resolve();
 
-		expect(workflows.openRunCalls).toEqual([]);
 		expect(workspace.openedWorkflowSurfaces).toHaveLength(0);
 	});
 

@@ -29,6 +29,7 @@ import type { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-boar
 import { chatBoardApi } from '$lib/api/chat-boards.js';
 import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
+import type { WorkflowRunStatus } from '$shared/workflow-types';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
@@ -555,7 +556,11 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
 		getRouteIdentity: deps.getRouteIdentity,
 	});
-	let runSurfacesAtFetchStart: { generation: number; runIds: readonly string[] } | null = null;
+	let runsAtFetchStart: {
+		generation: number;
+		open: readonly string[];
+		retainedDecisions: ReadonlySet<string>;
+	} | null = null;
 	const openRunIds = () =>
 		Object.values(layout.snapshot.surfaces).flatMap((surface) =>
 			surface.type === 'workflow-run' ? [surface.runId] : [],
@@ -566,15 +571,24 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		});
 	};
 	const stopRunSurfaceFetchStart = deps.chatSessions.onChatListFetchStart((generation) => {
-		runSurfacesAtFetchStart = { generation, runIds: openRunIds() };
+		runsAtFetchStart = {
+			generation,
+			open: openRunIds(),
+			retainedDecisions: workflows.retainedDecisionRunIds(),
+		};
 	});
 	const stopRunSurfaceRefresh = deps.chatSessions.onChatListRefresh((generation) => {
-		if (runSurfacesAtFetchStart?.generation !== generation) return;
-		const openAtStart = runSurfacesAtFetchStart.runIds;
-		runSurfacesAtFetchStart = null;
-		const currentRunIds = new Set(deps.chatSessions.workflowRuns.map((run) => run.runId));
+		if (runsAtFetchStart?.generation !== generation) return;
+		const { open: openAtStart, retainedDecisions } = runsAtFetchStart;
+		runsAtFetchStart = null;
+		if (openAtStart.length === 0 && retainedDecisions.size === 0) return;
+		const statuses = new Map<string, WorkflowRunStatus>();
+		for (const run of deps.chatSessions.workflowRuns) {
+			statuses.set(run.runId, run.status);
+		}
+		workflows.pruneRetainedDecisions(retainedDecisions, statuses);
 		for (const runId of openAtStart) {
-			if (!currentRunIds.has(runId)) closeRun(runId);
+			if (!statuses.has(runId)) closeRun(runId);
 		}
 	});
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);

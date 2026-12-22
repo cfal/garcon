@@ -53,7 +53,11 @@ export function sidebarChatIdsWithoutIdleDelegates(
 ): Set<string> {
 	const ids = new Set<string>();
 	for (const chat of chats) {
-		const alwaysListed = isTopLevel(chat.id) || chat.isProcessing || chat.id === selectedChatId;
+		const alwaysListed =
+			isTopLevel(chat.id) ||
+			chat.isProcessing ||
+			chat.activityStatus === 'pending-user-action' ||
+			chat.id === selectedChatId;
 		if (alwaysListed || shouldShowIdleDelegate(chat, visibility)) {
 			ids.add(chat.id);
 		}

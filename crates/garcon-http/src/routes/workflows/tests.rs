@@ -398,9 +398,8 @@ impl WorkflowRuns for Recorder {
         self.record(
             request,
             format!(
-                "delete_run:{}:{}:{}",
+                "delete_run:{}:{}",
                 body.run_id,
-                body.delete_child_chats,
                 json!(body.expected_child_chat_ids)
             ),
         )
@@ -428,6 +427,22 @@ impl WorkflowRuns for Recorder {
         let body = intent.body;
         self.record(request, format!("archive:{}", body.run_id))?;
         Ok(run(&body.run_id))
+    }
+
+    async fn rename_run(
+        &self,
+        request: &WorkflowRequest,
+        intent: WorkflowIntent<WorkflowRenameRunRequest>,
+    ) -> ExecutorResult<WorkflowRun> {
+        self.intents
+            .borrow_mut()
+            .push((intent.digest.clone(), intent.data_digest.clone()));
+        let body = intent.body;
+        self.record(request, format!("rename_run:{}:{}", body.run_id, body.name))?;
+        Ok(WorkflowRun {
+            name: body.name,
+            ..run(&body.run_id)
+        })
     }
 
     async fn budget_preview(
@@ -883,6 +898,7 @@ fn marks_only_durable_run_actions_as_workspace_mutations() {
             "POST /api/v1/workflows/runs/delete",
             "POST /api/v1/workflows/definitions/delete",
             "POST /api/v1/workflows/runs/archive",
+            "POST /api/v1/workflows/runs/rename",
             "POST /api/v1/workflows/runs/extend-budget",
         ]
     );
@@ -1110,7 +1126,6 @@ async fn large_branch_deletion_forwards_the_confirmed_membership_within_the_data
     let body = json!({
         "runId": "1783725900000123",
         "requestId": "00000000-0000-4000-8000-000000000001",
-        "deleteChildChats": true,
         "expectedChildChatIds": children,
     })
     .to_string();
@@ -1119,10 +1134,7 @@ async fn large_branch_deletion_forwards_the_confirmed_membership_within_the_data
     assert_eq!(status, StatusCode::OK, "{reply}");
     assert_eq!(
         *recorder.calls.borrow(),
-        [format!(
-            "delete_run:1783725900000123:true:{}",
-            json!(children)
-        )]
+        [format!("delete_run:1783725900000123:{}", json!(children))]
     );
 
     let oversized = " ".repeat(DATA_COMMAND_BODY.bytes + 1);
@@ -1133,25 +1145,25 @@ async fn large_branch_deletion_forwards_the_confirmed_membership_within_the_data
 }
 
 #[tokio::test]
-async fn deletion_requires_an_explicit_child_disposition() {
+async fn deletion_requires_the_complete_owned_set() {
     let recorder = Rc::new(Recorder::default());
     let routes = run_routes(recorder.clone());
     let path = "/api/v1/workflows/runs/delete";
     for body in [
         r#"{"runId":"1783725900000123","requestId":"delete"}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","expectedChildChatIds":null}"#,
         r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true}"#,
         r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":false,"expectedChildChatIds":[]}"#,
-        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":null}"#,
-        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":["bad"]}"#,
-        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":true,"expectedChildChatIds":["1700000000000001","1700000000000001"]}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","expectedChildChatIds":["bad"]}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","expectedChildChatIds":["1700000000000001","1700000000000001"]}"#,
     ] {
         let (status, _) = call(&routes, Method::POST, path, Some(body), browser()).await;
         assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
     }
     assert!(recorder.calls.borrow().is_empty());
     for body in [
-        r#"{"runId":"1783725900000123","requestId":"delete","deleteChildChats":false}"#,
-        r#"{"runId":"1783725900000123","requestId":"branch","deleteChildChats":true,"expectedChildChatIds":["1700000000000001","1700000000000002"]}"#,
+        r#"{"runId":"1783725900000123","requestId":"delete","expectedChildChatIds":[]}"#,
+        r#"{"runId":"1783725900000123","requestId":"branch","expectedChildChatIds":["1700000000000001","1700000000000002"]}"#,
     ] {
         let (status, reply) = call(&routes, Method::POST, path, Some(body), browser()).await;
         assert_eq!(status, StatusCode::OK);
@@ -1178,9 +1190,88 @@ async fn deletion_requires_an_explicit_child_disposition() {
     assert_eq!(
         *recorder.calls.borrow(),
         [
-            "delete_run:1783725900000123:false:null",
-            r#"delete_run:1783725900000123:true:["1700000000000001","1700000000000002"]"#,
+            r#"delete_run:1783725900000123:[]"#,
+            r#"delete_run:1783725900000123:["1700000000000001","1700000000000002"]"#,
             "delete_definition:example:2:delete"
         ]
     );
+}
+
+#[tokio::test]
+async fn renames_a_run_for_a_browser_and_refuses_bad_bodies_and_non_browsers() {
+    let recorder = Rc::new(Recorder::default());
+    let routes = run_routes(recorder.clone());
+    let path = "/api/v1/workflows/runs/rename";
+    assert!(!routes.get(path).unwrap().contains_key(&Method::GET));
+
+    let (status, reply) = call(
+        &routes,
+        Method::POST,
+        path,
+        Some(r#"{"requestId":"rename-1","runId":"run-r","name":"Renamed run"}"#),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{reply}");
+    assert_eq!(reply["run"]["runId"], "run-r");
+    assert_eq!(reply["run"]["name"], "Renamed run");
+    assert!(reply.get("runId").is_none());
+    assert_eq!(*recorder.calls.borrow(), ["rename_run:run-r:Renamed run"]);
+    assert_eq!(
+        *recorder.principals.borrow(),
+        [WorkflowPrincipal::LocalBrowser]
+    );
+    {
+        let intents = recorder.intents.borrow();
+        assert!(intents[0].0.starts_with("sha256:"));
+        assert_eq!(intents[0].1, None);
+    }
+
+    for body in [
+        r#"{}"#.to_owned(),
+        r#"{"runId":"run-r","name":"ok"}"#.to_owned(),
+        r#"{"requestId":"r","name":"ok"}"#.to_owned(),
+        r#"{"requestId":"r","runId":"run-r"}"#.to_owned(),
+        r#"{"requestId":"r","runId":"run-r","name":"ok","title":"extra"}"#.to_owned(),
+        r#"{"requestId":"r","runId":"run-r","name":""}"#.to_owned(),
+        r#"{"requestId":"r","runId":"run-r","name":" \t "}"#.to_owned(),
+        json!({"requestId":"r","runId":"run-r","name":"é".repeat(257)}).to_string(),
+        json!({"requestId":"r","runId":"run-r","name":"x".repeat(513)}).to_string(),
+        r#"{"requestId":"r","runId":"run-r","name":42}"#.to_owned(),
+        r#"{"requestId":null,"runId":"run-r","name":"ok"}"#.to_owned(),
+        r#"{"requestId":"r","runId":42,"name":"ok"}"#.to_owned(),
+    ] {
+        let (status, reply) = call(&routes, Method::POST, path, Some(&body), browser()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body} {reply}");
+        assert_eq!(reply["errorCode"], "WORKFLOW_VALIDATION_FAILED", "{body}");
+    }
+    let (status, reply) = call(&routes, Method::POST, path, Some("{"), browser()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+    assert_eq!(recorder.calls.borrow().len(), 1);
+
+    for context in [
+        HttpRouteContext::private_cli(None),
+        HttpRouteContext::delegated("executor-a".into(), || Ok(())),
+        HttpRouteContext::new(None, peer()),
+        HttpRouteContext::new(
+            Some(ServerPrincipal::Executor {
+                key: "executor-a".into(),
+                executor_id: "executor-a".into(),
+            }),
+            peer(),
+        ),
+    ] {
+        let (status, reply) = call(
+            &routes,
+            Method::POST,
+            path,
+            Some(r#"{"requestId":"r","runId":"run-r","name":"denied"}"#),
+            context,
+        )
+        .await;
+        assert_eq!(status, StatusCode::FORBIDDEN);
+        assert_eq!(reply["errorCode"], "WORKFLOW_BROWSER_REQUIRED");
+    }
+    assert_eq!(recorder.calls.borrow().len(), 1);
 }

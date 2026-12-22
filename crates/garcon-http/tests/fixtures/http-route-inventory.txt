@@ -242,6 +242,7 @@ POST /api/v1/workflows/runs/delete
 POST /api/v1/workflows/runs/extend-budget
 POST /api/v1/workflows/runs/items
 POST /api/v1/workflows/runs/operations
+POST /api/v1/workflows/runs/rename
 POST /api/v1/workflows/runs/retry
 POST /api/v1/workflows/runs/stop
 POST /api/v1/workflows/simulate

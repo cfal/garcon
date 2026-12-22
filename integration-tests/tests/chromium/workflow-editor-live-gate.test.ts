@@ -2,14 +2,16 @@ import { realpath } from 'node:fs/promises';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import { isWorkflowModelSpec, WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect as bunExpect, test } from 'bun:test';
-import { expect, type Locator, type Page } from 'playwright/test';
-import type { WorkflowDefinition, WorkflowDefinitionResponse, WorkflowModelSpec, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
+import { expect, type Locator, type Page, type Response } from 'playwright/test';
+import type { WorkflowDecideRequest, WorkflowDefinition, WorkflowDefinitionResponse, WorkflowModelSpec, WorkflowRunDetail, WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateResponse, WorkflowStartRequest } from '../../../contract/workflow-types.js';
+import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { withTimeout } from '../../support/deferred.js';
+import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { importAndLaunchRemoteWorkflow, remoteWorkflowBrowserOptions } from '../../support/workflow-browser-scenarios.js';
-import { chooseWorkflowModel, configureLaunch, editorSurface, openLaunchDefaults, openLiveRunById, openNewWorkflow, openWorkflowLibrary, refreshLaunchPreview, runSurface, saveAndRun, savedRow, selectLaunchExecutor, showSimulationPane } from '../../support/workflow-browser.js';
+import { chooseWorkflowModel, configureLaunch, editorSurface, liveActions, openLaunchDefaults, openLiveRunById, openNewWorkflow, openWorkflowLibrary, recordLiveDecision, refreshLaunchPreview, runSurface, saveAndRun, savedRow, selectLaunchExecutor, showSimulationPane } from '../../support/workflow-browser.js';
 
 const CHOICE_SOURCE = `async def run(wf, inputs):
     return (await wf.ask("Continue?", name="choose", choices=[{"id": "yes"}, {"id": "no"}]))["choice"]
@@ -63,6 +65,18 @@ async function answerPendingChoice(surface: Locator, choice: string): Promise<vo
   const pending = surface.locator('[data-workflow-pending] [data-workflow-fixture-form]').first();
   await pending.getByRole('radio', { name: choice, exact: true }).check();
   await pending.getByRole('button', { name: 'Add response and continue', exact: true }).click();
+}
+
+function isDecision(response: Response): boolean {
+  return response.request().method() === 'POST'
+    && new URL(response.url()).pathname === '/api/v1/workflows/runs/decide';
+}
+
+async function showLiveActions(surface: Locator, operationId: string): Promise<Locator> {
+  const actions = liveActions(surface, operationId);
+  if (!await actions.isVisible()) await surface.locator(`[data-workflow-decision="${operationId}"]`).click();
+  await expect(actions).toBeVisible();
+  return actions;
 }
 
 async function nodeIds(scope: Locator): Promise<string[]> {
@@ -223,6 +237,81 @@ test('Run on an unsaved draft saves a linked workflow and launches the saved sel
     await expect(page.locator(`[data-sidebar-workflow-run="${listed[0].runId}"]`)).toBeVisible();
     assertNoBrowserErrors();
   });
+}, 180_000);
+
+test('the starter takes typed feedback through a native fork to an approved result from the browser', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withChromiumFixture('workflow-starter-revision-loop', async ({ page, integration, assertNoBrowserErrors }) => {
+      const { client, executionDirs } = integration;
+      const [firstDraft, revisedDraft] = ['DRAFT_FIRST', 'DRAFT_REVISED'];
+      const feedback = 'Synthetic edits for the first draft';
+      const runs = () => client.get<WorkflowRunsResponse>('/api/v1/workflows/runs');
+      bunExpect((await runs()).runs).toHaveLength(0);
+      await openWorkspace(page, integration.garcon.baseUrl);
+      const draft = editorSurface(page, await openNewWorkflow(page));
+      await expect(draft.locator('[data-workflow-validation-status]')).toHaveText('No problems');
+      const launch = await saveAndRun(draft, 'Synthetic starter review');
+      await launch.getByRole('textbox', { name: /^topic\b/ }).fill('Synthetic release topic');
+      await configureLaunch(launch, {
+        executorId: client.executorId, projectPath: executionDirs.project, agentId: 'claude',
+      });
+      environment.model.scriptTurn([claudeText(firstDraft)]);
+      await startSavedRun(launch, 'Run');
+      const [{ runId }] = (await runs()).runs;
+      const surface = runSurface(page, `workflow-run:${runId}`);
+      const question = (occurrence: number) => waitForRunDetail(integration, runId, (value) =>
+        value.pending.some((item) => item.actionId === 'review' && item.occurrence === occurrence));
+
+      const first = (await question(1)).pending[0]!;
+      bunExpect(first.prompt).toContain(firstDraft);
+      await expect(surface.locator('[data-workflow-run-status="awaiting-decision"]')).toBeVisible();
+      const review = await showLiveActions(surface, first.operationId);
+      await expect(review.getByRole('heading', { level: 4 }).filter({ hasText: firstDraft })).toBeVisible();
+
+      environment.model.scriptTurn([claudeText(revisedDraft)]);
+      await review.getByRole('radio', { name: 'changes_requested', exact: true }).check();
+      await review.getByRole('textbox', { name: 'feedback (text)', exact: true }).fill(feedback);
+      const [recorded] = await Promise.all([
+        page.waitForResponse(isDecision),
+        review.getByRole('button', { name: 'Record decision', exact: true }).click(),
+      ]);
+      bunExpect(recorded.ok(), await recorded.text()).toBe(true);
+      const decision: WorkflowDecideRequest = recorded.request().postDataJSON();
+      bunExpect(Object.keys(decision).sort()).toEqual(['choice', 'fields', 'operationId', 'requestId', 'runId']);
+      bunExpect(decision).toMatchObject({
+        runId, operationId: first.operationId, choice: 'changes_requested', fields: { feedback },
+      });
+
+      const second = (await question(2)).pending.find((item) => item.occurrence === 2)!;
+      bunExpect(second.prompt).toContain(revisedDraft);
+      bunExpect(second.operationId).not.toBe(first.operationId);
+      const requests = environment.model.requests();
+      bunExpect(requests).toHaveLength(2);
+      const forkInput = claudeModelInputText(requests[1]!);
+      bunExpect(forkInput).toContain(feedback);
+      bunExpect(forkInput).toContain(firstDraft);
+      const approval = await showLiveActions(surface, second.operationId);
+      await expect(approval.getByRole('heading', { level: 4 }).filter({ hasText: revisedDraft })).toBeVisible();
+      await recordLiveDecision(approval, 'approved');
+
+      const done = await waitForRunDetail(integration, runId, (value) => value.run.status === 'completed');
+      bunExpect(done.trace.map((operation) => [operation.actionId, operation.kind])).toEqual([
+        ['write', 'agent'], ['review', 'user_decision'], ['fix', 'fork'], ['review', 'user_decision'],
+      ]);
+      const [draftChat, , revisionChat] = done.trace.map((operation) => operation.attempts[0]?.chatId);
+      bunExpect(draftChat).toBeDefined();
+      bunExpect(revisionChat).not.toBe(draftChat);
+      bunExpect(done).toMatchObject({ pending: [], result: { text: revisedDraft }, budget: { launchesUsed: 2 } });
+      bunExpect((await runs()).runs.map((run) => run.runId)).toEqual([runId]);
+      await expect(surface.locator('[data-workflow-run-status="completed"]')).toBeVisible();
+      await expect(surface.locator('[data-workflow-result]')).toContainText(revisedDraft);
+      environment.model.assertSettled();
+      assertNoBrowserErrors();
+    }, undefined, { serverEnvironment: environment.serverEnvironment });
+  } finally {
+    environment.dispose();
+  }
 }, 180_000);
 
 test('a workflow keeps writer and reviewer choices separate without changing saved prefills', async () => {
@@ -472,6 +561,19 @@ workflow(name="Synthetic approval", run=run)`),
         await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
         await expect(openAgent).toHaveCount(0);
         await expect(attention).toHaveCount(0);
+        const runningSpinner = runRow.locator('.chat-processing-spinner').first();
+        const chatTimestamp = page.locator(
+          `[data-sidebar-virtual-row="${target}"] [data-slot="sidebar-chat-timestamp-badge"]`,
+        );
+        await page.mouse.move(0, 0);
+        await expect(runningSpinner.locator('svg')).toHaveCount(1);
+        await expect.poll(() => Promise.all([runningSpinner, chatTimestamp].map(item =>
+          item.evaluate(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
+        ))).toEqual([true, true]);
+        await expect.poll(async () => Math.abs(
+          await runningSpinner.locator('..').evaluate(node => node.getBoundingClientRect().right)
+            - await chatTimestamp.evaluate(node => node.getBoundingClientRect().right),
+        )).toBeLessThanOrEqual(2);
       }
       const detail = await waitForRunDetail(integration, run.runId, value =>
         Boolean(value.trace[0]?.receipt) && (path !== 'receipt' || value.trace.some(step => step.kind === 'get_turn')));
@@ -495,7 +597,36 @@ workflow(name="Synthetic approval", run=run)`),
         await expect(chatAttention).toBeVisible({ timeout: 15_000 });
         await expect(attention).toBeVisible({ timeout: 15_000 });
         await expect(attention).toHaveAttribute('title', /awaiting approval/);
-        await expect(attention.locator('span[aria-hidden="true"]')).toHaveText('1');
+        await page.mouse.move(0, 0);
+        const approvalIcon = attention.locator('svg').first();
+        const chatIcon = chatAttention.locator('svg').first();
+        await expect(attention.locator('svg')).toHaveCount(1);
+        await expect(attention.locator('span[aria-hidden="true"]')).toHaveCount(0);
+        await expect.poll(() => Promise.all([attention, chatAttention].map(item =>
+          item.evaluate(node => node.checkVisibility({ opacityProperty: true, visibilityProperty: true })),
+        ))).toEqual([true, true]);
+        await expect.poll(async () => {
+          const style = (svg: SVGElement) => ({
+            markup: svg.innerHTML,
+            width: getComputedStyle(svg).width,
+            height: getComputedStyle(svg).height,
+            color: getComputedStyle(svg).color,
+          });
+          const [left, right] = await Promise.all([
+            approvalIcon.evaluate(style), chatIcon.evaluate(style),
+          ]);
+          return left.markup === right.markup && left.width === right.width
+            && left.height === right.height && left.color === right.color;
+        }).toBe(true);
+        await expect.poll(async () => {
+          const [iconBox, chatBox, badgeBox] = await Promise.all([
+            approvalIcon.boundingBox(), chatIcon.boundingBox(), attention.boundingBox(),
+          ]);
+          if (!iconBox || !chatBox || !badgeBox) return false;
+          return Math.abs(iconBox.x + iconBox.width - (chatBox.x + chatBox.width)) <= 2
+            && badgeBox.width - iconBox.width <= 8;
+        }).toBe(true);
+        await expect(runRow.locator('.chat-processing-spinner')).toBeHidden();
         await expect(surface.locator('[data-workflow-run-status="running"]')).toBeVisible();
         await expect(surface.locator('[data-workflow-decision]')).toHaveCount(0);
         await openAgent.click();

@@ -16,6 +16,7 @@ import { selectMobileEntrySurface } from './responsive-handoff.js';
 import {
 	PORTABLE_SINGLETON_KINDS,
 	isTransientMobileSingletonKind,
+	isWorkflowRunSurface,
 	portableSingletonDescriptor,
 	singletonSurfaceId,
 	type ChatViewSurfaceId,
@@ -43,7 +44,7 @@ interface WorkspacePresentationControllerDeps {
 	workspaceInteractionGate: WorkspaceInteractionGate;
 	transientLayers: TransientLayerRegistry;
 	files: Pick<WorkspaceFiles, 'get'>;
-	workflows: Pick<WorkspaceWorkflows, 'draft' | 'run'>;
+	workflows: Pick<WorkspaceWorkflows, 'draft' | 'run' | 'reconcileRunSessions'>;
 	singletons: Pick<WorkspaceSingletons, 'disposeSurface' | 'setPresentationVisible'>;
 	surfaceFrames?: SurfaceFrameRegistry;
 	onLayoutChanged?(snapshot: WorkspaceLayoutSnapshot): void;
@@ -546,10 +547,17 @@ export class WorkspacePresentationController {
 
 	async mobileBack(): Promise<void> {
 		if (!this.isMobile) return;
+		const snapshot = this.layout.snapshot;
 		const fallback = this.#mobilePresentation.resolveReturn(
-			this.layout.snapshot.mobileActiveSurfaceId,
-			this.layout.snapshot,
+			snapshot.mobileActiveSurfaceId,
+			snapshot,
 		);
+		if (
+			fallback.activeId === snapshot.mobileActiveSurfaceId ||
+			!snapshot.surfaces[fallback.activeId]
+		) {
+			return;
+		}
 		const current = await this.commit([
 			{
 				type: 'set-mobile-presentation',
@@ -784,6 +792,13 @@ export class WorkspacePresentationController {
 				},
 				afterPublish: (next) => {
 					for (const surfaceId of removedSurfaceIds) this.#frames.release(surfaceId);
+					this.deps.workflows.reconcileRunSessions(
+						new Set(
+							Object.values(next.surfaces).flatMap((surface) =>
+								isWorkflowRunSurface(surface) ? [surface.runId] : [],
+							),
+						),
+					);
 					const presentationTarget = resolveTarget?.() ?? null;
 					if (presentationTarget && presentationTo) {
 						presentationGeneration = this.#frames.supersedePendingTransition();

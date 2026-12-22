@@ -63,6 +63,7 @@ export interface WorkspaceShortcutDeps {
 		| 'openSidebarSearch'
 		| 'requestDeleteSelectedChat'
 		| 'requestRenameSelectedChat'
+		| 'requestRenameRun'
 	>;
 	navigation: Pick<NavigationStore, 'requestNavigateChatAbove' | 'requestNavigateChatBelow'>;
 	localSettings: Pick<LocalSettingsStore, 'globalShortcuts'>;
@@ -297,6 +298,11 @@ export class WorkspaceShortcutDispatcher {
 				this.deps.appShell.requestDeleteSelectedChat();
 				return;
 			}
+		}
+		if (ownerDescriptor?.type === 'workflow-run' && matches('rename-chat')) {
+			event.preventDefault();
+			this.deps.appShell.requestRenameRun(ownerDescriptor.runId);
+			return;
 		}
 		if (owner.kind === 'chat-list') return;
 		for (const handler of this.#handlers.get(owner.surfaceId) ?? []) {
