@@ -41,7 +41,7 @@ use crate::{
     execution_ownership::{AdmissionAbortReason, ExecutionAdmission},
 };
 use crate::{
-    session_types::{AgentSteerOptions, RunAgentTurnOptions},
+    session_types::{AgentSteerOptions, NativeForkTurnPlan, RunAgentTurnOptions},
     turn_identity::{TurnCommandType, TurnIdentity},
 };
 
@@ -530,13 +530,18 @@ pub struct DirectInputPreparationContext<'a> {
     pub assert_admission_active: &'a dyn Fn() -> ExecutionOperationResult<()>,
 }
 
+#[derive(Debug, Default)]
+pub struct DirectInputPreparationOutcome {
+    pub native_fork: Option<NativeForkTurnPlan>,
+}
+
 #[async_trait(?Send)]
 pub trait DirectInputPreparation {
     fn operation(&self) -> DirectInputPreparationOperation;
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()>;
+    ) -> ExecutionOperationResult<DirectInputPreparationOutcome>;
     async fn compensate(&self) -> ExecutionOperationResult<()>;
 }
 

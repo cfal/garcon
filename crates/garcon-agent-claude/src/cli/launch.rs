@@ -2,10 +2,11 @@ use garcon_contract::provider_proxy::ProviderProxyPolicy;
 
 use super::*;
 
-struct RegisteredLaunch<'a> {
-    version: CliVersion,
-    proxy: ProviderProxyPolicy,
-    admission: Option<&'a dyn garcon_interface::execution::AgentExecutionAdmission>,
+pub(super) struct RegisteredLaunch<'a> {
+    pub(super) version: CliVersion,
+    pub(super) proxy: ProviderProxyPolicy,
+    pub(super) admission: Option<&'a dyn garcon_interface::execution::AgentExecutionAdmission>,
+    pub(super) native_fork: Option<crate::native_fork::ClaudeNativeForkPlan>,
 }
 
 impl ClaudeCli {
@@ -55,6 +56,9 @@ impl ClaudeCli {
             thinking_mode: Some(options.thinking_mode),
             session_id: (!resume).then_some(session.id.as_str()),
             resume_session_id: resume.then_some(session.id.as_str()),
+            native_fork: launch
+                .as_ref()
+                .and_then(|launch| launch.native_fork.as_ref()),
             stream_json: true,
             ..Default::default()
         })?;
@@ -202,20 +206,14 @@ impl ClaudeCli {
         session: &Rc<ClaudeRunningSession>,
         options: ClaudeSessionOptions,
         resume: bool,
-        version: CliVersion,
-        proxy: ProviderProxyPolicy,
-        admission: Option<&dyn garcon_interface::execution::AgentExecutionAdmission>,
+        launch: RegisteredLaunch<'_>,
     ) -> ExecutorResult<Rc<()>> {
         let logger = self.logger.clone();
         self.spawn_cli_with_version(
             session,
             options,
             resume,
-            Some(RegisteredLaunch {
-                version,
-                proxy,
-                admission,
-            }),
+            Some(launch),
             Rc::new(move |_, message| {
                 if message["type"] == "system" {
                     return;
@@ -241,7 +239,10 @@ impl ClaudeCli {
             execution,
             agent_session_id,
             on_session_activated,
+            native_fork,
         } = request;
+        let activate_before_launch = native_fork.is_none();
+        let mut on_session_activated = on_session_activated;
         let admission = execution.execution_admission.as_deref();
         assert_claude_execution_open(admission)?;
         if self.shutting_down.get() {
@@ -274,7 +275,7 @@ impl ClaudeCli {
             if !self.is_current_session(&session) {
                 return Ok(None);
             }
-            if let Some(activate) = on_session_activated {
+            if activate_before_launch && let Some(activate) = on_session_activated.take() {
                 activate();
             }
             self.version_probe
@@ -300,15 +301,33 @@ impl ClaudeCli {
         let mut prepared = None;
         let mut result = async {
             assert_claude_execution_open(admission)?;
-            self.spawn_registered_cli(&session, options, false, version, proxy, admission)
-                .await?;
-            assert_claude_execution_open(admission)?;
+            self.spawn_registered_cli(
+                &session,
+                options,
+                false,
+                RegisteredLaunch {
+                    version,
+                    proxy,
+                    admission,
+                    native_fork,
+                },
+            )
+            .await?;
+            if activate_before_launch {
+                assert_claude_execution_open(admission)?;
+            }
             let attachments = prepared.insert(
                 self.prepare_attachments(&execution.command, &execution.images)
                     .await?,
             );
+            if !activate_before_launch {
+                assert_claude_execution_open(admission)?;
+            }
             if let Some(admission) = admission {
                 admission.mark_started().await?;
+            }
+            if let Some(activate) = on_session_activated.take() {
+                activate();
             }
             self.send_user_message(&session, &active_turn, attachments)
                 .await?;

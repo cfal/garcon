@@ -298,6 +298,8 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
                 at_user_input: false,
                 provider_meta: (mode == "point").then_some(&provider_meta),
             }),
+            prompted: false,
+            prompted_tip_meta: None,
             signal: TranscriptReadSignal::new(&signal),
         })
         .await;
@@ -313,6 +315,9 @@ async fn trace(mode: &str) -> ExecutionOperationResult<Value> {
     let result = match result {
         None => Value::Null,
         Some(ForkedAgentSessionOutcome::Unmaterialized) => json!({"kind": "unmaterialized"}),
+        Some(ForkedAgentSessionOutcome::OnStart { fork, .. }) => {
+            json!({"kind": "onstart", "fork": fork})
+        }
         Some(ForkedAgentSessionOutcome::Materialized { session, cleanup }) => {
             if mode == "local-seed" {
                 let scope = peer.scope()?;

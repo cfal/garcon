@@ -1,6 +1,10 @@
+use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
+    api_providers::ApiProtocol,
     chat_command_contracts::{SteerAcknowledgement, SteerDeliveryOutcome},
+    chat_modes::{PermissionMode, ThinkingMode},
     chat_stop::ChatStopOutcome,
+    script_permissions::ScriptPermissions,
     transcript_seed::NativeSeedReceipt,
 };
 use garcon_interface::{resources::AgentResourceScope, transcript::AgentNativeSessionRef};
@@ -67,6 +71,60 @@ pub struct NativeForkCleanup {
     pub session: StartedAgentSession,
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeferredForkSourceAffinity {
+    pub agent_id: String,
+    pub agent_ownership_epoch: String,
+    pub executor_id: OptionalNullable<String>,
+    pub project_path: String,
+    pub agent_session_id: Option<String>,
+    pub native_session: Option<AgentNativeSessionRef>,
+    pub native_seed_receipt: Option<NativeSeedReceipt>,
+    pub model: String,
+    pub api_provider_id: Option<String>,
+    pub model_endpoint_id: Option<String>,
+    pub model_protocol: Option<ApiProtocol>,
+    pub permission_mode: PermissionMode,
+    pub thinking_mode: ThinkingMode,
+    pub script_permissions: ScriptPermissions,
+    pub chat_script_permissions: ScriptPermissions,
+}
+
+impl DeferredForkSourceAffinity {
+    pub fn from_chat(source: &ChatRegistryEntry) -> Self {
+        Self {
+            agent_id: source.agent_id.clone(),
+            agent_ownership_epoch: source.agent_ownership_epoch.clone(),
+            executor_id: source.executor_id.clone(),
+            project_path: source.project_path.clone(),
+            agent_session_id: source.agent_session_id.clone(),
+            native_session: source.native_session.clone(),
+            native_seed_receipt: source.native_seed_receipt.clone(),
+            model: source.model.clone(),
+            api_provider_id: source.api_provider_id.as_ref().map(|id| id.as_str().into()),
+            model_endpoint_id: source
+                .model_endpoint_id
+                .as_ref()
+                .map(|id| id.as_str().into()),
+            model_protocol: source.model_protocol,
+            permission_mode: source.permission_mode,
+            thinking_mode: source.thinking_mode,
+            script_permissions: source.script_permissions.clone(),
+            chat_script_permissions: source.chat_script_permissions.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct DeferredNativeFork {
+    pub fork: Opaque,
+    pub scope: AgentResourceScope,
+    pub source: DeferredForkSourceAffinity,
+    pub source_view_id: String,
+    pub source_ordinal: u64,
+    pub whole: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ForkPreparationState {
@@ -79,6 +137,8 @@ pub struct ForkPreparationState {
         skip_serializing_if = "OptionalNullable::is_absent"
     )]
     pub native_cleanup: OptionalNullable<NativeForkCleanup>,
+    #[serde(skip)]
+    pub deferred_native_fork: Option<DeferredNativeFork>,
 }
 
 fn absent_native_cleanup() -> OptionalNullable<NativeForkCleanup> {

@@ -1,12 +1,10 @@
 import { expect, test } from 'bun:test';
-import { isRecord } from '../../../contract/json.js';
-import { parsePermissionReview } from '../../../contract/permission-review.js';
-import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { waitForPersistedChat } from '../../support/persisted-chat.js';
 import type { AgentHandoffCommandRequest, AgentHandoffCommandResponse } from '../../../contract/chat-command-contracts.js';
 import type { RemoteSettingsSnapshot } from '../../../contract/settings.js';
+import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { SettingsChangedMessage } from '../../../contract/ws-events.js';
 import { writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
@@ -16,8 +14,8 @@ import { backendsForTrace } from '../../support/execution-backend.js';
 import { startAndObserveStartupPreferences } from '../../support/startup-preferences-barrier.js';
 
 for (const backend of backendsForTrace(['remote-controller-dials', 'remote-executor-dials'])) {
-  test(`promptless bypass review binds the resolved remote destination (${backend})`, async () => {
-    await withIntegrationFixture(`review-executor-handoff-${backend}`, async (fixture) => {
+  test(`promptless handoff applies the requested mode directly on the resolved remote destination (${backend})`, async () => {
+    await withIntegrationFixture(`direct-executor-handoff-mode-${backend}`, async (fixture) => {
       const { client, directAgents, dirs, executionDirs, fakeProviders } = fixture;
       const agent = directAgents.openAi;
       await client.put(`/api/v1/api-provider-assignments?executorId=local&apiProviderId=${agent.provider.providerId}`, {});
@@ -37,41 +35,53 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
         handoff: { ...handoff, target: { ...handoff.target, permissionMode: 'manualBypass' } },
       };
       const path = '/api/v1/chats/agent-handoff';
-      const refusal = await rejectionOf(client.post(path, request));
-      expect(refusal).toMatchObject({
-        status: 409, body: { success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false },
+      const handoffPosts = () => client.exchanges()
+        .filter((exchange) => exchange.method === 'POST' && exchange.path === path)
+        .map((exchange) => exchange.status);
+
+      expect(await rejectionOf(client.post(path, {
+        ...request, clientRequestId: crypto.randomUUID(),
+        handoff: { ...request.handoff, target: { ...request.handoff.target, permissionMode: 'plan' } },
+      } satisfies AgentHandoffCommandRequest))).toMatchObject({
+        status: 422, body: { success: false, errorCode: 'VALIDATION_FAILED', retryable: false },
       });
-      if (!(refusal instanceof GarconApiError && isRecord(refusal.body))) throw refusal;
-      const review = parsePermissionReview(refusal.body.permissionReview);
-      if (!review) throw new Error('Missing valid switch permission review');
-      expect(review.supportedModes).toContain('manualBypass');
-      const { confirmation } = review;
-      expect(confirmation).toMatchObject({
-        operation: 'switch', chatId, requestId: request.clientRequestId, agentOwnershipEpoch,
-        source: { executorId: 'local', projectPath: dirs.project, permissionMode: 'default' },
-        target: {
-          executorId: client.executorId, projectPath: executionDirs.project, permissionMode: 'manualBypass',
-          agentId: agent.agentId, apiProviderId: agent.provider.providerId, modelEndpointId: agent.provider.endpointId,
-        },
-      });
+      expect(handoffPosts()).toEqual([422]);
+
       const stale = await rejectionOf(client.post(path, {
-        ...request, permissionConfirmation: {
-          ...confirmation, target: { ...confirmation.target, executorId: 'local' },
-        },
-      }));
+        ...request, clientRequestId: crypto.randomUUID(),
+        handoff: { ...request.handoff, expectedAgentOwnershipEpoch: 'stale-epoch' },
+      } satisfies AgentHandoffCommandRequest));
       expect(stale).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
-      expect(stale).not.toHaveProperty('body.permissionReview');
-      expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({
+      expect(handoffPosts()).toEqual([422, 409]);
+      const unchanged = (await client.getChatSnapshot(chatId)).chat;
+      expect(unchanged).toMatchObject({
         agentOwnershipEpoch, projectPath: dirs.project, permissionMode: 'default',
       });
+      expect(effectiveExecutorId(unchanged.executorId)).toBe('local');
       expect(messagesOfType((await client.getMessages(chatId)).messages, 'agent-switch')).toHaveLength(0);
-      const moved = await client.post<AgentHandoffCommandResponse>(path, {
-        ...request, permissionConfirmation: confirmation,
-      });
+
+      const moved = await client.post<AgentHandoffCommandResponse>(path, request);
+      expect(handoffPosts()).toEqual([422, 409, 200]);
       expect(moved.chat).toMatchObject({
         executorId: client.executorId, projectPath: executionDirs.project, permissionMode: 'manualBypass',
       });
       expect(moved.chat.agentOwnershipEpoch).not.toBe(agentOwnershipEpoch);
+      expect(messagesOfType((await client.getMessages(chatId)).messages, 'agent-switch')).toHaveLength(1);
+
+      const afterMove = (await client.getChatSnapshot(chatId)).chat;
+      const staleAfterMove = await rejectionOf(client.post(path, {
+        ...request, clientRequestId: crypto.randomUUID(),
+        handoff: {
+          ...request.handoff, expectedAgentOwnershipEpoch: agentOwnershipEpoch,
+          target: { ...request.handoff.target, executorId: 'local' },
+        },
+      } satisfies AgentHandoffCommandRequest));
+      expect(staleAfterMove).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
+      expect(handoffPosts()).toEqual([422, 409, 200, 409]);
+      expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({
+        agentOwnershipEpoch: afterMove.agentOwnershipEpoch, executorId: client.executorId,
+        projectPath: executionDirs.project, permissionMode: 'manualBypass',
+      });
       expect(messagesOfType((await client.getMessages(chatId)).messages, 'agent-switch')).toHaveLength(1);
       expect(fakeProviders.openAi.requests()).toHaveLength(1);
     }, { executionBackend: backend, projectRoots: 'separate', executorReadiness: 'primary-and-bulk' });
@@ -122,6 +132,19 @@ for (const backend of backendsForTrace(['remote-controller-dials', 'remote-execu
           chatId, ...patch, expectedAgentOwnershipEpoch: before.chat.agentOwnershipEpoch,
         }))).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
       }
+      expect(await rejectionOf(client.runChat({
+        chatId, command: 'Stale prompt after handoff', permissionMode: 'bypassPermissions',
+        expectedAgentOwnershipEpoch: before.chat.agentOwnershipEpoch,
+        clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+      }))).toMatchObject({ status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP' } });
+      expect(client.exchanges()
+        .filter((exchange) => exchange.method === 'POST' && exchange.path === '/api/v1/chats/run')
+        .map((exchange) => exchange.status)).toEqual([409]);
+      expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({
+        permissionMode: 'default', agentOwnershipEpoch: moved.chat.agentOwnershipEpoch,
+      });
+      expect(userContents((await client.getMessages(chatId)).messages)).toEqual(['Synthetic original prompt']);
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
       const persisted = await waitForPersistedChat({ directories: dirs, chatId, select: (chat) => chat,
         timeoutMessage: 'Handoff did not persist' });
       expect(persisted).toMatchObject({ executorId: client.executorId, projectPath: executionDirs.project, agentSessionId: null, nativeSession: null });

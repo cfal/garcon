@@ -132,6 +132,7 @@ impl Fixture {
             prompt: "true".to_owned(),
             attachments: Vec::new(),
             carried_context: None,
+            native_fork: None,
         };
         Self {
             _directory: directory,

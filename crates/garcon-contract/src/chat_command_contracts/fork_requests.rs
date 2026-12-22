@@ -22,7 +22,6 @@ use crate::{
     },
     executors::is_executor_id_text,
     js_safe_u64::JsSafeU64,
-    permission_review::PermissionConfirmation,
     request_json::RequestJson,
     trimmed_string::NonEmptyTrimmedString,
     ws_requests::AgentCommandImage,
@@ -232,11 +231,6 @@ impl TryFrom<ForkRunBody> for ForkRunCommandRequest {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AgentHandoffBody {
-    #[serde(
-        default,
-        deserialize_with = "crate::command_request_validation::present"
-    )]
-    permission_confirmation: Option<Box<PermissionConfirmation>>,
     chat_id: CommandChatId,
     client_request_id: CommandCorrelationId,
     handoff: AgentHandoffRequest,
@@ -245,7 +239,6 @@ pub(super) struct AgentHandoffBody {
 impl From<AgentHandoffBody> for AgentHandoffCommandRequest {
     fn from(body: AgentHandoffBody) -> Self {
         Self {
-            permission_confirmation: body.permission_confirmation,
             chat_id: body.chat_id.into_chat_id(),
             client_request_id: body.client_request_id.into_string(),
             handoff: body.handoff,

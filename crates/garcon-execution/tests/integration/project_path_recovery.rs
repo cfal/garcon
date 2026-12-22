@@ -85,7 +85,6 @@ async fn relocation(race: Race) {
                             effective_project_key: "target".into(),
                         },
                     },
-                    Some(PermissionMode::Default),
                 )
                 .await
         },
@@ -114,7 +113,7 @@ async fn relocation(race: Race) {
         let failed = store.writer.failed_snapshot.borrow();
         let candidate = failed.as_ref().unwrap();
         assert_eq!(candidate.project_path, "target");
-        assert_eq!(candidate.permission_mode, PermissionMode::Default);
+        assert_eq!(candidate.permission_mode, PermissionMode::BypassPermissions);
     }
     let installed = store.writer.installed.borrow().clone();
     let confirmed = installed
@@ -141,8 +140,7 @@ async fn relocation(race: Race) {
             entry.agent_ownership_epoch.as_str(),
             entry.project_path.as_str(),
         ) {
-            ("owner", "source") => PermissionMode::BypassPermissions,
-            ("owner", "target") => PermissionMode::Default,
+            ("owner", "source") | ("owner", "target") => PermissionMode::BypassPermissions,
             ("successor", _) => PermissionMode::Plan,
             _ => panic!("unexpected binding in {race:?}"),
         };

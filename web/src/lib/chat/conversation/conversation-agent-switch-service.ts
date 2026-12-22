@@ -91,22 +91,6 @@ export interface AgentSwitchSelection {
 	modelValue: string;
 }
 
-export class ReviewedSwitchBusy extends ApiError {
-	constructor(
-		error: ApiError,
-		readonly mode: PermissionMode,
-	) {
-		super(
-			error.status,
-			error.message,
-			error.errorCode,
-			error.details,
-			error.retryable,
-			error.payload,
-		);
-	}
-}
-
 export class ConversationAgentSwitchService {
 	#selectionVersion = 0;
 	constructor(private readonly deps: ConversationAgentSwitchDeps) {}
@@ -235,15 +219,7 @@ export class ConversationAgentSwitchService {
 			if (!(error instanceof ApiError) || error.errorCode !== 'AGENT_HANDOFF_REQUIRES_IDLE')
 				throw error;
 			if (!stillCurrent()) return;
-			this.deps.pendingHandoffs.set(
-				chatId,
-				error instanceof ReviewedSwitchBusy
-					? {
-							selection: { ...selection, permissionMode: error.mode },
-							request: { ...request, target: { ...request.target, permissionMode: error.mode } },
-						}
-					: deferred,
-			);
+			this.deps.pendingHandoffs.set(chatId, deferred);
 		}
 	}
 

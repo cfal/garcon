@@ -5,6 +5,10 @@ import { join, sep } from 'node:path';
 import type {
   SidebarAttemptLink, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
 } from '../../../contract/workflow-types.js';
+import { assistantContents, userContents } from '../../support/chat-assertions.js';
+import {
+  persistedAgentSessionId, relocatedClaudeProfile,
+} from '../../support/claude-relocated-profile.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
@@ -23,10 +27,17 @@ const source = `async def run(wf, inputs):
         draft = await wf.fork(draft["checkpoint"], "Correct this draft.", name="fix", data={"feedback": answer["feedback"]})
 workflow(name="Point-in-time revision", run=run)`;
 
-test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks the chosen completion in the approved %s folder', async (spelling) => {
+test.each([
+  ['canonical', ''],
+  ['alias', ''],
+  ['trailing-slash', ''],
+  ['canonical', ' through a relocated CLI profile'],
+] as const)('each review forks the chosen completion in the approved %s folder%s', async (spelling, variant) => {
   const env = await startScriptedClaudeTestEnvironment();
   try {
-    await withIntegrationFixture(`workflow-point-fork-${spelling}`, async fixture => {
+    const serverEnvironment = { ...env.serverEnvironment };
+    const profile = variant ? relocatedClaudeProfile(serverEnvironment) : null;
+    await withIntegrationFixture(`workflow-point-fork-${spelling}${variant ? '-relocated-profile' : ''}`, async fixture => {
       const folder = join(fixture.executionDirs.project, 'drafts');
       await mkdir(folder);
       const canonicalProjectPath = await realpath(folder);
@@ -59,6 +70,7 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       let current = await pendingReview(0);
       const chats = new Set<string>();
       const expectedLinks: SidebarAttemptLink[] = [];
+      const forkPoints: string[] = [];
       const expectSidebar = async (status: 'awaiting-decision' | 'completed') => {
         const entry = await sidebarRun(fixture.client, run.runId);
         expect(entry).toMatchObject({
@@ -116,6 +128,25 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
           expect(input).not.toContain(`UNRELATED_REPLY_${earlier}`);
         }
         expect(input).toContain(`EDITS_FOR_PASS_${pass}`);
+        if (profile) {
+          const parent = await fixture.client.getMessages(chatId);
+          expect(userContents(parent.messages)).toContain(`UNRELATED_INPUT_${pass}`);
+          expect(assistantContents(parent.messages)).toContain(`UNRELATED_REPLY_${pass}`);
+          const parentEntries = await profile.transcript(
+            await persistedAgentSessionId(fixture.dirs, chatId));
+          const childSessionId = await persistedAgentSessionId(fixture.dirs, childId);
+          const childEntries = await profile.transcript(childSessionId);
+          const point = parentEntries.find(entry => entry.type === 'assistant'
+            && JSON.stringify(entry.message).includes(`DRAFT_POINT_${pass}`))?.uuid;
+          if (typeof point !== 'string') throw new Error('Missing native checkpoint reply.');
+          forkPoints.push(point);
+          expect(childEntries.map(entry => entry.sessionId)).toContain(childSessionId);
+          expect(childEntries.every(entry => entry.sessionId === undefined || entry.sessionId === childSessionId)).toBe(true);
+          const childHistory = JSON.stringify(childEntries);
+          expect(childHistory).toContain(`DRAFT_POINT_${pass}`);
+          expect(childHistory).not.toContain(`UNRELATED_INPUT_${pass}`);
+          expect(childHistory).not.toContain(`UNRELATED_REPLY_${pass}`);
+        }
       }
       await post('/runs/decide', { runId: run.runId, operationId: current.pending[0].operationId,
         choice: 'approve', fields: {}, requestId: crypto.randomUUID() });
@@ -125,8 +156,33 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       expect(done.budget).toEqual({ launchesUsed: 3, maxLaunches: 3 });
       await expectSidebar('completed');
       expect(expectedLinks.map(link => link.chatId)).toEqual([...chats].reverse());
+      if (profile) {
+        const chatList = [...chats];
+        const sessions = await Promise.all(
+          chatList.map(chatId => persistedAgentSessionId(fixture.dirs, chatId)));
+        expect(await profile.launches()).toEqual([
+          { resume: null, session: sessions[0], at: null, fork: false },
+          { resume: sessions[0], session: sessions[1], at: forkPoints[0], fork: true },
+          { resume: sessions[1], session: sessions[2], at: forkPoints[1], fork: true },
+        ]);
+        const [draft, review, revision] = await Promise.all(
+          chatList.map(chatId => fixture.client.getMessages(chatId)));
+        expect(userContents(draft.messages).filter(text => text === 'UNRELATED_INPUT_0')).toHaveLength(1);
+        const draftReplies = assistantContents(draft.messages);
+        expect(draftReplies.filter(text => text === 'DRAFT_POINT_0')).toHaveLength(1);
+        expect(draftReplies.filter(text => text === 'UNRELATED_REPLY_0')).toHaveLength(1);
+        expect(userContents(review.messages)).not.toContain('UNRELATED_INPUT_0');
+        expect(userContents(review.messages).filter(text => text === 'UNRELATED_INPUT_1')).toHaveLength(1);
+        expect(assistantContents(review.messages)).not.toContain('UNRELATED_REPLY_0');
+        for (const later of ['UNRELATED_INPUT_0', 'UNRELATED_INPUT_1']) {
+          expect(userContents(revision.messages)).not.toContain(later);
+        }
+      }
       env.model.assertSettled();
-    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+    }, {
+      projectRoots: 'separate', serverEnvironment,
+      ...(profile ? { prepareWorkspace: (dirs: { home: string }) => profile.install(dirs.home) } : {}),
+    });
   } finally {
     env.dispose();
   }

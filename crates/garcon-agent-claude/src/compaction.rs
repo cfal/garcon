@@ -37,6 +37,23 @@ pub(crate) fn extract_compaction_summary(text: &str) -> &str {
     trim(text.split_once("Summary:").map_or(text, |(_, body)| body))
 }
 
+pub(crate) fn compaction_summary_text(content: &Value) -> Option<&str> {
+    let text = match content {
+        Value::String(text) => text.as_str(),
+        Value::Array(parts) => {
+            let [part] = parts.as_slice() else {
+                return None;
+            };
+            if part["type"] != "text" {
+                return None;
+            }
+            part["text"].as_str()?
+        }
+        _ => return None,
+    };
+    is_compaction_summary_text(text).then_some(text)
+}
+
 pub(crate) fn is_compaction_summary_text(text: &str) -> bool {
     text.starts_with(COMPACT_SUMMARY_PREAMBLE)
 }
@@ -47,6 +64,30 @@ mod tests {
     use serde_json::{Value, json};
 
     use super::*;
+
+    #[test]
+    fn compaction_summary_content_accepts_only_stored_and_live_summary_shapes() {
+        let summary = format!("{COMPACT_SUMMARY_PREAMBLE}. Summary: synthetic summary");
+        for content in [
+            json!(summary.as_str()),
+            json!([{"type":"text","text":summary.as_str()}]),
+        ] {
+            assert_eq!(
+                compaction_summary_text(&content).map(extract_compaction_summary),
+                Some("synthetic summary")
+            );
+        }
+        for content in [
+            json!("ordinary user input"),
+            json!(42),
+            json!([]),
+            json!([{"type":"text","text":summary.as_str()},{"type":"text","text":"extra"}]),
+            json!([{"type":"text","text":summary.as_str()},{"type":"tool_result","tool_use_id":"tool-1","content":"output"}]),
+            json!([{"type":"tool_result","tool_use_id":"tool-1","content":summary.as_str()}]),
+        ] {
+            assert_eq!(compaction_summary_text(&content), None);
+        }
+    }
 
     #[test]
     fn recorded_compaction_helpers_match() {

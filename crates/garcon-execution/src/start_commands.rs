@@ -1016,7 +1016,7 @@ impl DirectInputPreparation for StartPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         let id = &self.entry.id;
         if let Some(fence) = &self.fence {
             fence.check()?;
@@ -1113,7 +1113,7 @@ impl DirectInputPreparation for StartPreparation {
         {
             self.metadata.add_new_chat_metadata(id, &self.command)?;
         }
-        Ok(())
+        Ok(Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {

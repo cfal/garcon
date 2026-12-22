@@ -364,7 +364,7 @@ fn fork_request(id: &str, project_path: &str) -> Opaque {
     Opaque::from_value(json!({
         "chatId": "fork", "expectedProjectPath": project_path, "projectPath": project_path, "model": "synthetic",
         "permissionMode": "default", "thinkingMode": "none",
-        "settings": settings, "atUserInput": false, "providerMeta": null,
+        "settings": settings, "atUserInput": false, "prompted": false, "providerMeta": null,
         "source": {
             "chatId": "source", "agentId": id, "agentSessionId": "source",
             "projectPath": project_path, "model": "synthetic", "carryOverRevision": "", "settings": settings,

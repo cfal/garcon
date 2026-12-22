@@ -21,7 +21,6 @@ use garcon_execution::{
     control_projection::ClientChatExecutionControlState,
     control_state::{StoredChatExecutionControlState, to_client_chat_execution_control_state},
     handoff_commands::HandoffCommands,
-    permission_review::PermissionReviewRequired,
     queue_commands::{QueueAction, QueueCommands, QueueEntryResponse},
     session_commands::SessionCommands,
     types::{
@@ -544,16 +543,6 @@ fn clear_request(body: ClearBody) -> Result<ClearChatRequest, DomainError> {
 }
 
 fn command_error(error: Box<dyn Error>) -> RouteResult {
-    if let Some(required) = error.downcast_ref::<PermissionReviewRequired>() {
-        let envelope = Envelope::new(
-            StatusCode::CONFLICT,
-            ErrorCode::PERMISSION_REVIEW_REQUIRED.as_str(),
-            required.to_string(),
-            false,
-        )
-        .with_field("permissionReview", Some(&required.0))?;
-        return RouteError::from(envelope).into_response();
-    }
     match command_refusal(error.as_ref()) {
         Some(CommandRefusal::Validation(validation)) => validation_reply(validation),
         Some(CommandRefusal::StartProjectUnavailable(refusal)) => {

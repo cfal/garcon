@@ -22,8 +22,9 @@ use payload::compacted_payload_hash;
 pub use payload::{command_payload_hash, compact_command_payload};
 pub use receipt::{
     CommandLedgerChange, CommandLedgerDetail, CommandLedgerRecord, CommandLedgerStatus,
-    CommandTerminalStatus, CommandTurnResult, ForkPreparationPhase, ForkPreparationState,
-    InterruptionReason, NativeForkCleanup, StartedAgentSession, UnavailableTurnResultReason,
+    CommandTerminalStatus, CommandTurnResult, DeferredForkSourceAffinity, DeferredNativeFork,
+    ForkPreparationPhase, ForkPreparationState, InterruptionReason, NativeForkCleanup,
+    StartedAgentSession, UnavailableTurnResultReason,
 };
 use terminal_wait::Waiter;
 

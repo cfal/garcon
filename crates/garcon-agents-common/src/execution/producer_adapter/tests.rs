@@ -402,6 +402,32 @@ fn assert_denied(decision: &Decision) {
 }
 
 #[tokio::test]
+async fn propagates_native_fork_to_the_runtime_start_request() {
+    LocalSet::new()
+        .run_until(async {
+            let fixture = Fixture::new().await;
+            let received = Rc::new(RefCell::new(None));
+            fixture.runtime.start.replace(Rc::new({
+                let received = received.clone();
+                move |request, _| {
+                    received.borrow_mut().replace(request.native_fork);
+                    Box::pin(async { Ok(session("session-1")) })
+                }
+            }));
+            let mut source = fixture.source.clone();
+            source.native_fork = Some(Opaque::from_value(json!({
+                "source": "synthetic-source",
+                "child": "synthetic-child",
+                "message": null,
+            })));
+            let expected = Some(source.native_fork.clone());
+            fixture.adapter.start(source, None).await.unwrap();
+            assert_eq!(*received.borrow(), expected);
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn caps_each_chat_independently_and_reuses_an_answered_slot() {
     LocalSet::new().run_until(async {
         let fixture = Fixture::new().await;

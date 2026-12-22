@@ -66,7 +66,10 @@ export function isChatTagRefreshRequired(
 }
 
 export interface ChatSessionsPort {
-	readonly settingsMutations: Pick<ChatSettingsMutations, 'change' | 'pendingFor'>;
+	readonly settingsMutations: Pick<
+		ChatSettingsMutations,
+		'change' | 'modelRouteUncertain' | 'pendingFor'
+	>;
 	byId: Record<string, ChatSessionRecord>;
 	order: string[];
 	readonly chatListStatus: ChatListLoadStatus;

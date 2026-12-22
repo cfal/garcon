@@ -16,7 +16,7 @@ use crate::{
 use garcon_contract::chat_modes::{PermissionMode, ThinkingMode};
 use garcon_interface::errors::AgentIntegrationError;
 
-use crate::model_context::resolve_claude_model;
+use crate::{model_context::resolve_claude_model, native_fork::ClaudeNativeForkPlan};
 
 #[derive(Default)]
 pub(crate) struct ClaudeCliArgOptions<'a> {
@@ -26,6 +26,7 @@ pub(crate) struct ClaudeCliArgOptions<'a> {
     pub prompt: Option<&'a str>,
     pub session_id: Option<&'a str>,
     pub resume_session_id: Option<&'a str>,
+    pub native_fork: Option<&'a ClaudeNativeForkPlan>,
     pub stream_json: bool,
 }
 
@@ -72,7 +73,24 @@ pub(crate) fn build_claude_cli_args(
         args.extend(["--effort", effort.as_str()].map(str::to_owned));
     }
     if options.stream_json {
-        if let Some(id) = options.resume_session_id.filter(|id| !id.is_empty()) {
+        if let Some(fork) = options.native_fork {
+            if options.resume_session_id.is_some()
+                || Some(fork.target_session_id.as_str()) != options.session_id
+            {
+                return Err(AgentIntegrationError::new(
+                    garcon_interface::errors::AgentIntegrationErrorCode::INVALID_SETTINGS,
+                    "Claude native fork plan does not match the initial start",
+                    false,
+                    None,
+                ));
+            }
+            args.push(format!("--resume={}", fork.source_session_id));
+            args.push("--fork-session".to_owned());
+            args.push(format!("--resume-session-at={}", fork.checkpoint_entry_id));
+            if let Some(id) = options.session_id.filter(|id| !id.is_empty()) {
+                args.push(format!("--session-id={id}"));
+            }
+        } else if let Some(id) = options.resume_session_id.filter(|id| !id.is_empty()) {
             args.push(format!("--resume={id}"));
         } else if let Some(id) = options.session_id.filter(|id| !id.is_empty()) {
             args.push(format!("--session-id={id}"));
@@ -251,6 +269,54 @@ mod tests {
     }
 
     #[test]
+    fn native_fork_flags_apply_only_to_the_initial_child_launch() {
+        let source = "11111111-1111-4111-8111-111111111111";
+        let target = "22222222-2222-4222-8222-222222222222";
+        let checkpoint = "33333333-3333-4333-8333-333333333333";
+        let fork = ClaudeNativeForkPlan {
+            target_chat_id: "target-chat".into(),
+            source_session_id: source.into(),
+            target_session_id: target.into(),
+            checkpoint_entry_id: checkpoint.into(),
+            model_endpoint_id: None,
+            native_seed_receipt: None,
+        };
+        let args = build_claude_cli_args(ClaudeCliArgOptions {
+            session_id: Some(target),
+            native_fork: Some(&fork),
+            stream_json: true,
+            prompt: Some("first child prompt"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert_eq!(
+            &args[args.len() - 6..],
+            &[
+                format!("--resume={source}"),
+                "--fork-session".to_owned(),
+                format!("--resume-session-at={checkpoint}"),
+                format!("--session-id={target}"),
+                "-p".to_owned(),
+                "first child prompt".to_owned(),
+            ]
+        );
+        let resume = build_claude_cli_args(ClaudeCliArgOptions {
+            resume_session_id: Some(target),
+            stream_json: true,
+            prompt: Some("next child prompt"),
+            ..Default::default()
+        })
+        .unwrap();
+        assert!(resume.contains(&format!("--resume={target}")));
+        assert!(!resume.iter().any(|argument| {
+            argument == "--fork-session"
+                || argument == &format!("--resume={source}")
+                || argument == &format!("--resume-session-at={checkpoint}")
+                || argument == &format!("--session-id={target}")
+        }));
+    }
+
+    #[test]
     fn recorded_cli_arguments_match() {
         replay(
             concat!(env!("CARGO_MANIFEST_DIR"), "/tests/cases/cli-invocation"),
@@ -266,6 +332,7 @@ mod tests {
                     prompt: options["prompt"].as_str(),
                     session_id: options["sessionId"].as_str(),
                     resume_session_id: options["resumeSessionId"].as_str(),
+                    native_fork: None,
                     stream_json: options["streamJson"].as_bool().unwrap_or_default(),
                 }) {
                     Ok(args) => Ok(json!(args)),

@@ -36,7 +36,6 @@
 		getWorkbenchCommands,
 		getNavigation,
 		getChatSessions,
-		getModelCatalog,
 		getAppShell,
 		getWs,
 		getLocalSettings,
@@ -110,9 +109,7 @@
 	const mobileDrawer = createAppShellMobileDrawer(handleChatSelect);
 	const archiveUndo = new ArchiveUndoController(sessions, notifications);
 	$effect(() => archiveUndo.reconcile());
-	const reviewCatalog = getModelCatalog();
 	const chatActionController = new ChatActionController({
-		catalog: (id) => reviewCatalog.forExecutor(id),
 		get chats() {
 			return sessions.orderedChats;
 		},

@@ -569,6 +569,7 @@ impl Fixture {
                 assert_admission_active,
             })
             .await
+            .map(|_| ())
     }
 
     async fn resolve(

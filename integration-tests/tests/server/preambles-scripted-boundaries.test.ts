@@ -15,13 +15,13 @@ import type {
   PreamblesMutationResponse,
   PreamblesSnapshot,
 } from '../../../contract/preambles.js';
-import { userContents } from '../../support/chat-assertions.js';
+import { assistantContents, userContents } from '../../support/chat-assertions.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { chatCompletionsText } from '../../support/fake-chat-completions-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
-import { acceptPermissionReview, GarconApiError, type ChatMessagesPage } from '../../support/garcon-client.js';
+import { GarconApiError, type ChatMessagesPage } from '../../support/garcon-client.js';
 import {
   type IntegrationFixture,
   withIntegrationFixture,
@@ -241,8 +241,7 @@ describe('scripted provider preamble boundaries', () => {
           },
         },
       } satisfies Omit<AgentRunCommandRequest, 'transcriptViewId'>;
-      const switched = await acceptPermissionReview((permissionConfirmation) =>
-        fixture.client.runChat({ ...switchRequest, permissionConfirmation }));
+      const switched = await fixture.client.runChat(switchRequest);
       await waitForVisibleResponse({
         fixture,
         chatId: sourceChatId,
@@ -581,9 +580,10 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
           target: { agentId: 'opencode', model: agentModel, permissionMode: 'bypassPermissions', thinkingMode: 'none' },
         },
       } satisfies AgentHandoffCommandRequest;
-      await acceptPermissionReview((permissionConfirmation) => fixture.client.post('/api/v1/chats/agent-handoff', {
-        ...switchRequest, permissionConfirmation,
-      }));
+      await fixture.client.post('/api/v1/chats/agent-handoff', switchRequest);
+      expect((await fixture.client.getChatSnapshot(sourceChatId)).chat).toMatchObject({
+        agentId: 'opencode', permissionMode: 'bypassPermissions',
+      });
 
       const forkId = fixture.newChatId();
       await fixture.client.forkChat({
@@ -606,10 +606,26 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted provider preamb
         const requests = model.requestsSince(index);
         expect(requests).toHaveLength(1);
         expect(requests[0]?.lastUserText).toBe(expectedCarriedInput(history, `${prefix(chatId)}${command}`));
+        return reply;
       };
       const forkPrompt = 'Synthetic first input to the frozen fork';
-      await proveFirstPrompt(forkId, forkPrompt, fullSource.slice(0, 2), () =>
+      const forkReply = await proveFirstPrompt(forkId, forkPrompt, fullSource.slice(0, 2), () =>
         fixture.client.runChat(scriptedOpenCodeRunRequest({ chatId: forkId, command: forkPrompt })));
+      const inheritedTitles = ['Second inherited instruction', 'First inherited instruction'];
+      const assertForkHistory = async () => {
+        const history = await fixture.client.getMessages(forkId);
+        expect(userContents(history.messages)).toEqual([early, forkPrompt]);
+        expect(assistantContents(history.messages)).toEqual([`echo:${early}`, forkReply]);
+        expect(applicationTitles(history)).toEqual([inheritedTitles]);
+        expectApplicationImmediatelyBefore(history, forkPrompt, inheritedTitles);
+        for (const body of [bodyA, bodyB]) {
+          expect(JSON.stringify(history)).not.toContain(body);
+        }
+        return history.transcriptViewId;
+      };
+      const forkView = await assertForkHistory();
+      await reloadUntilNativeContains(fixture, forkId, forkReply);
+      expect(await assertForkHistory()).not.toBe(forkView);
 
       const continuationId = fixture.newChatId();
       const continuationPrompt = 'Synthetic first input to the continuation';

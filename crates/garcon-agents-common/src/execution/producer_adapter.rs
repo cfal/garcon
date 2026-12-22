@@ -465,7 +465,7 @@ impl AgentExecution for AgentProducerAdapter {
             prompt,
             attachments,
             carried_context,
-            ..
+            native_fork,
         } = request;
         let Prepared {
             operation,
@@ -481,6 +481,7 @@ impl AgentExecution for AgentProducerAdapter {
                     prompt,
                     attachments,
                     carried_context,
+                    native_fork,
                 },
                 publish.clone(),
             )

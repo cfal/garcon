@@ -429,12 +429,12 @@ fn insert_queue_entry(
                 let mut inherited = pin.clone();
                 if let Some(submission) = pending.submission.as_ref()
                     && submission.script_profile == ScriptTurnProfile::Interactive
-                    && let Some(permission) = &mut inherited.permission
+                    && let Some(selection) = &mut inherited.selection
                 {
-                    permission.confirmation.request_id = Some(submission.client_message_id.clone());
-                    permission.committed_epoch = Default::default();
+                    selection.snapshot.request_id = Some(submission.client_message_id.clone());
+                    selection.committed_epoch = Default::default();
                 } else {
-                    inherited.permission = None;
+                    inherited.selection = None;
                 }
                 pending.owner = Some(inherited);
             }

@@ -2,10 +2,8 @@ use std::{cell::OnceCell, rc::Rc};
 
 use garcon_chats::registry_contracts::ChatRegistryEntry;
 use garcon_contract::{
-    chat_modes::PermissionMode,
-    error_codes::ErrorCode,
+    chat_modes::PermissionMode, error_codes::ErrorCode,
     execution_defaults::is_permission_mode_supported,
-    permission_review::{PermissionConfirmation, PermissionDestination},
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_stores::api_providers::endpoint_resolver::{
@@ -14,16 +12,17 @@ use garcon_stores::api_providers::endpoint_resolver::{
 
 use super::SessionCommands;
 use crate::{
-    session_settings_service::{SelectionChange, selection_confirmation},
+    selection_snapshot::{SelectionDestination, SelectionSnapshot, from_chat},
+    session_settings_service::{SelectionChange, selection_snapshot},
     session_types::RunAgentTurnOptions,
     types::ExecutionOperationResult,
 };
 
 #[derive(Clone)]
-pub struct RunDispatchFence(Rc<RunApproval>);
+pub struct RunDispatchFence(Rc<RunSelection>);
 
-enum RunApproval {
-    Reviewed(ReviewedRun),
+enum RunSelection {
+    Pinned(PinnedRun),
     Continuation {
         expected: Continuation,
         check: Box<ContinuationCheck>,
@@ -37,7 +36,7 @@ pub(crate) struct Continuation {
     pub(crate) chat_id: String,
     pub(crate) request_id: String,
     pub(crate) agent_ownership_epoch: String,
-    pub(crate) source: PermissionDestination,
+    pub(crate) source: SelectionDestination,
     pub(crate) target_api_provider_id: Option<String>,
     pub(crate) target_model_endpoint_id: Option<String>,
     pub(crate) target_provider_revision: Option<i64>,
@@ -71,7 +70,7 @@ impl Continuation {
             chat_id: chat_id.into(),
             request_id: request.into(),
             agent_ownership_epoch: chat.agent_ownership_epoch.clone(),
-            source: crate::permission_review::from_chat(
+            source: from_chat(
                 chat,
                 stored_revision(endpoints, chat.api_provider_id.as_deref()),
             ),
@@ -89,10 +88,10 @@ impl Continuation {
     }
 }
 
-struct ReviewedRun {
+struct PinnedRun {
     epoch: OnceCell<String>,
-    approved: PermissionConfirmation,
-    current: Box<dyn Fn() -> ExecutionOperationResult<PermissionConfirmation>>,
+    pinned: SelectionSnapshot,
+    current: Box<dyn Fn() -> ExecutionOperationResult<SelectionSnapshot>>,
 }
 
 impl std::fmt::Debug for RunDispatchFence {
@@ -124,9 +123,9 @@ pub(super) fn resolve_run(
     chat: &ChatRegistryEntry,
     options: &RunAgentTurnOptions,
     request: &str,
-) -> ExecutionOperationResult<PermissionConfirmation> {
+) -> ExecutionOperationResult<SelectionSnapshot> {
     let (previous, next) = crate::runtime_router::resolve_run_selection(endpoints, chat, options)?;
-    Ok(selection_confirmation(
+    Ok(selection_snapshot(
         chat_id,
         chat,
         &previous,
@@ -138,25 +137,25 @@ pub(super) fn resolve_run(
 
 impl RunDispatchFence {
     pub(crate) fn direct(
-        approved: PermissionConfirmation,
-        current: impl Fn() -> ExecutionOperationResult<PermissionConfirmation> + 'static,
+        pinned: SelectionSnapshot,
+        current: impl Fn() -> ExecutionOperationResult<SelectionSnapshot> + 'static,
     ) -> Self {
-        let epoch = OnceCell::from(approved.agent_ownership_epoch.clone());
-        Self(Rc::new(RunApproval::Reviewed(ReviewedRun {
+        let epoch = OnceCell::from(pinned.agent_ownership_epoch.clone());
+        Self(Rc::new(RunSelection::Pinned(PinnedRun {
             epoch,
-            approved,
+            pinned,
             current: Box::new(current),
         })))
     }
 
     pub(crate) fn handoff(
-        mut approved: PermissionConfirmation,
-        current: impl Fn() -> ExecutionOperationResult<PermissionConfirmation> + 'static,
+        mut pinned: SelectionSnapshot,
+        current: impl Fn() -> ExecutionOperationResult<SelectionSnapshot> + 'static,
     ) -> Self {
-        approved.source = approved.target.clone();
-        Self(Rc::new(RunApproval::Reviewed(ReviewedRun {
+        pinned.source = pinned.target.clone();
+        Self(Rc::new(RunSelection::Pinned(PinnedRun {
             epoch: OnceCell::new(),
-            approved,
+            pinned,
             current: Box::new(current),
         })))
     }
@@ -165,22 +164,22 @@ impl RunDispatchFence {
         expected: Continuation,
         check: impl Fn(&Continuation) -> Result<(), DomainError> + 'static,
     ) -> Self {
-        Self(Rc::new(RunApproval::Continuation {
+        Self(Rc::new(RunSelection::Continuation {
             expected,
             check: Box::new(check),
         }))
     }
 
     pub(crate) fn bind_epoch(&self, epoch: &str) {
-        if let RunApproval::Reviewed(run) = self.0.as_ref() {
+        if let RunSelection::Pinned(run) = self.0.as_ref() {
             run.epoch.get_or_init(|| epoch.to_owned());
         }
     }
 
     pub(crate) fn check_project(&self, project: &str) -> Result<(), DomainError> {
         let expected_path = match self.0.as_ref() {
-            RunApproval::Reviewed(run) => &run.approved.target.project_path,
-            RunApproval::Continuation { expected, .. } => &expected.source.project_path,
+            RunSelection::Pinned(run) => &run.pinned.target.project_path,
+            RunSelection::Continuation { expected, .. } => &expected.source.project_path,
         };
         if project != expected_path {
             return Err(stale());
@@ -190,8 +189,8 @@ impl RunDispatchFence {
 
     pub(crate) fn check_mode(&self, mode: PermissionMode) -> Result<(), DomainError> {
         let expected_mode = match self.0.as_ref() {
-            RunApproval::Reviewed(run) => run.approved.target.permission_mode,
-            RunApproval::Continuation { expected, .. } => expected.target_permission_mode,
+            RunSelection::Pinned(run) => run.pinned.target.permission_mode,
+            RunSelection::Continuation { expected, .. } => expected.target_permission_mode,
         };
         if mode != expected_mode {
             return Err(stale());
@@ -201,8 +200,8 @@ impl RunDispatchFence {
 
     pub(crate) fn check(&self) -> Result<(), DomainError> {
         match self.0.as_ref() {
-            RunApproval::Reviewed(run) => run.compare(&(run.current)().map_err(|_| stale())?),
-            RunApproval::Continuation { expected, check } => check(expected),
+            RunSelection::Pinned(run) => run.compare(&(run.current)().map_err(|_| stale())?),
+            RunSelection::Continuation { expected, check } => check(expected),
         }
     }
 
@@ -215,12 +214,11 @@ impl RunDispatchFence {
         next: &ResolvedModelSelection,
     ) -> Result<(), DomainError> {
         match self.0.as_ref() {
-            RunApproval::Continuation { expected, .. } => {
+            RunSelection::Continuation { expected, .. } => {
                 if options.client_request_id.as_deref() != Some(expected.request_id.as_str())
                     || chat_id != expected.chat_id
                     || chat.agent_ownership_epoch != expected.agent_ownership_epoch
-                    || crate::permission_review::from_chat(chat, provider_revision(previous))
-                        != expected.source
+                    || from_chat(chat, provider_revision(previous)) != expected.source
                     || next.api_provider_id != expected.target_api_provider_id
                     || next.endpoint_id != expected.target_model_endpoint_id
                     || provider_revision(next) != expected.target_provider_revision
@@ -231,7 +229,7 @@ impl RunDispatchFence {
                 }
                 self.check()
             }
-            RunApproval::Reviewed(run) => run.compare(&selection_confirmation(
+            RunSelection::Pinned(run) => run.compare(&selection_snapshot(
                 chat_id,
                 chat,
                 previous,
@@ -243,13 +241,13 @@ impl RunDispatchFence {
     }
 }
 
-impl ReviewedRun {
-    fn compare(&self, actual: &PermissionConfirmation) -> Result<(), DomainError> {
+impl PinnedRun {
+    fn compare(&self, actual: &SelectionSnapshot) -> Result<(), DomainError> {
         if self.epoch.get() != Some(&actual.agent_ownership_epoch)
-            || self.approved.chat_id != actual.chat_id
-            || self.approved.request_id != actual.request_id
-            || self.approved.source != actual.source
-            || self.approved.target != actual.target
+            || self.pinned.chat_id != actual.chat_id
+            || self.pinned.request_id != actual.request_id
+            || self.pinned.source != actual.source
+            || self.pinned.target != actual.target
         {
             return Err(stale());
         }
@@ -299,7 +297,7 @@ impl SessionCommands {
         chat_id: String,
         request: String,
         options: RunAgentTurnOptions,
-    ) -> impl Fn() -> ExecutionOperationResult<PermissionConfirmation> + use<> {
+    ) -> impl Fn() -> ExecutionOperationResult<SelectionSnapshot> + use<> {
         let chats = self.support.chats.clone();
         let directory = self.directory.clone();
         let endpoints = self.endpoints.clone();

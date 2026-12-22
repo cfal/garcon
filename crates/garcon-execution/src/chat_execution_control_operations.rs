@@ -289,7 +289,7 @@ impl ChatExecutionControlOperations {
     pub(crate) async fn settle_literal_queue(
         &self,
         chat: &str,
-        previous: &garcon_contract::permission_review::PermissionDestination,
+        previous: &crate::selection_snapshot::SelectionDestination,
         settled: &str,
         epoch: &str,
         is_current: &dyn Fn() -> bool,

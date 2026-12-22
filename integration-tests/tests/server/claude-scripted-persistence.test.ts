@@ -15,7 +15,7 @@ import {
   claudeText,
   claudeToolUse,
 } from '../../support/fake-claude-model.js';
-import { acceptPermissionReview, type GarconTestClient } from '../../support/garcon-client.js';
+import { type GarconTestClient } from '../../support/garcon-client.js';
 import { forkAfterSourceSettles } from '../../support/fork-test-support.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import {
@@ -311,9 +311,8 @@ describe('scripted Claude persistence', () => {
           target: { agentId, model: targetModel, permissionMode, thinkingMode, agentSettings },
         },
       } satisfies AgentHandoffCommandRequest;
-      await acceptPermissionReview((permissionConfirmation) => client.post('/api/v1/chats/agent-handoff', {
-        ...handoffRequest, permissionConfirmation,
-      }));
+      await client.post('/api/v1/chats/agent-handoff', handoffRequest);
+      expect((await client.getChatSnapshot(chatId)).chat).toMatchObject({ agentId, permissionMode });
       const frozen = await client.getMessages(chatId);
       const prefix = frozen.messages.filter(({ message }) => message.type !== 'transcript-notice')
         .map(({ message }, index) => ({ ordinal: index + 1, message }));

@@ -25,12 +25,10 @@ import {
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
 import { FakeOpenAiResponsesServer } from '../../support/fake-openai-responses-server.js';
 import {
-  acceptPermissionReview,
   GarconApiError,
   GarconTestClient,
   isDefiniteStartRefusal,
 } from '../../support/garcon-client.js';
-import type { PermissionConfirmation, PermissionDestination } from '../../../contract/permission-review.js';
 import { DEFAULT_REMOTE_FEATURE_SETTINGS, type RemoteSettingsSnapshot } from '../../../contract/settings.js';
 import { StartupPreferencesObserver, StartupPreferencesRevisions } from '../../support/startup-preferences-observer.js';
 import { capturePreviewTimeout } from '../../support/browser-preview-timeout.js';
@@ -186,28 +184,6 @@ function reviewedChatSnapshot(transcript: 'available' | 'unavailable' = 'availab
         nextBeforeOrdinal: null,
         hasMore: false,
       },
-  };
-}
-
-function reviewedProjectMove(): PermissionConfirmation {
-  const destination = {
-    agentId: 'claude',
-    executorId: 'local',
-    projectPath: '/work/project',
-    model: '',
-    apiProviderId: null,
-    modelEndpointId: null,
-    modelProtocol: null,
-    providerRevision: null,
-    permissionMode: 'bypassPermissions',
-  } satisfies PermissionDestination;
-  return {
-    operation: 'project',
-    chatId: REVIEWED_CHAT_ID,
-    requestId: null,
-    agentOwnershipEpoch: 'epoch-1',
-    source: destination,
-    target: { ...destination, projectPath: '/work/destination' },
   };
 }
 
@@ -2099,9 +2075,9 @@ describe('integration support contracts', () => {
     }
   });
 
-  test('resends a reviewed project move with the proposed permission confirmation', async () => {
-    const confirmation = reviewedProjectMove();
+  test('patches a project move once with target expectations and does not retry stale refusals', async () => {
     const patches: Record<string, unknown>[] = [];
+    let stale = false;
     const server = Bun.serve({
       hostname: '127.0.0.1',
       port: 0,
@@ -2109,13 +2085,9 @@ describe('integration support contracts', () => {
         const path = new URL(request.url).pathname;
         if (path === '/api/v1/chats/snapshot') return Response.json(reviewedChatSnapshot());
         if (path !== '/api/v1/chats/project-path') return new Response('not found', { status: 404 });
-        const patch = await request.json() as Record<string, unknown>;
-        patches.push(patch);
-        return patch.permissionConfirmation === undefined
-          ? Response.json({
-            success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false,
-            permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
-          }, { status: 409 })
+        patches.push(await request.json() as Record<string, unknown>);
+        return stale
+          ? Response.json({ success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false }, { status: 409 })
           : Response.json({
             success: true, chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination',
             effectiveProjectKey: '/work/destination', previousProjectPath: '/work/project',
@@ -2123,57 +2095,27 @@ describe('integration support contracts', () => {
       },
     });
     const client = await requestTestClient(server.url.origin);
-    const move = (permissionConfirmation?: PermissionConfirmation) => client.updateProjectPath({
-      chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination', permissionConfirmation,
-    });
     const expectations = {
       chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination', expectedExecutorId: 'local',
       expectedAgentOwnershipEpoch: 'epoch-1', expectedProjectPath: '/work/project',
     };
     try {
-      expect(await rejectionOf(move())).toMatchObject({
-        status: 409, body: { success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED' },
+      expect(await client.updateProjectPath({ chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination' }))
+        .toMatchObject({ success: true, projectPath: '/work/destination' });
+      expect(patches).toEqual([expectations]);
+      stale = true;
+      const refusal = await rejectionOf(client.updateProjectPath({
+        chatId: REVIEWED_CHAT_ID, projectPath: '/work/destination',
+      }));
+      expect(refusal).toMatchObject({
+        status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false },
       });
-      expect(await acceptPermissionReview(move)).toMatchObject({ success: true, projectPath: '/work/destination' });
-      expect(patches).toEqual([expectations, expectations, { ...expectations, permissionConfirmation: confirmation }]);
+      expect(patches).toEqual([expectations, expectations]);
+      expect(client.exchanges().filter((exchange) => exchange.method === 'PATCH').map((exchange) => exchange.status))
+        .toEqual([200, 409]);
     } finally {
       await client.close();
       server.stop(true);
-    }
-  });
-
-  test('only resends a command refused with a valid permission review', async () => {
-    const confirmation = reviewedProjectMove();
-    const required = new GarconApiError(409, {
-      success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false,
-      permissionReview: { confirmation, supportedModes: ['default', 'bypassPermissions'] },
-    }, 'PATCH', '/api/v1/chats/project-path');
-    const reviewed = mock(async (permissionConfirmation?: PermissionConfirmation) => {
-      if (permissionConfirmation) return permissionConfirmation;
-      throw required;
-    });
-    expect(await acceptPermissionReview(reviewed)).toEqual(confirmation);
-    expect(reviewed.mock.calls).toEqual([[undefined], [confirmation]]);
-
-    const unreviewed = mock(async () => 'accepted');
-    expect(await acceptPermissionReview(unreviewed)).toBe('accepted');
-    expect(unreviewed).toHaveBeenCalledTimes(1);
-
-    const conflict = (body: Record<string, unknown>) =>
-      new GarconApiError(409, body, 'PATCH', '/api/v1/chats/project-path');
-    for (const [refusal, attempts] of [
-      [new Error('Synthetic command failure'), 1],
-      [conflict({ success: false, errorCode: 'STALE_CHAT_OWNERSHIP' }), 1],
-      [conflict({ success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED' }), 1],
-      [conflict({
-        success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED',
-        permissionReview: { confirmation, supportedModes: ['unknown'] },
-      }), 1],
-      [required, 2],
-    ] as const) {
-      const send = mock(async () => { throw refusal; });
-      expect(await rejectionOf(acceptPermissionReview(send))).toBe(refusal);
-      expect(send).toHaveBeenCalledTimes(attempts);
     }
   });
 

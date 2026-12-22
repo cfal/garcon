@@ -50,6 +50,8 @@ fn fork_request() -> AgentNativeForkRequest {
             settings,
         },
         at_user_input: false,
+        prompted: false,
+        prompted_tip_meta: None,
         provider_meta: None,
     }
 }

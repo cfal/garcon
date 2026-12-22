@@ -244,7 +244,7 @@ impl ForkCommands {
                     selection.fidelity = ForkFidelity::RequiredNativeWhole;
                 }
                 selection
-                    .create(&this.fork, signal, None, None, Some(&authority))
+                    .create(&this.fork, signal, None, None, Some(&authority), false)
                     .await?;
                 Ok(())
             })
@@ -311,7 +311,7 @@ impl ForkCommands {
                         check()?;
                     }
                     selection
-                        .create(&this.fork, signal, None, None, authority.as_ref())
+                        .create(&this.fork, signal, None, None, authority.as_ref(), false)
                         .await
                 }
                 .await;
@@ -535,16 +535,14 @@ impl ForkCommands {
                     let selection = ForkSelection {
                         source_chat_id: input.source_chat_id.clone(),
                         target_chat_id: input.chat_id.clone(),
-                        source: child,
+                        source: child.clone(),
                         up_to_ordinal: None,
                         fidelity: ForkFidelity::Ordinary {
                             allow_handoff_fork: false,
                         },
                     };
                     let guard = ForkDispatchFence::new(self, &selection, expected.clone());
-                    guard.bind(crate::fork_chat::ForkChildBinding::capture(
-                        &selection.source,
-                    ))?;
+                    guard.bind(crate::fork_chat::ForkChildBinding::capture(&child))?;
                     guard.check()?;
                     options.fork_dispatch_fence = Some(guard);
                     selection
@@ -633,6 +631,8 @@ impl ForkCommands {
                 fork: self.fork.clone(),
                 ledger: session.ledger.clone(),
                 command_key: key,
+                prompted: selection
+                    .prompted_for_fork_run(session.queue.owns_execution(&selection.source_chat_id)),
                 selection,
                 already_created,
                 fence: managed.as_ref().map(|managed| managed.fence.clone()),
@@ -656,6 +656,7 @@ impl ForkCommands {
                 native_cleanup: RefCell::new(
                     prepared.and_then(|state| state.native_cleanup.as_option().cloned()),
                 ),
+                deferred_native_fork: prepared.and_then(|state| state.deferred_native_fork.clone()),
             }));
         }
         if let Some(check) = &authority {
@@ -938,6 +939,13 @@ fn fork_run_payload(
 }
 
 impl ForkSelection {
+    fn prompted_for_fork_run(&self, source_active: bool) -> bool {
+        match &self.fidelity {
+            ForkFidelity::RequiredNativePoint { .. } => true,
+            _ => self.up_to_ordinal.is_none() && !source_active,
+        }
+    }
+
     fn require_native_point(&mut self, managed: &ManagedForkRun) -> ExecutionOperationResult<()> {
         let checkpoint = &managed.checkpoint;
         if effective_executor_id(self.source.executor_id.as_deref()) != managed.executor_id {
@@ -969,6 +977,7 @@ impl ForkSelection {
         expected_project_path: Option<&str>,
         project: Option<&ManagedForkProject>,
         authority: Option<&AssertAuthority>,
+        prompted: bool,
     ) -> ExecutionOperationResult<ForkedChat> {
         let input = ForkChatInput {
             source: &self.source,
@@ -978,7 +987,7 @@ impl ForkSelection {
             up_to_ordinal: self.up_to_ordinal,
             fidelity: self.fidelity.clone(),
         };
-        fork.create_checked(input, expected_project_path, project, authority)
+        fork.create_checked(input, expected_project_path, project, authority, prompted)
             .await
     }
 }
@@ -987,6 +996,7 @@ struct ForkRunPreparation {
     fork: Rc<ForkChatService>,
     ledger: Rc<crate::command_ledger::CommandLedger>,
     command_key: String,
+    prompted: bool,
     selection: ForkSelection,
     already_created: bool,
     fence: Option<ManagedAttemptFence>,
@@ -996,6 +1006,7 @@ struct ForkRunPreparation {
     materialization_unknown: Cell<bool>,
     result: RefCell<Option<ForkedChat>>,
     native_cleanup: RefCell<Option<NativeForkCleanup>>,
+    deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
 }
 
 impl ForkRunPreparation {
@@ -1003,6 +1014,7 @@ impl ForkRunPreparation {
         &self,
         phase: ForkPreparationPhase,
         cleanup: OptionalNullable<NativeForkCleanup>,
+        deferred_native_fork: Option<crate::command_ledger::DeferredNativeFork>,
     ) -> ExecutionOperationResult<()> {
         let child_ownership_epoch = self
             .result
@@ -1018,11 +1030,41 @@ impl ForkRunPreparation {
                         child_ownership_epoch,
                         source_chat_id: self.selection.source_chat_id.to_string(),
                         native_cleanup: cleanup,
+                        deferred_native_fork,
                     }))),
                 )],
             )
             .await?;
         Ok(())
+    }
+
+    async fn restore_deferred_native_fork(
+        &self,
+    ) -> ExecutionOperationResult<Option<crate::session_types::NativeForkTurnPlan>> {
+        let Some(deferred) = self.deferred_native_fork.clone() else {
+            return Ok(None);
+        };
+        let source_key = self
+            .fork
+            .ledger
+            .capture_chat_key(&self.selection.source_chat_id)?;
+        let selected = garcon_ledger::store::TranscriptWatermark {
+            view_id: garcon_ledger::contracts::transcript_view_id(&deferred.source_view_id)?,
+            ordinal: deferred.source_ordinal,
+        };
+        let plan = self.fork.deferred_fork_plan(
+            crate::fork_chat::DeferredForkSource {
+                scope: deferred.scope.clone(),
+                snapshot: deferred.source.clone(),
+                chat_id: self.selection.source_chat_id.clone(),
+                ledger_key: source_key,
+                watermark: selected,
+            },
+            deferred.whole,
+            deferred.fork,
+        );
+        plan.check_admission().await?;
+        Ok(Some(plan))
     }
 }
 
@@ -1035,18 +1077,25 @@ impl DirectInputPreparation for ForkRunPreparation {
     async fn prepare(
         &self,
         input: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         if let Some(check) = &self.authority {
             check()?;
         }
         if self.already_created {
-            return Ok(());
+            return self
+                .restore_deferred_native_fork()
+                .await
+                .map(|native_fork| crate::types::DirectInputPreparationOutcome { native_fork });
         }
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
-        self.record(ForkPreparationPhase::Creating, OptionalNullable::ABSENT)
-            .await?;
+        self.record(
+            ForkPreparationPhase::Creating,
+            OptionalNullable::ABSENT,
+            None,
+        )
+        .await?;
         if let Some(fence) = &self.fence {
             fence.check()?;
         }
@@ -1060,22 +1109,26 @@ impl DirectInputPreparation for ForkRunPreparation {
                     .map(|fence| fence.expected_project_path()),
                 self.project.as_ref(),
                 self.authority.as_ref(),
+                self.prompted,
             )
             .await
         {
             Ok(result) => {
                 let cleanup = OptionalNullable::from(result.native_cleanup.clone());
+                let native_fork = result.deferred_native_fork.clone();
+                let deferred = native_fork.as_ref().map(|plan| plan.deferred().clone());
                 let binding = self
                     .dispatch_fence
                     .as_ref()
                     .map_or(Ok(()), |guard| guard.bind(result.binding.clone()));
                 self.result.replace(Some(result));
                 binding?;
-                self.record(ForkPreparationPhase::Created, cleanup).await?;
+                self.record(ForkPreparationPhase::Created, cleanup, deferred)
+                    .await?;
                 if let Some(guard) = &self.dispatch_fence {
                     guard.check()?;
                 }
-                Ok(())
+                Ok(crate::types::DirectInputPreparationOutcome { native_fork })
             }
             Err(error) => {
                 if error.is::<NativeForkMaterializationUnknown>() {
@@ -1087,6 +1140,7 @@ impl DirectInputPreparation for ForkRunPreparation {
                     self.record(
                         ForkPreparationPhase::Creating,
                         OptionalNullable::some(cleanup),
+                        None,
                     )
                     .await?;
                 }

@@ -237,9 +237,29 @@ impl LaunchTranscript<'_> {
                     .view_id
             }
         };
-        let rows = composition
-            .as_ref()
-            .map_or(&[][..], |composition| composition.prompt.as_slice());
+        let prompt_start_ordinal = composition.as_ref().map(|composition| {
+            let earliest = composition
+                .committed_rows
+                .iter()
+                .chain(&composition.prompt)
+                .map(|row| row.ordinal)
+                .min()
+                .unwrap_or(composition.input.ordinal);
+            let include_application_notice = composition.prompt.first().is_some_and(|row| {
+                row.ordinal == earliest
+                    && matches!(&row.data, LedgerRowData::UserInput { detail } if detail.preamble_prefix_receipt.is_some())
+            });
+            if include_application_notice {
+                earliest.saturating_sub(1)
+            } else {
+                earliest
+            }
+        });
+        let rows = match (options.native_fork.is_some(), composition.as_ref()) {
+            (true, Some(composition)) => std::slice::from_ref(&composition.input),
+            (_, Some(composition)) => composition.prompt.as_slice(),
+            (_, None) => &[],
+        };
         let excluded_ordinals: IndexSet<_> = rows.iter().map(|row| row.ordinal).collect();
         let mut attachments = Vec::<AgentAttachment>::new();
         let prompt = if rows.is_empty() {
@@ -278,6 +298,7 @@ impl LaunchTranscript<'_> {
                 attachments,
                 excluded_ordinals,
                 view_id: view.to_string(),
+                prompt_start_ordinal,
                 submission: submitted.map(|(row, detail)| {
                     Box::new(AgentExecutionSubmission {
                         client_message_id: detail.client_message_id.clone(),
@@ -325,6 +346,7 @@ impl LaunchTranscript<'_> {
             attachments,
             excluded_ordinals,
             view_id: view.to_string(),
+            prompt_start_ordinal,
             submission,
         })
     }

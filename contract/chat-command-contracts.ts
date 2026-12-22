@@ -6,7 +6,6 @@ import {
   type ThinkingMode,
 } from "./chat-modes.js";
 import type { AgentSettingsEnvelope } from "./agent-integration.js";
-import type { PermissionConfirmation } from "./permission-review.js";
 import type { JsonObject } from "./json.js";
 import type { AgentCommandImage } from "./ws-requests.js";
 import type { ApiProtocol } from "./api-providers.js";
@@ -24,7 +23,6 @@ import { normalizeTags } from "./tags.js";
 import { isExecutorId } from "./executors.js";
 import {
   optionalAgentHandoffRequest,
-  permissionConfirmationFields,
   optionalPermissionMode,
   optionalThinkingMode,
   optionalApiProtocol,
@@ -245,7 +243,6 @@ export interface StartChatCommandRequest {
 }
 
 export interface AgentRunCommandRequest {
-  permissionConfirmation?: PermissionConfirmation;
   questionReply?: AsyncQuestionReply;
   clientRequestId: string;
   clientMessageId: string;
@@ -305,7 +302,6 @@ export interface FreshSessionRequest {
 }
 
 export interface AgentHandoffCommandRequest {
-  permissionConfirmation?: PermissionConfirmation;
   chatId: string;
   clientRequestId: string;
   handoff: AgentHandoffRequest;
@@ -358,7 +354,6 @@ export interface QueueDestination {
 }
 
 export interface QueueEntryCreateCommandRequest {
-  permissionConfirmation?: PermissionConfirmation;
   expectedQueueDestination?: QueueDestination;
   clientRequestId: string;
   clientMessageId: string;
@@ -539,7 +534,6 @@ export interface CompactCommandRequest {
 }
 
 export interface ExecutionSettingsPatchRequest {
-  permissionConfirmation?: PermissionConfirmation;
   chatId: string;
   expectedAgentOwnershipEpoch?: string;
   permissionMode?: PermissionMode;
@@ -556,10 +550,10 @@ export interface ExecutionSettingsPatchResponse {
 }
 
 export interface ModelPatchRequest {
-  permissionConfirmation?: PermissionConfirmation;
   permissionMode?: PermissionMode;
   chatId: string;
   expectedAgentOwnershipEpoch?: string;
+  ifSettingsRecoveryPending?: true;
   model: string;
   apiProviderId?: string | null;
   modelEndpointId?: string | null;
@@ -577,7 +571,6 @@ export interface ModelPatchResponse {
 }
 
 export interface ProjectPathPatchRequest {
-  permissionConfirmation?: PermissionConfirmation;
   chatId: string;
   projectPath: string;
   expectedExecutorId: string;
@@ -741,7 +734,6 @@ export function parseAgentRunCommandRequest(
     tagsToAdd = normalizeTags(body.tagsToAdd);
   }
   return {
-    ...permissionConfirmationFields(body),
     clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
     clientMessageId: requiredCommandCorrelationId(body, "clientMessageId"),
     chatId: requiredChatId(body, "chatId"),
@@ -924,7 +916,6 @@ export function parseQueueEntryCreateCommandRequest(
     throw new CommandRequestValidationError("content or images are required");
   }
   return {
-    ...permissionConfirmationFields(body),
     clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
     clientMessageId: requiredCommandCorrelationId(body, "clientMessageId"),
     chatId: requiredChatId(body, "chatId"),
@@ -1221,7 +1212,6 @@ export function parseProjectPathPatchRequest(
   if (!isExecutorId(expectedExecutorId))
     throw new CommandRequestValidationError("expectedExecutorId is invalid");
   return {
-    ...permissionConfirmationFields(body),
     chatId: requiredChatId(body, "chatId"),
     projectPath: requiredContent(body, "projectPath"),
     expectedExecutorId,

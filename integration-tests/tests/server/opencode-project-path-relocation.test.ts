@@ -8,7 +8,7 @@ import {
   chatCompletionsText,
   chatCompletionsToolUse,
 } from '../../support/fake-chat-completions-model.js';
-import { acceptPermissionReview, GarconApiError } from '../../support/garcon-client.js';
+import { GarconApiError } from '../../support/garcon-client.js';
 import {
   withIntegrationFixture,
   type IntegrationFixture,
@@ -236,8 +236,7 @@ function relocateProject(
   chatId: string,
   projectPath: string,
 ): Promise<ProjectPathPatchResponse> {
-  return acceptPermissionReview((permissionConfirmation) =>
-    fixture.client.updateProjectPath({ chatId, projectPath, permissionConfirmation }));
+  return fixture.client.updateProjectPath({ chatId, projectPath });
 }
 
 async function runStartTurn(

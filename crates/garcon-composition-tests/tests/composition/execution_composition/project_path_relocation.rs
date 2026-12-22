@@ -234,10 +234,8 @@ async fn relocation(fault: Fault) {
                         },
                         native_session: native,
                     },
-                    None,
                     Some(ProjectPathConfirmation {
                         prepared: true,
-                        review: None,
                         ledger: None,
                         check_worker: Rc::new(|_| Ok(())),
                         publish: Rc::new({
@@ -324,7 +322,7 @@ async fn relocation(fault: Fault) {
         publication_failed.set(false);
         assert_eq!(
             registry
-                .reconcile_project_move(CHAT, "source", "target", None)
+                .reconcile_project_move(CHAT, "source", "target")
                 .await,
             Some(ProjectMoveRetry::CleanupUnknown)
         );

@@ -207,7 +207,6 @@ async fn submit_resume(
     let chat = snapshot.chat;
     let executor_id = effective_executor_id(chat.executor_id.as_deref());
     let mut request = AgentRunCommandRequest {
-        permission_confirmation: None,
         client_request_id: (dependencies.create_id)(),
         client_message_id: (dependencies.create_id)(),
         chat_id: invocation.chat_id.clone(),

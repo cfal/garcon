@@ -10,7 +10,7 @@ use garcon_contract::{
 use garcon_interface::{execution::AgentExecutionAdmission, resources::ExecutorResult};
 use indexmap::IndexMap;
 
-use crate::session_options::ClaudeSessionOptions;
+use crate::{native_fork::ClaudeNativeForkPlan, session_options::ClaudeSessionOptions};
 
 pub(crate) struct ClaudeExecutionRequest {
     pub proxy: crate::execution::ClaudeLaunchProxy,
@@ -46,6 +46,7 @@ pub(crate) struct ClaudeStartRequest {
     pub execution: ClaudeExecutionRequest,
     pub agent_session_id: String,
     pub on_session_activated: Option<Rc<dyn Fn()>>,
+    pub native_fork: Option<ClaudeNativeForkPlan>,
 }
 
 pub(crate) struct ClaudeResumeRequest {

@@ -567,6 +567,7 @@ pub(crate) fn handoff_start(
             prefix: "Selected history.\n\n".into(),
             summary_truncated: None,
         }),
+        native_fork: None,
     }
 }
 

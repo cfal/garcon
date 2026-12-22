@@ -1,10 +1,8 @@
 use super::*;
-use crate::permission_review::{from_chat, from_owner, from_resolved, require_review};
-use garcon_contract::{
-    chat_command_contracts::AgentHandoffTarget,
-    chat_modes::PermissionMode,
-    permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
+use crate::selection_snapshot::{
+    SelectionDestination, SelectionSnapshot, from_chat, from_owner, from_resolved, validate_mode,
 };
+use garcon_contract::chat_command_contracts::AgentHandoffTarget;
 use garcon_interface::domain_error::AssertAuthority;
 
 fn stale() -> DomainError {
@@ -16,25 +14,25 @@ fn stale() -> DomainError {
     )
 }
 
-pub(crate) struct ReviewedHandoff {
+pub(crate) struct GuardedHandoff {
     pub authority: AssertAuthority,
-    pub confirmation: PermissionConfirmation,
+    pub selection: SelectionSnapshot,
 }
 
 impl AgentHandoffService {
-    pub(crate) fn permission_destination(
+    pub(crate) fn selection_destination(
         &self,
         chat: &ChatRegistryEntry,
         owner: &AgentHandoffTarget,
-    ) -> ExecutionOperationResult<PermissionDestination> {
+    ) -> ExecutionOperationResult<SelectionDestination> {
         self.with_revision(from_owner(chat, owner, None))
     }
 
-    pub(crate) fn permission_source(
+    pub(crate) fn selection_source(
         &self,
         chat: &ChatRegistryEntry,
         predecessor: Option<&AgentHandoffTarget>,
-    ) -> PermissionDestination {
+    ) -> SelectionDestination {
         let mut source = match predecessor {
             Some(owner) => from_owner(chat, owner, None),
             None => from_chat(chat, None),
@@ -50,8 +48,8 @@ impl AgentHandoffService {
 
     fn with_revision(
         &self,
-        mut destination: PermissionDestination,
-    ) -> ExecutionOperationResult<PermissionDestination> {
+        mut destination: SelectionDestination,
+    ) -> ExecutionOperationResult<SelectionDestination> {
         let selection =
             self.deps
                 .resolver
@@ -77,26 +75,23 @@ impl AgentHandoffService {
         Ok(destination)
     }
 
-    pub(crate) fn review_handoff(
+    pub(crate) fn snapshot_handoff(
         self: &Rc<Self>,
         chat: &ChatId,
         source: &ChatRegistryEntry,
         target: &ResolvedAgentHandoffTarget,
-        operation: PermissionOperation,
         request: &str,
-        supplied: Option<&PermissionConfirmation>,
-    ) -> ExecutionOperationResult<ReviewedHandoff> {
-        let expected = PermissionConfirmation {
-            operation,
+    ) -> ExecutionOperationResult<GuardedHandoff> {
+        let selection = SelectionSnapshot {
             chat_id: chat.to_string(),
             request_id: Some(request.to_owned()),
             agent_ownership_epoch: source.agent_ownership_epoch.clone(),
-            source: self.permission_source(source, None),
+            source: self.selection_source(source, None),
             target: self.with_revision(from_resolved(source, target, None))?,
         };
         let current = self.deps.registry.get_chat(chat).ok_or_else(stale)?;
-        if current.agent_ownership_epoch != expected.agent_ownership_epoch
-            || self.permission_source(&current, None) != expected.source
+        if current.agent_ownership_epoch != selection.agent_ownership_epoch
+            || self.selection_source(&current, None) != selection.source
         {
             return Err(stale().into());
         }
@@ -105,33 +100,32 @@ impl AgentHandoffService {
             .resolver
             .integrations
             .require(&target.agent_id, target.executor_id.as_deref())?;
-        authorize(
-            &expected,
+        validate_mode(
+            selection.target.permission_mode,
             &integration.descriptor.supported_permission_modes,
-            supplied,
         )?;
         let service = self.clone();
-        Ok(ReviewedHandoff {
-            confirmation: expected.clone(),
-            authority: Rc::new(move || service.check_handoff(&expected)),
+        Ok(GuardedHandoff {
+            selection: selection.clone(),
+            authority: Rc::new(move || service.check_handoff(&selection)),
         })
     }
 
-    fn check_handoff(&self, expected: &PermissionConfirmation) -> Result<(), DomainError> {
+    fn check_handoff(&self, selection: &SelectionSnapshot) -> Result<(), DomainError> {
         let current = self
             .deps
             .registry
-            .get_chat(&expected.chat_id)
+            .get_chat(&selection.chat_id)
             .ok_or_else(stale)?;
-        let target = &expected.target;
+        let target = &selection.target;
         let integration = self
             .deps
             .resolver
             .integrations
             .require(&target.agent_id, Some(&target.executor_id))
             .map_err(|_| stale())?;
-        if current.agent_ownership_epoch != expected.agent_ownership_epoch
-            || self.permission_source(&current, None) != expected.source
+        if current.agent_ownership_epoch != selection.agent_ownership_epoch
+            || self.selection_source(&current, None) != selection.source
             || self.with_revision(target.clone()).map_err(|_| stale())? != *target
             || !garcon_contract::execution_defaults::is_permission_mode_supported(
                 target.permission_mode,
@@ -141,71 +135,5 @@ impl AgentHandoffService {
             return Err(stale());
         }
         Ok(())
-    }
-}
-
-fn authorize(
-    expected: &PermissionConfirmation,
-    modes: &[PermissionMode],
-    supplied: Option<&PermissionConfirmation>,
-) -> ExecutionOperationResult<()> {
-    if expected.operation == PermissionOperation::Queue && supplied.is_none() {
-        return Err(stale().into());
-    }
-    require_review(expected.clone(), modes, supplied)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::permission_review::PermissionReviewRequired;
-
-    #[test]
-    fn a_switch_choice_is_bound_to_its_request_and_cannot_authorize_a_run_or_queue() {
-        let source = PermissionDestination {
-            agent_id: "source".into(),
-            executor_id: "local".into(),
-            project_path: "/project".into(),
-            model: "fixture".into(),
-            api_provider_id: None,
-            model_endpoint_id: None,
-            model_protocol: None,
-            provider_revision: None,
-            permission_mode: PermissionMode::Default,
-        };
-        let modes = [PermissionMode::BypassPermissions];
-        let mut expected = PermissionConfirmation {
-            operation: PermissionOperation::Switch,
-            chat_id: "1783725900000000".into(),
-            request_id: Some("request".into()),
-            agent_ownership_epoch: "epoch".into(),
-            target: PermissionDestination {
-                agent_id: "target".into(),
-                permission_mode: modes[0],
-                ..source.clone()
-            },
-            source,
-        };
-        let error = authorize(&expected, &modes, None).unwrap_err();
-        let choice = &error
-            .downcast_ref::<PermissionReviewRequired>()
-            .unwrap()
-            .0
-            .confirmation;
-        assert_eq!(choice, &expected);
-        assert!(authorize(&expected, &modes, Some(choice)).is_ok());
-        expected.request_id = Some("other".into());
-        assert!(authorize(&expected, &modes, Some(choice)).is_err());
-        expected.request_id.clone_from(&choice.request_id);
-        expected.operation = PermissionOperation::Run;
-        assert!(authorize(&expected, &modes, Some(choice)).is_err());
-        assert!(authorize(&expected, &modes, Some(&expected)).is_ok());
-        expected.operation = PermissionOperation::Queue;
-        assert!(authorize(&expected, &modes, Some(choice)).is_err());
-        let missing = authorize(&expected, &modes, None).unwrap_err();
-        assert_eq!(
-            as_domain_error(&*missing).unwrap().code,
-            ErrorCode::STALE_CHAT_OWNERSHIP
-        );
     }
 }

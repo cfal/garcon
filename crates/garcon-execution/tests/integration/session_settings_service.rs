@@ -123,6 +123,7 @@ struct Host {
     live: Cell<bool>,
     worker_instance: Cell<&'static str>,
     admitted: Cell<bool>,
+    supported_modes: RefCell<Vec<PermissionMode>>,
     native_turn: Cell<bool>,
     provider_mode: Cell<Option<PermissionMode>>,
     reservation: Cell<bool>,
@@ -181,6 +182,11 @@ impl Host {
             live: Cell::new(true),
             worker_instance: Cell::new("first"),
             admitted: Cell::default(),
+            supported_modes: RefCell::new(vec![
+                PermissionMode::Default,
+                PermissionMode::ManualBypass,
+                PermissionMode::BypassPermissions,
+            ]),
             native_turn: Cell::default(),
             provider_mode: Cell::default(),
             reservation: Cell::default(),
@@ -307,11 +313,7 @@ impl SettingsIntegrationDirectory for Directory {
         &self,
         _: &ChatRegistryEntry,
     ) -> ExecutionOperationResult<Vec<PermissionMode>> {
-        Ok(vec![
-            PermissionMode::Default,
-            PermissionMode::ManualBypass,
-            PermissionMode::BypassPermissions,
-        ])
+        Ok(self.0.supported_modes.borrow().clone())
     }
 
     fn check_session_configuration(
@@ -728,7 +730,7 @@ async fn trace(scenario: &str) -> Value {
     let fixture = Fixture::new();
     fixture.host.literal.set(!matches!(
         scenario,
-        "conversation" | "stale" | "assignment" | "thinking" | "reference-fails"
+        "conversation" | "stale" | "assignment" | "thinking" | "reference-fails" | "plan" | "mode"
     ));
     match scenario {
         "public-input" => fixture.host.queue(false),
@@ -742,7 +744,7 @@ async fn trace(scenario: &str) -> Value {
             fixture.host.validation.set(false);
             fixture.host.failure.set(Some("resolve"));
         }
-        "conversation" | "literal" | "stale" | "thinking" => {}
+        "conversation" | "literal" | "stale" | "thinking" | "plan" | "mode" => {}
         _ => panic!("unrecognized session settings scenario {scenario}"),
     }
     let result = if scenario == "assignment" {
@@ -755,6 +757,11 @@ async fn trace(scenario: &str) -> Value {
         let patch = AgentSessionSettingsPatch {
             model: Some("next".into()),
             thinking_mode: (scenario == "thinking").then_some(ThinkingMode::High),
+            permission_mode: match scenario {
+                "plan" => Some(PermissionMode::Plan),
+                "mode" => Some(PermissionMode::AcceptEdits),
+                _ => None,
+            },
             ..Default::default()
         };
         fixture.service.update_session_settings(CHAT, patch, (scenario == "stale").then_some("previous"), None).await.map(|entry| {
@@ -1074,8 +1081,94 @@ async fn passes_complete_next_and_previous_configurations_before_persistence() {
             .host
             .effects
             .borrow()
-            .ends_with(&["apply", "save", "committed"])
+            .ends_with(&["apply", "reference", "save", "committed"])
     );
+}
+
+async fn assert_unsupported_mode(fixture: &Fixture, patch: AgentSessionSettingsPatch) {
+    let saves =
+        |effects: &[&'static str]| effects.iter().filter(|&&effect| effect == "save").count();
+    let before = fixture.host.effects.borrow().len();
+    let prior_saves = saves(&fixture.host.effects.borrow());
+    let configurations = fixture.host.configurations.borrow().len();
+    let error = fixture
+        .service
+        .update_session_settings(CHAT, patch, None, None)
+        .await
+        .unwrap_err();
+    assert_eq!(
+        as_domain_error(error.as_ref()).unwrap().code,
+        ErrorCode::VALIDATION_FAILED
+    );
+    assert_eq!(
+        error.to_string(),
+        "Permission mode acceptEdits is not supported by the target agent"
+    );
+    let effects = fixture.host.effects.borrow();
+    assert_eq!(
+        effects[before..],
+        ["require", "previous", "resolve", "endpoint"]
+    );
+    assert_eq!(saves(&effects), prior_saves);
+    assert_eq!(fixture.host.configurations.borrow().len(), configurations);
+}
+
+#[tokio::test]
+async fn storing_or_retaining_plan_needs_no_execution_support_but_other_unsupported_modes_are_refused()
+ {
+    let fixture = Fixture::new();
+    let update = |patch| {
+        fixture
+            .service
+            .update_session_settings(CHAT, patch, None, None)
+    };
+    let saved = update(AgentSessionSettingsPatch {
+        permission_mode: Some(PermissionMode::Plan),
+        ..Default::default()
+    })
+    .await
+    .unwrap();
+    assert_eq!(saved.permission_mode, PermissionMode::Plan);
+    assert_eq!(fixture.host.provider_mode.get(), Some(PermissionMode::Plan));
+    for patch in [
+        AgentSessionSettingsPatch {
+            model: Some("next".into()),
+            ..Default::default()
+        },
+        AgentSessionSettingsPatch {
+            thinking_mode: Some(ThinkingMode::None),
+            ..Default::default()
+        },
+    ] {
+        assert_eq!(
+            update(patch).await.unwrap().permission_mode,
+            PermissionMode::Plan
+        );
+    }
+    assert_eq!(fixture.host.configurations.borrow().len(), 3);
+    assert_unsupported_mode(
+        &fixture,
+        AgentSessionSettingsPatch {
+            permission_mode: Some(PermissionMode::AcceptEdits),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(
+        fixture.host.saved.borrow().permission_mode,
+        PermissionMode::Plan
+    );
+    fixture.host.saved.borrow_mut().permission_mode = PermissionMode::AcceptEdits;
+    assert_unsupported_mode(
+        &fixture,
+        AgentSessionSettingsPatch {
+            model: Some("other".into()),
+            ..Default::default()
+        },
+    )
+    .await;
+    assert_eq!(fixture.host.saved.borrow().model, "next");
+    assert_eq!(fixture.host.configurations.borrow().len(), 3);
 }
 
 #[tokio::test]

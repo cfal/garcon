@@ -1038,7 +1038,7 @@ async fn project_path_updates_must_name_their_chat_and_are_saved_before_they_ret
 }
 
 #[tokio::test]
-async fn project_and_permission_changes_are_flushed_or_restored_together() {
+async fn project_path_changes_keep_mode_and_flush_or_restore_together() {
     LocalSet::new()
         .run_until(async {
             let root = directory();
@@ -1073,12 +1073,7 @@ async fn project_and_permission_changes_are_flushed_or_restored_together() {
                 native_session: OptionalNullable::ABSENT,
             };
             writer.0.set(Fault::BeforeRename);
-            assert!(
-                registry
-                    .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
-                    .await
-                    .is_err()
-            );
+            assert!(registry.update_project_path(LOCAL, update()).await.is_err());
             let current = registry.get_chat(LOCAL).unwrap();
             assert_eq!(current.project_path, "/workspace/project");
             assert_eq!(current.permission_mode, PermissionMode::ManualBypass);
@@ -1086,15 +1081,15 @@ async fn project_and_permission_changes_are_flushed_or_restored_together() {
             assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/workspace/project");
             assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "manualBypass");
             let saved = registry
-                .update_project_path_and_permission(LOCAL, update(), Some(PermissionMode::Plan))
+                .update_project_path(LOCAL, update())
                 .await
                 .unwrap()
                 .unwrap();
-            assert_eq!(saved.entry.permission_mode, PermissionMode::Plan);
+            assert_eq!(saved.entry.permission_mode, PermissionMode::ManualBypass);
             assert_eq!(saved.entry.project_path, "/next");
             let disk = on_disk(&registry).await;
             assert_eq!(disk["sessions"][LOCAL]["projectPath"], "/next");
-            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "plan");
+            assert_eq!(disk["sessions"][LOCAL]["permissionMode"], "manualBypass");
         })
         .await;
 }

@@ -9,6 +9,7 @@ use std::rc::Rc;
 
 mod abort_timer;
 mod lifecycle;
+mod native_fork;
 mod permission_mode;
 mod protocol;
 mod session;

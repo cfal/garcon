@@ -85,6 +85,7 @@ use crate::{
     history_loader::load_claude_chat_messages,
     model_context::resolve_claude_model,
     native_activity::create_claude_native_activity_probe,
+    native_fork::ClaudeNativeForking,
     native_path::{
         ClaudeNativePathOptions, ClaudeNativePathSession, claude_projects_dir,
         resolve_claude_native_path,
@@ -263,10 +264,10 @@ impl AgentIntegrationDefinition for ClaudeAgentIntegration {
             })),
             commands: Some(commands),
             compaction: None,
-            forking: Some(Rc::new(create_jsonl_native_forking(
-                JsonlNativeForkingOptions {
+            forking: Some(Rc::new(ClaudeNativeForking::new(
+                Rc::new(create_jsonl_native_forking(JsonlNativeForkingOptions {
                     native_evidence: evidence.clone(),
-                    native_sessions,
+                    native_sessions: native_sessions.clone(),
                     rewrite_entry: Some(Rc::new(project_claude_fork_entry)),
                     create_rewrite_entry: None,
                     fork_whole_session: None,
@@ -279,7 +280,9 @@ impl AgentIntegrationDefinition for ClaudeAgentIntegration {
                     semantic_digest: Some(Rc::new(|rows| {
                         claude_fork_semantic_digest(rows).boxed_local()
                     })),
-                },
+                })),
+                native_sessions,
+                new_id.clone(),
             ))),
             steering: Some(create_agent_steering(producer, runtime.clone(), new_id)),
             endpoints: Some(Rc::new(ClaudeConfigurationValidation)),

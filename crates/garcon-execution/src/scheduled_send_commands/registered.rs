@@ -255,7 +255,6 @@ impl LockedScheduledSend for ScheduledSendCommands {
 
     async fn run(&self, input: ScheduledRun, deadline: f64) -> ExecutionOperationResult<()> {
         let request = AgentRunCommandRequest {
-            permission_confirmation: None,
             client_request_id: input.client_request_id,
             client_message_id: input.client_message_id,
             chat_id: input.chat_id,

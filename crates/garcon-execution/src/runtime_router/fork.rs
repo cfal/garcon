@@ -151,6 +151,8 @@ impl ScopedForkSessions {
                     endpoint: config.endpoint,
                     signal: signal.clone(),
                     source: source_reference,
+                    prompted: request.prompted,
+                    prompted_tip_meta: request.prompted_tip_meta,
                     at_user_input: request
                         .point
                         .as_ref()
@@ -169,6 +171,9 @@ impl ScopedForkSessions {
             .await?;
         Ok(Some(match outcome {
             AgentNativeForkOutcome::Unmaterialized => ForkedAgentSessionOutcome::Unmaterialized,
+            AgentNativeForkOutcome::OnStart { fork } => {
+                ForkedAgentSessionOutcome::OnStart { fork, scope }
+            }
             AgentNativeForkOutcome::Materialized { session } => {
                 let session = StartedAgentSession {
                     agent_session_id: session.agent_session_id,

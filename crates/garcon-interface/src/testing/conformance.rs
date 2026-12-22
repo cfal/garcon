@@ -179,6 +179,7 @@ async fn assert_cancelled_admission_refused(
         prompt: "Synthetic conformance prompt".to_owned(),
         attachments: Vec::new(),
         carried_context: None,
+        native_fork: None,
     };
     let options = ExecutorCallOptions {
         signal: Some(admission.signal.clone()),

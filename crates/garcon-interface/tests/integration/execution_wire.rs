@@ -133,6 +133,30 @@ fn workflow_input_json_rides_the_fresh_start_submission_and_is_omitted_when_abse
 }
 
 #[test]
+fn native_fork_rides_the_start_request_with_opaque_json_and_is_omitted_when_absent() {
+    let ordinary = &fixtures()[0];
+    let wire = format!(
+        r#"{},"nativeFork":{{"source":"synthetic-source","child":"synthetic-child","message":null,"nested":{{"2":2,"10":10,"n":1,"big":9007199254740992,"exp21":1e+21,"zero":0}}}}}}"#,
+        ordinary.strip_suffix('}').unwrap()
+    );
+    round_trip::<AgentExecutionStartRequest>(&wire);
+    let start = from_str::<AgentExecutionStartRequest>(&wire).unwrap();
+    assert!(start.native_fork.is_some());
+
+    let decoded = from_str::<AgentExecutionStartRequest>(ordinary).unwrap();
+    assert_eq!(decoded.native_fork, None);
+    assert_eq!(&serde_json::to_string(&decoded).unwrap(), ordinary);
+
+    let explicit_null = format!(
+        r#"{},"nativeFork":null}}"#,
+        ordinary.strip_suffix('}').unwrap()
+    );
+    let decoded = from_str::<AgentExecutionStartRequest>(&explicit_null).unwrap();
+    assert_eq!(decoded.native_fork, None);
+    assert_eq!(&serde_json::to_string(&decoded).unwrap(), ordinary);
+}
+
+#[test]
 fn workflow_input_json_accepts_only_a_well_formed_object_within_the_byte_limit() {
     for record in ["{}", r#"{"text":"�"}"#, " {\"a\":[1,null]}\n"] {
         assert_eq!(WorkflowInputJson::parse(record).unwrap().as_str(), record);
