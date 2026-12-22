@@ -75,11 +75,14 @@ describe('SidebarWorkflowRunItem', () => {
 		if (!('run' in row.sortable.chat)) throw new Error('Expected workflow row');
 		const sortable = { ...row.sortable, chat: { ...row.sortable.chat, approvals: 1 } };
 		const view = render(SidebarWorkflowRunItemHost, { row: { ...row, sortable } });
-		const badge = () => view.container.querySelector('[data-sidebar-workflow-attention="approvals"]');
+		const badge = () =>
+			view.container.querySelector('[data-sidebar-workflow-attention="approvals"]');
 		expect(badge()?.getAttribute('title')).toBe('Agent chats awaiting approval (1)');
 		await view.rerender({ row });
 		expect(badge()).toBeNull();
-		expect(view.container.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]')).not.toBeNull();
+		expect(
+			view.container.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]'),
+		).not.toBeNull();
 	});
 
 	it('renders run status, origin, attention and exposes distinct actions', async () => {
@@ -603,5 +606,205 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton).not.toBeNull();
 		await fireEvent.click(runButton!);
 		expect(onOpenRun).toHaveBeenCalledWith('run-1');
+	});
+
+	it.each(['single-line', 'compact', 'detailed'] as const)(
+		'shares right status slot placement for action and approval items in %s layout',
+		(layout) => {
+			const run = makeRun({
+				status: 'needs-attention',
+				attention: makeAttention({ running: 2, awaitingDecision: 1 }),
+			});
+			const base = makeRunRow(run);
+			const row = {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals: 1 } },
+			};
+			const view = render(SidebarWorkflowRunItemHost, {
+				row,
+				layout,
+				currentTime: new Date('2025-01-01T03:00:00.000Z'),
+			});
+			const slot = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-status-slot"]',
+			)!;
+			expect(slot).toBeTruthy();
+			expect(slot.className).toContain('col-start-3');
+			expect(slot.className).toContain('gap-1.5');
+			expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeNull();
+
+			const decision = slot.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]')!;
+			expect(
+				view.container.querySelectorAll('[data-sidebar-workflow-attention="awaitingDecision"]'),
+			).toHaveLength(1);
+			expect(slot.querySelectorAll('.lucide-circle-alert')).toHaveLength(1);
+			expect(slot.querySelectorAll('svg')).toHaveLength(2);
+			expect(decision.querySelector('svg')?.getAttribute('class')).toContain('lucide-circle-alert');
+			expect(decision.querySelector('svg')?.getAttribute('class')).toContain(
+				'size-3.5 text-status-warning',
+			);
+			expect(decision.querySelector('span[aria-hidden="true"]')?.textContent).toBe('2');
+			expect(decision.querySelector('.sr-only')?.textContent).toBe('1 awaiting decision');
+			expect(decision.getAttribute('title')).toBe(
+				'1 awaiting decision · Agent chats awaiting approval (1)',
+			);
+
+			const triangle = slot.querySelector('.lucide-triangle-alert')!;
+			expect(triangle).toBeTruthy();
+			expect(triangle.parentElement?.querySelector('.sr-only')?.textContent).toBe(
+				'Needs attention',
+			);
+			const approvals = slot.querySelector('[data-sidebar-workflow-attention="approvals"]')!;
+			expect(approvals.getAttribute('title')).toBe('Agent chats awaiting approval (1)');
+			expect(approvals.textContent).toBe('Agent chats awaiting approval (1)');
+			expect(approvals.querySelector('svg')).toBeNull();
+			expect(view.container.querySelector('.lucide-shield-question')).toBeNull();
+			expect(slot.querySelector('.chat-processing-spinner')).toBeNull();
+			expect(slot.querySelector('[data-sidebar-workflow-attention="running"]')).toBeNull();
+			expect(slot.textContent).toContain('2 running');
+		},
+	);
+
+	it('uses one orange CircleAlert for child approvals with count only for multiple', () => {
+		const rowFor = (approvals: number, awaitingDecision = 0) => {
+			const run = makeRun({
+				status: 'running',
+				attention: makeAttention({ running: 1, awaitingDecision }),
+			});
+			const base = makeRunRow(run);
+			return {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals } },
+			};
+		};
+		const view = render(SidebarWorkflowRunItemHost, { row: rowFor(1) });
+		const approvals = () =>
+			view.container.querySelector('[data-sidebar-workflow-attention="approvals"]')!;
+
+		expect(approvals().querySelectorAll('svg')).toHaveLength(1);
+		expect(approvals().querySelector('svg')?.getAttribute('class')).toContain(
+			'lucide-circle-alert',
+		);
+		expect(approvals().querySelector('svg')?.getAttribute('class')).toContain(
+			'size-3.5 text-status-warning',
+		);
+		expect(approvals().querySelector('.lucide-shield-question')).toBeNull();
+		expect(approvals().querySelector('span[aria-hidden="true"]')).toBeNull();
+		expect(approvals().getAttribute('title')).toBe('Agent chats awaiting approval (1)');
+		expect(approvals().querySelectorAll('.sr-only')).toHaveLength(1);
+		expect(approvals().querySelector('.sr-only')?.textContent).toBe(
+			'Agent chats awaiting approval (1)',
+		);
+		expect(view.container.querySelectorAll('.chat-processing-spinner')).toHaveLength(0);
+
+		view.rerender({ row: rowFor(3) });
+		expect(approvals().querySelector('span[aria-hidden="true"]')?.textContent).toBe('3');
+		expect(approvals().getAttribute('title')).toBe('Agent chats awaiting approval (3)');
+
+		view.rerender({ row: rowFor(0, 1) });
+		const decision = view.container.querySelector(
+			'[data-sidebar-workflow-attention="awaitingDecision"]',
+		)!;
+		expect(decision.querySelector('span[aria-hidden="true"]')).toBeNull();
+		expect(decision.querySelector('svg')?.getAttribute('class')).toContain(
+			'size-3.5 text-status-warning',
+		);
+		expect(decision.getAttribute('title')).toBe('1 awaiting decision');
+		expect(approvals()).toBeNull();
+	});
+
+	it('keeps one sr-only Running label when approvals suppress the spinner on single-line', () => {
+		const run = makeRun({ status: 'running', attention: makeAttention({ running: 0 }) });
+		const base = makeRunRow(run);
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: {
+				...base,
+				sortable: { ...base.sortable, chat: { ...base.sortable.chat, approvals: 1 } },
+			},
+			layout: 'single-line',
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(slot.querySelector('.chat-processing-spinner')).toBeNull();
+		expect(slot.querySelector('[data-sidebar-workflow-attention="running"]')).toBeNull();
+		expect(slot.querySelector('[data-sidebar-workflow-attention="approvals"]')).not.toBeNull();
+		expect(
+			Array.from(slot.querySelectorAll('.sr-only')).filter(
+				(span) => span.textContent === 'Running',
+			),
+		).toHaveLength(1);
+	});
+
+	it('shows one running spinner with visible count only for multiple operations and no approvals', () => {
+		const run = makeRun({ status: 'running', attention: makeAttention({ running: 3 }) });
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: makeRunRow(run),
+			currentTime: new Date('2025-01-01T03:00:00.000Z'),
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(view.container.querySelectorAll('.chat-processing-spinner')).toHaveLength(1);
+		const running = slot.querySelector('[data-sidebar-workflow-attention="running"]')!;
+		expect(running.getAttribute('title')).toBe('3 running');
+		expect(running.querySelector('.sr-only')?.textContent).toBe('3 running');
+		expect(
+			running.querySelector('span[aria-hidden="true"]:not(.chat-processing-spinner)')?.textContent,
+		).toBe('3');
+		expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeNull();
+
+		view.rerender({
+			row: makeRunRow(makeRun({ status: 'running', attention: makeAttention({ running: 1 }) })),
+			currentTime: new Date('2025-01-01T03:00:00.000Z'),
+		});
+		const single = slot.querySelector('[data-sidebar-workflow-attention="running"]')!;
+		expect(
+			single.querySelector('span[aria-hidden="true"]:not(.chat-processing-spinner)'),
+		).toBeNull();
+		expect(single.querySelector('.sr-only')?.textContent).toBe('1 running');
+		expect(slot.querySelectorAll('.chat-processing-spinner')).toHaveLength(1);
+	});
+
+	it.each([
+		['completed', 'lucide-circle-check', 'text-status-success-foreground'],
+		['failed', 'lucide-circle-x', ''],
+		['stopped', 'lucide-circle-stop', ''],
+		['abandoned', 'lucide-ban', ''],
+	] as const)(
+		'keeps %s icon after title with timestamp on the right',
+		(status, iconClass, tone) => {
+			const view = render(SidebarWorkflowRunItemHost, {
+				row: makeRunRow(makeRun({ status })),
+				currentTime: new Date('2025-01-01T03:00:00.000Z'),
+			});
+			const titleBadges = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-title"] > span',
+			)!;
+			const slot = view.container.querySelector<HTMLElement>(
+				'[data-slot="sidebar-workflow-run-status-slot"]',
+			)!;
+			const icon = titleBadges.querySelector('svg')!;
+			expect(icon.getAttribute('class')).toContain(iconClass);
+			if (tone) expect(icon.getAttribute('class')).toContain(tone);
+			expect(slot.contains(icon)).toBe(false);
+			expect(slot.querySelector('[data-slot="sidebar-chat-timestamp-badge"]')).toBeTruthy();
+		},
+	);
+
+	it('keeps status slot static on mobile without hover hiding', () => {
+		const view = render(SidebarWorkflowRunItemHost, {
+			row: makeRunRow(
+				makeRun({ status: 'awaiting-decision', attention: makeAttention({ awaitingDecision: 1 }) }),
+			),
+			isMobile: true,
+		});
+		const slot = view.container.querySelector<HTMLElement>(
+			'[data-slot="sidebar-workflow-run-status-slot"]',
+		)!;
+		expect(slot.className).not.toContain('group-hover');
+		expect(
+			slot.querySelector('[data-sidebar-workflow-attention="awaitingDecision"]'),
+		).not.toBeNull();
 	});
 });

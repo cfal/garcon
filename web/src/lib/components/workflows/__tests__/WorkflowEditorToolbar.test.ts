@@ -13,7 +13,7 @@ import {
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/svelte';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte.js';
-import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import { workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import type { NotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { WorkflowDraftSession } from '$lib/workflows/drafts/workflow-draft-session.svelte.js';
 import {
@@ -322,18 +322,16 @@ function renderToolbar(
 
 function openSurfaceCoordinator() {
 	const openWorkflowSurface = vi.fn(
-		async (_surface: Parameters<WorkspaceCoordinator['openWorkflowSurface']>[0]) => true,
+		async (
+			_surface: Parameters<WorkspaceCoordinator['openWorkflowSurface']>[0],
+			_windowId?: Parameters<WorkspaceCoordinator['openWorkflowSurface']>[1],
+		) => true,
 	);
 	const coordinator = {
 		closeSurface: async () => true,
 		openWorkflowSurface,
 	} as unknown as WorkspaceCoordinator;
 	return { coordinator, openWorkflowSurface };
-}
-
-function spyRunNavigation(workspace: WorkflowWorkspace) {
-	const openRun = vi.spyOn(workspace, 'openRun');
-	return { openRun };
 }
 
 async function openSavedLaunchDialog(): Promise<void> {
@@ -800,22 +798,22 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		const closeLibrary = vi.spyOn(workspace, 'closeLibrary');
 		renderToolbar(workspace, draft, { coordinator });
 		await waitFor(() => expect(draft.canSave).toBe(true));
 		await startSavedLaunch();
-		await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
+		await waitFor(() => expect(openWorkflowSurface).toHaveBeenCalledTimes(1));
+		expect(openWorkflowSurface).toHaveBeenCalledWith(
+			workflowRunSurface('run-synthetic'),
+			'window-main',
+		);
 		expect(closeLibrary).toHaveBeenCalledTimes(1);
 		expect(closeLibrary.mock.invocationCallOrder[0]).toBeLessThan(
-			openRun.mock.invocationCallOrder[0],
+			openWorkflowSurface.mock.invocationCallOrder[0],
 		);
-		expect(openWorkflowSurface).toHaveBeenCalledTimes(1);
+		expect(workspace.runs).toEqual({});
+		expect(workspace.run('run-synthetic')).toBeNull();
 		expect(api.listWorkflowRuns).not.toHaveBeenCalled();
-		expect(openWorkflowSurface.mock.calls[0][0]).toMatchObject({
-			type: 'workflow-run',
-			runId: 'run-synthetic',
-		});
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		workspace.destroy();
 	});
@@ -826,7 +824,6 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, { coordinator });
 		await waitFor(() => expect(draft.canSave).toBe(true));
 		await startSavedLaunch();
@@ -834,8 +831,8 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
 
@@ -845,7 +842,6 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, { coordinator });
 		await waitFor(() => expect(draft.canSave).toBe(true));
 		await startSavedLaunch();
@@ -856,8 +852,8 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
-		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
 
@@ -868,7 +864,6 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const first = linkedDraft(workspace);
 		const second = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, first, { coordinator });
 		await waitFor(() => expect(first.canSave).toBe(true));
 		await startSavedLaunch();
@@ -879,8 +874,8 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
 		expect(screen.getByRole('dialog', { name: 'Run Synthetic choice' })).toBeTruthy();
-		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
 
@@ -890,7 +885,6 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		renderToolbar(workspace, draft, { coordinator });
 		await waitFor(() => expect(draft.canSave).toBe(true));
 		await startSavedLaunch();
@@ -898,8 +892,8 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
 
@@ -909,7 +903,6 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		const { workspace } = createWorkspace();
 		const draft = linkedDraft(workspace);
 		const { coordinator, openWorkflowSurface } = openSurfaceCoordinator();
-		const { openRun } = spyRunNavigation(workspace);
 		const rendered = renderToolbar(workspace, draft, {
 			coordinator,
 			presentation: 'window-main',
@@ -924,8 +917,8 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 		});
 		gate.resolve();
 		await new Promise((resolve) => setTimeout(resolve, 50));
-		expect(openRun).not.toHaveBeenCalled();
 		expect(openWorkflowSurface).not.toHaveBeenCalled();
+		expect(workspace.runs).toEqual({});
 		workspace.destroy();
 	});
 
@@ -942,11 +935,15 @@ describe('WorkflowEditorToolbar start completion fencing', () => {
 			} as unknown as WorkspaceCoordinator;
 			const error = vi.fn();
 			const notifications = { error } as unknown as NotificationsStore;
-			const { openRun } = spyRunNavigation(workspace);
 			const rendered = renderToolbar(workspace, draft, { coordinator, notifications });
 			await waitFor(() => expect(draft.canSave).toBe(true));
 			await startSavedLaunch();
-			await waitFor(() => expect(openRun).toHaveBeenCalledWith('run-synthetic'));
+			await waitFor(() => expect(openWorkflowSurface).toHaveBeenCalledTimes(1));
+			expect(openWorkflowSurface).toHaveBeenCalledWith(
+				workflowRunSurface('run-synthetic'),
+				'window-main',
+			);
+			expect(workspace.runs).toEqual({});
 			rendered.unmount();
 			if (!sameOwner) workspace.setOwner('replacement-owner');
 			surface.reject(new Error('Synthetic open failure'));

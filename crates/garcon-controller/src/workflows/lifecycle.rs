@@ -192,16 +192,11 @@ impl WorkflowRunService {
     pub(super) async fn delete_history(
         &self,
         run: &str,
-        expected: Option<Vec<ChatId>>,
+        expected: Vec<ChatId>,
         receipt: Receipt,
     ) -> ExecutorResult<()> {
         let id = ChatId::parse_str(run).map_err(|_| invalid("Invalid workflow run ID."))?;
-        let delete_children = expected.is_some();
-        let branch = if delete_children {
-            self.registry.workflow_owned_branch(run)
-        } else {
-            Vec::new()
-        };
+        let branch = self.registry.workflow_owned_branch(run);
         self.with_run_locks(run, branch, async |branch| {
             let prior = self
                 .journal
@@ -209,7 +204,7 @@ impl WorkflowRunService {
                 .await
                 .map_err(store_error)?;
             if let Some(prior) = &prior {
-                if prior.run_id != run || prior.children.is_some() != delete_children {
+                if prior.run_id != run || prior.children.is_none() {
                     return Err(conflict("This request ID was used for another deletion.").into());
                 }
                 if prior.completed {
@@ -218,36 +213,26 @@ impl WorkflowRunService {
                     }
                     return Ok(());
                 }
-                if delete_children {
-                    return Err(conflict("Deletion was interrupted. Review the remaining chats and confirm again with a new request ID.").into());
-                }
+                return Err(conflict("Deletion was interrupted. Review the remaining chats and confirm again with a new request ID.").into());
             }
             if self.registry.has_chat(run) {
                 return Err(invalid("Expected a workflow run ID.").into());
             }
-            if let Some(expected) = expected {
-                let count = expected.len();
-                let expected = expected.into_iter().collect::<HashSet<_>>();
-                if count != branch.len() || branch.iter().any(|id| !expected.contains(id)) {
-                    return Err(conflict("The owned chats changed. Refresh and confirm the remaining chats.").into());
-                }
-                self.check_branch(run, &branch)?;
-                if !branch.is_empty() && self.lifecycle.chats.is_none() {
-                    return Err(conflict("Chat deletion is unavailable.").into());
-                }
+            let count = expected.len();
+            let expected = expected.into_iter().collect::<HashSet<_>>();
+            if count != branch.len() || branch.iter().any(|id| !expected.contains(id)) {
+                return Err(conflict("The owned chats changed. Refresh and confirm the remaining chats.").into());
             }
-            let deletion = match prior {
-                Some(deletion) => deletion,
-                None => self
-                    .journal
-                    .begin_deletion(
-                        receipt,
-                        run.to_owned(),
-                        delete_children.then(|| branch.iter().map(ToString::to_string).collect()),
-                    )
-                    .await
-                    .map_err(store_error)?,
-            };
+            self.check_branch(run, &branch)?;
+            if !branch.is_empty() && self.lifecycle.chats.is_none() {
+                return Err(conflict("Chat deletion is unavailable.").into());
+            }
+            let children = branch.iter().map(ToString::to_string).collect();
+            let deletion = self
+                .journal
+                .begin_deletion(receipt, run.to_owned(), Some(children))
+                .await
+                .map_err(store_error)?;
             self.driver.retire_evaluation(run);
             if let Err(error) = self.finish_history_deletion(&deletion, branch).await {
                 if let Err(repair) = self.reconcile_deletion(&id, &deletion).await {
@@ -283,38 +268,36 @@ impl WorkflowRunService {
         deletion: &RunDeletion,
         branch: Vec<ChatId>,
     ) -> ExecutorResult<()> {
-        if let Some(children) = &deletion.children {
-            self.check_branch(&deletion.run_id, &branch)?;
-            let expected = children.iter().map(String::as_str).collect::<HashSet<_>>();
-            if branch.iter().any(|id| !expected.contains(id.as_str())) {
-                return Err(conflict("The workflow branch changed during deletion.").into());
+        self.check_branch(&deletion.run_id, &branch)?;
+        if !deletion.children.as_deref().is_some_and(|children| {
+            children
+                .iter()
+                .map(String::as_str)
+                .eq(branch.iter().map(ChatId::as_str))
+        }) {
+            return Err(conflict("The workflow branch changed during deletion.").into());
+        }
+        for child in branch.into_iter().rev() {
+            let chats = self
+                .lifecycle
+                .chats
+                .as_ref()
+                .ok_or_else(|| conflict("Chat deletion is unavailable."))?;
+            if chats.execution.owns_execution(&child) {
+                return Err(conflict("A child chat is still busy.").into());
             }
-            let mut remaining = branch.into_iter().collect::<HashSet<_>>();
-            for child in children.iter().rev() {
-                let Some(child) = remaining.take(child.as_str()) else {
-                    continue;
-                };
-                let chats = self
-                    .lifecycle
-                    .chats
-                    .as_ref()
-                    .ok_or_else(|| conflict("Chat deletion is unavailable."))?;
-                if chats.execution.owns_execution(&child) {
-                    return Err(conflict("A child chat is still busy.").into());
-                }
-                chats.handoffs.cancel_preparation(&child);
-                chats
-                    .sessions
-                    .delete_chat_locked(child, &chats.ownership, &self.settings)
-                    .await?;
-            }
-            if !self
-                .registry
-                .workflow_owned_branch(&deletion.run_id)
-                .is_empty()
-            {
-                return Err(conflict("The workflow branch changed during deletion.").into());
-            }
+            chats.handoffs.cancel_preparation(&child);
+            chats
+                .sessions
+                .delete_chat_locked(child, &chats.ownership, &self.settings)
+                .await?;
+        }
+        if !self
+            .registry
+            .workflow_owned_branch(&deletion.run_id)
+            .is_empty()
+        {
+            return Err(conflict("The workflow branch changed during deletion.").into());
         }
         self.journal
             .finish_deletion(deletion.receipt.clone())

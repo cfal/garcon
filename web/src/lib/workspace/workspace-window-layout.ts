@@ -1,6 +1,8 @@
 import {
 	chatViewSurfaceId,
-	workspaceChatViewCount,
+	isConversationSurface,
+	isWorkflowRunSurface,
+	workspaceConversationCount,
 	type DesktopWorkspaceNode,
 	type WorkspaceChatTile,
 	type WorkspaceLayoutSnapshot,
@@ -17,6 +19,7 @@ import {
 	windowNodeById,
 } from './window-tree.js';
 import { activateTab, tabsWithOrder } from './workspace-window-tabs.js';
+import { findWindowConversation } from './workspace-conversation-slot.js';
 
 export function singleTabWindow(
 	windowId: WorkspaceWindowId,
@@ -71,8 +74,13 @@ export function mergeWindow(
 	const sourceChatId = chatViewSurfaceId(sourceWindowId);
 	const destinationChatId = chatViewSurfaceId(destinationWindowId);
 	const sourceChat = snapshot.surfaces[sourceChatId];
-	const transferChat = sourceChat?.type === 'chat' && !snapshot.surfaces[destinationChatId];
+	const sourceChatInView = sourceChat?.type === 'chat' ? sourceChat : null;
+	const destinationConversation = findWindowConversation(snapshot, destinationWindowId);
+	const transferChat = destinationConversation ? null : sourceChatInView;
+	const sourceRunId = source.tabs.order.find((id) => isWorkflowRunSurface(snapshot.surfaces[id]));
+	const droppedRunId = sourceRunId !== undefined && destinationConversation ? sourceRunId : null;
 	const movedIds = source.tabs.order.flatMap((id) => {
+		if (id === droppedRunId) return [];
 		if (id !== sourceChatId) return [id];
 		return transferChat ? [destinationChatId] : [];
 	});
@@ -82,11 +90,17 @@ export function mergeWindow(
 			? { ...window, tabs: tabsWithOrder(window.tabs, [...window.tabs.order, ...movedIds]) }
 			: window,
 	);
-	const next = replaceWindowTree(snapshot, merged, sourceChat ? [sourceChatId] : []);
+	const next = replaceWindowTree(snapshot, merged, [
+		...(sourceChatInView ? [sourceChatId] : []),
+		...(droppedRunId ? [droppedRunId] : []),
+	]);
 	if (!transferChat) return next;
 	return {
 		...next,
-		surfaces: { ...next.surfaces, [destinationChatId]: { ...sourceChat, id: destinationChatId } },
+		surfaces: {
+			...next.surfaces,
+			[destinationChatId]: { ...transferChat, id: destinationChatId },
+		},
 	};
 }
 
@@ -116,13 +130,17 @@ export function tileChats(
 	partitionId: WorkspacePartitionId,
 ): WorkspaceLayoutSnapshot {
 	const tiledWindowIds = new Set(rows.flat().map((tile) => tile.windowId));
-	const removedChatViews: string[] = [];
+	const removedConversations: string[] = [];
 	const retainedTabs: string[] = [];
 	for (const window of collectWindowNodes(snapshot.desktopRoot)) {
-		if (tiledWindowIds.has(window.id)) continue;
 		for (const id of window.tabs.order) {
-			if (snapshot.surfaces[id].type === 'chat') removedChatViews.push(id);
-			else retainedTabs.push(id);
+			const surface = snapshot.surfaces[id];
+			if (isWorkflowRunSurface(surface)) {
+				removedConversations.push(id);
+			} else if (!tiledWindowIds.has(window.id)) {
+				if (surface.type === 'chat') removedConversations.push(id);
+				else retainedTabs.push(id);
+			}
 		}
 	}
 	const surfaces = { ...snapshot.surfaces };
@@ -133,7 +151,7 @@ export function tileChats(
 		const window =
 			windowNodeById(snapshot.desktopRoot, tile.windowId) ??
 			singleTabWindow(tile.windowId, surfaceId);
-		let order = window.tabs.order;
+		let order = window.tabs.order.filter((id) => !isWorkflowRunSurface(snapshot.surfaces[id]));
 		if (!order.includes(surfaceId)) order = [surfaceId, ...order];
 		if (tile === firstTile) order = [...order, ...retainedTabs];
 		return { ...window, tabs: activateTab(tabsWithOrder(window.tabs, order), surfaceId) };
@@ -144,7 +162,7 @@ export function tileChats(
 	return replaceWindowTree(
 		{ ...snapshot, surfaces },
 		evenlyPartition(rowNodes, 'vertical', partitionId),
-		removedChatViews,
+		removedConversations,
 	);
 }
 
@@ -158,10 +176,12 @@ export function closeWindow(
 	const workspaceWindow = windowNodeById(snapshot.desktopRoot, windowId);
 	if (!workspaceWindow) throw new Error(`Workspace window does not exist: ${windowId}`);
 	if (
-		workspaceWindow.tabs.order.some((surfaceId) => snapshot.surfaces[surfaceId]?.type === 'chat') &&
-		workspaceChatViewCount(snapshot) <= 1
+		workspaceWindow.tabs.order.some((surfaceId) =>
+			isConversationSurface(snapshot.surfaces[surfaceId]),
+		) &&
+		workspaceConversationCount(snapshot) <= 1
 	) {
-		throw new Error('At least one Chat view must remain');
+		throw new Error('At least one Chat view or workflow run must remain');
 	}
 	const root = removeWindowAndCollapse(snapshot.desktopRoot, windowId);
 	if (!root) throw new Error('At least one workspace window must remain');

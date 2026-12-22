@@ -1,6 +1,8 @@
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
 	chatViewSurfaceId,
+	isConversationSurface,
+	type SurfaceDescriptor,
 	type WorkspaceLayoutReader,
 	type WorkspaceLayoutSnapshot,
 	type WorkspacePartitionId,
@@ -8,6 +10,7 @@ import {
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
+import { findWindowConversation } from './workspace-conversation-slot.js';
 import type { WorkspaceCommitOptions, WorkspacePublication } from './workspace-commit.js';
 import {
 	deferredChatSurfaceTransferPublication,
@@ -90,11 +93,16 @@ export class WorkspaceTabMovementService {
 					return [];
 				}
 				const destinationSurfaceId = chatViewSurfaceId(destinationWindowId);
-				if (!latest.surfaces[destinationSurfaceId]) {
-					const sourceChat = sourceIds
-						.map((id) => latest.surfaces[chatViewSurfaceId(id)])
-						.find((surface) => surface?.type === 'chat');
-					if (sourceChat?.type === 'chat' && sourceChat.chatId) {
+				if (!findWindowConversation(latest, destinationWindowId)) {
+					const sourceSlot = sourceIds
+						.map((id) => findWindowConversation(latest, id))
+						.find((slot) => slot !== null);
+					const sourceChat = sourceSlot?.surface.type === 'chat' ? sourceSlot.surface : null;
+					if (sourceChat?.chatId) {
+						if (this.deps.surfaceReservations.has(destinationSurfaceId)) {
+							deferred = true;
+							return [];
+						}
 						transferPublication =
 							this.#chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
 								sourceSurfaceId: sourceChat.id,
@@ -151,6 +159,7 @@ export class WorkspaceTabMovementService {
 				) {
 					return [];
 				}
+				if (this.#destinationConversationReserved(latest, surface, destinationWindowId)) return [];
 				if (surface.type === 'chat' && sourceWindowId !== destinationWindowId) {
 					const destinationSurfaceId = chatViewSurfaceId(destinationWindowId);
 					if (!surface.chatId || this.deps.surfaceReservations.has(destinationSurfaceId)) return [];
@@ -181,6 +190,20 @@ export class WorkspaceTabMovementService {
 		if (current && movedSurfaceId && this.deps.layout.surface(movedSurfaceId)) {
 			this.deps.present(movedSurfaceId);
 		}
+	}
+
+	#destinationConversationReserved(
+		latest: WorkspaceLayoutSnapshot,
+		surface: SurfaceDescriptor,
+		destinationWindowId: WorkspaceWindowId,
+	): boolean {
+		if (!isConversationSurface(surface)) return false;
+		const slot = findWindowConversation(latest, destinationWindowId);
+		return (
+			slot !== null &&
+			slot.surface.id !== surface.id &&
+			this.deps.surfaceReservations.has(slot.surface.id)
+		);
 	}
 
 	async moveToNewWindow(

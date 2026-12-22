@@ -46,6 +46,7 @@ use tokio_util::sync::CancellationToken;
 const RUN: &str = "run-1";
 
 mod run_only_shell;
+mod run_rename;
 mod workspace;
 
 struct Harness {

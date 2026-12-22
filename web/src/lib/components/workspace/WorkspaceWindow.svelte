@@ -130,6 +130,11 @@
 		'resource-ceiling': m.workspace_drop_zone_window_limit,
 		fullscreen: m.workspace_drop_zone_exit_fullscreen,
 	};
+	const centerDropLabels = {
+		'add-tab': m.workspace_drop_zone_add_tab,
+		'replace-chat': m.workspace_drop_zone_replace_chat,
+		'replace-run': m.workspace_drop_zone_replace_run,
+	};
 	const dropPreview = $derived.by(() => {
 		const target = dnd.activeTarget;
 		if (target?.kind !== 'window' || target.windowId !== workspaceWindow.id) return null;
@@ -155,10 +160,7 @@
 			label = m.workspace_show_existing_chat();
 		} else {
 			const result = resolveWorkspaceWindowCenterDropResult(snapshot, payload, workspaceWindow.id);
-			label =
-				result === 'replace-chat'
-					? m.workspace_drop_zone_replace_chat()
-					: m.workspace_drop_zone_add_tab();
+			label = centerDropLabels[result]();
 		}
 		return { zone: 'center' as const, className: 'border-accent/50 bg-accent/20', label };
 	});

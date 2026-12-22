@@ -20,6 +20,7 @@
 		setRemoteSettings,
 		setWs,
 		setWorkspaceCoordinator,
+		setWorkflowWorkspace,
 		setWorkspaceShortcuts,
 		setTransientLayers,
 		setGitQuickSummary,
@@ -62,7 +63,9 @@
 	import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
 	import GitBranchSelector from '$lib/components/git/GitBranchSelector.svelte';
-	import type { FocusOwner } from '$lib/workspace/surface-types.js';
+	import type { FocusOwner, ChatViewSurfaceId, WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+	import type { WorkflowSidebarRun } from '$shared/workflow-types.js';
+	import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 	import type { AgentMetadata } from '$lib/agents/model-catalog-store.svelte.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
 	import { sameFocusOwner } from '$lib/workspace/workspace-presentation-controller.svelte.js';
@@ -88,6 +91,23 @@
 		denialContent?: ScriptResultContent;
 		denialPanelChatId?: string;
 		policyConnected?: boolean;
+		owningRuns?: readonly WorkflowSidebarRun[];
+		swapDraggedOpenChats?: boolean;
+		mobile?: boolean;
+		sourceWindowId?: WorkspaceWindowId;
+		usePanelActions?: boolean;
+		onOpenOwningRun?: (request: OwningRunRequest) => Promise<unknown>;
+		workflowOwnerEpoch?: number;
+	}
+
+	export interface OwningRunRequest {
+		runId: string;
+		sourceSurfaceId: ChatViewSurfaceId;
+		sourceChatId: string;
+		windowId: WorkspaceWindowId;
+		mobile: boolean;
+		swap: boolean;
+		isCurrent(): boolean;
 	}
 
 	let {
@@ -106,6 +126,13 @@
 		denialContent,
 		denialPanelChatId = 'chat-1',
 		policyConnected = false,
+		owningRuns = [],
+		swapDraggedOpenChats = true,
+		mobile = false,
+		sourceWindowId = 'window-main',
+		usePanelActions = false,
+		onOpenOwningRun,
+		workflowOwnerEpoch = 0,
 	}: ConversationWorkspaceEscapeHostProps = $props();
 
 	untrack(() => {
@@ -166,6 +193,9 @@
 
 	const sessions = {
 		childrenByParent: new Map<string, readonly ChatSessionRecord[]>(),
+		get workflowRuns() {
+			return owningRuns;
+		},
 		settingsMutations: new ChatSettingsMutations(),
 		get selectedChatId() {
 			return selectedChat.id;
@@ -203,10 +233,19 @@
 
 	setScheduledPrompts(new ScheduledPromptsStore());
 	setChatSessions(sessions as never);
+	const workflowWorkspace = {
+		get ownerEpoch() {
+			return workflowOwnerEpoch;
+		},
+	} satisfies Pick<WorkflowWorkspace, 'ownerEpoch'>;
+	setWorkflowWorkspace(workflowWorkspace as WorkflowWorkspace);
 	setSidebarOrder({ moveChatToBoundary: async () => null });
 	setLocalSettings({
 		hiddenToolTypes: [],
 		...COMPOSER_STATUS_BAR_DEFAULTS,
+		get swapDraggedOpenChats() {
+			return swapDraggedOpenChats;
+		},
 		autoScrollToBottom: true,
 		get composerStatusBarCommit() {
 			return gitControls;
@@ -218,7 +257,9 @@
 	} as never);
 	setNotifications(untrack(() => notifications ?? createNotificationsStore()));
 	setAppShell({
-		isMobile: false,
+		get isMobile() {
+			return mobile;
+		},
 		requestComposerFocus: () => {},
 		openNewChatDialog: () => {},
 	} as never);
@@ -298,7 +339,9 @@
 		surfaceId: CANONICAL_CHAT_SURFACE_ID,
 	});
 	let workspaceFocusOwnerRevision = $state(0);
-	const workspace: WorkspaceTestPort = {
+	const workspace: WorkspaceTestPort & {
+		openOwningRun(request: OwningRunRequest): Promise<unknown>;
+	} = {
 		get focusOwner() {
 			return workspaceFocusOwner;
 		},
@@ -334,7 +377,9 @@
 		focusChat: () => Promise.resolve(),
 		focusMobileSingleton: () => Promise.resolve(),
 		openSingletonAsTab: (...args) => onOpenCommit?.(...args) ?? Promise.resolve(),
-		windowOf: () => 'window-main',
+		windowOf: () => sourceWindowId,
+		openOwningRun: (request: OwningRunRequest) =>
+			onOpenOwningRun?.(request) ?? Promise.resolve(null),
 	};
 	const workspaceShortcuts = new WorkspaceShortcutDispatcher({
 		workspace,
@@ -422,6 +467,14 @@
 
 	export function moveChatExecutor(executorId: string): void {
 		selectedChat.executorId = executorId;
+	}
+
+	export function requestOwningRun(surfaceId: ChatViewSurfaceId, chatId: string, runId: string): void {
+		panelActions?.openOwningRun?.(surfaceId, chatId, runId);
+	}
+
+	export function hasPanelActions(): boolean {
+		return panelActions !== null;
 	}
 </script>
 
@@ -515,7 +568,7 @@
 	panel={conversationPanel}
 	isCommandOwner={true}
 	ownsComposer={true}
-	actions={null}
+	actions={usePanelActions ? panelActions : null}
 />
 {#if denialContent}
 	<div data-conversation-panel="probe" data-conversation-panel-chat-id={denialPanelChatId}>

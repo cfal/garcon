@@ -39,6 +39,7 @@
 		collapsedProjectKeys?: ReadonlySet<string>;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
 		workflowControls?: SidebarWorkflowControls;
+		onRenameRunSubscriber?: (emit: (runId: string) => void) => void;
 		projection?: SidebarChatListProjection;
 		onQuickMove?: (
 			list: PersistedChatOrderGroup,
@@ -65,6 +66,7 @@
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
 		workflowControls,
+		onRenameRunSubscriber,
 		projection: projectionOverride,
 		onQuickMove = () => {},
 	}: SidebarChatListHostProps = $props();
@@ -102,6 +104,10 @@
 	} as never);
 	setAppShell({
 		onSidebarRecenterRequested() {
+			return () => {};
+		},
+		onRenameRunRequested(callback: (runId: string) => void) {
+			onRenameRunSubscriber?.(callback);
 			return () => {};
 		},
 	} as never);

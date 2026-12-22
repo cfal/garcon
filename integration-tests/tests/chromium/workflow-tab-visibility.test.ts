@@ -3,9 +3,11 @@ import { test } from 'bun:test';
 import { expect } from 'playwright/test';
 import type {
   WorkflowBundle, WorkflowDefinition, WorkflowPreviewRequest, WorkflowRunDetail, WorkflowRunsResponse,
-  WorkflowValidateRequest, WorkflowValidateResponse,
+  WorkflowSimulateResponse, WorkflowValidateRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
+import { WORKFLOW_SCENARIO_PRESETS } from '../../../web/src/lib/workflows/simulation/workflow-presets.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
+import { clickWorkspaceWindowAddAction } from '../../support/chromium-workspace.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { singleFileWorkflowBundle, startWorkflowWithoutBypass } from '../../support/workflow-runs.js';
 import {
@@ -291,7 +293,7 @@ test('a delayed simulation stays hidden while editing', async () => {
   });
 }, 120_000);
 
-test('the real validate and simulate routes paint the starter trace and hide it with its tab', async () => {
+test('the real validate and simulate routes paint each starter preset to completion and hide it with its tab', async () => {
   await withChromiumFixture('workflow-tab-visibility-real-authoring', async ({ page, integration, assertNoBrowserErrors }) => {
     const simulated: number[] = [];
     page.on('response', (response) => {
@@ -300,21 +302,36 @@ test('the real validate and simulate routes paint the starter trace and hide it 
     await openWorkspace(page, integration);
     const graphId = await openNewWorkflow(page);
     const graphSurface = editorSurface(page, graphId);
-    await runSimulation(graphSurface);
-    expect(simulated).toEqual([200]);
-    const nodeIds = await graphSurface.locator('[data-workflow-node]').evaluateAll((nodes) =>
+    const nodeIds = () => graphSurface.locator('[data-workflow-node]').evaluateAll((nodes) =>
       nodes.map((node) => node.getAttribute('data-workflow-node')!));
-    expect(nodeIds.length).toBeGreaterThanOrEqual(3);
-    await graphSurface.locator(`[data-workflow-node="${nodeIds[1]}"]`).click();
-    const fitted = await paintedGraph(page, graphSurface, nodeIds);
+    let paintedIds: string[] = [];
+    for (const preset of WORKFLOW_SCENARIO_PRESETS) {
+      const [reply] = await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith('/api/v1/workflows/simulate')),
+        runSimulation(graphSurface, preset.id),
+      ]);
+      const simulation: WorkflowSimulateResponse = await reply.json();
+      expect(simulation).toMatchObject({
+        status: 'completed', pending: [], unusedFixtures: [],
+        trace: preset.fixtures.map((fixture) => ({ actionId: fixture.actionId, occurrence: fixture.occurrence })),
+      });
+      await expect(graphSurface.locator('[data-workflow-simulation-status]')).toContainText('Complete');
+      paintedIds = simulation.trace.map((operation) => operation.id);
+      await expect.poll(nodeIds).toEqual(paintedIds);
+    }
+    expect(simulated).toEqual(WORKFLOW_SCENARIO_PRESETS.map(() => 200));
+    await graphSurface.getByRole('button', { name: 'Fit graph', exact: true }).click();
+    await paintedGraph(page, graphSurface, [paintedIds.at(-1)!]);
+    await graphSurface.locator(`[data-workflow-node="${paintedIds[1]}"]`).click();
+    const fitted = await paintedGraph(page, graphSurface, paintedIds);
     await panGraph(page, graphSurface, 30, -20);
-    await expect.poll(async () => (await paintedGraph(page, graphSurface, nodeIds)).transform).not.toBe(fitted.transform);
-    const before = await paintedGraph(page, graphSurface, nodeIds);
+    await expect.poll(async () => (await paintedGraph(page, graphSurface, paintedIds)).transform).not.toBe(fitted.transform);
+    const before = await paintedGraph(page, graphSurface, paintedIds);
     await graphSurface.getByRole('tab', { name: 'Editor', exact: true }).click();
     await expectGraphNotPainted(page, before, graphSurface);
     await showSimulationPane(graphSurface);
-    await expect.poll(async () => (await paintedGraph(page, graphSurface, nodeIds)).transform).toBe(before.transform);
-    expect(await selectedNode(graphSurface)).toBe(nodeIds[1]!);
+    await expect.poll(async () => (await paintedGraph(page, graphSurface, paintedIds)).transform).toBe(before.transform);
+    expect(await selectedNode(graphSurface)).toBe(paintedIds[1]!);
     assertNoBrowserErrors();
   });
 }, 180_000);
@@ -326,7 +343,8 @@ workflow(name="Synthetic live choice", run=run)
 
 test('the real workflow service shows a waiting live decision that hides with its tab and completes from the UI', async () => {
   await withChromiumFixture('workflow-live-decision-real', async ({ page, integration, assertNoBrowserErrors }) => {
-    const chatSurface = await openWorkspace(page, integration);
+    await openWorkspace(page, integration);
+    const files = 'singleton:files';
     const base = '/api/v1/workflows';
     const definitionId = crypto.randomUUID();
     const bundle = singleFileWorkflowBundle(CHOICE_SOURCE);
@@ -351,10 +369,14 @@ test('the real workflow service shows a waiting live decision that hides with it
     await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();
     const before = await paintedGraph(page, run, [pending!.operationId], 1);
 
-    await tabFor(page, chatSurface).click();
+    const runWindow = (await tabFor(page, runId).getAttribute('id'))!.slice(0, -`-tab-${runId}`.length);
+    await clickWorkspaceWindowAddAction(page, 'Open Files', runWindow);
+    await selectTab(page, files);
+    await expect(tabFor(page, runId)).toHaveAttribute('aria-selected', 'false');
     await expectGraphNotPainted(page, before, run);
     expect(await hitsOutsideGraph(page, Object.values(before.nodes), runId)).toBe(true);
     await selectTab(page, runId);
+    await expect(tabFor(page, files)).toHaveAttribute('aria-selected', 'false');
     await expect.poll(async () => (await paintedGraph(page, run, [pending!.operationId], 1)).transform).toBe(before.transform);
     expect(await selectedNode(run)).toBe(pending!.operationId);
     await expect(decision.getByRole('radio', { name: 'yes' })).toBeVisible();

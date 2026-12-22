@@ -10,6 +10,7 @@ function deps(dirtyDraftIds: readonly string[], confirmed: boolean) {
 			surface.type === 'workflow-editor' && dirtyDraftIds.includes(surface.draftId),
 		captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
 		disposeSurface: vi.fn(),
+		reconcileRunSessions: vi.fn(),
 		draft: () => null,
 		run: () => null,
 	};

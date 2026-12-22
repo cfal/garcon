@@ -65,6 +65,7 @@ export interface WorkflowRunActionError {
 
 export interface WorkflowRunSessionOptions {
 	readonly receipts?: WorkflowRunReceipts;
+	readonly decisionDrafts?: ReadonlyMap<string, WorkflowDecisionDraft>;
 }
 
 export type WorkflowRunPane = 'trace' | 'source';
@@ -174,7 +175,7 @@ export class WorkflowRunSession {
 	readonly #receipts: WorkflowRunReceipts;
 	readonly #receiptOwner: string | null;
 	readonly #unresolved = new Map<string, WorkflowRunReceipt>();
-	readonly #decisionDrafts = new Map<string, WorkflowDecisionDraft>();
+	readonly #decisionDrafts: Map<string, WorkflowDecisionDraft>;
 	readonly #model = $derived.by(() => {
 		const detail = this.detail;
 		return buildWorkflowTraceModel('live', detail?.trace ?? [], detail?.pending ?? [], {
@@ -197,6 +198,7 @@ export class WorkflowRunSession {
 	) {
 		this.#receipts = options.receipts ?? new WorkflowRunReceipts(memoryRunReceiptStorage(), () => runId);
 		this.#receiptOwner = this.#receipts.ownerKey;
+		this.#decisionDrafts = new Map(options.decisionDrafts);
 		const snapshot = storage.read(runId);
 		this.pane = snapshot?.pane ?? 'trace';
 		this.selectedFile = snapshot?.selectedFile ?? null;
@@ -342,6 +344,12 @@ export class WorkflowRunSession {
 
 	saveDecisionDraft(operationId: string, draft: WorkflowDecisionDraft): void {
 		if (!this.#disposed) this.#decisionDrafts.set(operationId, draft);
+	}
+
+	unsentDecisions(): ReadonlyMap<string, WorkflowDecisionDraft> | null {
+		if (this.#disposed || this.#decisionDrafts.size === 0) return null;
+		if (this.detail !== null && (!this.active || this.detail.run.archived)) return null;
+		return new Map(this.#decisionDrafts);
 	}
 
 	async approveBypass(operationId: string, bypassSettings: WorkflowSettings): Promise<boolean> {
@@ -491,11 +499,6 @@ export class WorkflowRunSession {
 		this.#unresolved.clear();
 		this.sourceView?.dispose();
 		this.sourceView = null;
-	}
-
-	forget(): void {
-		this.dispose();
-		this.storage.remove(this.runId);
 	}
 
 	#mutate(

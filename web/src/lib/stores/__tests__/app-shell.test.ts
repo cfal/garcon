@@ -129,6 +129,19 @@ describe('AppShellStore', () => {
 			expect(cb).toHaveBeenCalledTimes(1);
 		});
 
+		it('requestRenameRun passes the run id to callbacks and honours unsubscribe', () => {
+			const store = new AppShellStore();
+			const cb = vi.fn();
+			const unsub = store.onRenameRunRequested(cb);
+
+			store.requestRenameRun('run-1');
+			expect(cb).toHaveBeenCalledExactlyOnceWith('run-1');
+
+			unsub();
+			store.requestRenameRun('run-1');
+			expect(cb).toHaveBeenCalledTimes(1);
+		});
+
 		it('requestDeleteSelectedChat fires callbacks', () => {
 			const store = new AppShellStore();
 			const cb = vi.fn();

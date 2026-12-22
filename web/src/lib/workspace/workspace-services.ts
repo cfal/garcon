@@ -555,7 +555,11 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
 		getRouteIdentity: deps.getRouteIdentity,
 	});
-	let runSurfacesAtFetchStart: { generation: number; runIds: readonly string[] } | null = null;
+	let runsAtFetchStart: {
+		generation: number;
+		open: readonly string[];
+		retainedDecisions: ReadonlySet<string>;
+	} | null = null;
 	const openRunIds = () =>
 		Object.values(layout.snapshot.surfaces).flatMap((surface) =>
 			surface.type === 'workflow-run' ? [surface.runId] : [],
@@ -566,13 +570,19 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		});
 	};
 	const stopRunSurfaceFetchStart = deps.chatSessions.onChatListFetchStart((generation) => {
-		runSurfacesAtFetchStart = { generation, runIds: openRunIds() };
+		runsAtFetchStart = {
+			generation,
+			open: openRunIds(),
+			retainedDecisions: workflows.retainedDecisionRunIds(),
+		};
 	});
 	const stopRunSurfaceRefresh = deps.chatSessions.onChatListRefresh((generation) => {
-		if (runSurfacesAtFetchStart?.generation !== generation) return;
-		const openAtStart = runSurfacesAtFetchStart.runIds;
-		runSurfacesAtFetchStart = null;
-		const currentRunIds = new Set(deps.chatSessions.workflowRuns.map((run) => run.runId));
+		if (runsAtFetchStart?.generation !== generation) return;
+		const { open: openAtStart, retainedDecisions } = runsAtFetchStart;
+		runsAtFetchStart = null;
+		const runs = deps.chatSessions.workflowRuns;
+		workflows.pruneRetainedDecisions(retainedDecisions, runs);
+		const currentRunIds = new Set(runs.map((run) => run.runId));
 		for (const runId of openAtStart) {
 			if (!currentRunIds.has(runId)) closeRun(runId);
 		}

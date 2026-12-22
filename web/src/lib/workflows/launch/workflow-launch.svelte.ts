@@ -11,7 +11,11 @@ import type {
 	WorkflowTarget,
 } from '$shared/workflow-types';
 import { isAbortError } from '$lib/utils/is-abort-error.js';
-import type { WorkflowIntentReceipt, WorkflowIntentRefusal } from './workflow-intent-receipt.svelte.js';
+import {
+	isDefiniteWorkflowRejection,
+	type WorkflowIntentReceipt,
+	type WorkflowIntentRefusal,
+} from './workflow-intent-receipt.svelte.js';
 import { previewApproved } from './workflow-preview-approval.js';
 import { validLaunchLimit } from './workflow-launch-limit.js';
 
@@ -63,6 +67,10 @@ function startIntentKey(previewDigest: string, confirmBypass: boolean): string {
 	return stableJsonStringify([previewDigest, confirmBypass]);
 }
 
+function previewRefusedAsChanged(error: unknown): boolean {
+	return isDefiniteWorkflowRejection(error) && error.errorCode === 'WORKFLOW_PREVIEW_CHANGED';
+}
+
 export interface WorkflowLaunchDeps {
 	preview(request: WorkflowPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse>;
 	start(request: WorkflowStartRequest): Promise<WorkflowRunResponse>;
@@ -91,6 +99,7 @@ export class WorkflowLaunchState {
 	refusal = $state<WorkflowIntentRefusal | null>(null);
 	readonly #targets = new Map<string, WorkflowTarget>();
 	#controller: AbortController | null = null;
+	#disposed = false;
 
 	constructor(
 		target: Partial<WorkflowTarget>,
@@ -200,14 +209,19 @@ export class WorkflowLaunchState {
 	}
 
 	async runPreview(): Promise<void> {
+		if (!this.previewRequest) return;
+		this.error = null;
+		await this.#loadPreview();
+	}
+
+	async #loadPreview(): Promise<void> {
 		const request = this.previewRequest;
-		if (!request) return;
+		if (!request || this.#disposed) return;
 		this.#controller?.abort();
 		const controller = new AbortController();
 		this.#controller = controller;
 		this.preview = null;
 		this.previewing = true;
-		this.error = null;
 		this.refusal = null;
 		try {
 			const response = await this.deps.preview(request, controller.signal);
@@ -241,6 +255,7 @@ export class WorkflowLaunchState {
 		if (!claim.ok) return null;
 		const { receipt } = claim;
 		this.starting = true;
+		let replacePreview = false;
 		try {
 			const response = await this.deps.start({
 				...preview.request,
@@ -254,9 +269,12 @@ export class WorkflowLaunchState {
 		} catch (error) {
 			this.deps.receipt.settle(receipt, error);
 			this.error = error instanceof Error ? error.message : String(error);
+			replacePreview = previewRefusedAsChanged(error);
+			if (replacePreview) this.preview = null;
 			return null;
 		} finally {
 			this.starting = false;
+			if (replacePreview) await this.#loadPreview();
 		}
 	}
 
@@ -271,5 +289,10 @@ export class WorkflowLaunchState {
 		this.#controller?.abort();
 		this.#controller = null;
 		this.previewing = false;
+	}
+
+	dispose(): void {
+		this.#disposed = true;
+		this.cancel();
 	}
 }

@@ -2,6 +2,7 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import type {
 	WorkflowBundle,
 	WorkflowDefinition,
+	WorkflowSidebarRun,
 } from '$shared/workflow-types';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import {
@@ -11,7 +12,9 @@ import {
 } from '$lib/theme/themes.js';
 import { createRandomId } from '$lib/utils/random-id.js';
 import {
+	isWorkflowRunSurface,
 	workflowEditorSurface,
+	workflowRunSurface,
 	type WorkflowSurfaceDescriptor,
 } from '$lib/workspace/surface-types.js';
 import {
@@ -25,10 +28,12 @@ import { WorkflowIntentReceipt } from './launch/workflow-intent-receipt.svelte.j
 import { parseStartIntent, type WorkflowStartReceipt } from './launch/workflow-launch.svelte.js';
 import {
 	WorkflowRunSession,
+	type WorkflowDecisionDraft,
 	type WorkflowRunApi,
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
+import { isTerminalRunStatus } from './runs/workflow-run-status.js';
 import { WorkflowSaveHeads } from './triggers/workflow-save-heads.svelte.js';
 
 export interface WorkflowWorkspaceDeps
@@ -81,7 +86,8 @@ export class WorkflowWorkspace {
 	#saveEpoch = $state(0);
 	#destroyed = false;
 	#saveHeads = $state.raw(new WorkflowSaveHeads());
-	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
+	readonly #pendingRestore = new Map<string, WorkflowSurfaceDescriptor>();
+	readonly #retainedDecisions = new Map<string, ReadonlyMap<string, WorkflowDecisionDraft>>();
 	#editorThemeId = $state<RendererThemeId>('standard-light');
 	readonly #receipts: WorkflowRunReceipts;
 
@@ -344,8 +350,8 @@ export class WorkflowWorkspace {
 	}
 
 	#restorePending(): void {
-		const pending = this.#pendingRestore;
-		this.#pendingRestore = [];
+		const pending = [...this.#pendingRestore.values()];
+		this.#pendingRestore.clear();
 		if (pending.length > 0) this.restoreSurfaces(pending);
 	}
 
@@ -358,7 +364,7 @@ export class WorkflowWorkspace {
 	restoreSurfaces(surfaces: readonly WorkflowSurfaceDescriptor[]): void {
 		if (this.#destroyed) return;
 		if (!this.ownerReady) {
-			this.#pendingRestore.push(...surfaces);
+			for (const surface of surfaces) this.#pendingRestore.set(surface.id, surface);
 			return;
 		}
 		const drafts = { ...this.drafts };
@@ -380,12 +386,49 @@ export class WorkflowWorkspace {
 		this.runs = runs;
 	}
 
-	openRun(runId: string): WorkflowRunSession {
-		const existing = this.runs[runId];
-		if (existing) return existing;
-		const session = this.#newRunSession(runId);
-		this.runs = { ...this.runs, [runId]: session };
-		return session;
+	reconcileRunSessions(placedRunIds: ReadonlySet<string>): void {
+		if (this.#destroyed) return;
+		this.#releaseDisplacedRuns(placedRunIds);
+		for (const [surfaceId, surface] of this.#pendingRestore) {
+			if (isWorkflowRunSurface(surface) && !placedRunIds.has(surface.runId)) {
+				this.#pendingRestore.delete(surfaceId);
+			}
+		}
+		const unplaced = [...placedRunIds].filter((runId) => !this.runs[runId]);
+		if (unplaced.length > 0) this.restoreSurfaces(unplaced.map((runId) => workflowRunSurface(runId)));
+	}
+
+	#releaseDisplacedRuns(placedRunIds: ReadonlySet<string>): void {
+		const displaced = Object.entries(this.runs).filter(([runId]) => !placedRunIds.has(runId));
+		if (displaced.length === 0) return;
+		const runs = { ...this.runs };
+		for (const [runId, session] of displaced) {
+			delete runs[runId];
+			this.#retainDecisions(runId, session.unsentDecisions());
+			session.dispose();
+		}
+		this.runs = runs;
+	}
+
+	#retainDecisions(runId: string, decisions: ReadonlyMap<string, WorkflowDecisionDraft> | null): void {
+		this.#retainedDecisions.delete(runId);
+		if (decisions) this.#retainedDecisions.set(runId, decisions);
+	}
+
+	retainedDecisionRunIds(): ReadonlySet<string> {
+		return new Set(this.#retainedDecisions.keys());
+	}
+
+	pruneRetainedDecisions(
+		retainedAtFetchStart: ReadonlySet<string>,
+		runs: readonly Pick<WorkflowSidebarRun, 'runId' | 'status'>[],
+	): void {
+		if (this.#destroyed || retainedAtFetchStart.size === 0) return;
+		const statuses = new Map(runs.map((run) => [run.runId, run.status]));
+		for (const runId of retainedAtFetchStart) {
+			const status = statuses.get(runId);
+			if (status === undefined || isTerminalRunStatus(status)) this.#retainedDecisions.delete(runId);
+		}
 	}
 
 	disposeSurface(surface: WorkflowSurfaceDescriptor): void {
@@ -397,11 +440,15 @@ export class WorkflowWorkspace {
 			this.drafts = next;
 			return;
 		}
+		this.#retainedDecisions.delete(surface.runId);
 		const session = this.runs[surface.runId];
-		session?.forget();
-		const next = { ...this.runs };
-		delete next[surface.runId];
-		this.runs = next;
+		if (session) {
+			const next = { ...this.runs };
+			delete next[surface.runId];
+			this.runs = next;
+			session.dispose();
+		}
+		this.deps.runViewStorage.remove(surface.runId);
 	}
 
 	captureDraftClose(draftId: string) {
@@ -439,7 +486,8 @@ export class WorkflowWorkspace {
 		this.drafts = {};
 		this.storedDrafts = [];
 		this.runs = {};
-		this.#pendingRestore = [];
+		this.#pendingRestore.clear();
+		this.#retainedDecisions.clear();
 		this.deps.draftStorage.removeAll();
 		this.deps.runViewStorage.removeAll();
 		this.#publishedStartReceipts.clear();
@@ -474,7 +522,8 @@ export class WorkflowWorkspace {
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.runs = {};
-		this.#pendingRestore = [];
+		this.#pendingRestore.clear();
+		this.#retainedDecisions.clear();
 		this.#saveHeads.dispose();
 	}
 
@@ -507,6 +556,8 @@ export class WorkflowWorkspace {
 	}
 
 	#newRunSession(runId: string): WorkflowRunSession {
+		const decisionDrafts = this.#retainedDecisions.get(runId);
+		this.#retainedDecisions.delete(runId);
 		return new WorkflowRunSession(
 			runId,
 			this.deps.runApi,
@@ -515,9 +566,7 @@ export class WorkflowWorkspace {
 				loadEditorRuntime: this.deps.loadEditorRuntime,
 				editorSettings: () => this.#editorSettings(),
 			},
-			{
-				receipts: this.#receipts,
-			},
+			{ receipts: this.#receipts, decisionDrafts },
 		);
 	}
 

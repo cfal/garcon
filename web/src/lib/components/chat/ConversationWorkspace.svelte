@@ -27,6 +27,7 @@
 	import type { ConversationPanelActions } from './conversation-panel-actions.js';
 	import { ConversationBranchController } from './conversation-branch-controller.js';
 	import { createConversationPanelActions } from './conversation-panel-action-dispatcher.js';
+	import { owningWorkflowRun } from './owning-workflow-run.js';
 	import { INITIAL_VISIBLE_MESSAGES } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 	import { recentRecallPrompts } from '$lib/chat/composer/prompt-recall';
 	import { sameGitProject } from '$lib/git/targets/git-target.js';
@@ -75,6 +76,7 @@
 		getRemoteSettings,
 		getNotifications,
 		getWorkspaceCoordinator,
+		getWorkflowWorkspace,
 		getSingletonSurfaces,
 		getWorkspaceShortcuts,
 		getGitQuickSummary,
@@ -140,6 +142,7 @@
 	const remoteSettings = getRemoteSettings();
 	const notifications = getNotifications();
 	const workspace = getWorkspaceCoordinator();
+	const workflows = getWorkflowWorkspace();
 	const singletonSurfaces = getSingletonSurfaces();
 	const composerAnchorSurfaceId = $derived(workspace.composerAnchorSurfaceId);
 	const workspaceShortcuts = getWorkspaceShortcuts();
@@ -430,6 +433,7 @@
 		allowsConversationalActions,
 		editQueuedInput,
 		selectDelegate,
+		openOwningRun,
 		openCommitForPanel,
 		onChooseProjectFolder: (chatId) => onChooseProjectFolder?.(chatId),
 	});
@@ -619,6 +623,33 @@
 				windowId,
 				sourceChatId,
 				sourceSurfaceId,
+				mobile,
+				swap: localSettings.swapDraggedOpenChats,
+				isCurrent,
+			})
+			.catch(reportWorkspaceOpenFailure);
+	}
+
+	function openOwningRun(
+		sourceSurfaceId: ChatViewSurfaceId,
+		sourceChatId: string,
+		runId: string,
+	): void {
+		const ownerEpoch = workflows.ownerEpoch;
+		const isCurrent = () =>
+			workflows.ownerEpoch === ownerEpoch &&
+			Boolean(sessions.byId[sourceChatId]) &&
+			owningWorkflowRun(sessions.workflowRuns, sourceChatId)?.runId === runId;
+		if (!isCurrent()) return;
+		const mobile = appShell.isMobile;
+		const windowId = mobile ? workspace.currentWindowId : workspace.windowOf(sourceSurfaceId);
+		if (!windowId) return;
+		void workspace
+			.openOwningRun({
+				runId,
+				sourceSurfaceId,
+				sourceChatId,
+				windowId,
 				mobile,
 				swap: localSettings.swapDraggedOpenChats,
 				isCurrent,

@@ -1,6 +1,6 @@
 <script lang="ts">
 	import { stableJsonStringify, type JsonObject } from '$shared/json';
-	import { untrack } from 'svelte';
+	import { onDestroy, untrack } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
 		type WorkflowAction,
@@ -152,6 +152,15 @@
 			launch.outcomeUnknown ||
 			untrack(() => (!!previousTarget || agentOnly) && !launch.targetComplete),
 	);
+	const previewFailed = $derived(
+		launch.error !== null &&
+			launch.preview === null &&
+			!launch.previewing &&
+			!launch.outcomeUnknown,
+	);
+	$effect(() => {
+		if (previewFailed) advanced = true;
+	});
 	const catalog = $derived(modelCatalog.forExecutor(launch.executorId));
 	$effect(() => {
 		if (!showAgent || launch.agentId || launch.starting || launch.outcomeUnknown) return;
@@ -164,6 +173,7 @@
 		const request = launch.previewRequest;
 		return request && stableJsonStringify(request);
 	});
+	let previewTimer: ReturnType<typeof setTimeout> | undefined;
 	$effect(() => {
 		if (previewKey === null) {
 			launch.preview = null;
@@ -173,13 +183,23 @@
 			if (!launch.starting && !launch.previewing && !launch.previewCurrent)
 				void launch.runPreview();
 		}, 400);
+		previewTimer = timer;
 		return () => {
 			clearTimeout(timer);
+			const replacingRefusal = launch.previewing && launch.error !== null;
 			launch.cancel();
+			if (replacingRefusal) launch.error = null;
 		};
 	});
+	onDestroy(() => launch.dispose());
+
+	function previewImmediately(): void {
+		clearTimeout(previewTimer);
+		void launch.runPreview();
+	}
 
 	async function start(): Promise<void> {
+		clearTimeout(previewTimer);
 		const run = await launch.start();
 		if (run) onstarted(run);
 	}
@@ -293,7 +313,7 @@
 						!launch.budgetValid ||
 						!inputsResult.ok ||
 						!rolesValid}
-					onclick={() => void launch.runPreview()}
+					onclick={previewImmediately}
 					data-workflow-preview
 				>
 					{launch.previewing ? m.workflow_launch_previewing() : m.workflow_launch_preview()}

@@ -23,6 +23,7 @@ import {
 	portableSingletonDescriptor,
 	terminalSurfaceId,
 	workflowEditorSurface,
+	workflowRunSurface,
 	type WorkspaceLayoutMutation,
 	type WorkspaceWindowId,
 } from '../surface-types';
@@ -270,6 +271,7 @@ function createHarness(
 			needsCloseConfirmation: () => false,
 			captureDraftClose: () => null,
 			disposeSurface: () => {},
+			reconcileRunSessions: () => {},
 			draft: () => null,
 			run: () => null,
 		},
@@ -410,6 +412,7 @@ function createShortcutDispatcher(
 			openSidebarSearch: vi.fn(),
 			requestDeleteSelectedChat: vi.fn(),
 			requestRenameSelectedChat: vi.fn(),
+			requestRenameRun: vi.fn(),
 		},
 		navigation: { requestNavigateChatAbove: vi.fn(), requestNavigateChatBelow: vi.fn() },
 		commands: { execute: vi.fn(async () => true), isEnabled: () => true },
@@ -4532,6 +4535,7 @@ describe.each(['tabs', 'windows'])('closing other %s with workflow drafts', (kin
 				needsCloseConfirmation: (surface) => surface.id !== drafts[1].id,
 				captureDraftClose: (displayName) => ({ displayName, isCurrent: () => true }),
 				disposeSurface,
+				reconcileRunSessions: () => {},
 				draft: () => null,
 				run: () => null,
 			},
@@ -4771,6 +4775,42 @@ describe('responsive window merging', () => {
 		expect(transfer).toHaveBeenCalledOnce();
 		expect(publication.publish).toHaveBeenCalledOnce();
 	});
+	it.each(['chat-b', null])(
+		'keeps the focused run when an unfocused Chat window merges on shrink (%s)',
+		async (sourceChatId) => {
+			const { coordinator, layout } = createHarness({ includePortableTabs: false });
+			const run = workflowRunSurface('run-a');
+			await coordinator.openWorkflowSurface(run, 'window-main');
+			layout.publish(
+				layout.revision,
+				reduceWorkspaceLayout(layout.snapshot, [
+					{ type: 'set-window-chat', windowId: 'window-files', chatId: sourceChatId },
+				]),
+			);
+			await coordinator.focusSurface(run.id);
+			expect(coordinator.currentWindowId).toBe('window-main');
+			const publication = { publish: vi.fn(), rollback: vi.fn() };
+			const transfer = vi.fn(() => publication);
+			coordinator.registerChatSurfaceTransferPort({ prepareChatSurfaceTransfer: transfer });
+
+			await expect(coordinator.fitWindowsToHost(() => ({ width: 300, height: 200 }))).resolves.toBe(
+				true,
+			);
+
+			expect(windowCountOf(layout.snapshot)).toBe(1);
+			expect(coordinator.currentWindowId).toBe('window-main');
+			expect(windowTabs(layout.snapshot, 'window-main')).toEqual({
+				order: [run.id, CANONICAL_FILES_SURFACE_ID],
+				activeId: run.id,
+				mru: [run.id, CANONICAL_FILES_SURFACE_ID],
+			});
+			expect(layout.surface(run.id)).toEqual(run);
+			expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toBeNull();
+			expect(layout.surface(chatViewSurfaceId('window-files'))).toBeNull();
+			expect(transfer).not.toHaveBeenCalled();
+			expect(publication.publish).not.toHaveBeenCalled();
+		},
+	);
 	it('does not prune fullscreen, mobile, or an unmeasured host', async () => {
 		const { coordinator, layout } = createHarness();
 		await coordinator.fitWindowsToHost(() => null);
@@ -5211,5 +5251,217 @@ describe('delegated chat placement', () => {
 		const { coordinator } = createHarness({ failLayoutPublishAt: 2 });
 		await coordinator.showChatInWindow('parent', 'window-files');
 		await expect(coordinator.openDelegate(request)).rejects.toThrow('layout publication failed');
+	});
+});
+describe('owning run placement', () => {
+	const request = {
+		runId: 'run-a',
+		windowId: 'window-files',
+		sourceChatId: 'parent',
+		sourceSurfaceId: chatViewSurfaceId('window-files'),
+		mobile: false,
+		swap: false,
+		isCurrent: () => true,
+	} as const;
+
+	it('replaces the presented source Chat and reports a stale request', async () => {
+		const { workspace: workflows } = workflowWorkspaceHarness();
+		const { coordinator, layout } = createHarness({ workflows });
+		await coordinator.showChatInWindow('parent', 'window-files');
+
+		await expect(coordinator.openOwningRun(request)).resolves.toBe('workflow-run:run-a');
+		expect(layout.surface(request.sourceSurfaceId)).toBeNull();
+		expect(windowTabs(layout.snapshot, 'window-files').activeId).toBe('workflow-run:run-a');
+		await expect(
+			coordinator.openOwningRun({ ...request, isCurrent: () => false }),
+		).resolves.toBeNull();
+		workflows.destroy();
+	});
+
+	it.each([false, true])(
+		'respects the swap preference (%s) for a run placed elsewhere',
+		async (swap) => {
+			const { workspace: workflows } = workflowWorkspaceHarness();
+			const { coordinator, layout } = createHarness({ workflows });
+			await coordinator.openWorkflowSurface(workflowRunSurface('run-a'), 'window-main');
+			await coordinator.showChatInWindow('parent', 'window-files');
+
+			await coordinator.openOwningRun({ ...request, swap });
+			expect(coordinator.currentWindowId).toBe(swap ? 'window-files' : 'window-main');
+			expect(layout.surface('workflow-run:run-a')?.type).toBe('workflow-run');
+			expect(findWorkspaceChatPlacement(layout.snapshot, 'parent')?.windowId).toBe(
+				swap ? 'window-main' : 'window-files',
+			);
+			workflows.destroy();
+		},
+	);
+
+	it('replaces the mobile screen without a desktop swap', async () => {
+		const { workspace: workflows } = workflowWorkspaceHarness();
+		const { coordinator, layout } = createHarness({ workflows });
+		await coordinator.showChatInWindow('parent', 'window-files');
+		await coordinator.enterMobilePresentation();
+
+		await expect(coordinator.openOwningRun({ ...request, mobile: true, swap: true })).resolves.toBe(
+			'workflow-run:run-a',
+		);
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe('workflow-run:run-a');
+		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual(['workflow-run:run-a']);
+		expect(findWorkspaceChatPlacement(layout.snapshot, 'parent')?.windowId).toBe('window-files');
+		workflows.destroy();
+	});
+});
+
+describe('workflow run displacement', () => {
+	function createRunHarness(options: Parameters<typeof createHarness>[0] = {}) {
+		const { workspace: workflows, views } = workflowWorkspaceHarness();
+		workflows.setOwner('owner');
+		const harness = createHarness({ ...options, workflows });
+		const open = (runId: string, windowId: WorkspaceWindowId = 'window-main') =>
+			harness.coordinator.openWorkflowSurface(workflowRunSurface(runId), windowId);
+		return { ...harness, workflows, views, open };
+	}
+
+	it('creates a run session only when its surface is published and releases it when another run takes its place', async () => {
+		const { open, layout, workflows } = createRunHarness();
+		const opening = open('run-a');
+		expect(workflows.run('run-a')).toBeNull();
+		await opening;
+		const first = workflows.run('run-a')!;
+		const release = vi.spyOn(first, 'dispose');
+
+		await open('run-a');
+		expect(workflows.run('run-a')).toBe(first);
+		await open('run-b');
+		expect(release).toHaveBeenCalledOnce();
+		expect(workflows.run('run-a')).toBeNull();
+		const second = workflows.run('run-b')!;
+		const releaseSecond = vi.spyOn(second, 'dispose');
+		await open('run-a');
+		expect(workflows.run('run-a')).not.toBe(first);
+		expect(releaseSecond).toHaveBeenCalledOnce();
+		expect(workflows.run('run-b')).toBeNull();
+		expect(layout.snapshot.surfaces['workflow-run:run-b']).toBeUndefined();
+		workflows.destroy();
+	});
+
+	it('forgets an explicitly closed run exactly once', async () => {
+		const { coordinator, layout, workflows, views, open } = createRunHarness();
+		await open('run-a');
+		workflows.run('run-a')!.setPane('source');
+		const forget = vi.spyOn(workflows, 'disposeSurface');
+		await coordinator.showChatInWindow('chat-b', 'window-files');
+
+		expect(await coordinator.closeSurface('workflow-run:run-a')).toBe(true);
+		expect(await coordinator.closeSurface('workflow-run:run-a')).toBe(false);
+		expect(forget).toHaveBeenCalledOnce();
+		expect(workflows.run('run-a')).toBeNull();
+		expect(views.has('run-a')).toBe(false);
+		expect(layout.snapshot.surfaces['workflow-run:run-a']).toBeUndefined();
+		workflows.destroy();
+	});
+
+	it('replaces the final run with an empty Chat view in its tab slot', async () => {
+		const onLayoutChanged = vi.fn();
+		const { coordinator, layout, workflows, open, appShell } = createRunHarness({
+			onLayoutChanged,
+		});
+		await coordinator.placeFileSession('notes', { type: 'window', windowId: 'window-main' });
+		await open('run-a');
+		const dispose = vi.spyOn(workflows, 'disposeSurface');
+		const runSurfaceId = 'workflow-run:run-a';
+		const filesWindow = windowTabs(layout.snapshot, 'window-files');
+		const runSlot = windowTabs(layout.snapshot, 'window-main').order.indexOf(runSurfaceId);
+
+		expect(coordinator.isSurfaceCloseBlocked(runSurfaceId)).toBe(false);
+		await expect(coordinator.closeSurface(runSurfaceId)).resolves.toBe(true);
+		await tick();
+
+		expect(layout.surface(runSurfaceId)).toBeNull();
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toEqual({
+			id: CANONICAL_CHAT_SURFACE_ID,
+			type: 'chat',
+			chatId: null,
+		});
+		const tabs = windowTabs(layout.snapshot, 'window-main');
+		expect(tabs.order[runSlot]).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(tabs.order).toHaveLength(4);
+		expect(tabs.activeId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(tabs.mru[0]).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(windowTabs(layout.snapshot, 'window-files')).toEqual(filesWindow);
+		expect(coordinator.focusedChatId).toBeNull();
+		expect(coordinator.lastFocusedSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(coordinator.composerAnchorSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(appShell.requestComposerFocus).toHaveBeenCalledOnce();
+		expect(onLayoutChanged).toHaveBeenCalled();
+		expect(dispose).toHaveBeenCalledOnce();
+		expect(workflows.run('run-a')).toBeNull();
+		await expect(coordinator.closeSurface(runSurfaceId)).resolves.toBe(false);
+		expect(dispose).toHaveBeenCalledOnce();
+		workflows.destroy();
+	});
+
+	it('keeps the active auxiliary tab when an inactive final run closes', async () => {
+		const { coordinator, layout, workflows, open } = createRunHarness();
+		await open('run-a');
+		await coordinator.focusSurface('singleton:pull-requests');
+		const revision = layout.revision;
+
+		await expect(coordinator.closeSurface('workflow-run:run-a')).resolves.toBe(true);
+
+		expect(layout.revision).toBe(revision + 1);
+		expect(windowTabs(layout.snapshot, 'window-main').activeId).toBe('singleton:pull-requests');
+		expect(windowTabs(layout.snapshot, 'window-main').order).toEqual([
+			CANONICAL_CHAT_SURFACE_ID,
+			'singleton:git',
+			'singleton:pull-requests',
+		]);
+		workflows.destroy();
+	});
+
+	it('still protects the final Chat view after a run leaves its slot', async () => {
+		const { coordinator, layout, workflows, open } = createRunHarness();
+		await open('run-a');
+		await coordinator.closeSurface('workflow-run:run-a');
+
+		expect(coordinator.isSurfaceCloseBlocked(CANONICAL_CHAT_SURFACE_ID)).toBe(true);
+		await expect(coordinator.closeSurface(CANONICAL_CHAT_SURFACE_ID)).resolves.toBe(false);
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toMatchObject({ chatId: null });
+		workflows.destroy();
+	});
+
+	it('replaces the final run once when its first publication fails', async () => {
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+		const { coordinator, layout, workflows, open } = createRunHarness({ failLayoutPublishAt: 2 });
+		await open('run-a');
+		const dispose = vi.spyOn(workflows, 'disposeSurface');
+
+		await expect(coordinator.closeSurface('workflow-run:run-a')).resolves.toBe(true);
+
+		expect(layout.surface('workflow-run:run-a')).toBeNull();
+		expect(layout.surface(CANONICAL_CHAT_SURFACE_ID)).toEqual({
+			id: CANONICAL_CHAT_SURFACE_ID,
+			type: 'chat',
+			chatId: null,
+		});
+		expect(windowTabs(layout.snapshot, 'window-main').activeId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(dispose).toHaveBeenCalledOnce();
+		expect(workflows.run('run-a')).toBeNull();
+		workflows.destroy();
+	});
+
+	it('leaves no session behind when the open fails to publish', async () => {
+		const { open, layout, workflows } = createRunHarness({ failLayoutPublishAt: 2 });
+		await open('run-a');
+		const first = workflows.run('run-a');
+		await expect(open('run-b')).rejects.toThrow();
+		expect(layout.snapshot.surfaces['workflow-run:run-a']).toBeDefined();
+		expect(workflows.run('run-a')).toBe(first);
+		expect(workflows.run('run-b')).toBeNull();
+
+		await open('run-b');
+		expect(workflows.run('run-a')).toBeNull();
+		expect(layout.snapshot.surfaces['workflow-run:run-a']).toBeUndefined();
+		workflows.destroy();
 	});
 });

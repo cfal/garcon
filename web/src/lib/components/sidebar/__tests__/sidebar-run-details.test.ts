@@ -3,21 +3,25 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { sortableRun } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 import { formatScheduledInstant } from '$lib/scheduling/local-schedule';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
-import { stopWorkflowRun } from '$lib/api/workflows';
+import { ApiMutationOutcomeUnknownError } from '$lib/api/client';
+import { archiveWorkflowRun, renameWorkflowRun } from '$lib/api/workflows';
 import type { ExecutorSnapshot } from '$shared/executors';
-import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import { WORKFLOW_RUN_NAME_MAX_BYTES } from '$shared/workflow-types';
+import type { WorkflowRunResponse, WorkflowSidebarRun } from '$shared/workflow-types';
 import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
+import type { Confirmation } from '../sidebar-run-confirmation';
 import SidebarRunDetailsHost from './SidebarRunDetailsHost.svelte';
+import SidebarRunRenameHost from './SidebarRunRenameHost.svelte';
 
 const { copyToClipboard } = vi.hoisted(() => ({ copyToClipboard: vi.fn() }));
 
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
 vi.mock('$lib/api/workflows', async (importOriginal) => ({
 	...(await importOriginal<typeof import('$lib/api/workflows')>()),
-	stopWorkflowRun: vi.fn(),
 	archiveWorkflowRun: vi.fn(),
 	deleteWorkflowRun: vi.fn(),
+	renameWorkflowRun: vi.fn(),
 }));
 
 const runId = '1700000000000001';
@@ -133,20 +137,23 @@ afterEach(() => {
 
 describe('SidebarRunDetailsDialog', () => {
 	it.each([false, true])(
-		'lists Details between the move actions and Stop (mobile %s)',
+		'lists the run menu actions with icons and without Stop (mobile %s)',
 		async (isMobile) => {
 			const run = makeRun();
 			const view = renderHost(run, { isMobile });
 			await openMenu(view);
 			const items = await screen.findAllByRole('menuitem');
 			expect(items.map((item) => item.textContent?.trim())).toEqual([
-				'Pin',
 				'Move up',
 				'Move down',
+				'Pin',
 				'Details',
-				'Stop',
+				'Rename',
 			]);
 			expect(items[3]?.getAttribute('data-sidebar-run-details-action')).toBe(runId);
+			expect(items[4]?.getAttribute('data-sidebar-run-rename-action')).toBe(runId);
+			for (const item of items) expect(item.querySelector('svg')).toBeTruthy();
+			expect(screen.queryByRole('menuitem', { name: 'Stop' })).toBeNull();
 		},
 	);
 
@@ -366,17 +373,414 @@ describe('SidebarRunDetailsDialog', () => {
 	});
 
 	it('keeps action confirmations on the same host', async () => {
-		const run = makeRun();
+		const run = makeRun({ status: 'completed' });
 		const view = renderHost(run);
 		await openMenu(view);
-		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Stop' }));
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Archive' }));
 
 		const dialog = await screen.findByRole('dialog');
 		expect(dialog.hasAttribute('data-sidebar-run-details')).toBe(false);
-		await fireEvent.click(within(dialog).getByRole('button', { name: 'Stop' }));
+		await fireEvent.click(within(dialog).getByRole('button', { name: 'Archive' }));
 		await waitFor(() =>
-			expect(stopWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ runId })),
+			expect(archiveWorkflowRun).toHaveBeenCalledWith(expect.objectContaining({ runId })),
 		);
 		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+});
+
+describe('SidebarRunMenu right-click and icons', () => {
+	it('renders chat-style icons, separators and one bottom red Delete without Stop', async () => {
+		const run = makeRun({ status: 'completed', ownedChatIds: ['chat-a'] });
+		const view = renderHost(run);
+		await openMenu(view);
+
+		const items = await screen.findAllByRole('menuitem');
+		expect(items.map((item) => item.textContent?.trim())).toEqual([
+			'Move up',
+			'Move down',
+			'Pin',
+			'Archive',
+			'Details',
+			'Rename',
+			'Delete',
+		]);
+		for (const item of items) expect(item.querySelector('svg')).toBeTruthy();
+		for (const item of items.slice(0, 6))
+			expect(item.getAttribute('data-variant')).not.toBe('destructive');
+		expect(items[6]?.getAttribute('data-variant')).toBe('destructive');
+		expect(items[6]?.querySelector('svg')?.getAttribute('class')).toContain('lucide-trash-2');
+		expect(items[5]?.querySelector('svg')?.getAttribute('class')).toContain('lucide-pencil');
+		expect(screen.queryByRole('menuitem', { name: 'Stop' })).toBeNull();
+		expect(screen.queryByRole('menuitem', { name: 'Delete run' })).toBeNull();
+
+		const menu = screen.getByRole('menu');
+		const roles = Array.from(menu.querySelectorAll('[role="menuitem"], [role="separator"]')).map(
+			(node) => node.getAttribute('role'),
+		);
+		expect(roles).toEqual([
+			'menuitem',
+			'menuitem',
+			'separator',
+			'menuitem',
+			'menuitem',
+			'separator',
+			'menuitem',
+			'menuitem',
+			'separator',
+			'menuitem',
+		]);
+	});
+
+	it('omits Stop on active runs while keeping Pin and Details', async () => {
+		const view = renderHost(makeRun({ status: 'running' }));
+		await openMenu(view);
+		expect(
+			(await screen.findAllByRole('menuitem')).map((item) => item.textContent?.trim()),
+		).toEqual(['Move up', 'Move down', 'Pin', 'Details', 'Rename']);
+	});
+
+	it('opens the right-click menu at the cursor offset and opens Details', async () => {
+		const run = makeRun({ status: 'completed' });
+		const view = renderHost(run);
+		const itemEl = view.container.firstElementChild as HTMLElement;
+		vi.spyOn(itemEl, 'getBoundingClientRect').mockReturnValue(new DOMRect(10, 20, 360, 76));
+		const trigger = view.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
+
+		expect(await fireEvent.contextMenu(trigger, { clientX: 120, clientY: 60 })).toBe(false);
+		const anchor = trigger.parentElement as HTMLElement;
+		expect(anchor.style.left).toBe('110px');
+		expect(anchor.style.top).toBe('40px');
+		expect(anchor.classList.contains('sidebar-item-menu-anchor')).toBe(false);
+		expect(trigger.getAttribute('tabindex')).toBe('-1');
+		await screen.findByRole('menu');
+
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Details' }));
+		expect((await screen.findByRole('dialog')).getAttribute('data-sidebar-run-details')).toBe(
+			runId,
+		);
+		await fireEvent.keyDown(screen.getByRole('dialog'), { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+	});
+
+	it('dismisses right-click menu on Escape and leaves mobile right-click untouched', async () => {
+		const desktop = renderHost(makeRun());
+		const desktopTrigger = desktop.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
+		await fireEvent.contextMenu(desktopTrigger, { clientX: 50, clientY: 30 });
+		const menu = await screen.findByRole('menu');
+		desktopTrigger.focus();
+		await fireEvent.keyDown(menu, { key: 'Escape' });
+		await waitFor(() => expect(screen.queryByRole('menu')).toBeNull());
+		await waitFor(() => expect(document.activeElement).toBe(desktopTrigger));
+		expect(desktopTrigger.getAttribute('tabindex')).toBe('0');
+		expect(
+			(desktopTrigger.parentElement as HTMLElement).classList.contains('sidebar-item-menu-anchor'),
+		).toBe(true);
+		desktop.unmount();
+
+		const mobile = renderHost(makeRun(), { isMobile: true });
+		const mobileTrigger = mobile.container.querySelector<HTMLElement>('[data-sidebar-run-menu]')!;
+		expect(await fireEvent.contextMenu(mobileTrigger, { clientX: 50, clientY: 30 })).toBe(true);
+		expect(mobileTrigger.getAttribute('aria-expanded')).toBe('false');
+	});
+});
+
+describe('SidebarRunRenameDialog', () => {
+	const renamed: WorkflowRunResponse = {
+		run: {
+			runId,
+			name: 'Release v2',
+			status: 'completed',
+			origin: { kind: 'manual' },
+			archived: false,
+			bundleDigest: 'digest',
+			journalVersion: 3,
+			isDraftTest: false,
+			createdAt: '2025-01-01T00:00:00.000Z',
+			updatedAt: '2025-01-01T00:00:00.000Z',
+		},
+	};
+
+	function renameRequest(requestId: string): Confirmation {
+		return {
+			action: 'rename',
+			command: { runId, requestId },
+			runName: 'Release check',
+			chats: new Map(),
+		};
+	}
+
+	function renameCalls() {
+		return vi.mocked(renameWorkflowRun).mock.calls.map(([request]) => request);
+	}
+
+	function inputOf(dialog: HTMLElement): HTMLInputElement {
+		return within(dialog).getByRole('textbox', { name: 'Rename run' }) as HTMLInputElement;
+	}
+
+	function buttonOf(dialog: HTMLElement, name: string): HTMLButtonElement {
+		return within(dialog).getByRole('button', { name }) as HTMLButtonElement;
+	}
+
+	function deferredResponse(): {
+		promise: Promise<WorkflowRunResponse>;
+		settle(response: WorkflowRunResponse): void;
+	} {
+		let settle: (response: WorkflowRunResponse) => void = () => {};
+		const promise = new Promise<WorkflowRunResponse>((resolve) => {
+			settle = resolve;
+		});
+		return { promise, settle };
+	}
+
+	async function typeName(input: HTMLInputElement, value: string): Promise<void> {
+		await fireEvent.input(input, { target: { value } });
+	}
+
+	async function requestRename(view: ReturnType<typeof renderHost>): Promise<HTMLElement> {
+		await openMenu(view);
+		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Rename' }));
+		return screen.findByRole('dialog', { name: 'Rename run' });
+	}
+
+	async function openRename(
+		run: WorkflowSidebarRun,
+		options: Parameters<typeof renderHost>[1] = {},
+	) {
+		const controls = options.controls ?? makeControls([run]);
+		const view = renderHost(run, { ...options, controls });
+		const dialog = await requestRename(view);
+		return { view, controls, dialog, input: inputOf(dialog) };
+	}
+
+	it.each([
+		['running', { status: 'running' } as Partial<WorkflowSidebarRun>],
+		['completed', { status: 'completed' } as Partial<WorkflowSidebarRun>],
+		['archived', { status: 'completed', isArchived: true } as Partial<WorkflowSidebarRun>],
+	])(
+		'offers Rename with a pencil right after Details on a %s run on desktop and mobile',
+		async (_, overrides) => {
+			for (const isMobile of [false, true]) {
+				const view = renderHost(makeRun(overrides), { isMobile });
+				await openMenu(view);
+				const items = await screen.findAllByRole('menuitem');
+				const labels = items.map((item) => item.textContent?.trim());
+				const details = labels.indexOf('Details');
+				expect(details).toBeGreaterThan(-1);
+				expect(labels[details + 1]).toBe('Rename');
+				if (overrides.isArchived) {
+					expect(labels).toEqual(['Move up', 'Move down', 'Details', 'Rename', 'Delete']);
+				}
+				const rename = items[details + 1]!;
+				expect(rename.getAttribute('data-sidebar-run-rename-action')).toBe(runId);
+				expect(rename.getAttribute('data-variant')).not.toBe('destructive');
+				expect(rename.querySelector('svg')?.getAttribute('class')).toContain('lucide-pencil');
+				view.unmount();
+			}
+		},
+	);
+
+	it('opens with the run name selected and focused, without sending a request', async () => {
+		const { dialog, input } = await openRename(makeRun());
+		expect(input.value).toBe('Release check');
+		await waitFor(() => expect(document.activeElement).toBe(input));
+		expect(input.selectionStart).toBe(0);
+		expect(input.selectionEnd).toBe('Release check'.length);
+		expect(buttonOf(dialog, 'Save').disabled).toBe(false);
+		expect(renameWorkflowRun).not.toHaveBeenCalled();
+	});
+
+	it.each(['Save button', 'Enter'])(
+		'sends the trimmed name under the id captured at open from the %s, then closes and refreshes',
+		async (route) => {
+			const { dialog, input, controls } = await openRename(makeRun());
+			await typeName(input, '  Release v2  ');
+			vi.mocked(renameWorkflowRun).mockResolvedValueOnce(renamed);
+			if (route === 'Save button') await fireEvent.click(buttonOf(dialog, 'Save'));
+			else await fireEvent.keyDown(input, { key: 'Enter' });
+			await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+			expect(renameCalls()).toEqual([{ runId, requestId: expect.any(String), name: 'Release v2' }]);
+			expect(controls.refresh).toHaveBeenCalledTimes(1);
+		},
+	);
+
+	it.each(['Save button', 'Enter'])('ignores a blank name from the %s', async (route) => {
+		const { dialog, input } = await openRename(makeRun());
+		await typeName(input, ' \t ');
+		expect(buttonOf(dialog, 'Save').disabled).toBe(true);
+		if (route === 'Save button') await fireEvent.click(buttonOf(dialog, 'Save'));
+		else await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(renameWorkflowRun).not.toHaveBeenCalled();
+		expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(dialog);
+	});
+
+	it.each(['Save button', 'Enter'])(
+		'refuses a name over 512 UTF-8 bytes from the %s and explains why',
+		async (route) => {
+			const { dialog, input } = await openRename(makeRun());
+			await typeName(input, `${'é'.repeat(WORKFLOW_RUN_NAME_MAX_BYTES / 2)}a`);
+			const alert = within(dialog).getByRole('alert');
+			expect(input.getAttribute('aria-invalid')).toBe('true');
+			expect(input.getAttribute('aria-describedby')).toBe(alert.id);
+			expect(alert.textContent).toBe(
+				`Title must be at most ${WORKFLOW_RUN_NAME_MAX_BYTES} UTF-8 bytes.`,
+			);
+			expect(buttonOf(dialog, 'Save').disabled).toBe(true);
+			if (route === 'Save button') await fireEvent.click(buttonOf(dialog, 'Save'));
+			else await fireEvent.keyDown(input, { key: 'Enter' });
+			expect(renameWorkflowRun).not.toHaveBeenCalled();
+			expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(dialog);
+		},
+	);
+
+	it('accepts a name of exactly 512 UTF-8 bytes', async () => {
+		const name = 'é'.repeat(WORKFLOW_RUN_NAME_MAX_BYTES / 2);
+		const { dialog, input } = await openRename(makeRun());
+		await typeName(input, name);
+		vi.mocked(renameWorkflowRun).mockResolvedValueOnce(renamed);
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(renameCalls()).toEqual([{ runId, requestId: expect.any(String), name }]);
+	});
+
+	it.each(['Escape', 'Cancel'])('closes from %s without sending', async (route) => {
+		const { dialog, input } = await openRename(makeRun());
+		if (route === 'Escape') await fireEvent.keyDown(input, { key: 'Escape' });
+		else await fireEvent.click(buttonOf(dialog, 'Cancel'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(renameWorkflowRun).not.toHaveBeenCalled();
+	});
+
+	it('ignores Enter that confirms an IME composition', async () => {
+		const { dialog, input } = await openRename(makeRun());
+		await typeName(input, 'リリース確認');
+		await fireEvent.keyDown(input, { key: 'Enter', isComposing: true });
+		expect(renameWorkflowRun).not.toHaveBeenCalled();
+		expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(dialog);
+	});
+
+	it('keeps the dialog and typed name after a lost reply and reuses the request id for an unchanged retry', async () => {
+		const { dialog, input, controls } = await openRename(makeRun());
+		vi.mocked(renameWorkflowRun).mockRejectedValueOnce(
+			new ApiMutationOutcomeUnknownError('Reply lost'),
+		);
+		await typeName(input, '  Release v2  ');
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('Reply lost'));
+		expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(dialog);
+		expect(input.value).toBe('  Release v2  ');
+		expect(buttonOf(dialog, 'Save').disabled).toBe(false);
+		expect(controls.refresh).toHaveBeenCalledTimes(1);
+		const [lost] = renameCalls();
+		expect(lost).toEqual({ runId, requestId: expect.any(String), name: 'Release v2' });
+
+		vi.mocked(renameWorkflowRun).mockResolvedValueOnce(renamed);
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(renameCalls()).toEqual([lost, lost]);
+		expect(controls.refresh).toHaveBeenCalledTimes(2);
+	});
+
+	it('mints a fresh request id whenever the name changes between attempts', async () => {
+		const { dialog, input } = await openRename(makeRun());
+		const lostReply = () => new ApiMutationOutcomeUnknownError('Reply lost');
+		vi.mocked(renameWorkflowRun).mockRejectedValueOnce(lostReply());
+		await typeName(input, 'Alpha');
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(within(dialog).getByRole('alert').textContent).toBe('Reply lost'));
+
+		vi.mocked(renameWorkflowRun).mockRejectedValueOnce(lostReply());
+		await typeName(input, 'Beta');
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(renameCalls()).toHaveLength(2));
+		await waitFor(() => expect(buttonOf(dialog, 'Save').disabled).toBe(false));
+
+		vi.mocked(renameWorkflowRun).mockResolvedValueOnce(renamed);
+		await typeName(input, '  Alpha  ');
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+
+		const [alpha, beta, alphaAgain] = renameCalls();
+		expect([alpha?.name, beta?.name, alphaAgain?.name]).toEqual(['Alpha', 'Beta', 'Alpha']);
+		expect(new Set([alpha?.requestId, beta?.requestId, alphaAgain?.requestId]).size).toBe(3);
+	});
+
+	it('submits once while the request is pending and keeps the dialog open', async () => {
+		const pending = deferredResponse();
+		vi.mocked(renameWorkflowRun).mockReturnValueOnce(pending.promise);
+		const { dialog, input, controls } = await openRename(makeRun());
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		await waitFor(() => expect(buttonOf(dialog, 'Save').disabled).toBe(true));
+		expect(buttonOf(dialog, 'Cancel').disabled).toBe(true);
+
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await fireEvent.keyDown(input, { key: 'Escape' });
+		await fireEvent.keyDown(dialog, { key: 'Escape' });
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		expect(renameWorkflowRun).toHaveBeenCalledTimes(1);
+		expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(dialog);
+		expect(controls.refresh).not.toHaveBeenCalled();
+
+		pending.settle(renamed);
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		expect(renameWorkflowRun).toHaveBeenCalledTimes(1);
+		expect(controls.refresh).toHaveBeenCalledTimes(1);
+	});
+
+	it('does not let a settled request close a dialog that replaced it', async () => {
+		const pending = deferredResponse();
+		vi.mocked(renameWorkflowRun).mockReturnValueOnce(pending.promise);
+		const onclosed = vi.fn();
+		const view = render(SidebarRunRenameHost, {
+			run: makeRun(),
+			request: renameRequest('open-1'),
+			refresh: vi.fn(),
+			onclosed,
+		});
+		const first = await screen.findByRole('dialog', { name: 'Rename run' });
+		await fireEvent.click(buttonOf(first, 'Save'));
+		expect(renameWorkflowRun).toHaveBeenCalledTimes(1);
+
+		await view.rerender({ show: false });
+		await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+		await view.rerender({ show: true });
+		const replacement = await screen.findByRole('dialog', { name: 'Rename run' });
+
+		pending.settle(renamed);
+		await waitFor(() => expect(buttonOf(replacement, 'Save').disabled).toBe(false));
+		expect(screen.getByRole('dialog', { name: 'Rename run' })).toBe(replacement);
+		expect(onclosed).not.toHaveBeenCalled();
+	});
+
+	it('blocks saving when the run disappears while the dialog is open', async () => {
+		const run = makeRun();
+		const view = render(SidebarRunRenameHost, {
+			run,
+			request: renameRequest('open-1'),
+			refresh: vi.fn(),
+		});
+		const dialog = await screen.findByRole('dialog', { name: 'Rename run' });
+		expect(buttonOf(dialog, 'Save').disabled).toBe(false);
+		await view.rerender({ run: null });
+		await waitFor(() =>
+			expect(within(dialog).getByRole('alert').textContent).toBe(
+				'This workflow run is unavailable.',
+			),
+		);
+		expect(buttonOf(dialog, 'Save').disabled).toBe(true);
+		await fireEvent.keyDown(inputOf(dialog), { key: 'Enter' });
+		await fireEvent.click(buttonOf(dialog, 'Save'));
+		expect(renameWorkflowRun).not.toHaveBeenCalled();
+	});
+
+	it('keeps the name captured when the dialog opened while the sidebar name changes', async () => {
+		const run = makeRun();
+		const view = render(SidebarRunRenameHost, {
+			run,
+			request: renameRequest('open-1'),
+			refresh: vi.fn(),
+		});
+		const dialog = await screen.findByRole('dialog', { name: 'Rename run' });
+		await view.rerender({ run: { ...run, name: 'Renamed elsewhere' } });
+		await waitFor(() => expect(inputOf(dialog).value).toBe('Release check'));
 	});
 });

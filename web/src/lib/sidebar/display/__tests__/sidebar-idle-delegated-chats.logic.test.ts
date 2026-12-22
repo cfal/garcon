@@ -270,4 +270,22 @@ describe('sidebar idle delegated chat filtering', () => {
 			'idle-peer',
 		]);
 	});
+
+	it.each(['never', 'unread-errors', 'unread'] as const)(
+		'keeps a non-processing delegate awaiting user action in %s mode until resolved idle',
+		(idleDelegateVisibility) => {
+			const isTopLevel = (id: string) => id === 'root';
+			let approval = delegated('approval', 'root', {
+				isProcessing: false,
+				isUnread: false,
+				activityStatus: 'pending-user-action',
+			});
+			const listed = () => [
+				...sidebarChatIdsWithoutIdleDelegates([approval], isTopLevel, null, idleDelegateVisibility),
+			];
+			expect(listed()).toEqual(['approval']);
+			approval = { ...approval, activityStatus: 'working' };
+			expect(listed()).toEqual([]);
+		},
+	);
 });

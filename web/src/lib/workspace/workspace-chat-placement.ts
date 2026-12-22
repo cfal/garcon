@@ -30,6 +30,11 @@ import {
 	windowNodeById,
 } from './window-tree.js';
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
+import {
+	StaleConversationPlacement,
+	type ConversationPlacementSource,
+	isConversationSourcePresented,
+} from './workspace-conversation-slot.js';
 import { isDesktopWindowPresented } from './visible-presentations.js';
 
 export interface WorkspaceChatPlacement {
@@ -75,14 +80,8 @@ export function resolveWorkspaceChatSwap(
 	return { source, destination: { surfaceId, windowId }, displacedChatId: surface.chatId };
 }
 
-class StaleDelegatePlacement extends Error {}
-
-export interface DelegatePlacement {
-	sourceSurfaceId: ChatViewSurfaceId;
-	mobile: boolean;
+export interface DelegatePlacement extends ConversationPlacementSource {
 	targetChatId: string;
-	sourceChatId: string;
-	windowId: WorkspaceWindowId;
 	swap: boolean;
 	isCurrent(): boolean;
 }
@@ -150,13 +149,16 @@ export class WorkspaceChatPlacementService {
 			const focusedId = this.deps.lastFocusedWindowId();
 			const focusedWindow = focusedId && windowNodeById(latest.desktopRoot, focusedId);
 			const active = focusedWindow && latest.surfaces[focusedWindow.tabs.activeId];
-			const focusedTile = active?.type === 'chat'
-				? tiles.find((tile) => tile.windowId === focusedId && tile.chatId === active.chatId)
-				: null;
+			const focusedTile =
+				active?.type === 'chat'
+					? tiles.find((tile) => tile.windowId === focusedId && tile.chatId === active.chatId)
+					: null;
 			const { windowId } = focusedTile ?? tiles.find((tile) => tile.chatId === chatIds[0])!;
 			return {
 				destination: { windowId, surfaceId: chatViewSurfaceId(windowId) },
-				mutations: [{ type: 'tile-chats', partitionId: `partition-tile-${createRandomId()}`, rows }],
+				mutations: [
+					{ type: 'tile-chats', partitionId: `partition-tile-${createRandomId()}`, rows },
+				],
 			};
 		});
 		return tiled;
@@ -192,19 +194,12 @@ export class WorkspaceChatPlacementService {
 	async openDelegate(request: DelegatePlacement): Promise<ChatViewSurfaceId | null> {
 		const { targetChatId, sourceChatId, windowId, mobile, swap } = request;
 		const validate = (latest: WorkspaceLayoutSnapshot) => {
-			const source = latest.surfaces[request.sourceSurfaceId];
-			const presented = mobile
-				? latest.mobileActiveSurfaceId === request.sourceSurfaceId
-				: windowNodeById(latest.desktopRoot, windowId)?.tabs.activeId === request.sourceSurfaceId &&
-					isDesktopWindowPresented(latest, windowId);
 			if (
 				this.deps.isMobile() !== mobile ||
-				!presented ||
-				source?.type !== 'chat' ||
-				source.chatId !== sourceChatId ||
+				!isConversationSourcePresented(latest, request) ||
 				!request.isCurrent()
 			) {
-				throw new StaleDelegatePlacement();
+				throw new StaleConversationPlacement();
 			}
 		};
 		try {
@@ -215,9 +210,14 @@ export class WorkspaceChatPlacementService {
 					validate,
 				);
 			}
-			return await this.#placeInWindow(targetChatId, windowId, swap ? sourceChatId : null, validate);
+			return await this.#placeInWindow(
+				targetChatId,
+				windowId,
+				swap ? sourceChatId : null,
+				validate,
+			);
 		} catch (error) {
-			if (error instanceof StaleDelegatePlacement) return null;
+			if (error instanceof StaleConversationPlacement) return null;
 			throw error;
 		}
 	}
@@ -233,9 +233,10 @@ export class WorkspaceChatPlacementService {
 			(latest) => {
 				publications = [];
 				validate?.(latest);
-				const swap = this.deps.isMobile() || expectedChatId === null
-					? null
-					: resolveWorkspaceChatSwap(latest, chatId, windowId);
+				const swap =
+					this.deps.isMobile() || expectedChatId === null
+						? null
+						: resolveWorkspaceChatSwap(latest, chatId, windowId);
 				if (
 					!swap ||
 					swap.displacedChatId !== expectedChatId ||
@@ -268,7 +269,7 @@ export class WorkspaceChatPlacementService {
 					destination: swap.destination,
 					mutations: [
 						{
-							type: 'swap-window-chats',
+							type: 'swap-window-conversations',
 							firstWindowId: swap.source.windowId,
 							secondWindowId: windowId,
 						},

@@ -9,6 +9,7 @@
 		layout?: ChatItemLayout;
 		isMobile?: boolean;
 		chatTitles?: Record<string, string>;
+		currentTime?: Date;
 		onToggle?: (key: string) => void;
 		onOpenRun?: (runId: string) => void;
 		onOpenChat?: (chatId: string) => void;
@@ -19,6 +20,7 @@
 		layout = 'detailed',
 		isMobile = false,
 		chatTitles = {},
+		currentTime,
 		onToggle = () => {},
 		onOpenRun = () => {},
 		onOpenChat = () => {},
@@ -43,5 +45,5 @@
 </script>
 
 <div style="width:360px;height:76px;">
-	<SidebarWorkflowRunItem {row} {controls} {layout} {isMobile} listWidth={360} />
+	<SidebarWorkflowRunItem {row} {controls} {layout} {isMobile} {currentTime} listWidth={360} />
 </div>

@@ -6,12 +6,12 @@ import type {
 } from '../../../contract/workflow-types.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
-import { withTimeout } from '../../support/deferred.js';
+import { Deferred, withTimeout } from '../../support/deferred.js';
 import { parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 import { assistantContents, messagesOfType, userContents } from '../../support/chat-assertions.js';
 import { resultFromModelInput } from '../../support/garcon-script.js';
-import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
-import { withIntegrationFixture } from '../../support/integration-fixture.js';
+import { claudeModelInputText, claudeText, claudeToolUse, type RecordedClaudeModelRequest } from '../../support/fake-claude-model.js';
+import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
 import { waitForStableState } from '../../support/wait-for-stable-state.js';
@@ -157,13 +157,16 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       expect(settled.entry).toMatchObject(unowned);
       expect(settled.entry.links).toEqual([settledLink]);
       expect(await placementOf()).toEqual(placement);
-      await post('/runs/delete', {
-        runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: [],
-      });
+      const deletion = { runId: run.runId, requestId: crypto.randomUUID(), expectedChildChatIds: [] };
+      expect(await rejectionOf(post('/runs/delete', { ...deletion, expectedChildChatIds: [chatId] })))
+        .toMatchObject({ status: 409, body: { errorCode: 'WORKFLOW_CONFLICT' } });
+      await post('/runs/delete', deletion);
       const remaining = (await fixture.client.listChats()).sessions;
       expect(remaining.map(chat => chat.id)).toContain(chatId);
       expect(remaining.find(chat => chat.id === chatId)).toMatchObject(placement);
       expect((await fixture.client.listChats()).workflowRuns).toEqual([]);
+      await post('/runs/delete', deletion);
+      expect((await fixture.client.listChats()).sessions.map(chat => chat.id)).toEqual([chatId]);
       expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText === 'Synthetic workflow delivery.')).toHaveLength(1);
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');
@@ -346,67 +349,148 @@ workflow(name="Admission only", run=run)`;
 
 const singleSubscriberSource = `async def run(wf, inputs):
     async def check(branch, item):
-        return (await branch.ask("Check finding.", choices = [{"id": "ok"}], name="check", data=item["data"]))["choice"]
+        return (await branch.start_chat_blocking("Check finding.", name="check", data=item["data"]))["text"]
     checks = await wf.each_signal("Return findings.", name="research", signal="finding", schema={"claim": "text"}, callback=check)
     return {"run_id": wf.run_id, "checks": checks}
 workflow(name="Single subscriber", run=run)`;
 
-test.each([
-  { label: 'commits both emissions before settlement', valid: true, second: '{"claim": "second"}' },
-  { label: 'rejects the whole block when the second item breaks the schema', valid: false, second: '{"claim": 42}' },
-])('a final emit-only block $label without a follow-up turn', async ({ valid, second }) => {
+const emitOnlyBlock = (second: string) => [
+  'Completed.', '<garcon-script>',
+  'emit_signal("finding", "F-1", {"claim": "first"})',
+  `emit_signal("finding", "F-2", ${second})`,
+  '</garcon-script>',
+].join('\n');
+
+async function startSingleSubscriber(fixture: IntegrationFixture, maxLaunches: number) {
+  await disableExecutorScripts(fixture);
+  const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
+  const intent: WorkflowPreviewRequest = {
+    source: await saveWorkflowSource(fixture.client, {
+      entry: 'main.py', files: { 'main.py': singleSubscriberSource }, semanticsVersion: WORKFLOW_SEMANTICS,
+    }),
+    inputs: {}, budget: { maxLaunches },
+    target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+  };
+  const preview = await post<WorkflowPreviewResponse>('/preview', intent);
+  expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
+  const { run } = await post<WorkflowRunResponse>('/runs', {
+    ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
+  });
+  return run;
+}
+
+test('a final emit-only block commits both emissions before settlement', async () => {
   const env = await startScriptedClaudeTestEnvironment();
-  const block = [
-    'Completed.',
-    '<garcon-script>',
-    'emit_signal("finding", "F-1", {"claim": "first"})',
-    `emit_signal("finding", "F-2", ${second})`,
-    '</garcon-script>',
-  ].join('\n');
-  env.model.scriptTurn([claudeText(block)]);
+  env.model.scriptTurn([claudeText(emitOnlyBlock('{"claim": "second"}'))]);
+  const firstGate = new Deferred<void>();
+  const secondGate = new Deferred<void>();
+  const sawFirst = new Deferred<void>();
+  const sawSecond = new Deferred<void>();
+  const callbackTurn = async (request: RecordedClaudeModelRequest) => {
+    const input = request.lastUserText;
+    if (input.includes('{"claim":"first"}')) {
+      sawFirst.resolve();
+      await firstGate.promise;
+      return [claudeText('Checked first')];
+    }
+    if (input.includes('{"claim":"second"}')) {
+      sawSecond.resolve();
+      await secondGate.promise;
+      return [claudeText('Checked second')];
+    }
+    throw new Error(`Unexpected callback request input: ${input}`);
+  };
+  env.model.scriptTurn(callbackTurn);
+  env.model.scriptTurn(callbackTurn);
   try {
     await withIntegrationFixture('workflow-final-block', async fixture => {
-      const post = <T>(path: string, body: unknown) => fixture.client.post<T>('/api/v1/workflows' + path, body);
-      const intent: WorkflowPreviewRequest = {
-        source: await saveWorkflowSource(fixture.client, {
-          entry: 'main.py', files: { 'main.py': singleSubscriberSource }, semanticsVersion: WORKFLOW_SEMANTICS,
-        }),
-        inputs: {}, budget: { maxLaunches: 1 },
-        target: { executorId: fixture.client.executorId, projectPath: fixture.executionDirs.project, agentId: 'claude' },
+      const { runId } = await startSingleSubscriber(fixture, 3);
+      await withTimeout(Promise.all([sawFirst.promise, sawSecond.promise]), 20_000, () =>
+        'Both item callback agents did not reach the scripted model.');
+      const held = await waitForRunDetail(fixture, runId, d =>
+        d.trace.some(op => op.actionId === 'research' && op.status === 'completed')
+        && d.trace.filter(op => op.actionId === 'check' && op.status === 'running'
+          && op.attempts.some(attempt => attempt.chatId !== undefined)).length === 2);
+      expect(held.run.status).toBe('running');
+      expect(held.pending).toEqual([]);
+      expect(held.trace).toHaveLength(3);
+      expect(held.budget).toEqual({ maxLaunches: 3, launchesUsed: 3 });
+      const research = held.trace.find(op => op.actionId === 'research');
+      const producerChatId = research?.attempts[0]?.chatId;
+      if (!research || !producerChatId) throw new Error('Missing confirmed producer chat ID');
+      expect(research.result).toMatchObject({ chat_id: producerChatId });
+      const callbacks = held.trace.filter(op => op.actionId === 'check');
+      expect(callbacks.map(signalCause).map(c => c.itemKey).sort()).toEqual(['F-1', 'F-2']);
+      expect(callbacks.every(op => signalCause(op).operationId === research.id && signalCause(op).signalId === 'finding')).toBe(true);
+      const chatIds = callbacks.map(op => op.attempts[0]?.chatId);
+      expect(chatIds.every((id): id is string => typeof id === 'string')).toBe(true);
+      expect(new Set([producerChatId, ...chatIds]).size).toBe(3);
+
+      const requests = env.model.requests();
+      expect(requests).toHaveLength(3);
+      const itemRequests = requests.filter(request => request.lastUserText.includes('Check finding.'));
+      expect(itemRequests).toHaveLength(2);
+      const firstRequest = itemRequests.find(request => request.lastUserText.includes('{"claim":"first"}'));
+      const secondRequest = itemRequests.find(request => request.lastUserText.includes('{"claim":"second"}'));
+      if (!firstRequest || !secondRequest) throw new Error('Missing one isolated model request per item');
+      expect(firstRequest.lastUserText).not.toContain('{"claim":"second"}');
+      expect(firstRequest.lastUserText).not.toContain('Return findings.');
+      expect(secondRequest.lastUserText).not.toContain('{"claim":"first"}');
+      expect(secondRequest.lastUserText).not.toContain('Return findings.');
+      expect(firstRequest.userTexts).toHaveLength(1);
+      expect(secondRequest.userTexts).toHaveLength(1);
+      const chatForKey = (key: string) => {
+        const chatId = callbacks.find(op => signalCause(op).itemKey === key)?.attempts[0]?.chatId;
+        if (!chatId) throw new Error(`Missing callback chat for ${key}`);
+        return chatId;
       };
-      await disableExecutorScripts(fixture);
-      const preview = await post<WorkflowPreviewResponse>('/preview', intent);
-      expect(preview.diagnostics.filter(d => d.severity === 'error')).toEqual([]);
-      const { run } = await post<WorkflowRunResponse>('/runs', {
-        ...intent, previewDigest: preview.previewDigest, confirmBypass: preview.requiresBypassConfirmation, requestId: crypto.randomUUID(),
+      expect(userContents((await fixture.client.getMessages(chatForKey('F-1'))).messages))
+        .toEqual(['Check finding.\n\nWorkflow input (JSON):\n{"claim":"first"}']);
+      expect(userContents((await fixture.client.getMessages(chatForKey('F-2'))).messages))
+        .toEqual(['Check finding.\n\nWorkflow input (JSON):\n{"claim":"second"}']);
+
+      secondGate.resolve();
+      const secondJoined = await waitForRunDetail(fixture, runId, d =>
+        d.trace.some(op => op.actionId === 'check' && signalCause(op).itemKey === 'F-2' && op.status === 'completed'));
+      expect(secondJoined.run.status).toBe('running');
+      expect(secondJoined.result).toBeUndefined();
+      expect(secondJoined.trace.find(op => op.actionId === 'check' && signalCause(op).itemKey === 'F-1')?.status)
+        .toBe('running');
+
+      firstGate.resolve();
+      const done = await waitForRunDetail(fixture, runId, d => d.run.status === 'completed');
+      expect(done.result).toEqual({
+        run_id: runId,
+        checks: [{ key: 'F-1', value: 'Checked first' }, { key: 'F-2', value: 'Checked second' }],
       });
-      const detail = await waitForRunDetail(fixture, run.runId, d =>
-        d.trace.some(op => op.actionId === 'research' && op.status === (valid ? 'completed' : 'failed'))
-        && (!valid || d.pending.length === 2));
-      if (valid) {
-        const research = detail.trace.find(op => op.actionId === 'research');
-        const chatId = research?.attempts[0]?.chatId;
-        if (!chatId) throw new Error('Missing confirmed producer chat ID');
-        expect(research?.result).toMatchObject({ chat_id: chatId });
-        expect(detail.trace.filter(op => op.actionId === 'check').map(signalCause).map(c => c.itemKey)).toEqual(['F-1', 'F-2']);
-        for (const decision of detail.pending.toReversed()) {
-          await post('/runs/decide', {
-            runId: run.runId, operationId: decision.operationId, requestId: crypto.randomUUID(), choice: 'ok', fields: {},
-          });
-        }
-        const done = await waitForRunDetail(fixture, run.runId, d => d.run.status === 'completed');
-        expect(done.result).toEqual({ run_id: run.runId, checks: [{ key: 'F-1', value: 'ok' }, { key: 'F-2', value: 'ok' }] });
-      } else {
-        expect(detail.pending).toEqual([]);
-        expect(detail.trace).toHaveLength(1);
-      }
+      expect(done.trace).toHaveLength(3);
+      expect(done.trace.filter(op => op.actionId === 'check').map(signalCause).map(c => c.itemKey)).toEqual(['F-1', 'F-2']);
+      expect(done.budget.launchesUsed).toBe(3);
+      expect(done.pending).toEqual([]);
+      expect(env.model.requests()).toHaveLength(3);
+      env.model.assertSettled();
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
+  } finally {
+    firstGate.resolve();
+    secondGate.resolve();
+    env.dispose();
+  }
+}, 75_000);
+
+test('a final emit-only block rejects the whole block when the second item breaks the schema', async () => {
+  const env = await startScriptedClaudeTestEnvironment();
+  env.model.scriptTurn([claudeText(emitOnlyBlock('{"claim": 42}'))]);
+  try {
+    await withIntegrationFixture('workflow-final-block-invalid', async fixture => {
+      const { runId } = await startSingleSubscriber(fixture, 1);
+      const detail = await waitForRunDetail(fixture, runId, d =>
+        d.trace.some(op => op.actionId === 'research' && op.status === 'failed'));
+      expect(detail.pending).toEqual([]);
+      expect(detail.trace).toHaveLength(1);
       expect(detail.budget.launchesUsed).toBe(1);
       expect(env.model.requests()).toHaveLength(1);
       env.model.assertSettled();
-    }, {
-      projectRoots: 'separate',
-      serverEnvironment: env.serverEnvironment,
-    });
+    }, { projectRoots: 'separate', serverEnvironment: env.serverEnvironment });
   } finally {
     env.dispose();
   }

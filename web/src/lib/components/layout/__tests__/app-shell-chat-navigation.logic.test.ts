@@ -4,7 +4,24 @@ import {
 	buildSidebarChatListProjection,
 	sidebarGroupCollapseKey,
 } from '../../../sidebar/display/sidebar-row-model';
-import { resolveAdjacentChatId, shouldSynchronizeFocusedChat } from '../app-shell-chat-navigation';
+import {
+	resolveAdjacentChatId,
+	conversationRouteKey,
+	focusedConversationTarget,
+	reduceFocusedConversationRoute,
+	removedPresentedRunRoute,
+	trackPresentedRunRoute,
+	INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC,
+	type FocusedConversationTarget,
+	type FocusedConversationRouteSyncState,
+} from '../app-shell-chat-navigation';
+import { canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
+import {
+	chatViewSurfaceId,
+	workflowRunSurface,
+	type SurfaceDescriptor,
+	type WorkspaceLayoutSnapshot,
+} from '$lib/workspace/surface-types.js';
 import { projectionInput, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 
 function chat(
@@ -290,69 +307,455 @@ describe('resolveAdjacentChatId', () => {
 	});
 });
 
-describe('shouldSynchronizeFocusedChat', () => {
-	it('does not let stale focus replace an explicit Chat navigation in flight', () => {
-		expect(
-			shouldSynchronizeFocusedChat({
-				focusedWindowId: 'window-main',
-				focusedChatId: 'chat-old',
-				focusedChatExists: true,
-				selectedChatId: null,
-				pendingChatTarget: 'chat-route',
-				pendingWindowId: 'window-main',
-			}),
-		).toBe(false);
+describe('focusedConversationTarget and reduceFocusedConversationRoute', () => {
+	const mainChat = {
+		id: chatViewSurfaceId('window-main'),
+		type: 'chat' as const,
+		chatId: 'chat-main',
+	};
+	const leftRun = workflowRunSurface('run-left');
+	const rightRun = workflowRunSurface('run-right');
+
+	function snapshotWith(
+		leftActive: string,
+		rightActive: string,
+		mobileActive: string,
+	): WorkspaceLayoutSnapshot {
+		return {
+			...canonicalWorkspaceSnapshot(),
+			desktopRoot: {
+				type: 'partition',
+				id: 'partition-pair',
+				direction: 'horizontal',
+				ratio: 0.5,
+				children: [
+					{
+						type: 'window',
+						id: 'window-main',
+						tabs: {
+							order: [mainChat.id, leftRun.id, 'singleton:files'],
+							activeId: leftActive,
+							mru: [
+								leftActive,
+								...[mainChat.id, leftRun.id, 'singleton:files'].filter((id) => id !== leftActive),
+							],
+						},
+					},
+					{
+						type: 'window',
+						id: 'window-right',
+						tabs: {
+							order: [rightRun.id, 'singleton:files'],
+							activeId: rightActive,
+							mru: [
+								rightActive,
+								...[rightRun.id, 'singleton:files'].filter((id) => id !== rightActive),
+							],
+						},
+					},
+				],
+			},
+			surfaces: {
+				[mainChat.id]: mainChat,
+				[leftRun.id]: leftRun,
+				[rightRun.id]: rightRun,
+				'singleton:files': { id: 'singleton:files', type: 'singleton', kind: 'files' },
+			},
+			mobileActiveSurfaceId: mobileActive,
+		};
+	}
+
+	function routeStep(
+		state: FocusedConversationRouteSyncState,
+		input: {
+			routeKey: string;
+			target: { kind: 'chat'; chatId: string } | { kind: 'run'; runId: string } | null;
+			routeChatId?: string | null;
+			routeRunId?: string | null;
+			routeIsInternal?: boolean;
+			internalRouteKey?: string | null;
+			pendingChatTarget?: string | null;
+			externalRoutePending?: boolean;
+		},
+	) {
+		return reduceFocusedConversationRoute(state, {
+			routeKey: input.routeKey,
+			target: input.target,
+			routeChatId: input.routeChatId,
+			routeRunId: input.routeRunId ?? null,
+			routeIsInternal: input.routeIsInternal ?? false,
+			internalRouteKey: input.internalRouteKey ?? null,
+			pendingChatTarget: input.pendingChatTarget ?? null,
+			externalRoutePending: input.externalRoutePending ?? false,
+			runRouteReady: true,
+		});
+	}
+
+	it('resolves the focused chat or run target and filters missing chats', () => {
+		const chatActive = snapshotWith(mainChat.id, rightRun.id, mainChat.id);
+		const targetOf = (
+			snapshot: WorkspaceLayoutSnapshot,
+			currentWindowId: 'window-main' | 'window-right',
+			isMobile: boolean,
+			hasChat: (chatId: string) => boolean,
+		) => focusedConversationTarget({ snapshot, currentWindowId, isMobile, hasChat });
+
+		expect(targetOf(chatActive, 'window-main', false, () => true)).toEqual({
+			kind: 'chat',
+			chatId: 'chat-main',
+		});
+		expect(targetOf(chatActive, 'window-main', false, () => false)).toBeNull();
+		expect(targetOf(chatActive, 'window-right', false, () => true)).toEqual({
+			kind: 'run',
+			runId: 'run-right',
+		});
+		const mobileRun = snapshotWith(mainChat.id, rightRun.id, rightRun.id);
+		expect(targetOf(mobileRun, 'window-main', true, () => true)).toEqual({
+			kind: 'run',
+			runId: 'run-right',
+		});
+		expect(targetOf(chatActive, 'window-right', true, () => true)).toEqual({
+			kind: 'chat',
+			chatId: 'chat-main',
+		});
+		const ancillary = snapshotWith(mainChat.id, 'singleton:files', mainChat.id);
+		expect(targetOf(ancillary, 'window-right', false, () => true)).toBeNull();
 	});
 
-	it('lets a newly focused window supersede an older navigation in flight', () => {
-		expect(
-			shouldSynchronizeFocusedChat({
-				focusedWindowId: 'window-other',
-				focusedChatId: 'chat-focused',
-				focusedChatExists: true,
-				selectedChatId: 'chat-selected',
-				pendingChatTarget: 'chat-route',
-				pendingWindowId: 'window-main',
-			}),
-		).toBe(true);
+	it('namespaces shared route echo keys by target kind', () => {
+		expect(conversationRouteKey('chat', 'same-id')).not.toBe(
+			conversationRouteKey('run', 'same-id'),
+		);
 	});
 
-	it('keeps navigation pending when its Chat is reused in another window', () => {
-		expect(
-			shouldSynchronizeFocusedChat({
-				focusedWindowId: 'window-existing',
-				focusedChatId: 'chat-route',
-				focusedChatExists: true,
-				selectedChatId: 'chat-selected',
-				pendingChatTarget: 'chat-route',
-				pendingWindowId: 'window-main',
-			}),
-		).toBe(false);
+	it('syncs returning from a run to the same already-remembered chat after direct placement', () => {
+		const onChat = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+			routeChatId: 'chat-a',
+		});
+		expect(onChat.target).toBeNull();
+
+		const runOpened = routeStep(onChat.state, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'run', runId: 'run-1' },
+			routeChatId: 'chat-a',
+		});
+		expect(runOpened.target).toEqual({ kind: 'run', runId: 'run-1' });
+
+		const runRouted = routeStep(runOpened.state, {
+			routeKey: '/?workflowRun=run-1',
+			target: { kind: 'run', runId: 'run-1' },
+			routeRunId: 'run-1',
+		});
+		expect(runRouted.target).toBeNull();
+
+		const returnedToChat = routeStep(runRouted.state, {
+			routeKey: '/?workflowRun=run-1',
+			target: { kind: 'chat', chatId: 'chat-a' },
+			routeRunId: 'run-1',
+		});
+		expect(returnedToChat.target).toEqual({ kind: 'chat', chatId: 'chat-a' });
+
+		const settled = routeStep(returnedToChat.state, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+			routeChatId: 'chat-a',
+		});
+		expect(settled.target).toBeNull();
 	});
 
-	it('synchronizes a changed focused Chat after explicit navigation settles', () => {
-		expect(
-			shouldSynchronizeFocusedChat({
-				focusedWindowId: 'window-main',
-				focusedChatId: 'chat-focused',
-				focusedChatExists: true,
-				selectedChatId: 'chat-selected',
-				pendingChatTarget: null,
-				pendingWindowId: null,
-			}),
-		).toBe(true);
+	it('never lets a stale focused target override direct chat or back/forward run navigation', () => {
+		const onRun = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/?workflowRun=run-1',
+			target: { kind: 'run', runId: 'run-1' },
+			routeRunId: 'run-1',
+		}).state;
+
+		const directChatUrl = routeStep(onRun, {
+			routeKey: '/chat/chat-2',
+			target: { kind: 'run', runId: 'run-1' },
+			routeChatId: 'chat-2',
+			pendingChatTarget: 'chat-2',
+		});
+		expect(directChatUrl.target).toBeNull();
+
+		const chatPlaced = routeStep(directChatUrl.state, {
+			routeKey: '/chat/chat-2',
+			target: { kind: 'chat', chatId: 'chat-2' },
+			routeChatId: 'chat-2',
+		});
+		expect(chatPlaced.target).toBeNull();
+
+		const backToOtherRun = routeStep(chatPlaced.state, {
+			routeKey: '/?workflowRun=run-3',
+			target: { kind: 'chat', chatId: 'chat-2' },
+			routeChatId: undefined,
+			routeRunId: 'run-3',
+			externalRoutePending: true,
+		});
+		expect(backToOtherRun.target).toBeNull();
+
+		const runThreeShown = routeStep(backToOtherRun.state, {
+			routeKey: '/?workflowRun=run-3',
+			target: { kind: 'run', runId: 'run-3' },
+			routeRunId: 'run-3',
+		});
+		expect(runThreeShown.target).toBeNull();
 	});
 
-	it('does not reselect a focused Chat after its session is deleted', () => {
+	it('suppresses focus sync during explicit chat clicks and emits once per later run focus', () => {
+		let state = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+			routeChatId: 'chat-a',
+		}).state;
+
+		const duringClick = routeStep(state, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'run', runId: 'run-temp' },
+			routeChatId: 'chat-a',
+			pendingChatTarget: 'chat-a',
+		});
+		state = duringClick.state;
+		expect(duringClick.target).toBeNull();
+
+		const afterClick = routeStep(state, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+			routeChatId: 'chat-a',
+		});
+		state = afterClick.state;
+		expect(afterClick.target).toBeNull();
+
+		const laterRun = routeStep(state, {
+			routeKey: '/chat/chat-a',
+			target: { kind: 'run', runId: 'run-9' },
+			routeChatId: 'chat-a',
+		});
+		expect(laterRun.target).toEqual({ kind: 'run', runId: 'run-9' });
 		expect(
-			shouldSynchronizeFocusedChat({
-				focusedWindowId: 'window-main',
-				focusedChatId: 'chat-deleted',
-				focusedChatExists: false,
-				selectedChatId: null,
-				pendingChatTarget: null,
-				pendingWindowId: null,
+			routeStep(laterRun.state, {
+				routeKey: '/chat/chat-a',
+				target: { kind: 'run', runId: 'run-9' },
+				routeChatId: 'chat-a',
+			}).target,
+		).toBeNull();
+	});
+
+	it('does not advance targetKey past focus skipped by pending chat or external gates', () => {
+		const base: { routeKey: string; routeChatId: string | null } = {
+			routeKey: '/chat/chat-a',
+			routeChatId: 'chat-a',
+		};
+		const baseline = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: base.routeKey,
+			routeChatId: base.routeChatId,
+			target: { kind: 'chat', chatId: 'chat-a' },
+		}).state;
+
+		const externalSkip = routeStep(baseline, {
+			...base,
+			target: { kind: 'run', runId: 'run-1' },
+			externalRoutePending: true,
+		});
+		expect(externalSkip.target).toBeNull();
+		expect(externalSkip.state.targetKey).toBe('chat:chat-a');
+
+		const externalSettled = routeStep(externalSkip.state, {
+			...base,
+			target: { kind: 'run', runId: 'run-1' },
+		});
+		expect(externalSettled.target).toEqual({ kind: 'run', runId: 'run-1' });
+
+		const pendingChatSkip = routeStep(baseline, {
+			...base,
+			target: { kind: 'chat', chatId: 'chat-b' },
+			pendingChatTarget: 'chat-other',
+		});
+		expect(pendingChatSkip.target).toBeNull();
+		expect(pendingChatSkip.state.targetKey).toBe('chat:chat-a');
+
+		const pendingChatCleared = routeStep(pendingChatSkip.state, {
+			routeKey: base.routeKey,
+			routeChatId: undefined,
+			target: { kind: 'chat', chatId: 'chat-b' },
+		});
+		expect(pendingChatCleared.target).toEqual({ kind: 'chat', chatId: 'chat-b' });
+	});
+
+	it('acknowledges an explicit pending chat matching focus without navigating twice after settle', () => {
+		const baseline = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/chat/chat-a',
+			routeChatId: 'chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+		}).state;
+
+		const duringSameChat = routeStep(baseline, {
+			routeKey: '/chat/chat-a',
+			routeChatId: 'chat-a',
+			target: { kind: 'chat', chatId: 'chat-b' },
+			pendingChatTarget: 'chat-b',
+		});
+		expect(duringSameChat.target).toBeNull();
+		expect(duringSameChat.state.targetKey).toBe('chat:chat-b');
+
+		const afterSettle = routeStep(duringSameChat.state, {
+			routeKey: '/chat/chat-b',
+			routeChatId: 'chat-b',
+			target: { kind: 'chat', chatId: 'chat-b' },
+		});
+		expect(afterSettle.target).toBeNull();
+	});
+
+	it('emits new focus that changes in the same flush as an internal route-key change', () => {
+		const baseline = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/chat/chat-a',
+			routeChatId: 'chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+		}).state;
+
+		const sameFlushInternal = routeStep(baseline, {
+			routeKey: '/chat/chat-other',
+			routeChatId: 'chat-other',
+			routeIsInternal: true,
+			target: { kind: 'run', runId: 'run-b' },
+		});
+		expect(sameFlushInternal.target).toEqual({ kind: 'run', runId: 'run-b' });
+
+		const alreadyNavigating = routeStep(baseline, {
+			routeKey: '/chat/chat-other',
+			routeChatId: 'chat-other',
+			routeIsInternal: true,
+			internalRouteKey: 'run:run-b',
+			target: { kind: 'run', runId: 'run-b' },
+		});
+		expect(alreadyNavigating.target).toBeNull();
+	});
+
+	it('preserves true external route changes without yielding to an old focused target', () => {
+		const baseline = routeStep(INITIAL_FOCUSED_CONVERSATION_ROUTE_SYNC, {
+			routeKey: '/chat/chat-a',
+			routeChatId: 'chat-a',
+			target: { kind: 'chat', chatId: 'chat-a' },
+		}).state;
+
+		const externalChat = routeStep(baseline, {
+			routeKey: '/chat/chat-external',
+			routeChatId: 'chat-external',
+			routeIsInternal: false,
+			target: { kind: 'run', runId: 'run-old' },
+		});
+		expect(externalChat.target).toBeNull();
+
+		const stillOldFocus = routeStep(externalChat.state, {
+			routeKey: '/chat/chat-external',
+			routeChatId: 'chat-external',
+			target: { kind: 'run', runId: 'run-old' },
+		});
+		expect(stillOldFocus.target).toBeNull();
+	});
+});
+
+describe('removedPresentedRunRoute', () => {
+	const vacantChat = { id: chatViewSurfaceId('window-main'), type: 'chat' as const, chatId: null };
+	const files: SurfaceDescriptor = { id: 'singleton:files', type: 'singleton', kind: 'files' };
+	const run: FocusedConversationTarget = { kind: 'run', runId: 'run-left' };
+
+	function snapshotAfterRunClose(focused: string): WorkspaceLayoutSnapshot {
+		return {
+			...canonicalWorkspaceSnapshot(),
+			desktopRoot: {
+				type: 'window',
+				id: 'window-main',
+				tabs: { order: [vacantChat.id, files.id], activeId: focused, mru: [focused] },
+			},
+			surfaces: { [vacantChat.id]: vacantChat, [files.id]: files },
+		};
+	}
+
+	function vacate(
+		snapshot: WorkspaceLayoutSnapshot,
+		overrides: Partial<Parameters<typeof removedPresentedRunRoute>[0]> = {},
+	) {
+		return removedPresentedRunRoute({
+			snapshot,
+			currentWindowId: 'window-main',
+			isMobile: false,
+			presentedRunId: 'run-left',
+			routeRunId: 'run-left',
+			pendingRunId: null,
+			...overrides,
+		});
+	}
+
+	const presented = () =>
+		trackPresentedRunRoute({ presentedRunId: null, routeRunId: 'run-left', target: run });
+
+	it('vacates the route of a previously presented run replaced by an empty Chat view', () => {
+		expect(presented()).toBe('run-left');
+		const closed = snapshotAfterRunClose(vacantChat.id);
+		expect(vacate(closed)).toBe('restore-last-chat');
+		expect(vacate(closed, { routeRunId: null, pendingRunId: 'run-left' })).toBe(
+			'restore-last-chat',
+		);
+	});
+
+	it('keeps a direct run URL that has not presented the run', () => {
+		const closed = snapshotAfterRunClose(vacantChat.id);
+		expect(vacate(closed, { presentedRunId: null })).toBeNull();
+		expect(vacate(closed, { presentedRunId: 'run-other' })).toBeNull();
+		expect(vacate(closed, { routeRunId: null })).toBeNull();
+	});
+
+	it('keeps the run URL while the run remains placed', () => {
+		const stillPlaced = workflowRunSurface('run-left');
+		const placed = {
+			...snapshotAfterRunClose(files.id),
+			surfaces: { ...snapshotAfterRunClose(files.id).surfaces, [stillPlaced.id]: stillPlaced },
+		};
+		expect(vacate(placed)).toBeNull();
+	});
+
+	it('releases the run URL after auxiliary focus without restoring a Chat over the auxiliary tab', () => {
+		const afterAuxiliaryFocus = trackPresentedRunRoute({
+			presentedRunId: presented(),
+			routeRunId: 'run-left',
+			target: null,
+		});
+		expect(afterAuxiliaryFocus).toBe('run-left');
+		expect(vacate(snapshotAfterRunClose(files.id), { presentedRunId: afterAuxiliaryFocus })).toBe(
+			'hold-presentation',
+		);
+	});
+
+	it('forgets the presented run once its route changes', () => {
+		const presentedRun = presented();
+		expect(
+			trackPresentedRunRoute({ presentedRunId: presentedRun, routeRunId: null, target: null }),
+		).toBeNull();
+		expect(
+			trackPresentedRunRoute({
+				presentedRunId: presentedRun,
+				routeRunId: 'run-right',
+				target: null,
 			}),
-		).toBe(false);
+		).toBeNull();
+		expect(
+			trackPresentedRunRoute({
+				presentedRunId: null,
+				routeRunId: 'run-right',
+				target: { kind: 'run', runId: 'run-right' },
+			}),
+		).toBe('run-right');
+	});
+
+	it('follows the mobile presentation', () => {
+		const auxiliary = snapshotAfterRunClose(files.id);
+		const mobileVacant = { ...auxiliary, mobileActiveSurfaceId: vacantChat.id };
+		expect(vacate(mobileVacant, { isMobile: true })).toBe('restore-last-chat');
+		expect(vacate({ ...mobileVacant, mobileActiveSurfaceId: files.id }, { isMobile: true })).toBe(
+			'hold-presentation',
+		);
 	});
 });

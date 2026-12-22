@@ -514,7 +514,9 @@ async fn cross_run_reference_rejects_branch_deletion_before_archiving() {
                 address,
                 "POST",
                 "/runs/delete",
-                Some(&json!({"requestId":"delete-owner","runId":run,"deleteChildChats":true,"expectedChildChatIds":[child]})),
+                Some(
+                    &json!({"requestId":"delete-owner","runId":run,"expectedChildChatIds":[child]}),
+                ),
             )
             .await;
             assert_eq!(status, 409, "{body}");
@@ -576,7 +578,8 @@ async fn explicit_branch_delete_removes_only_owned_chats() {
                     .as_deref(),
                 Some(child)
             );
-            let deletion = json!({"requestId":"delete-branch","runId":run,"deleteChildChats":true,"expectedChildChatIds":[child]});
+            let deletion =
+                json!({"requestId":"delete-branch","runId":run,"expectedChildChatIds":[child]});
             let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
             assert_eq!(status, 409, "{body}");
             assert!(service.registry.has_chat(child));
@@ -588,6 +591,12 @@ async fn explicit_branch_delete_removes_only_owned_chats() {
             )
             .await;
             assert_eq!(status, 200, "{body}");
+            let empty = json!({"requestId":"delete-empty","runId":run,"expectedChildChatIds":[]});
+            let (status, body) = exchange(address, "POST", "/runs/delete", Some(&empty)).await;
+            assert_eq!(status, 409, "{body}");
+            assert_eq!(body["errorCode"], "WORKFLOW_CONFLICT");
+            assert!(service.registry.has_chat(child));
+            assert!(service.registry.has_entry(&run));
             let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
             assert_eq!(status, 200, "{body}");
             assert!(!service.registry.has_entry(&run));
@@ -596,7 +605,8 @@ async fn explicit_branch_delete_removes_only_owned_chats() {
             assert_eq!(ledgers.capture_chat_key(existing).unwrap(), original);
             let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
             assert_eq!(status, 200, "{body}");
-            let changed = json!({"requestId":"delete-branch","runId":run,"deleteChildChats":false});
+            let changed =
+                json!({"requestId":"delete-branch","runId":run,"expectedChildChatIds":[]});
             let (status, body) = exchange(address, "POST", "/runs/delete", Some(&changed)).await;
             assert_eq!(status, 409, "{body}");
             controller.shutdown().await.unwrap();
@@ -626,7 +636,7 @@ async fn startup_preserves_survivors_until_fresh_confirmation_and_replays_comple
             .await;
             assert_eq!(status, 200, "{body}");
             let deletion =
-                json!({"requestId":"delete-partial","runId":run,"deleteChildChats":true,"expectedChildChatIds":[first,replaced]});
+                json!({"requestId":"delete-partial","runId":run,"expectedChildChatIds":[first,replaced]});
             service
                 .journal
                 .begin_deletion(
@@ -684,10 +694,10 @@ async fn startup_preserves_survivors_until_fresh_confirmation_and_replays_comple
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
             let (status, body) = exchange(address, "POST", "/runs/delete", Some(&deletion)).await;
             assert_eq!(status,409,"{body}");
-            let mismatch=json!({"requestId":"wrong-set","runId":run,"deleteChildChats":true,"expectedChildChatIds":[replaced]});
+            let mismatch=json!({"requestId":"wrong-set","runId":run,"expectedChildChatIds":[replaced]});
             assert_eq!(exchange(address,"POST","/runs/delete",Some(&mismatch)).await.0,409);
             assert!(registry.has_chat(first));
-            let fresh=json!({"requestId":"fresh","runId":run,"deleteChildChats":true,"expectedChildChatIds":[first]});
+            let fresh=json!({"requestId":"fresh","runId":run,"expectedChildChatIds":[first]});
             for _ in 0..2 {
                 let (status,body)=exchange(address,"POST","/runs/delete",Some(&fresh)).await;
                 assert_eq!(status,200,"{body}");
@@ -695,6 +705,84 @@ async fn startup_preserves_survivors_until_fresh_confirmation_and_replays_comple
             assert!(!registry.has_entry(&run));
             assert!(!registry.has_chat(first));
             assert!(registry.has_chat(replaced));
+            controller.shutdown().await.unwrap();
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn rename_route_updates_active_and_archived_runs_over_http() {
+    LocalSet::new()
+        .run_until(async {
+            let (_root, _, controller) = start_with_http_chats(&[]).await;
+            let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
+            let (_, run) = owned_branch(&controller, &[]).await;
+            let (status, reply) = exchange(
+                address,
+                "POST",
+                "/runs/rename",
+                Some(&json!({"requestId":"rename-active","runId":run,"name":"Renamed active"})),
+            )
+            .await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["run"]["runId"], run);
+            assert_eq!(reply["run"]["name"], "Renamed active");
+            assert_eq!(reply["run"]["archived"], false);
+
+            let (status, chats) =
+                exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
+            assert_eq!(status, 200, "{chats}");
+            assert_eq!(chats["workflowRuns"][0]["name"], "Renamed active");
+            let detail_path = format!("/runs/detail?runId={run}");
+            let (status, detail) = exchange(address, "GET", &detail_path, None).await;
+            assert_eq!(status, 200, "{detail}");
+            assert_eq!(detail["run"]["name"], "Renamed active");
+
+            for (path, body) in [
+                (
+                    "/runs/stop",
+                    json!({"requestId":"stop-before-rename","runId":run}),
+                ),
+                (
+                    "/runs/archive",
+                    json!({"requestId":"archive-before-rename","runId":run}),
+                ),
+            ] {
+                let (status, body) = exchange(address, "POST", path, Some(&body)).await;
+                assert_eq!(status, 200, "{body}");
+            }
+            let (status, reply) = exchange(
+                address,
+                "POST",
+                "/runs/rename",
+                Some(&json!({"requestId":"rename-archived","runId":run,"name":"Renamed archived"})),
+            )
+            .await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["run"]["name"], "Renamed archived");
+            assert_eq!(reply["run"]["archived"], true);
+
+            for body in [
+                json!({"requestId":"bad-1","runId":run,"name":"   "}),
+                json!({"requestId":"bad-2","runId":run,"name":"x".repeat(513)}),
+                json!({"requestId":"bad-3","runId":run,"title":"other","name":"ok"}),
+                json!({"runId":run,"name":"missing request"}),
+            ] {
+                let (status, body) = exchange(address, "POST", "/runs/rename", Some(&body)).await;
+                assert_eq!(status, 400, "{body}");
+                assert_eq!(body["errorCode"], "WORKFLOW_VALIDATION_FAILED");
+            }
+            let (status, body) = exchange(
+                address,
+                "POST",
+                "/runs/rename",
+                Some(
+                    &json!({"requestId":"missing-run","runId":"1783725999999999","name":"Missing"}),
+                ),
+            )
+            .await;
+            assert_eq!(status, 404, "{body}");
+            assert_eq!(body["errorCode"], "WORKFLOW_NOT_FOUND");
             controller.shutdown().await.unwrap();
         })
         .await;
