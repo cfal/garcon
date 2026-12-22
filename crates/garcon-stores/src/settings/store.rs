@@ -395,9 +395,12 @@ fn normalize_stored_permissions(settings: &mut Value) -> StoreResult<bool> {
     if serde_json::from_value::<WorkspaceScriptPermissions>(raw.clone()).is_ok() {
         return Ok(false);
     }
-    let script = |key: &str| {
-        serde_json::from_value(raw[key].clone())
-            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny))
+    let is_object = raw.is_object();
+    let script = |key: &str| match raw.get(key) {
+        Some(value) => serde_json::from_value(value.clone())
+            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)),
+        None if is_object => ExecutorScriptRules::privileged(),
+        None => ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny),
     };
     *raw = serde_json::to_value(WorkspaceScriptPermissions {
         local_script: script("localScript"),

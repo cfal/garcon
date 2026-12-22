@@ -50,8 +50,21 @@ fn executor_rules_require_complete_supported_choices() {
 }
 
 #[test]
+fn privileged_default_allows_every_rule_on_the_originating_executor() {
+    let privileged = ExecutorScriptRules::default();
+    assert_eq!(privileged, ExecutorScriptRules::privileged());
+    assert_eq!(privileged.scope, ExecutorScope::ThisExecutor);
+    assert_eq!(privileged.rules.len(), Key::ALL.len());
+    for key in Key::ALL {
+        assert_eq!(privileged.rules[&key], Allow);
+    }
+    assert_ne!(privileged, ExecutorScriptRules::standard());
+    assert_ne!(privileged, ExecutorScriptRules::read_only());
+}
+
+#[test]
 fn standard_keeps_reads_and_launches_only_narrow() {
-    let read = ExecutorScriptRules::default();
+    let read = ExecutorScriptRules::read_only();
     let standard = ExecutorScriptRules::standard();
     for key in Key::ALL {
         assert!(standard.rules[&key] >= read.rules[&key]);

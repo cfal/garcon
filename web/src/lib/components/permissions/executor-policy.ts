@@ -1,19 +1,41 @@
 import {
 	CLI_PERMISSION_KEYS,
+	CLI_PRESETS,
 	SCRIPT_PERMISSION_KEYS,
+	SCRIPT_PRESETS,
 	cliPreset,
 	scriptPreset,
+	type CliPermissionKey,
+	type CliPermissionValue,
+	type CliPreset,
 	type ExecutorScope,
 	type WorkspaceScriptPolicySnapshot,
 	type ExecutorScriptPolicySnapshot,
 	type CliDefaults,
-	type PermissionPreset,
+	type ScriptPreset,
+	type ScriptRules,
 	type SetExecutorScriptPermissionsRequest,
 } from '$shared/script-permissions';
 
-export const scriptPresets: PermissionPreset[] = ['off', 'read-only', 'standard', 'admin'];
-export const cliPresets: PermissionPreset[] = ['off', 'read-only', 'admin'];
 export const cliKeys = CLI_PERMISSION_KEYS.filter((key) => key !== 'workspace_read');
+
+export function matchingScriptPreset(rules: ScriptRules): ScriptPreset | undefined {
+	return SCRIPT_PRESETS.find((preset) => {
+		const values = scriptPreset(preset);
+		return SCRIPT_PERMISSION_KEYS.every((key) => values[key] === rules[key]);
+	});
+}
+
+export function matchingCliPreset(
+	rules: Record<CliPermissionKey, CliPermissionValue>,
+	management: boolean,
+): CliPreset | undefined {
+	return CLI_PRESETS.find((preset) => {
+		if (preset === 'privileged' && management) return false;
+		const values = cliPreset(preset);
+		return cliKeys.every((key) => values[key] === rules[key]);
+	});
+}
 
 export function draftFor(
 	snapshot: WorkspaceScriptPolicySnapshot | ExecutorScriptPolicySnapshot,
@@ -30,19 +52,14 @@ export function draftFor(
 				: 'direct';
 	const rules = cliPreset('off');
 	for (const key of cliKeys) rules[key] = cli.rules[key] ?? 'deny';
+	const management = remote && snapshot.allowExecutorManagement;
 	return {
 		script: { scope: script.scope, rules: { ...script.rules } },
-		scriptPreset: scriptPresets.find((p) => {
-			const values = scriptPreset(p);
-			return SCRIPT_PERMISSION_KEYS.every((key) => values[key] === script.rules[key]);
-		}),
-		cliPreset: cliPresets.find((p) => {
-			const values = cliPreset(p);
-			return cliKeys.every((key) => values[key] === rules[key]);
-		}),
+		scriptPreset: matchingScriptPreset(script.rules),
+		cliPreset: matchingCliPreset(rules, management),
 		cliScope: scope as ExecutorScope,
 		cliRules: rules,
-		management: remote && snapshot.allowExecutorManagement,
+		management,
 	};
 }
 export type PolicyDraft = ReturnType<typeof draftFor>;

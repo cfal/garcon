@@ -7,7 +7,7 @@ Garcon Script lets a live assistant call Garcon functions from a chat. The origi
 
 ## Try a read-only request
 
-1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Standard** rules. Confirm that **Get chat ID** is **Allow**.
+1. Open **Settings > Server > Executors** and choose **Permissions** beside the executor that runs the chat. Local starts with **Privileged** rules. Confirm that **Get chat ID** is **Allow**.
 2. Open a saved chat on that executor. When you want guidance tailored to this chat, select the optional `Garcon: Script (overlap)` preamble. It lists the functions that the current rules allow.
 3. Confirm that the executor is ready.
 4. Ask the assistant to return its own chat ID using Garcon Script. Its response should contain a single block like this.

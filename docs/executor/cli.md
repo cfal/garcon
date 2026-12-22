@@ -240,20 +240,22 @@ An entirely unmodified CLI is not a safe target: it would interpret the gateway 
 
 ## Delegated Authority
 
-Controller-owned CLI rules are Off, Read-only, Admin or Custom. Edit them from
-a remote executor's **Permissions** link under **Settings > Server >
-Executors**. Off is the built-in default for a new executor and disables
-executor administration. **Defaults** in the same settings sets what new
-executors receive. Read-only allows chat metadata, transcripts, ticket reads and
-schedule reads. Admin allows every action. Custom sets each action to Allow or
-Deny. Each choice is combined with a scope of **This executor only**, **Direct
-access to other executors** or **All executors with shared search**, and
-Custom defaults to this executor only. On the wire the scope is `this-executor`
-or `all-executors`, and the `workspace_read` rule is allowed only for **All
-executors with shared search**. Administration remains a separate switch and
-defaults off. Legacy settings without explicit rules read a missing or false
-`allowControllerCli` as Off and true as every action allowed on all executors,
-and an explicit saved policy takes precedence over that flag. Grant changes
+Controller-owned CLI rules are Off, Read-only, Privileged, Admin or Custom.
+Edit them from a remote executor's **Permissions** link under **Settings >
+Server > Executors**. Off is the built-in default for a new executor and
+disables executor administration. **Defaults** in the same settings sets what
+new executors receive. Read-only allows chat metadata, transcripts, ticket
+reads and schedule reads. Privileged allows every action except Workspace
+maintenance and turns executor administration off. Admin allows every action.
+Custom sets each action to Allow or Deny. Each choice is combined with a scope
+of **This executor only**, **Direct access to other executors** or **All
+executors with shared search**, and Custom defaults to this executor only. On
+the wire the scope is `this-executor` or `all-executors`, and the
+`workspace_read` rule is allowed only for **All executors with shared search**.
+Administration remains a separate switch and defaults off. Legacy settings
+without explicit rules read a missing or false `allowControllerCli` as Off and
+true as every action allowed on all executors, and an explicit saved policy
+takes precedence over that flag. Grant changes
 neither require idleness nor replace the connector. Only the controller operator
 may change grants, and no CLI route can change another executor's grants or its
 own. Local uses the controller's verified private operator CLI and has no

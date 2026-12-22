@@ -2,25 +2,27 @@
 
 ## Authority
 
-Provider tool modes and Garcon Script rules are independent. Provider bypass affects provider tools alone. An executor owns the Script rules for code originating there. Remove the global Script master, workspace-read switch, separate command toggles, profile manager and editable chat overrides. Equivalent commands and Script operations use the same rule, including Get chat ID. Keep the existing command implementations until their separate retirement.
+Provider tool modes and Garcon Script rules are independent. Provider bypass affects provider tools alone. An executor owns the Script rules for code originating there. Remove the global Script master, workspace-read switch, separate command toggles and profile manager. Keep chat-specific Script limits as a choice that only narrows. Equivalent commands and Script operations use the same rule, including Get chat ID. Keep the existing command implementations until their separate retirement.
 
-Run defaults and individual chat calls may specify both the provider mode and a Script restriction. Resolve explicit call settings first, followed by temporary run defaults, saved defaults and the normal executor and agent defaults. By default use the executor rules. A launch restriction can only narrow access, including for delegation. A child cannot obtain more access through a parent, a workflow or a provider mode. It never becomes an editable chat policy. A handoff discards old approvals and uses the destination's live rules. Preserve any restriction on the active turn. If an active workflow turn cannot be moved safely, prevent that move until it finishes.
+Run defaults and individual chat calls may specify both the provider mode and a Script restriction. Resolve explicit call settings first, followed by temporary run defaults, saved defaults and the normal executor and agent defaults. By default use the executor rules. A launch restriction can only narrow access, including for delegation. A child cannot obtain more access through a parent, a workflow or a provider mode. It stays separate from the chat's Script permissions. A handoff discards old approvals and uses the destination's live rules. Preserve any restriction on the active turn. If an active workflow turn cannot be moved safely, prevent that move until it finishes.
+
+A chat follows its executor by default. Let a person narrow the allowed actions for that chat from the composer, its overflow menu or New Chat, change the choice later or return to following the executor. Save the choice as `chatScriptPermissions` in `chats.json`, omitted when inheriting and separate from `launchScriptRestriction`, and send the New Chat choice with the initial browser start request. Evaluate the most restrictive combination of live executor rules, launch restrictions, the chat choice and the turn profile. Deny takes precedence over Ask, then Allow. Keep the saved launch restriction and the chat choice when a chat moves to another executor and apply both under the destination's rules. See [Script permissions in chats](chat-script-controls.md).
 
 Apply changes on the next operation, including in existing sessions. Allow runs immediately. Ask offers once or this session for supported interactive actions. Invalidate affected grants after a policy or destination changes. Deny is final. A single action has a single decision, including when called through a command alias. Avoid repeated prompts. Session approvals can be revoked from the chat that granted them.
 
 ### Executor settings
 
-Keep all machines visible and editable even while disconnected. Configure permissions from each executor row. Presets fill every visible rule. Editing a value selects Custom. Save once. New executor defaults copy both sets of rules once. Local starts with Standard Script rules and its private CLI. The built-in defaults for a new remote executor are Read-only Script rules and CLI Off.
+Keep all machines visible and editable even while disconnected. Configure permissions from each executor row. Presets fill every visible rule. Editing a value selects Custom. Save once. New executor defaults copy both sets of rules once. Local starts with Privileged Script rules and its private CLI. The built-in defaults for a new remote executor are Privileged Script rules and CLI Off. An executor without saved Script rules uses Privileged after an upgrade as well, and saved rules keep their values.
 
 | Preset | Script behavior within scope |
 |---|---|
 | Off | Deny all actions |
 | Read-only | Allow the listed reads, deny mutations |
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Admin | Allow all listed actions |
+| Privileged | Allow all listed actions |
 | Custom | Use the displayed choices |
 
-Remote CLI permissions remain independent with Allow or Deny actions. Their built-in default for a new remote executor denies every action, and Defaults sets what new executors receive. They belong to the originating worker, so their scope can reach chats on Local as well as on other workers. Executor administration is separate. The Local CLI uses a private connection to the controller and keeps its own authority outside these rules. Choose a scope independently for Script and remote CLI.
+Remote CLI permissions remain independent with Allow or Deny actions. Their built-in default for a new remote executor denies every action, and Defaults sets what new executors receive. The Privileged CLI preset allows every action except Workspace maintenance and turns executor administration off. They belong to the originating worker, so their scope can reach chats on Local as well as on other workers. Executor administration is separate. The Local CLI uses a private connection to the controller and keeps its own authority outside these rules. Choose a scope independently for Script and remote CLI.
 
 | Scope | Direct operations | Lists and search | Shared schedules |
 |---|---|---|---|

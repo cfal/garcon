@@ -15,7 +15,9 @@ use garcon_contract::{
         ChatSearchSort, TranscriptSearchQueryStatsV1, TranscriptSearchStatusV1,
     },
     preambles::ChatPreambleSelection,
-    script_permissions::{EffectiveScriptRule, ScriptPermissionValue, ScriptTurnProfile},
+    script_permissions::{
+        EffectiveScriptRule, ScriptPermissionValue, ScriptPermissions, ScriptTurnProfile,
+    },
 };
 use garcon_interface::domain_error::DomainError;
 use garcon_js::clock::ManualClock;
@@ -216,6 +218,37 @@ fn add_chat(registry: &Rc<ChatRegistry>, id: &str, parent: Option<&str>) {
         }
     });
     assert!(registry.add_chat(entry).unwrap());
+}
+
+#[test]
+fn chat_script_permissions_bind_fork_approval_and_launch_cap() {
+    let mut entry = NewChatRegistryEntry::new(
+        ChatId::parse_str(SOURCE).unwrap(),
+        "claude".into(),
+        "synthetic-model".into(),
+        "/synthetic".into(),
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: Vec::new(),
+        },
+    )
+    .entry;
+    let captured = forks::fork_source_configuration(&entry).unwrap();
+    entry.chat_script_permissions = ScriptPermissions::OFF;
+    assert_eq!(
+        forks::fork_launch_permissions(&entry),
+        ScriptPermissions::OFF
+    );
+    let narrowed = forks::fork_source_configuration(&entry).unwrap();
+    assert_ne!(captured, narrowed);
+    entry.chat_script_permissions = ScriptPermissions::default();
+    assert_eq!(captured, forks::fork_source_configuration(&entry).unwrap());
+    entry.script_permissions = ScriptPermissions::OFF;
+    assert_eq!(
+        forks::fork_launch_permissions(&entry),
+        ScriptPermissions::OFF
+    );
+    assert_ne!(captured, forks::fork_source_configuration(&entry).unwrap());
 }
 
 #[tokio::test]

@@ -44,7 +44,7 @@ Choose a **Preset** to fill every rule. Editing a rule switches to **Custom**.
 | Off | Deny all actions |
 | Read-only | Allow the listed reads, deny mutations |
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Admin | Allow all listed actions |
+| Privileged | Allow all listed actions |
 
 Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pauses for your decision in the chat. **Deny** is final.
 
@@ -58,23 +58,29 @@ Each rule is **Allow**, **Ask** or **Deny**. **Allow** runs at once. **Ask** pau
 
 The origin is the executor running the chat that made the request. The default, **This executor only**, keeps every operation on the origin. **Direct access to other executors** also allows operations that name a known chat or executor ID on another machine. **All executors with shared search** also allows listing and searching chats across machines. Scope can only narrow a rule. Schedule rules apply to schedules in the current chat at every scope.
 
-The built-in defaults are **Standard** rules for Local and **Read-only** rules for a new remote executor. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
+The built-in defaults are **Privileged** rules for Local and for a new remote executor. An executor without saved Script rules uses **Privileged** after an upgrade as well, and saved rules keep their values. **Defaults** in the Executors settings holds the rules that new executors receive, for Script and for CLI. Changing it later leaves existing executors unchanged.
 
 Saved changes apply to the next operation, including in existing sessions. An unattended turn, such as a schedule or an automatic start, has nobody to answer Ask. It runs Allow rules and denies the rest.
 
+### Script permissions in a chat
+
+A chat follows its executor's rules until you narrow them for that chat. Open **Script permissions** in the composer controls or in **New Chat** and choose **Use executor settings**, **Off**, **Read-only**, **Standard**, **Privileged** or **Custom**. **Custom** opens a dialog that shows each action beside its current limit.
+
+The result is always the stricter of the executor rules, any launch restriction and your choice, so a chat never gains access. The choice is saved with the chat and applies from the next operation. **New Chat** sends it with the first request, so the first turn already follows it. You can change it later or return to **Use executor settings**. A [handoff](/executors/handoffs/) keeps the launch restriction and the chat choice under the new executor's rules.
+
 ### Approvals
 
-Review the operation and target in the approval card. Choose **Allow once** or, where offered, **Allow for this session**. The session grant covers that operation and target on that chat. It ends when the controller restarts, when the executor's rules or scope change, or when the chat moves to another executor.
+Review the operation and target in the approval card. Choose **Allow once** or, where offered, **Allow for this session**. The session grant covers that operation and target on that chat. It ends when the controller restarts, when the executor's rules or scope change, when the chat's Script permissions change, or when the chat moves to another executor.
 
 To revoke a session approval, open the chat that granted it. While that chat holds approvals, **Session approvals (N)** appears at the bottom of its transcript, above the composer. Open it to see each approved operation and choose **Revoke**.
 
-Provider decisions and CLI commands cannot answer Script approvals. A chat has no Script policy of its own, so a restriction set when a chat, child or workflow starts can only narrow the executor rules.
+Provider decisions and CLI commands cannot answer Script approvals. A restriction set when a chat, child or workflow starts can only narrow the executor rules.
 
 ## CLI rules
 
 A remote executor's CLI rules decide which `garcon-cli` operations processes under the worker account can run. They are independent of Script rules and choose their own scope. Open them with **CLI rules** in the executor's permissions.
 
-Leave **Off** unless processes on that worker need the CLI. **Read-only** allows chat metadata, transcripts, ticket reads and schedule reads. **Admin** allows every action. **Custom** sets each action to **Allow** or **Deny**. The built-in CLI defaults for a new executor are **Off**, with every action denied, and the scope **This executor only**. A Custom choice with every action denied behaves as Off.
+Leave **Off** unless processes on that worker need the CLI. **Read-only** allows chat metadata, transcripts, ticket reads and schedule reads. **Privileged** allows every action except **Workspace maintenance** and turns **Allow executor administration** off. **Admin** allows every action. **Custom** sets each action to **Allow** or **Deny**. The built-in CLI defaults for a new executor are **Off**, with every action denied, and the scope **This executor only**. A Custom choice with every action denied behaves as Off.
 
 | Scope | Direct actions on a known target | Chat lists and searches | Shared schedules |
 | --- | --- | --- | --- |

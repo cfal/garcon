@@ -4,6 +4,7 @@ import type { Page } from 'playwright';
 import { cliPreset, scriptPreset, type ExecutorScriptPolicySnapshot, type WorkspaceScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
 import { setExecutorScriptRules } from '../../support/garcon-script.js';
+import { setExecutorCliPolicy } from '../../support/cli-fixture.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 
 const WORKSPACE_POLICY_PATH = '/api/v1/script-permissions/workspace';
@@ -54,12 +55,18 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       const initial = await workerPolicy();
       phase('choosing independent scopes and editing individual actions');
       await open(WORKER_LABEL);
-      await expect(scriptPresetControl).toHaveValue('read-only');
+      await expect(scriptPresetControl).toHaveValue('privileged');
       await expect(cliPresetControl).toHaveValue('off');
       await expect(script.getByLabel('Get chat ID')).toHaveValue('allow');
       await expect(script.getByLabel('Get chat ID').locator('option[value="ask"]')).toHaveCount(0);
       await expect(cli.locator('option[value="ask"]')).toHaveCount(0);
-      for (const preset of ['admin', 'off', 'standard'] as const) {
+      expect(await scriptPresetControl.locator('option').allTextContents()).toEqual([
+        'Off', 'Read-only', 'Standard', 'Privileged', 'Custom',
+      ]);
+      expect(await cliPresetControl.locator('option').allTextContents()).toEqual([
+        'Off', 'Read-only', 'Privileged', 'Admin', 'Custom',
+      ]);
+      for (const preset of ['privileged', 'off', 'standard'] as const) {
         await scriptPresetControl.selectOption(preset);
         await expect(script.getByRole('combobox', { name: 'Start chat', exact: true })).toHaveValue(scriptPreset(preset).start_chat);
       }
@@ -96,24 +103,51 @@ for (const executionBackend of ['remote-controller-dials', 'remote-executor-dial
       }
       await touch.send('Emulation.setTouchEmulationEnabled', { enabled: false });
       await touch.detach();
-      await scriptPresetControl.selectOption('admin');
+      await scriptPresetControl.selectOption('privileged');
       await cliPresetControl.selectOption('admin');
       await cli.getByRole('radio', { name: /^Direct access/ }).check();
       await save();
       const unavailable = await client.get<ExecutorScriptPolicySnapshot>(offlineEndpoint);
-      expect(unavailable.script).toEqual({ scope: 'this-executor', rules: scriptPreset('admin') });
+      expect(unavailable.script).toEqual({ scope: 'this-executor', rules: scriptPreset('privileged') });
       expect(unavailable.effectiveCliPermissions).toEqual({
         scope: 'all-executors', rules: cliPreset('admin'), allowsManagement: false,
       });
       await open('Local');
       await expect(cli.getByRole('combobox')).toHaveCount(0);
-      await expect(scriptPresetControl).toHaveValue('standard');
+      await expect(scriptPresetControl).toHaveValue('privileged');
       await scriptPresetControl.selectOption('read-only');
       await save();
       expect((await workspacePolicy()).initialScript).toEqual(before.initialScript);
       expect((await workspacePolicy()).localScript.rules).toEqual(scriptPreset('read-only'));
       expect(await workerPolicy()).toEqual(saved);
       expect(await worker()).toMatchObject({ instanceId: initialWorker?.instanceId, availability: 'ready' });
+
+      phase('keeping CLI Privileged apart from Admin and executor administration');
+      const management = form.getByLabel('Allow executor administration');
+      await setExecutorCliPolicy(client, offline.id, { mode: 'custom', rules: cliPreset('privileged') }, true);
+      await open(OFFLINE_LABEL);
+      await expect(cliPresetControl).toHaveValue('custom');
+      await expect(management).toBeChecked();
+      await expect(cli.getByLabel('Workspace maintenance')).toHaveValue('deny');
+      await management.uncheck();
+      await expect(cliPresetControl).toHaveValue('privileged');
+      await management.check();
+      await expect(cliPresetControl).toHaveValue('custom');
+      await cliPresetControl.selectOption('admin');
+      await expect(cliPresetControl).toHaveValue('admin');
+      await expect(management).toBeChecked();
+      await expect(cli.getByLabel('Workspace maintenance')).toHaveValue('allow');
+      await cliPresetControl.selectOption('privileged');
+      await expect(cliPresetControl).toHaveValue('privileged');
+      await expect(management).not.toBeChecked();
+      await expect(cli.getByLabel('Workspace maintenance')).toHaveValue('deny');
+      await expect(cli.getByLabel('Start and resume chats')).toHaveValue('allow');
+      await save();
+      const privileged = await client.get<ExecutorScriptPolicySnapshot>(offlineEndpoint);
+      expect(privileged.allowExecutorManagement).toBe(false);
+      expect(privileged.effectiveCliPermissions).toEqual({
+        scope: 'this-executor', rules: cliPreset('privileged'), allowsManagement: false,
+      });
       phase('keeping an unsaved draft when another editor changes the worker');
       await open(WORKER_LABEL);
       await cliPresetControl.selectOption('off');

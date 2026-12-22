@@ -10,6 +10,7 @@
 	import { resolve } from '$app/paths';
 	import { page } from '$app/state';
 	import { gotoChat } from '$lib/chat/actions/chat-navigation.js';
+	import { pendingScriptPolicyAndSettings } from '$lib/chat/conversation/script-policy-write-barrier.js';
 	import Sidebar from '../sidebar/Sidebar.svelte';
 	import ResizeHandle from './ResizeHandle.svelte';
 	import BottomTabBar from '$lib/components/workspace/BottomTabBar.svelte';
@@ -122,7 +123,8 @@
 			return sessions.selectedChatId;
 		},
 		projectPathRevision: (chatId) => sessions.projectPathRevision(chatId),
-		pendingSettings: (id) => sessions.settingsMutations.pendingFor(id),
+		pendingSettings: (id) =>
+			pendingScriptPolicyAndSettings(id, sessions.settingsMutations.pendingFor(id)),
 		onQuietRefresh: quietRefresh,
 		isArchiveMutationPending: (chatId) => sessions.isArchiveMutationPending(chatId),
 		startArchivingChats: (chatIds) => archiveUndo.startArchivingChats(chatIds),

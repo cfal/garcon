@@ -4,6 +4,7 @@ import {
 	scriptPreset,
 	cliPreset,
 	type ExecutorScriptPolicySnapshot,
+	type SetChatScriptPermissionsRequest,
 	type SetExecutorScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
 } from '$shared/script-permissions';
@@ -14,6 +15,7 @@ import {
 	getExecutorScriptPolicy,
 	getWorkspaceScriptPolicy,
 	revokeScriptGrant,
+	setChatScriptPermissions,
 	setExecutorScriptPermissions,
 	setWorkspaceScriptPermissions,
 } from '../script-permissions.js';
@@ -28,18 +30,25 @@ const target = {
 };
 const row = {
 	...target,
+	chatScriptPermissions: { mode: 'custom' as const, rules: { read_chat: 'deny' as const } },
+	ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])),
 	effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'deny' }])),
 	approval: null,
 	sessionGrants: [],
 	activities: [],
 };
 
+const chatWrite: SetChatScriptPermissionsRequest = {
+	...target,
+	chatScriptPermissions: row.chatScriptPermissions,
+};
+
 const executorId = '00000000-0000-4000-8000-000000000001';
 
 const workspace: WorkspaceScriptPolicySnapshot = {
 	policyRevision: 'revision-1',
-	localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-	initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+	localScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
+	initialScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
 	initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 };
 const executorWrite: SetExecutorScriptPermissionsRequest = {
@@ -82,13 +91,23 @@ it('sends captured identities and carries the caller abort signal on all chat op
 	const decision = { chatId: target.chatId, approvalId: 'request-1', decision: 'deny' as const };
 	const revoke = { chatId: target.chatId, grantId: 'grant-1' };
 	await getChatScriptPolicy(target.chatId, signal);
+	await setChatScriptPermissions(chatWrite, signal);
 	await decideScriptApproval(decision, signal);
 	await revokeScriptGrant(revoke, signal);
 	expect(apiGet).toHaveBeenCalledExactlyOnceWith(`${policy}?chatId=${target.chatId}`, { signal });
+	expect(apiPut).toHaveBeenCalledExactlyOnceWith(policy, chatWrite, { signal });
 	expect(vi.mocked(apiPost).mock.calls).toEqual([
 		[`${policy}/decision`, decision, { signal }],
 		[`${policy}/revoke`, revoke, { signal }],
 	]);
+});
+
+it('rejects a chat policy save reply with an invalid ceiling', async () => {
+	const { signal } = new AbortController();
+	vi.mocked(apiPut).mockResolvedValueOnce({ ...row, ceiling: {} });
+	await expect(setChatScriptPermissions(chatWrite, signal)).rejects.toThrow(
+		'Invalid script permission snapshot',
+	);
 });
 
 it('round-trips a revision-checked policy at the exact remote executor URL', async () => {

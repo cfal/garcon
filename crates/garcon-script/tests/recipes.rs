@@ -589,7 +589,7 @@ fn read_chat_example_replays_without_detail_permission() {
     let profile = ScriptTurnProfile::Interactive;
     let supported = [Key::ReadChat, Key::ReadChatDetails];
     let render = |details| {
-        let mut rules = ExecutorScriptRules::default();
+        let mut rules = ExecutorScriptRules::read_only();
         rules.rules.insert(Key::ReadChatDetails, details);
         let policy = resolve_script_policy(&rules, &ScriptPermissions::default(), profile);
         render_script_preamble(&policy, profile, &supported).unwrap()

@@ -10,19 +10,36 @@ import {
 	SCRIPT_PERMISSION_BUILT_INS,
 } from '../script-permission-parsing.ts';
 import {
+	CLI_PRESETS, SCRIPT_PRESETS,
 	scriptPreset, cliPreset,
 	SCRIPT_PERMISSION_KEYS,
 } from '../script-permissions.ts';
 
-test('presets are complete and Standard keeps all read grants', () => {
+test('presets are complete, Privileged allows every rule and Standard keeps all read grants', () => {
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
-	for (const preset of ['off', 'read-only', 'standard', 'admin']) {
+	expect(scriptPreset('privileged')).toEqual(presets.privileged);
+	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(29);
+	expect(Object.values(scriptPreset('privileged')).every((choice) => choice === 'allow')).toBe(true);
+	for (const preset of SCRIPT_PRESETS) {
 		expect(parseScriptRules(scriptPreset(preset))).toEqual(scriptPreset(preset));
 	}
 	for (const [key, choice] of Object.entries(scriptPreset('read-only'))) {
 		if (choice === 'allow') expect(scriptPreset('standard')[key]).toBe('allow');
 	}
+});
+
+test('CLI presets are distinct and Privileged withholds only workspace maintenance', () => {
+	expect(SCRIPT_PRESETS).toEqual(['off', 'read-only', 'standard', 'privileged']);
+	expect(CLI_PRESETS).toEqual(['off', 'read-only', 'privileged', 'admin']);
+	expect(cliPreset('privileged')).toEqual({ ...cliPreset('admin'), maintenance: 'deny' });
+	expect(cliPreset('read-only')).toEqual({
+		...cliPreset('privileged'),
+		execution: 'deny', control: 'deny', provider_permissions: 'deny', write_schedules: 'deny',
+		write_tickets: 'deny', maintenance: 'deny',
+	});
+	expect(new Set(CLI_PRESETS.map((preset) => JSON.stringify(cliPreset(preset)))).size).toBe(CLI_PRESETS.length);
+	for (const preset of CLI_PRESETS) expect(cliPreset(preset).workspace_read).toBe('deny');
 });
 
 test('interactive script rules accept explicit approval', () => {
@@ -69,6 +86,8 @@ const snapshot = {
 	transcriptViewId: '3502b645-222b-49d2-ac39-1c91f9fb1174',
 	agentOwnershipEpoch: 'epoch-1',
 	policyRevision: 'revision-1',
+	chatScriptPermissions: { mode: 'executor' },
+	ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])),
 	effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [
 		key,
 		{
@@ -124,6 +143,10 @@ test('refuses malformed policies and approval scopes rather than exposing a part
 	for (const invalid of [
 		{ ...snapshot, chatId: 'synthetic' },
 		{ ...snapshot, policyRevision: '' },
+		{ ...snapshot, chatScriptPermissions: undefined },
+		{ ...snapshot, chatScriptPermissions: { mode: 'global' } },
+		{ ...snapshot, ceiling: {} },
+		{ ...snapshot, ceiling: { ...snapshot.ceiling, read_chat: { value: 'allow', constraint: 'turn-profile' } } },
 		{ ...snapshot, scriptPermissions: { mode: 'bypass', rules: {} } },
 		{ ...snapshot, scriptPermissions: { mode: 'custom', rules: { chat_id: 'ask' } } },
 		{ ...snapshot, effective: {} },

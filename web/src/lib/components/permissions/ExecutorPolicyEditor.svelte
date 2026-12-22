@@ -11,9 +11,12 @@
 	} from '$lib/api/script-permissions';
 	import { scriptPermissionSupportsAsk } from '$shared/script-permission-parsing';
 	import {
+		CLI_PRESETS,
+		SCRIPT_PRESETS,
 		scriptPreset,
 		cliPreset,
-		type PermissionPreset,
+		type CliPreset,
+		type ScriptPreset,
 		type ExecutorScope,
 		type ScriptPermissionKey,
 		type ScriptPermissionValue,
@@ -24,14 +27,13 @@
 	import {
 		cliKeys,
 		cliScheduleBlock,
-		cliPresets,
-		scriptPresets,
 		draftFor,
+		matchingCliPreset,
 		workspaceRequest,
 		remoteRequest,
 		type PolicyDraft,
 	} from './executor-policy';
-	import { scriptGroups, cliGroups, cliRuleLabels } from './rule-labels';
+	import { scriptGroups, cliGroups, cliRuleLabels, presetLabels } from './rule-labels';
 	import ArrowLeft from '@lucide/svelte/icons/arrow-left';
 
 	let {
@@ -67,12 +69,6 @@
 	}
 	let saving = $state(false);
 	let error = $state('');
-	const presets = {
-		off: m.executor_policy_off,
-		'read-only': m.executor_policy_read,
-		standard: m.executor_policy_standard,
-		admin: m.executor_policy_admin,
-	};
 	const scopes = [
 		['this-executor', m.executor_policy_here, m.executor_policy_here_hint],
 		['direct', m.executor_policy_direct, m.executor_policy_direct_hint],
@@ -141,15 +137,21 @@
 			saving = false;
 		}
 	}
-	function changePreset(kind: 'script' | 'cli', choice: PermissionPreset) {
+	function changeScriptPreset(choice: ScriptPreset) {
 		if (!draft) return;
-		if (kind === 'script') {
-			draft.script.rules = scriptPreset(choice);
-			draft.scriptPreset = choice;
-		} else {
-			draft.cliRules = cliPreset(choice);
-			draft.cliPreset = choice;
-		}
+		draft.script.rules = scriptPreset(choice);
+		draft.scriptPreset = choice;
+	}
+	function changeCliPreset(choice: CliPreset) {
+		if (!draft) return;
+		draft.cliRules = cliPreset(choice);
+		draft.cliPreset = choice;
+		if (choice === 'privileged') draft.management = false;
+	}
+	function changeManagement(checked: boolean) {
+		if (!draft) return;
+		draft.management = checked;
+		draft.cliPreset = matchingCliPreset(draft.cliRules, draft.management);
 	}
 	function changeScope(kind: 'script' | 'cli', scope: ExecutorScope) {
 		if (!draft) return;
@@ -158,9 +160,11 @@
 	}
 </script>
 
-{#snippet controls(
+{#snippet controls<Preset extends ScriptPreset | CliPreset>(
 	kind: 'script' | 'cli',
-	selected: PermissionPreset | undefined,
+	options: readonly Preset[],
+	selected: Preset | undefined,
+	onChange: (preset: Preset) => void,
 	scope: ExecutorScope,
 )}
 	<div class="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
@@ -179,10 +183,10 @@
 			<select
 				class="select-native max-w-full"
 				value={selected ?? 'custom'}
-				onchange={(e) => changePreset(kind, e.currentTarget.value as PermissionPreset)}
+				onchange={(e) => onChange(e.currentTarget.value as Preset)}
 			>
-				{#each kind === 'script' ? scriptPresets : cliPresets as option (option)}
-					<option value={option}>{presets[option]()}</option>
+				{#each options as option (option)}
+					<option value={option}>{presetLabels[option]()}</option>
 				{/each}
 				<option value="custom" disabled>{m.executor_policy_custom()}</option>
 			</select></label
@@ -288,7 +292,13 @@
 		>
 			<fieldset disabled={saving} class="min-w-0 space-y-3">
 				<section class="min-w-0 space-y-3">
-					{@render controls('script', draft.scriptPreset, draft.script.scope)}
+					{@render controls(
+						'script',
+						SCRIPT_PRESETS,
+						draft.scriptPreset,
+						changeScriptPreset,
+						draft.script.scope,
+					)}
 					{#each scriptGroups as group (group.id)}
 						<div class="divide-y rounded-lg border">
 							<h5 class="rounded-t-lg bg-muted px-3 py-2 text-xs font-medium text-muted-foreground">
@@ -344,7 +354,7 @@
 				</section>
 				{#if !local}
 					<section class="min-w-0 space-y-3">
-						{@render controls('cli', draft.cliPreset, draft.cliScope)}
+						{@render controls('cli', CLI_PRESETS, draft.cliPreset, changeCliPreset, draft.cliScope)}
 						{#each cliGroups as group (group.id)}
 							<div class="divide-y rounded-lg border">
 								<h5
@@ -395,9 +405,7 @@
 							type="checkbox"
 							checked={cliActive && draft.management}
 							disabled={!cliActive}
-							onchange={(event) => {
-								if (draft) draft.management = event.currentTarget.checked;
-							}}
+							onchange={(event) => changeManagement(event.currentTarget.checked)}
 						/>{m.executor_policy_management()}</label
 					>
 					{#if !cliActive && draft.management}

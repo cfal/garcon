@@ -72,6 +72,7 @@ impl NewChatRegistryEntry {
                 last_read_at: OptionalNullable::ABSENT,
                 permission_mode: PermissionMode::Default,
                 script_permissions: ScriptPermissions::default(),
+                chat_script_permissions: ScriptPermissions::default(),
                 thinking_mode: ThinkingMode::None,
                 carry_over_segments: Vec::new(),
                 native_seed_receipt: None,
@@ -284,6 +285,8 @@ struct Update {
     executor_id: Option<OptionalNullable<String>>,
     parent: Option<Option<ChatId>>,
     revoke_script_launch: bool,
+    chat_script_permissions: Option<ScriptPermissions>,
+    expected_script_policy_revision: Option<u64>,
 }
 
 #[derive(Debug)]
@@ -373,6 +376,11 @@ impl WriteTarget {
             binding.check(snapshot, &self.id)?;
         }
         let current = snapshot.sessions.get(&self.id).ok_or_else(stale_write)?;
+        if update.expected_script_policy_revision.is_some()
+            && current.script_policy_generation != self.original.script_policy_generation
+        {
+            return Err(stale_write());
+        }
         let old = &self.original.entry;
         let live = &current.entry;
         if !Rc::ptr_eq(&self.original.incarnation, &current.incarnation)
@@ -486,6 +494,7 @@ impl Update {
             || self.executor_id.is_some()
             || self.parent.is_some()
             || self.revoke_script_launch
+            || self.chat_script_permissions.is_some()
         {
             self.apply(Rc::make_mut(&mut candidate));
         }
@@ -501,18 +510,27 @@ impl Update {
                     .as_deref()
                     .unwrap_or(LOCAL_EXECUTOR_ID)
         });
+        let chat_script_permissions_changed = self
+            .chat_script_permissions
+            .as_ref()
+            .is_some_and(|permissions| *permissions != entry.entry.chat_script_permissions);
         if executor_changed {
             entry.ownership = Rc::new(());
-            entry.entry.script_permissions = ScriptPermissions::default();
         }
         entry.script_policy_generation += u64::from(
-            self.patch
-                .agent_ownership_epoch
-                .as_ref()
-                .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
+            chat_script_permissions_changed
+                || self
+                    .patch
+                    .agent_ownership_epoch
+                    .as_ref()
+                    .is_some_and(|owner| *owner != entry.entry.agent_ownership_epoch)
                 || executor_changed,
         );
         self.patch.apply(entry);
+        if let Some(permissions) = &self.chat_script_permissions {
+            entry.entry.chat_script_permissions = permissions.clone();
+            entry.touch(EntryField::ChatScriptPermissions);
+        }
         if let Some(path) = &self.project_path {
             entry.entry.project_path.clone_from(path);
         }
@@ -551,6 +569,9 @@ impl Update {
             events.push(RegistryEvent::ChatParentUpdated(id.clone()));
         } else if before.script_launch.is_some() && after.script_launch.is_none() {
             events.push(RegistryEvent::ChatScriptLaunchRevoked(id.clone()));
+        }
+        if before.chat_script_permissions != after.chat_script_permissions {
+            events.push(RegistryEvent::ChatScriptPermissionsUpdated(id.clone()));
         }
         if before.agent_ownership_epoch != after.agent_ownership_epoch
             || before.executor_id != after.executor_id
@@ -1528,6 +1549,40 @@ impl ChatRegistry {
             .result()
     }
 
+    pub async fn set_chat_script_permissions(
+        self: &Rc<Self>,
+        chat_id: &str,
+        expected_revision: u64,
+        chat_script_permissions: ScriptPermissions,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.set_chat_script_permissions_with_authority(
+            chat_id,
+            expected_revision,
+            chat_script_permissions,
+            None,
+        )
+        .await
+    }
+
+    pub async fn set_chat_script_permissions_with_authority(
+        self: &Rc<Self>,
+        chat_id: &str,
+        expected_revision: u64,
+        chat_script_permissions: ScriptPermissions,
+        authority: Option<AssertAuthority>,
+    ) -> Result<Option<PhasedChatUpdate>, RegistryError> {
+        self.track_phased_update(
+            chat_id,
+            Update {
+                chat_script_permissions: Some(chat_script_permissions),
+                expected_script_policy_revision: Some(expected_revision),
+                ..Default::default()
+            },
+            authority,
+        )
+        .await
+    }
+
     pub async fn update_project_path(
         self: &Rc<Self>,
         id: &str,
@@ -1889,6 +1944,12 @@ impl ChatRegistry {
         let Some((id, entry)) = state.snapshot.sessions.get_key_value(id) else {
             return Ok(None);
         };
+        if update
+            .expected_script_policy_revision
+            .is_some_and(|expected| entry.script_policy_generation != expected)
+        {
+            return Err(stale_write());
+        }
         if entry.incarnation.borrow().strong_count() != 0 {
             let candidate = update.candidate(entry);
             mode.check(entry, &candidate.entry)?;

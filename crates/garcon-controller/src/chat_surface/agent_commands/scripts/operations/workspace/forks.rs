@@ -10,6 +10,28 @@ use garcon_interface::domain_error::DomainError;
 
 use super::*;
 
+pub(super) fn fork_launch_permissions(
+    entry: &garcon_chats::registry_contracts::ChatRegistryEntry,
+) -> garcon_contract::script_permissions::ScriptPermissions {
+    entry
+        .script_permissions
+        .intersect(&entry.chat_script_permissions)
+}
+
+pub(super) fn fork_source_configuration(
+    entry: &garcon_chats::registry_contracts::ChatRegistryEntry,
+) -> Option<[u8; 32]> {
+    digest(&(
+        &entry.script_permissions,
+        &entry.chat_script_permissions,
+        &entry.agent_session_id,
+        &entry.agent_settings_by_id,
+        entry.thinking_mode,
+        &entry.preamble_selection.ordered_preamble_ids,
+    ))
+    .ok()
+}
+
 #[derive(PartialEq, Eq)]
 struct ForkSource {
     caller: MessageTarget,
@@ -37,14 +59,8 @@ impl ForkSource {
             DelegatedScriptCeiling::capture(&scope.executors, &workspace, &caller.executor_id)?;
         let ceiling =
             DelegatedScriptCeiling::capture(&scope.executors, &workspace, &source.executor_id)?;
-        let configuration = digest(&(
-            &entry.script_permissions,
-            &entry.agent_session_id,
-            &entry.agent_settings_by_id,
-            entry.thinking_mode,
-            &entry.preamble_selection.ordered_preamble_ids,
-        ))
-        .ok()?;
+        let configuration = fork_source_configuration(&entry)?;
+        let launch_permissions = fork_launch_permissions(&entry);
         let selection = ResolvedStartSelection {
             model_selection: source.route.clone(),
             permission_mode: source.permission_mode,
@@ -59,7 +75,7 @@ impl ForkSource {
             &ceiling,
             &origin.permissions,
             origin.profile,
-            &entry.script_permissions.intersect(&origin.permissions),
+            &launch_permissions.intersect(&origin.permissions),
         ) && delegated_provider_mode_allowed(
             directory,
             &parent,

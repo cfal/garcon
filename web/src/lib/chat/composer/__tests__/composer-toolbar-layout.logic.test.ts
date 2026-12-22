@@ -83,6 +83,17 @@ describe('composer toolbar fit', () => {
 		expect(fit.inline.has('agent:speed')).toBe(false);
 	});
 
+	it('retains an explicit Script restriction ahead of ordinary agent settings', () => {
+		const controls = {
+			...chat,
+			settings: ['agent:speed', 'agent:other', 'script-permission'],
+			scriptNarrowed: true,
+		} as const;
+		const fit = fitComposerToolbar(controls, 15, labels);
+		expect(fit.inline.has('script-permission')).toBe(true);
+		expect(fit.inline.has('agent:speed')).toBe(false);
+	});
+
 	it('only budgets applicable actions, including the no-send scheduling form', () => {
 		const fit = fitComposerToolbar(
 			{ ...chat, prompt: [], settings: ['model'], send: false },

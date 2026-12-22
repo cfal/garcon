@@ -1,6 +1,6 @@
 {
   "name": "script-permission-profiles",
-  "description": "Local, initial and disconnected executor Script and CLI rules, validation, independent scopes, stale writes, live chat snapshots, browser authority and restart persistence.",
+  "description": "Local, initial and disconnected executor Script and CLI rules, validation, independent scopes, stale writes, saved and cleared per-chat Script choices, live chat snapshots, browser authority and restart persistence.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -1918,7 +1918,7 @@
       }
     },
     {
-      "name": "chat-policy-read-only",
+      "name": "chat-reject-executor-script-shape",
       "http": {
         "method": "PUT",
         "path": "/api/v1/chats/script-permissions",
@@ -1960,6 +1960,72 @@
             "scope": "this-executor"
           }
         }
+      }
+    },
+    {
+      "name": "chat-choice-put",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-after-generic-settings.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-after-generic-settings.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-after-generic-settings.body.policyRevision}}",
+          "chatScriptPermissions": {
+            "mode": "custom",
+            "rules": {
+              "read_chat": "deny",
+              "send_message": "allow"
+            }
+          }
+        }
+      }
+    },
+    {
+      "name": "chat-after-choice",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
+      }
+    },
+    {
+      "name": "chat-choice-put-stale",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-after-choice.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-after-choice.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-after-generic-settings.body.policyRevision}}",
+          "chatScriptPermissions": {
+            "mode": "off"
+          }
+        }
+      }
+    },
+    {
+      "name": "chat-choice-clear",
+      "http": {
+        "method": "PUT",
+        "path": "/api/v1/chats/script-permissions",
+        "json": {
+          "chatId": "1000000000000001",
+          "transcriptViewId": "{{chat-choice-put.body.transcriptViewId}}",
+          "agentOwnershipEpoch": "{{chat-choice-put.body.agentOwnershipEpoch}}",
+          "policyRevision": "{{chat-choice-put.body.policyRevision}}",
+          "chatScriptPermissions": {
+            "mode": "executor"
+          }
+        }
+      }
+    },
+    {
+      "name": "chat-after-clear",
+      "http": {
+        "method": "GET",
+        "path": "/api/v1/chats/script-permissions?chatId=1000000000000001"
       }
     },
     {

@@ -584,6 +584,7 @@
 	<ScriptPolicyScope
 		target={scriptPolicyTarget}
 		active={isVisible}
+		authorityKey={chatContext.executorId ?? 'local'}
 		onSession={(session) => { scriptPolicy = session; }}
 	/>
 {/if}

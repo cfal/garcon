@@ -55,6 +55,8 @@ pub struct ScriptChatAuthority {
     pub revision: u64,
     pub executor_id: String,
     pub agent_ownership_epoch: String,
+    pub chat_script_permissions: ScriptPermissions,
+    pub launch_script_restriction: ScriptPermissions,
     pub script_permissions: ScriptPermissions,
 }
 
@@ -105,6 +107,7 @@ pub enum RegistryEvent {
     ChatPreambleSelectionUpdated(ChatId),
     ChatScriptLaunchRevoked(ChatId),
     ChatScriptAuthorityUpdated(ChatId),
+    ChatScriptPermissionsUpdated(ChatId),
 }
 
 #[async_trait(?Send)]
@@ -459,7 +462,11 @@ impl ChatRegistry {
                 .unwrap_or(LOCAL_EXECUTOR_ID)
                 .into(),
             agent_ownership_epoch: entry.agent_ownership_epoch.clone(),
-            script_permissions: entry.script_permissions.clone(),
+            chat_script_permissions: entry.chat_script_permissions.clone(),
+            launch_script_restriction: entry.script_permissions.clone(),
+            script_permissions: entry
+                .script_permissions
+                .intersect(&entry.chat_script_permissions),
         })
     }
 

@@ -23,6 +23,7 @@ import {
 	type ThinkingMode,
 } from '$shared/chat-modes';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
+import type { ScriptPermissions } from '$shared/script-permissions';
 import { parseChatSnapshotResponse, type ChatSnapshotResponse } from '$shared/chat-snapshot';
 import type { ApiProtocol } from '$shared/api-providers';
 import {
@@ -161,6 +162,7 @@ export interface StartChatParams {
 	modelProtocol?: ApiProtocol | null;
 	permissionMode: PermissionMode;
 	thinkingMode: ThinkingMode;
+	chatScriptPermissions?: ScriptPermissions;
 	agentSettings: AgentSettingsEnvelope;
 	command: string;
 	images?: AgentCommandImage[];

@@ -22,6 +22,8 @@ const grant = {
 const snapshot: ChatScriptPolicySnapshot = {
 	...target,
 	policyRevision: 'revision-1',
+	chatScriptPermissions: { mode: 'executor' },
+	ceiling: {} as ChatScriptPolicySnapshot['ceiling'],
 	effective: {} as ChatScriptPolicySnapshot['effective'],
 	sessionGrants: [grant],
 	activities: [],

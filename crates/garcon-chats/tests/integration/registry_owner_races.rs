@@ -362,6 +362,41 @@ async fn queued_executor_handoff_cannot_replace_new_script_authority() {
 }
 
 #[tokio::test]
+async fn queued_chat_script_permissions_write_cannot_replace_a_newer_generation() {
+    LocalSet::new().run_until(bounded(async {
+        let root = directory();
+        let registry = settled_registry(root.path()).await;
+        let gate = hold_rename(registry.path(), 0);
+        let mut first = std::pin::pin!(registry.set_chat_script_permissions(
+            LOCAL,
+            0,
+            ScriptPermissions::OFF,
+        ));
+        assert!(futures::poll!(&mut first).is_pending());
+        gate.entered.await.unwrap();
+        let mut second = std::pin::pin!(registry.set_chat_script_permissions(
+            LOCAL,
+            0,
+            ScriptPermissions::default(),
+        ));
+        assert!(futures::poll!(&mut second).is_pending());
+        gate.release.send(Ok(())).unwrap();
+        first.await.unwrap().unwrap();
+        assert!(matches!(second.await, Err(RegistryError::Domain(error)) if error.code == ErrorCode::STALE_CHAT_OWNERSHIP));
+        let authority = registry.script_policy(LOCAL).unwrap();
+        assert_eq!(authority.revision, 1);
+        assert_eq!(authority.chat_script_permissions, ScriptPermissions::OFF);
+        let reopened = ChatRegistry::open(root.path()).await.unwrap();
+        assert_eq!(
+            reopened.script_policy(LOCAL).unwrap().chat_script_permissions,
+            ScriptPermissions::OFF
+        );
+        reopened.drain().await;
+        registry.drain().await;
+    })).await;
+}
+
+#[tokio::test]
 async fn observed_path_cannot_overwrite_a_competing_path_change() {
     LocalSet::new().run_until(bounded(async {
         let root = directory();

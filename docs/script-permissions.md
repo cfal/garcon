@@ -3,8 +3,9 @@
 Garcon Script permissions decide which Garcon operations an assistant may
 request from a chat. Provider tool permissions and the CLI access of a worker
 account are separate systems with their own controls. Each executor owns the
-Script rules for code that originates there. A provider bypass mode affects
-provider tools alone.
+Script rules for code that originates there, and a chat follows them unless you
+[narrow them for that chat](#script-permissions-in-a-chat). A provider bypass
+mode affects provider tools alone.
 
 ## Where Permissions Live
 
@@ -16,10 +17,13 @@ executor administration and executor names, and opens the matching control.
 
 **Defaults** holds the initial permissions copied once when you add an
 executor. Editing the defaults later leaves existing executors unchanged.
-Local starts with **Standard** Script rules and its private CLI. The built-in
-defaults for a new remote executor are **Read-only** Script rules and CLI
+Local starts with **Privileged** Script rules and its private CLI. The built-in
+defaults for a new remote executor are **Privileged** Script rules and CLI
 **Off**, with every CLI action denied and the scope **This executor only**.
-Changing **Defaults** changes what later executors receive.
+An upgrade applies the same rules where none were saved. An executor without
+saved Script rules uses **Privileged** as well, including one added before
+Script rules existed, and saved rules keep their values. Changing **Defaults**
+changes what later executors receive.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,
@@ -42,13 +46,13 @@ either form.
 | Off | Deny all actions |
 | Read-only | Allow the listed reads, deny mutations |
 | Standard | Keep every Read-only grant, allow ordinary collaboration and ask for selected changes |
-| Admin | Allow all listed actions |
+| Privileged | Allow all listed actions |
 | Custom | Use the displayed choices |
 
 Each rule takes **Allow**, **Ask** or **Deny**. `chat_id`, `persist` and
 `list_children` offer Allow or Deny.
 
-| Rule keys | Off | Read-only | Standard | Admin |
+| Rule keys | Off | Read-only | Standard | Privileged |
 | --- | --- | --- | --- | --- |
 | `chat_id`, `list_children`, `read_tickets` | Deny | Allow | Allow | Allow |
 | `list_chats`, `search_transcripts`, `read_chat`, `read_chat_details`, `chat_status`, `discover_agents`, `read_schedules` | Deny | Allow | Allow | Allow |
@@ -56,10 +60,26 @@ Each rule takes **Allow**, **Ask** or **Deny**. `chat_id`, `persist` and
 | `start_chat`, `resume_chat`, `stop_chat`, `watch_turns`, `schedule`, `write_tickets` | Deny | Deny | Ask | Allow |
 | `retire_child`, `copy_history`, `change_target`, `delete_chat`, `add_row_other`, `manage_chats`, `manage_schedules`, `export_chat`, `fork_chat` | Deny | Deny | Deny | Allow |
 
-No preset lifts a hard limit. Scope, the turn type and a launch restriction
-still apply. Selecting a [script preamble](garcon-script-preambles.md) grants
-no additional authority. See the [API reference](garcon-script-reference.md)
-for arguments and results.
+No preset lifts a hard limit. Scope, the turn type, a launch restriction and
+the chat's Script permissions still apply. Selecting a
+[script preamble](garcon-script-preambles.md) grants no additional authority.
+See the [API reference](garcon-script-reference.md) for arguments and results.
+
+### Script Permissions In A Chat
+
+A chat follows its executor's rules until you narrow them for that chat. Open
+**Script permissions** in the composer controls or in **New Chat** and choose
+**Use executor settings**, **Off**, **Read-only**, **Standard**, **Privileged**
+or **Custom**. **Custom** opens a dialog that shows each action beside its
+current limit. The result is always the stricter of the executor rules, the
+launch restriction, the turn type and your choice, so a chat never gains
+access. Deny wins over Ask, then Allow.
+
+The choice is saved with the chat and applies from the next operation. **New
+Chat** sends it with the first request, so the first turn already follows it.
+You can change it later or return to **Use executor settings**. It stays
+separate from the launch restriction. Only the browser can read or write it,
+and a start from the CLI or an executor cannot send it.
 
 ### Rules And Operations
 
@@ -128,8 +148,8 @@ modes.
 
 A restriction can only narrow access. A child cannot obtain more access
 through a parent, a workflow or a provider bypass mode. The restriction is
-saved with the chat and kept for the active turn. It has no editor and never
-becomes a chat policy.
+saved with the chat as `launchScriptRestriction` and kept for the active turn.
+It has no editor and stays separate from the chat's Script permissions.
 
 A workflow step resolves its Script access in order. An explicit
 `script_permissions` in the call takes precedence over a choice made in the
@@ -186,8 +206,9 @@ reuses it.
 Decisions cannot be submitted through the CLI, agent messages or provider
 permission prompts. Stop, loss of authority, deletion, shutdown or expiry
 clears a pending approval without performing its operation. A change to the
-executor's Script rules or scope, a handoff to another executor, or a changed
-destination invalidates the affected pending approvals and session grants.
+executor's Script rules or scope, a change to the chat's Script permissions, a
+handoff to another executor, or a changed destination invalidates the affected
+pending approvals and session grants.
 Revocation also prevents disclosure under a revoked grant. Temporary grants
 and pending decisions are not stored in the transcript and do not survive a
 controller restart.
@@ -200,9 +221,10 @@ composer. Open it to see each approved operation and choose **Revoke**.
 
 A handoff discards old approvals and uses the destination executor's live
 rules. When a chat moves to another executor, its saved launch restriction
-resets to the executor rules, and the active turn keeps its own restriction
-until it finishes. If an active workflow turn cannot be moved safely, Garcon
-prevents the move until the turn finishes.
+and its Script permissions stay with it and apply under the destination's
+rules, and the active turn keeps its own restriction until it finishes. If an
+active workflow turn cannot be moved safely, Garcon prevents the move until
+the turn finishes.
 
 ### Denial Causes
 
@@ -228,11 +250,17 @@ scope. Each action is **Allow** or **Deny**.
 | --- | --- |
 | Off | Deny all actions. The built-in default for a new executor. |
 | Read-only | Allow chat metadata, transcripts, ticket reads and schedule reads |
+| Privileged | Allow every action except Workspace maintenance |
 | Admin | Allow all actions |
 | Custom | Use the displayed choices |
 
 Editing a value selects Custom. A Custom choice with every action denied
 behaves as Off and is shown as Off.
+
+Choosing **Privileged** also turns **Allow executor administration** off, and
+it never turns that grant on. Privileged rules saved together with that grant
+are shown as Custom. Turning the grant on from Privileged selects Custom, and
+turning it off again returns to Privileged.
 
 ### Scope
 
@@ -339,9 +367,20 @@ run under the workspace write fence.
   `{mode: "custom", rules, scope}`. A Custom value must list every action.
   A successful PUT returns the executor policy and its `effectiveCliPermissions`
   at the time of the write. The Local ID is rejected with HTTP 400.
-- `GET /api/v1/chats/script-permissions?chatId=...` returns a chat's
-  `effective` rules, pending `approval`, `sessionGrants` and Script
-  `activities`. A chat has no editable policy.
+- `GET /api/v1/chats/script-permissions?chatId=...` returns a chat's saved
+  `chatScriptPermissions`, the interactive `ceiling` allowed by the executor
+  rules and launch restriction, the `effective` rules after applying the chat
+  choice, pending `approval`, `sessionGrants` and Script `activities`.
+  Unattended turns can have stricter limits at execution time. These temporary
+  limits never become part of the saved choice.
+- `PUT /api/v1/chats/script-permissions` saves the chat's Script permissions
+  and returns the same snapshot. It accepts `{chatId, transcriptViewId,
+  agentOwnershipEpoch, policyRevision, chatScriptPermissions}`.
+  `chatScriptPermissions` is `{mode: "executor" | "off"}` or `{mode: "custom",
+  rules}` with any of the 29 rule keys. A changed view, owner or revision
+  returns HTTP 409 `STALE_TRANSCRIPT_VIEW`, `STALE_CHAT_OWNERSHIP` or
+  `SCRIPT_POLICY_CHANGED` without writing. A browser start request may carry
+  the same value to set it for a new chat.
 - `POST /api/v1/chats/script-permissions/decision` records `allow-once`,
   `allow-session` or `deny` for `{chatId, approvalId}`.
   `POST /api/v1/chats/script-permissions/revoke` ends `{chatId, grantId}`.

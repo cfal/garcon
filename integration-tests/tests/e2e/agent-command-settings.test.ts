@@ -25,7 +25,7 @@ test('Local command permissions persist through reload independently of new exec
     };
     const preset = () => page.$eval('input[name="script"]', input => input.closest('section')!.querySelector('select')!.value);
     await open();
-    expect(await preset()).toBe('standard');
+    expect(await preset()).toBe('privileged');
     const saved = page.waitForResponse(response => response.request().method() === 'PUT' && new URL(response.url()).pathname === path);
     await page.$eval('input[name="script"]', input => {
       const select = input.closest('section')!.querySelector('select')!;

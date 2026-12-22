@@ -17,7 +17,7 @@ Selection opens a configuration dialog and does not move the chat immediately. C
 
 Changing only the model leaves the executor and folder in place. For an executor change, the destination gets a fresh native execution context with carried transcript context. Garcon does not copy files, Git changes, environment variables or native login state. Push/clone or otherwise synchronize the checkout yourself before moving.
 
-A handoff to another executor discards pending [Script](/garcon-script/) approvals and session grants, and applies the destination executor's live [Script rules](/permissions/#script-rules). The active turn keeps its own Script restriction until it finishes. Garcon refuses to move an active workflow turn that cannot be moved safely until it finishes.
+A handoff to another executor discards pending [Script](/garcon-script/) approvals and session grants, and applies the destination executor's live [Script rules](/permissions/#script-rules). The chat's saved launch restriction and its [Script permissions](/permissions/#script-permissions-in-a-chat) stay with it under those rules. The active turn keeps its own Script restriction until it finishes. Garcon refuses to move an active workflow turn that cannot be moved safely until it finishes.
 
 ## Continue in a new chat
 

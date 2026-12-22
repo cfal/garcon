@@ -292,13 +292,19 @@ fn complete_rules<'de, D: serde::Deserializer<'de>>(
 
 impl Default for ExecutorScriptRules {
     fn default() -> Self {
-        Self::preset(ScriptPermissionKey::read_only)
+        Self::privileged()
     }
 }
 
 impl ExecutorScriptRules {
+    pub fn read_only() -> Self {
+        Self::preset(ScriptPermissionKey::read_only)
+    }
     pub fn standard() -> Self {
         Self::preset(ScriptPermissionKey::default_value)
+    }
+    pub fn privileged() -> Self {
+        Self::preset(|_| ScriptPermissionValue::Allow)
     }
     pub fn preset(rule: fn(ScriptPermissionKey) -> ScriptPermissionValue) -> Self {
         Self {
@@ -518,34 +524,37 @@ pub struct ScriptSessionGrant {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SetChatScriptPermissionsRequest {
+    pub chat_id: ChatId,
+    #[serde(deserialize_with = "Deserialize::deserialize")]
+    pub transcript_view_id: Option<String>,
+    pub agent_ownership_epoch: String,
+    pub policy_revision: String,
+    pub chat_script_permissions: ScriptPermissions,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChatScriptPolicySnapshot {
     pub chat_id: ChatId,
     pub transcript_view_id: Option<String>,
     pub agent_ownership_epoch: String,
     pub policy_revision: String,
+    pub chat_script_permissions: ScriptPermissions,
+    pub ceiling: EffectiveScriptPolicy,
     pub effective: EffectiveScriptPolicy,
     pub approval: Option<PendingScriptApproval>,
     pub session_grants: Vec<ScriptSessionGrant>,
     pub activities: Vec<ScriptActivity>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceScriptPermissions {
     pub local_script: ExecutorScriptRules,
     pub initial_script: ExecutorScriptRules,
     pub initial_cli: CliDefaults,
-}
-
-impl Default for WorkspaceScriptPermissions {
-    fn default() -> Self {
-        Self {
-            local_script: ExecutorScriptRules::standard(),
-            initial_script: ExecutorScriptRules::default(),
-            initial_cli: CliDefaults::default(),
-        }
-    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

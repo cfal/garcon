@@ -100,10 +100,20 @@ export interface ChatScriptPolicySnapshot {
 	transcriptViewId: string | null;
 	agentOwnershipEpoch: string;
 	policyRevision: string;
+	chatScriptPermissions: ScriptPermissions;
+	ceiling: EffectiveScriptPolicy;
 	effective: EffectiveScriptPolicy;
 	approval: PendingScriptApproval | null;
 	sessionGrants: ScriptSessionGrant[];
 	activities: ScriptActivity[];
+}
+
+export interface SetChatScriptPermissionsRequest {
+	chatId: string;
+	transcriptViewId: string | null;
+	agentOwnershipEpoch: string;
+	policyRevision: string;
+	chatScriptPermissions: ScriptPermissions;
 }
 
 export interface WorkspaceScriptPolicySnapshot {
@@ -129,11 +139,14 @@ export interface ExecutorScriptPolicySnapshot extends ExecutorScriptPolicy {
 	effectiveCliPermissions: EffectiveCliPermissions;
 }
 
-export type PermissionPreset = 'off' | 'read-only' | 'standard' | 'admin';
+export const SCRIPT_PRESETS = ['off', 'read-only', 'standard', 'privileged'] as const;
+export type ScriptPreset = (typeof SCRIPT_PRESETS)[number];
+export const CLI_PRESETS = ['off', 'read-only', 'privileged', 'admin'] as const;
+export type CliPreset = (typeof CLI_PRESETS)[number];
 
-export function scriptPreset(preset: PermissionPreset): ScriptRules {
-	const rules = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, preset === 'admin' ? 'allow' : 'deny'])) as ScriptRules;
-	if (preset === 'off' || preset === 'admin') return rules;
+export function scriptPreset(preset: ScriptPreset): ScriptRules {
+	const rules = Object.fromEntries(SCRIPT_PERMISSION_KEYS.map(key => [key, preset === 'privileged' ? 'allow' : 'deny'])) as ScriptRules;
+	if (preset === 'off' || preset === 'privileged') return rules;
 	for (const key of ['chat_id', 'list_children', 'read_tickets', 'list_chats', 'search_transcripts',
 		'read_chat', 'read_chat_details', 'chat_status', 'discover_agents', 'read_schedules'] as const) rules[key] = 'allow';
 	if (preset === 'standard') {
@@ -143,9 +156,12 @@ export function scriptPreset(preset: PermissionPreset): ScriptRules {
 	return rules;
 }
 
-export function cliPreset(preset: PermissionPreset): Record<CliPermissionKey, CliPermissionValue> {
+export function cliPreset(preset: CliPreset): Record<CliPermissionKey, CliPermissionValue> {
 	const reads = ['chat_metadata', 'transcripts', 'read_tickets', 'read_schedules'];
-	return Object.fromEntries(CLI_PERMISSION_KEYS.map(key => [
-		key, key !== 'workspace_read' && (preset === 'admin' || (preset !== 'off' && reads.includes(key))) ? 'allow' : 'deny',
-	])) as Record<CliPermissionKey, CliPermissionValue>;
+	const allowed = (key: CliPermissionKey) => {
+		if (key === 'workspace_read' || preset === 'off') return false;
+		if (preset === 'read-only') return reads.includes(key);
+		return preset === 'admin' || key !== 'maintenance';
+	};
+	return Object.fromEntries(CLI_PERMISSION_KEYS.map(key => [key, allowed(key) ? 'allow' : 'deny'])) as Record<CliPermissionKey, CliPermissionValue>;
 }

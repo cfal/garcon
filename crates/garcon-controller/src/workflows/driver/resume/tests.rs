@@ -160,6 +160,33 @@ fn refused_attempts() -> (AttemptRef, [AttemptRecord; 3]) {
 }
 
 #[test]
+fn resume_retry_uses_intersected_chat_script_permissions() {
+    let (attempt, mut history) = refused_attempts();
+    let mut chat = garcon_chats::store::NewChatRegistryEntry::new(
+        garcon_contract::chat_id::ChatId::parse_str("1700000000000001").unwrap(),
+        "claude".into(),
+        "synthetic-model".into(),
+        "/synthetic/project".into(),
+        garcon_contract::preambles::ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: Vec::new(),
+        },
+    )
+    .entry;
+    chat.chat_script_permissions = ScriptPermissions::OFF;
+    let original = resume_settings(&chat);
+    assert_eq!(original.script_permissions, Some(ScriptPermissions::OFF));
+    history[0].resolved_settings = Some(original);
+    chat.chat_script_permissions = ScriptPermissions::default();
+    let widened = resume_settings(&chat);
+    assert_eq!(
+        widened.script_permissions,
+        Some(ScriptPermissions::default())
+    );
+    assert_eq!(retry_policy(&attempt, &widened, &history), None);
+}
+
+#[test]
 fn every_prior_executor_is_binding_even_when_resolution_failed() {
     let (attempt, mut history) = refused_attempts();
     let original = WorkflowSettings {

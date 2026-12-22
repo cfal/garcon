@@ -1,6 +1,10 @@
 import { expect, it, vi } from 'vitest';
 import { SCRIPT_PERMISSION_BUILT_INS } from '$shared/script-permission-parsing';
-import { SCRIPT_PERMISSION_KEYS, type ChatScriptPolicySnapshot } from '$shared/script-permissions';
+import {
+	SCRIPT_PERMISSION_KEYS,
+	type ChatScriptPolicySnapshot,
+	type SetChatScriptPermissionsRequest,
+} from '$shared/script-permissions';
 import { ScriptPolicySession } from '../script-policy-session.svelte';
 
 const target = {
@@ -13,6 +17,8 @@ function snapshot(policyRevision: string, approvalId?: string): ChatScriptPolicy
 	return {
 		...target,
 		policyRevision,
+		chatScriptPermissions: { mode: 'executor' },
+		ceiling: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => [key, { value: 'allow' }])) as ChatScriptPolicySnapshot['ceiling'],
 		effective: Object.fromEntries(SCRIPT_PERMISSION_KEYS.map((key) => {
 			const value = SCRIPT_PERMISSION_BUILT_INS[key];
 			return [key, { value }];
@@ -160,4 +166,123 @@ it('only revokes a present grant in a fresh active view and serializes with appr
 	reply.resolve({ ...loaded, transcriptViewId: 'another-view' });
 	await expect(pending).rejects.toThrow(/The chat changed/);
 	expect(session.snapshot?.transcriptViewId).not.toBe('another-view');
+});
+
+it('saves chat Script permissions with captured fences and serialized pending state', async () => {
+	const session = new ScriptPolicySession(target, async () => snapshot('1'), () => true);
+	session.setConnected(true);
+	await Promise.resolve();
+	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const send = vi.fn((_request: SetChatScriptPermissionsRequest, _signal: AbortSignal) => reply.promise);
+	const chatScriptPermissions: SetChatScriptPermissionsRequest['chatScriptPermissions'] = {
+		mode: 'custom',
+		rules: { read_chat: 'deny' },
+	};
+	const pending = session.mutate((current, signal) => send({
+		chatId: current.chatId,
+		transcriptViewId: current.transcriptViewId,
+		agentOwnershipEpoch: current.agentOwnershipEpoch,
+		policyRevision: current.policyRevision,
+		chatScriptPermissions,
+	}, signal));
+	expect(session.writing).toBe(true);
+	expect(send).toHaveBeenCalledExactlyOnceWith(
+		{ ...target, policyRevision: '1', chatScriptPermissions },
+		expect.any(AbortSignal),
+	);
+	reply.resolve({ ...snapshot('2'), chatScriptPermissions });
+	await pending;
+	expect(session.writing).toBe(false);
+	expect(session.fresh).toBe(true);
+	expect(session.snapshot?.policyRevision).toBe('2');
+	expect(session.snapshot?.chatScriptPermissions).toEqual(chatScriptPermissions);
+});
+
+it('marks a retained snapshot stale when a late save reply arrives after a target switch', async () => {
+	let current = true;
+	const read = vi.fn()
+		.mockResolvedValueOnce(snapshot('1'))
+		.mockResolvedValueOnce({ ...snapshot('2'), chatScriptPermissions: { mode: 'off' } });
+	const session = new ScriptPolicySession(target, read, () => current);
+	session.setConnected(true);
+	await Promise.resolve();
+	const reply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const pending = session.mutate(() => reply.promise);
+	current = false;
+	reply.resolve({ ...snapshot('2'), chatScriptPermissions: { mode: 'off' } });
+	await pending;
+	expect(session.snapshot?.policyRevision).toBe('1');
+	expect(session.fresh).toBe(false);
+	current = true;
+	await expect(session.mutate(vi.fn())).rejects.toThrow();
+	await session.refresh();
+	expect(session.snapshot?.policyRevision).toBe('2');
+	expect(session.snapshot?.chatScriptPermissions).toEqual({ mode: 'off' });
+	expect(session.fresh).toBe(true);
+});
+
+it('refreshes a failed chat policy save before permitting another write', async () => {
+	const read = vi.fn().mockResolvedValueOnce(snapshot('1')).mockResolvedValueOnce(snapshot('2'));
+	const session = new ScriptPolicySession(target, read, () => true);
+	session.setConnected(true);
+	await Promise.resolve();
+	await expect(session.mutate(async () => {
+		throw new Error('Lost reply');
+	})).rejects.toThrow('Lost reply');
+	await vi.waitFor(() => expect(session.snapshot?.policyRevision).toBe('2'));
+	expect(session.writing).toBe(false);
+	expect(session.fresh).toBe(true);
+	expect(read).toHaveBeenCalledTimes(2);
+});
+
+it('retries a failed read through refresh and publishes the recovered policy', async () => {
+	const read = vi.fn()
+		.mockRejectedValueOnce(new Error('Executor unavailable'))
+		.mockResolvedValueOnce(snapshot('2'));
+	const session = new ScriptPolicySession(target, read, () => true);
+	session.setConnected(true);
+	await vi.waitFor(() => expect(session.error).toBe('Executor unavailable'));
+	expect(session.fresh).toBe(false);
+	await session.refresh();
+	expect(session.error).toBeNull();
+	expect(session.fresh).toBe(true);
+	expect(session.snapshot?.policyRevision).toBe('2');
+	session.dispose();
+});
+
+it('waits for same-chat writes admitted during settlement and does not retain a failed barrier', async () => {
+	const read = vi.fn(async () => snapshot('1'));
+	const first = new ScriptPolicySession(target, read, () => true);
+	const second = new ScriptPolicySession(target, read, () => true);
+	first.setConnected(true);
+	second.setConnected(true);
+	await vi.waitFor(() => {
+		expect(first.fresh).toBe(true);
+		expect(second.fresh).toBe(true);
+	});
+	const firstReply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const secondReply = Promise.withResolvers<ChatScriptPolicySnapshot>();
+	const firstWrite = first.mutate(() => firstReply.promise);
+	const waiting = first.waitForSettlement();
+	let settled = false;
+	void waiting.then(() => {
+		settled = true;
+	});
+	const secondWrite = second.mutate(() => secondReply.promise);
+	firstReply.resolve(snapshot('2'));
+	await firstWrite;
+	await Promise.resolve();
+	expect(settled).toBe(false);
+	secondReply.resolve(snapshot('3'));
+	await secondWrite;
+	await expect(waiting).resolves.toBe(true);
+	const failed = first.mutate(async () => {
+		throw new Error('Lost reply');
+	});
+	const failedSettlement = first.waitForSettlement();
+	await expect(failed).rejects.toThrow('Lost reply');
+	await expect(failedSettlement).resolves.toBe(false);
+	await expect(first.waitForSettlement()).resolves.toBe(true);
+	first.dispose();
+	second.dispose();
 });
