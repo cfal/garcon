@@ -652,7 +652,11 @@
 
 	const canSubmit = $derived(
 		canSubmitComposer(
-			attachmentError !== null || directAdmissionPending || promptTransformPending || targetBlocked,
+			!sessions.selectedChat ||
+				attachmentError !== null ||
+				directAdmissionPending ||
+				promptTransformPending ||
+				targetBlocked,
 			composerState.inputText,
 			composerState.images.length,
 		),

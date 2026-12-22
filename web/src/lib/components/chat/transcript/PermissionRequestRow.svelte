@@ -64,7 +64,12 @@
 			(activeChatContext ? sessions.byId[activeChatContext.chatId]?.executorId : null) ??
 			'local',
 	);
-	const projectBasePath = $derived(executors.get(executorId)?.projectBasePath ?? '');
+	const executorBindingAuthoritative = $derived(
+		activeChatContext?.executorBindingAuthoritative ?? true,
+	);
+	const projectBasePath = $derived(
+		executorBindingAuthoritative ? (executors.get(executorId)?.projectBasePath ?? '') : '',
+	);
 	const isPending = $derived(!terminal && actionable);
 	const canAnswer = $derived(
 		isPending && (!executors.hasSnapshot || executors.isReady(executorId)),
@@ -100,6 +105,9 @@
 			},
 			get projectPath() {
 				return activeChatContext?.projectPath ?? null;
+			},
+			get executorBindingAuthoritative() {
+				return executorBindingAuthoritative;
 			},
 		});
 

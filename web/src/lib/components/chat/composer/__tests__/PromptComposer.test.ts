@@ -116,6 +116,31 @@ describe('PromptComposer focus', () => {
 		expect(screen.queryByRole('button', { name: 'Queue message' })).toBeNull();
 		expect(screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' }).disabled).toBe(false);
 	});
+	it('keeps Send disabled while the selected chat is absent from the replaced catalog', async () => {
+		const onsubmit = vi.fn();
+		const { rerender } = render(PromptComposerTestHost, { onsubmit });
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		const send = () => screen.getByRole<HTMLButtonElement>('button', { name: 'Send message' });
+		await inputAtCaret(input, 'Draft kept across reconnect', 26);
+		await expectComposerFocus(input);
+		expect(send().disabled).toBe(false);
+
+		await rerender({ onsubmit, currentSelectionMissing: true });
+		expect(send().disabled).toBe(true);
+		expect(input.disabled).toBe(false);
+		expect(document.activeElement).toBe(input);
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		await fireEvent.submit(input.closest('form') as HTMLFormElement);
+		expect(onsubmit).not.toHaveBeenCalled();
+		expect(input.value).toBe('Draft kept across reconnect');
+		await inputAtCaret(input, 'Draft kept across reconnect!', 27);
+		await expectComposerFocus(input);
+
+		await rerender({ onsubmit, currentSelectionMissing: false });
+		await waitFor(() => expect(send().disabled).toBe(false));
+		await fireEvent.keyDown(input, { key: 'Enter' });
+		expect(onsubmit).toHaveBeenCalledOnce();
+	});
 	it.each(['Tab', 'Enter'])('completes literal /clear with %s without submitting', async (key) => {
 		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {

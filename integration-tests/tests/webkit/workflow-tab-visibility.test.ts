@@ -62,6 +62,9 @@ test('WebKit restores the graph camera and selection across rapid editor switche
     const id = await openNewWorkflow(page);
     const draft = editorSurface(page, id);
     await runSimulation(draft);
+    await expect.poll(() => draft.locator('[data-workflow-graph] .svelte-flow__viewport').evaluate(
+      (viewport) => new DOMMatrixReadOnly(getComputedStyle(viewport).transform).isIdentity,
+    )).toBe(false);
     const [selected, point] = Object.entries((await paintedGraph(page, draft, REVIEW_LOOP_NODES)).nodes)[0]!;
     await page.mouse.click(point.x, point.y);
     await expect.poll(() => selectedNode(draft)).toBe(selected);

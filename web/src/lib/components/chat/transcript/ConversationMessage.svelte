@@ -153,8 +153,15 @@
 			(activeChatContext ? sessions.byId[activeChatContext.chatId]?.executorId : null) ??
 			'local',
 	);
-	const filesAvailable = $derived(executors.filesAvailable(executorId));
-	const projectBasePath = $derived(executors.get(executorId)?.projectBasePath ?? '');
+	const executorBindingAuthoritative = $derived(
+		activeChatContext?.executorBindingAuthoritative ?? true,
+	);
+	const filesAvailable = $derived(
+		executorBindingAuthoritative && executors.filesAvailable(executorId),
+	);
+	const projectBasePath = $derived(
+		executorBindingAuthoritative ? (executors.get(executorId)?.projectBasePath ?? '') : '',
+	);
 	const chatProjectPath = $derived.by(() => {
 		if (!filesAvailable) return null;
 		if (message.type === 'command-output') return message.context?.projectPath ?? null;
@@ -252,6 +259,7 @@
 		get sourceChatId() { return activeChatContext?.chatId; },
 		get executorId() { return executorId; },
 		get projectPath() { return chatProjectPath; },
+		get executorBindingAuthoritative() { return executorBindingAuthoritative; },
 	});
 
 	let localThinkingOpen = $state(true);

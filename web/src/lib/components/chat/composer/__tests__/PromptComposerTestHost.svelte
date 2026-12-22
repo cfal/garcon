@@ -76,6 +76,7 @@
 		executors?: readonly ExecutorSnapshot[];
 		catalog?: ModelCatalogStore;
 		selectedChatId?: string;
+		currentSelectionMissing?: boolean;
 		projectPath?: string;
 		executionProjectPath?: string;
 		selectedAgentId?: SessionAgentId;
@@ -123,6 +124,7 @@
 		executors: executorSnapshots,
 		catalog,
 		selectedChatId = 'chat-1',
+		currentSelectionMissing = false,
 		projectPath = '/workspace/project',
 		executionProjectPath,
 		selectedAgentId = 'claude',
@@ -370,10 +372,10 @@
 		},
 		isDraft: () => selectedStatus === 'draft',
 		get selectedChat() {
-			return selectedChat;
+			return currentSelectionMissing ? null : selectedChat;
 		},
 		get byId() {
-			return { [selectedChatId]: selectedChat };
+			return currentSelectionMissing ? {} : { [selectedChatId]: selectedChat };
 		},
 		startupByChatId: {},
 	} as never);

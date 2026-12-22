@@ -83,7 +83,7 @@
 	);
 	const activeChat = $derived(
 		activeSurface?.type === 'chat' && activeSurface.chatId
-			? (sessions.byId[activeSurface.chatId] ?? null)
+			? sessions.chatForPresentation(activeSurface.chatId)
 			: null,
 	);
 	const activePanel = $derived(

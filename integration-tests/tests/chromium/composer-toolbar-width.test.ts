@@ -77,7 +77,8 @@ test('the live composer follows tile width and local group order without changin
     const modelPicker = page.locator('[data-slot="popover-content"]');
     await model.click();
     await expect(modelPicker.getByRole('textbox')).toBeFocused();
-    await editor.click({ position: { x: 10, y: 8 } });
+    const editorWidth = (await editor.boundingBox())!.width;
+    await editor.click({ position: { x: editorWidth - 10, y: 8 } });
     await expect(modelPicker).toHaveCount(0);
     await expect(editor).toBeFocused();
     await page.setViewportSize({ width: 1440, height: 900 });

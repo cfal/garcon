@@ -284,8 +284,11 @@
 			return;
 		}
 		if (nextSettings === observedSettings) return;
+		const versionChanged = nextSettings?.version !== observedSettings?.version;
 		observedSettings = nextSettings;
-		if (form.executorId === 'local') form.scriptPermissions.invalidateLimits();
+		if (versionChanged && form.executorId === 'local') {
+			form.scriptPermissions.invalidateLimits();
+		}
 	});
 
 	$effect(() => {

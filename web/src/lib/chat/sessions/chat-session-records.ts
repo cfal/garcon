@@ -100,6 +100,19 @@ export function toDraftRecord(
 	};
 }
 
+export function groupChatChildrenByParent(
+	chats: readonly ChatSessionRecord[],
+): ReadonlyMap<string, readonly ChatSessionRecord[]> {
+	const groups = new Map<string, ChatSessionRecord[]>();
+	for (const chat of chats) {
+		if (!chat.parentChatId) continue;
+		const siblings = groups.get(chat.parentChatId);
+		if (siblings) siblings.push(chat);
+		else groups.set(chat.parentChatId, [chat]);
+	}
+	return groups;
+}
+
 function arraysEqual(a: string[], b: string[]): boolean {
 	if (a.length !== b.length) return false;
 	for (let i = 0; i < a.length; i++) {

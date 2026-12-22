@@ -22,6 +22,7 @@ interface ChatListFetchCoordinatorOptions {
 	onLoadingIntent(): void;
 	onRetire(): void;
 	onClearList(): void;
+	onReplaceController(): void;
 	execute(showLoading: boolean, generation: number): Promise<ChatListFetchOutcome>;
 }
 
@@ -133,7 +134,7 @@ export class ChatListFetchCoordinator {
 		this.#controllerId = serverInstanceId;
 		if (!replacing) return;
 		this.#retire();
-		this.options.onClearList();
+		this.options.onReplaceController();
 	}
 
 	refresh(showLoading: boolean): Promise<boolean> {

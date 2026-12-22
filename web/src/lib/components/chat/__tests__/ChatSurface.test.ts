@@ -1,6 +1,7 @@
 import { cleanup, fireEvent, render, screen } from '@testing-library/svelte';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
 import * as m from '$lib/paraglide/messages.js';
 import ChatSurface from '../ChatSurface.svelte';
 import type { WorkspaceCoordinator } from '$lib/workspace/workspace-coordinator.svelte';
@@ -18,10 +19,23 @@ const { sessions, executors, workspace } = vi.hoisted(() => ({
 	>,
 	sessions: {
 		selectedChat: null as ChatSessionRecord | null,
+		get selectedChatId() {
+			return this.selectedChat?.id ?? null;
+		},
+		chatForPresentation(chatId: string) {
+			return this.selectedChat?.id === chatId ? this.selectedChat : null;
+		},
 		isLoadingChats: false,
 		setSelectedChatId: vi.fn(),
 		isArchiveMutationPending: vi.fn(() => false),
-	},
+	} satisfies Pick<ChatSessionsStore,
+		| 'selectedChat'
+		| 'selectedChatId'
+		| 'chatForPresentation'
+		| 'isLoadingChats'
+		| 'setSelectedChatId'
+		| 'isArchiveMutationPending'
+	>,
 }));
 
 vi.mock('$lib/context', () => ({

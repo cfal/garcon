@@ -6,7 +6,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ActiveTranscriptState } from '$lib/chat/transcript/active-transcript-state.svelte.js';
 import { ChatTranscriptCache } from '$lib/chat/transcript/chat-transcript-cache.svelte.js';
 import { ConversationLifecycleState } from '$lib/chat/conversation/conversation-lifecycle-state.svelte.js';
-import { AsyncQuestionController } from '$lib/chat/conversation/async-question-controller.svelte.js';
+import { AsyncQuestionController, asyncQuestionDraftKey } from '$lib/chat/conversation/async-question-controller.svelte.js';
+import type { AsyncQuestionPanelPort } from '$lib/chat/conversation/async-question-context.js';
 import { ConversationScrollController } from '$lib/chat/transcript/conversation-scroll-controller.svelte.js';
 import type {
 	ConversationPanelPresentationPort,
@@ -14,6 +15,7 @@ import type {
 } from '$lib/chat/conversation/conversation-panel-registry.svelte.js';
 import type { ConversationPanelRestoreTarget } from '$lib/chat/transcript/conversation-panel-restore-target.js';
 import type { ConversationPanelActions } from '../conversation-panel-actions.js';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types.js';
 import type { ChatQueueState, PendingPermissionRequest } from '$lib/types/chat.js';
 import type { GitQuickSummaryReady } from '$lib/api/git.js';
@@ -28,18 +30,22 @@ import {
 	UserMessage,
 } from '$shared/chat-types';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
-import { localExecutor } from '$lib/executors/__tests__/fixtures.js';
+import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures.js';
 import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 import { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-store.svelte';
 import { COMPOSER_STATUS_BAR_DEFAULTS } from '$lib/chat/composer/composer-status-bar.js';
 
 let permissions: ConversationUiState;
+const sessionBindings = new ChatSessionsStore();
 const executors = new ExecutorsStore();
 const asyncQuestions = new AsyncQuestionController();
 
 vi.mock('$lib/chat/conversation/async-question-context.js', async (importOriginal) => ({
 	...await importOriginal<typeof import('$lib/chat/conversation/async-question-context.js')>(),
 	getAsyncQuestionController: () => asyncQuestions,
+	setAsyncQuestionPanel: (panel: AsyncQuestionPanelPort) => {
+		runtime.questionPanel = panel;
+	},
 }));
 
 const runtime = vi.hoisted(() => ({
@@ -55,6 +61,7 @@ const runtime = vi.hoisted(() => ({
 	pathUpdatesSupported: false,
 	queue: null as ChatQueueState | null,
 	summary: null as GitQuickSummaryReady | null,
+	questionPanel: null as AsyncQuestionPanelPort | null,
 }));
 
 vi.mock('$lib/context', () => ({
@@ -62,7 +69,12 @@ vi.mock('$lib/context', () => ({
 	getAppShell: () => ({ isMobile: false }),
 	getScheduledPrompts: () => new ScheduledPromptsStore(),
 	getChatSessions: () => ({
-		byId: runtime.child ? { [runtime.child.id]: runtime.child } : {},
+		get byId() {
+			return {
+				...sessionBindings.byId,
+				...(runtime.child ? { [runtime.child.id]: runtime.child } : {}),
+			};
+		},
 		childrenByParent: runtime.child ? new Map([[runtime.child.parentChatId, [runtime.child]]]) : new Map(),
 		isChatProcessing: () => runtime.processing,
 	}),
@@ -97,6 +109,8 @@ vi.mock('$lib/context', () => ({
 		forExecutor() {
 			return this;
 		},
+		getAgent: () => ({ executionPolicy: 'conversation' }),
+		isValidated: true,
 		supportsSteering: () => true,
 		supportsUpdateProjectPath: () => runtime.pathUpdatesSupported,
 	}),
@@ -299,12 +313,15 @@ describe('ConversationPanel', () => {
 		runtime.processing = true;
 		runtime.hiddenToolTypes = [];
 		runtime.child = null;
+		sessionBindings.byId = {};
 		runtime.reduceMotion = false;
 		Object.assign(runtime, COMPOSER_STATUS_BAR_DEFAULTS);
 		runtime.classification = 'git';
 		runtime.pathUpdatesSupported = false;
 		runtime.queue = null;
 		runtime.summary = null;
+		runtime.questionPanel = null;
+		asyncQuestions.prune(new Set());
 		executors.applySnapshot([localExecutor]);
 		vi.clearAllMocks();
 	});
@@ -521,9 +538,11 @@ describe('ConversationPanel', () => {
 		runtime.processing = false;
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: chat(),
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -551,9 +570,11 @@ describe('ConversationPanel', () => {
 			runtime.summary = gitSummary();
 			const actions = makeActions();
 			const { panel } = makePanel();
+			const currentChat = { ...chat(), id: 'background-chat', projectPath: '/project/subdirectory', status };
+			sessionBindings.byId = { [currentChat.id]: currentChat };
 			render(ConversationPanel, {
 				surfaceId: panel.surfaceId,
-				chat: { ...chat(), id: 'background-chat', projectPath: '/project/subdirectory', status },
+				chat: currentChat,
 				panel,
 				isCommandOwner: false,
 				ownsComposer: false,
@@ -570,9 +591,11 @@ describe('ConversationPanel', () => {
 		runtime.processing = false;
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
+		const currentChat = { ...chat(), status: 'running' as const };
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: { ...chat(), status: 'running' },
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -624,8 +647,62 @@ describe('ConversationPanel', () => {
 				chatId: entry.id,
 				executorId: entry.executorId ?? 'local',
 				projectPath: entry.projectPath,
+				executorBindingAuthoritative: false,
 			});
 		}
+	});
+
+	it('keeps the feed mounted and gates stale file context until the replacement binding arrives', async () => {
+		runtime.processing = false;
+		const oldExecutor = { ...remoteExecutor, id: '11111111-1111-4111-8111-111111111111' };
+		executors.applySnapshot([oldExecutor, remoteExecutor]);
+		const { panel } = makePanel();
+		const staleChat = {
+			...chat(),
+			executorId: oldExecutor.id,
+			projectPath: '/old-project',
+		};
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: staleChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const readContext = () => JSON.parse(feed.getAttribute('data-chat-context') ?? 'null');
+		expect(readContext()).toEqual({
+			chatId: staleChat.id,
+			executorId: oldExecutor.id,
+			projectPath: '/old-project',
+			executorBindingAuthoritative: false,
+		});
+		const pathButton = screen.getByRole<HTMLButtonElement>('button', {
+			name: 'Change project path: /old-project',
+		});
+		expect(pathButton.disabled).toBe(true);
+
+		sessionBindings.byId = {
+			[staleChat.id]: {
+				...staleChat,
+				executorId: remoteExecutor.id,
+				projectPath: '/new-project',
+			},
+		};
+		await rendered.rerender({ chat: { ...staleChat } });
+		await waitFor(() => expect(readContext()).toEqual({
+			chatId: staleChat.id,
+			executorId: remoteExecutor.id,
+			projectPath: '/new-project',
+			executorBindingAuthoritative: true,
+		}));
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		const currentPathButton = screen.getByRole<HTMLButtonElement>('button', {
+			name: 'Change project path: /new-project',
+		});
+		expect(currentPathButton).toBe(pathButton);
+		await waitFor(() => expect(currentPathButton.disabled).toBe(false));
 	});
 
 	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {
@@ -651,8 +728,10 @@ describe('ConversationPanel', () => {
 		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
 		const readTarget = () => JSON.parse(feed.getAttribute('data-script-policy-target') ?? 'null');
 		const initialTarget = { chatId: savedChat.id, transcriptViewId: 'view-1', agentOwnershipEpoch: 'owner-1' };
-		expect(readTarget()).toEqual(initialTarget);
+		expect(readTarget()).toBeNull();
 		expect(feed.getAttribute('data-announcements-enabled')).toBe('false');
+		sessionBindings.byId = { [savedChat.id]: savedChat };
+		await waitFor(() => expect(readTarget()).toEqual(initialTarget));
 
 		await rendered.rerender({ ...props, isCommandOwner: true });
 		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
@@ -661,11 +740,69 @@ describe('ConversationPanel', () => {
 		await rendered.rerender({ ...props, isVisible: false, isCommandOwner: true });
 		expect(readTarget()).toBeNull();
 		setView('view-2');
-		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: 'owner-2' } });
-		expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' });
+		const replacementChat = { ...savedChat, agentOwnershipEpoch: 'owner-2' };
+		sessionBindings.byId = { [savedChat.id]: replacementChat };
+		await rendered.rerender({ ...props, chat: replacementChat });
+		await waitFor(() => expect(readTarget()).toEqual({ ...initialTarget, transcriptViewId: 'view-2', agentOwnershipEpoch: 'owner-2' }));
 
-		await rendered.rerender({ ...props, chat: { ...savedChat, agentOwnershipEpoch: null } });
+		const ownerlessChat = { ...savedChat, agentOwnershipEpoch: null };
+		sessionBindings.byId = { [savedChat.id]: ownerlessChat };
+		await rendered.rerender({ ...props, chat: ownerlessChat });
 		expect(readTarget()).toBeNull();
+	});
+
+	it('withholds question replies until the current owner is authoritative without clearing drafts', async () => {
+		const { panel } = makePanel();
+		const staleChat = { ...chat(), executorId: 'local', agentOwnershipEpoch: 'old-owner' };
+		seedTranscript(panel.transcript, staleChat.id, 'view-1', [], {
+			lastOrdinal: 0,
+			pageOldestOrdinal: 0,
+			nextBeforeOrdinal: null,
+			hasMore: false,
+		});
+		executors.applySnapshot([
+			{ ...localExecutor, availability: 'offline' },
+			remoteExecutor,
+		]);
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: staleChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions: makeActions(),
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const port = runtime.questionPanel!;
+		expect(port.identity).toMatchObject({
+			expectedAgentId: '',
+			expectedAgentOwnershipEpoch: '',
+		});
+		expect(port.canReply(1)).toBe(false);
+		expect(port.canSubmit(1)).toBe(false);
+		const draftKey = asyncQuestionDraftKey(port.identity, 1, 'question-1');
+		asyncQuestions.edit(draftKey, port.identity, {
+			selectedQuestionOptions: {},
+			questionTextAnswers: { 'question-1': 'Preserve this answer' },
+		});
+
+		const replacementChat = {
+			...staleChat,
+			executorId: remoteExecutor.id,
+			agentId: 'codex' as const,
+			agentOwnershipEpoch: 'new-owner',
+		};
+		sessionBindings.byId = { [staleChat.id]: replacementChat };
+		await waitFor(() => {
+			expect(runtime.questionPanel?.identity).toMatchObject({
+				expectedAgentId: 'codex',
+				expectedAgentOwnershipEpoch: 'new-owner',
+			});
+			expect(runtime.questionPanel?.canSubmit(1)).toBe(true);
+		});
+		expect(asyncQuestions.get(draftKey)?.draft?.questionTextAnswers?.['question-1'])
+			.toBe('Preserve this answer');
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
 	});
 
 	it('leaves remount scroll restoration to the panel registry', async () => {
@@ -849,9 +986,11 @@ describe('ConversationPanel', () => {
 		runtime.summary = gitSummary();
 		const { panel } = makePanel();
 		const actions = makeActions();
+		const currentChat = chat();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
 		render(ConversationPanel, {
 			surfaceId: panel.surfaceId,
-			chat: chat(),
+			chat: currentChat,
 			panel,
 			isCommandOwner: true,
 			ownsComposer: true,
@@ -887,6 +1026,7 @@ describe('ConversationPanel', () => {
 				composerNotice,
 				composerInsetPx: 96,
 			};
+			sessionBindings.byId = { [props.chat.id]: props.chat };
 			const rendered = render(ConversationPanel, props);
 			const notice = rendered.container.querySelector('[data-conversation-panel-notice]')!;
 			const dock = rendered.container.querySelector('[data-conversation-panel-status-dock]')!;

@@ -78,12 +78,15 @@
 
 	let activeActions = $state.raw<ConversationPanelActions | null>(null);
 	const selectedChat = $derived(sessions.selectedChat);
+	const presentationChat = $derived(
+		sessions.selectedChatId ? sessions.chatForPresentation(sessions.selectedChatId) : null,
+	);
 	const modelCatalog = $derived(rootModelCatalog.forExecutor(selectedChat?.executorId));
 	const gitAvailable = $derived(executors.gitAvailable(selectedChat?.executorId));
 	const mobileToolbarChat = $derived(isVisible ? selectedChat : null);
 	const hasUsableChatContext = $derived(Boolean(selectedChat));
 	const chatSurfacePresentation = $derived(
-		resolveChatSurfacePresentation(selectedChat, sessions.isLoadingChats),
+		resolveChatSurfacePresentation(presentationChat, sessions.isLoadingChats),
 	);
 	const canRenderConversation = $derived(chatSurfacePresentation === 'conversation');
 	const conversationWorkspacePresented = $derived(isVisible && canRenderConversation);
