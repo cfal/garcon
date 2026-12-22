@@ -197,6 +197,14 @@ for (const { suffix, nextSuffix, expectsCompaction } of [
         expect(fixture.executionLogs.filter(line => line.includes('Spawning Claude CLI'))).toHaveLength(1);
         const boundaries = (await probe.readContextObservations()).filter(entry => entry.type === 'compact-boundary');
         expect(boundaries).toHaveLength(expectsCompaction ? 1 : 0);
+        const liveMessages = fixture.client.eventsSince(cursor).flatMap(event =>
+          event.type === 'chat-messages' && event.chatId === chatId ? event.messages : []);
+        const compactions = messagesOfType(liveMessages, 'compaction');
+        expect(compactions).toHaveLength(boundaries.length);
+        if (expectsCompaction) {
+          expect(compactions[0]?.trigger).toBe('auto');
+          expect(compactions[0]?.summary).toContain(summary);
+        }
         expect(await Bun.file(join(fixture.executionDirs.home, '.claude', 'settings.json')).exists()).toBe(false);
         environment.model.assertSettled();
       }, {
