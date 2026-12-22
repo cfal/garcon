@@ -686,14 +686,18 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 	});
 
 	it('reconciles a retained list after disconnect before applying first-connection deduplication', async () => {
+		const quietRead = deferred<ChatListResponse>();
 		const listChats = vi
 			.fn()
 			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-a')] }))
 			.mockResolvedValueOnce(
 				chatListResponse({ sessions: [chat('chat-a'), chat('chat-background')] }),
-			);
+			)
+			.mockReturnValueOnce(quietRead.promise)
+			.mockResolvedValueOnce(chatListResponse({ sessions: [chat('chat-b')] }));
 		const store = new ChatSessionsStore({ listChats });
 		store.setConnected(true);
+		store.confirmController('server-a');
 		await store.refreshChats();
 		await store.refreshAfterReconnect(true);
 		expect(listChats).toHaveBeenCalledOnce();
@@ -704,8 +708,17 @@ describe('ChatSessionsStore combined list lifecycle', () => {
 
 		expect(listChats).toHaveBeenCalledTimes(2);
 		expect(store.order).toEqual(['chat-a', 'chat-background']);
+
+		const quiet = store.quietRefreshChats();
+		store.confirmController('server-b');
+		const recovering = store.refreshAfterReconnect(true);
+		quietRead.resolve(chatListResponse({ sessions: [chat('chat-stale')] }));
+		await Promise.all([quiet, recovering]);
+
+		expect(listChats).toHaveBeenCalledTimes(4);
+		expect(store.order).toEqual(['chat-b']);
 		await store.refreshAfterReconnect(true);
-		expect(listChats).toHaveBeenCalledTimes(2);
+		expect(listChats).toHaveBeenCalledTimes(4);
 	});
 
 	it('does not duplicate an active first-connect retry recovery', async () => {

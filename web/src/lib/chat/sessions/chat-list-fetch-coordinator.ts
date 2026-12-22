@@ -125,7 +125,6 @@ export class ChatListFetchCoordinator {
 		}
 		this.#connected = connected;
 		if (connected) return;
-		this.#lastRefreshHadSocketCoverage = false;
 		this.#retire();
 	}
 
@@ -181,6 +180,7 @@ export class ChatListFetchCoordinator {
 	}
 
 	#retire(): void {
+		this.#lastRefreshHadSocketCoverage = false;
 		this.#authorityEpoch += 1;
 		this.abandon();
 		this.options.onRetire();
