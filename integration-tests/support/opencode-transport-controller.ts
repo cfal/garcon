@@ -239,6 +239,19 @@ export class OpenCodeTransportController {
     );
   }
 
+  async waitForRequests(method: string, path: string, minCount: number): Promise<OpenCodeRequestObservation[]> {
+    return this.#waitForObservation(
+      (observations) => {
+        const matching = observations.requests.filter(
+          (request) => request.method === method && request.path === path,
+        );
+        return matching.length >= minCount ? matching : null;
+      },
+      `fewer than ${minCount} ${method} requests to ${path} were observed`,
+      DEFAULT_TIMEOUT_MS,
+    );
+  }
+
   async connections(): Promise<GlobalConnectionObservation[]> {
     return (await this.#observations())?.connections ?? [];
   }

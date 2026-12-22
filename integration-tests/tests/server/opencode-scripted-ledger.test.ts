@@ -255,7 +255,7 @@ describe.skipIf(process.platform !== 'linux')('OpenCode scripted ledger', () => 
       const resumeCursor = fixture.client.markEvents();
       const second = await fixture.client.runChat(resume);
       await waitForVisibleResponse({ fixture, chatId, turnId: second.turnId, marker: resumedReply, afterIndex: resumeCursor });
-      const dispatches = (await transport.requests()).filter(({ method, path }) => method === 'POST' && path === messagePath);
+      const dispatches = await transport.waitForRequests('POST', messagePath, 2);
       expect(dispatches).toHaveLength(2);
       assertCommittedInput(dispatches[1]!, resume.clientMessageId, resumed, false);
       const settled = probeTranscriptLedger(ledger);
