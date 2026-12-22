@@ -24,6 +24,8 @@ const boot = vi.hoisted(() => ({
 	harness: null as unknown as WorkflowHarness,
 	fileImagesSetOwner: vi.fn(),
 	modelCatalogSetOwner: vi.fn(),
+	chatSessionsSetOwner: vi.fn(),
+	chatSessionsQuietRefresh: vi.fn(async () => undefined),
 	setFileImages: vi.fn(),
 }));
 
@@ -114,7 +116,9 @@ vi.mock('$lib/chat/sessions/chat-sessions.svelte.js', () => ({
 		selectedChatId: null,
 		byId: {},
 		isChatProcessing: vi.fn(() => false),
-		quietRefreshChats: vi.fn(async () => undefined),
+		setOwner: boot.chatSessionsSetOwner,
+		setConnected: vi.fn(),
+		quietRefreshChats: boot.chatSessionsQuietRefresh,
 	}),
 }));
 vi.mock('$lib/stores/app-shell.svelte.js', () => ({
@@ -380,6 +384,8 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 		boot.localSettings = localSettings;
 		boot.fileImagesSetOwner.mockClear();
 		boot.modelCatalogSetOwner.mockClear();
+		boot.chatSessionsSetOwner.mockClear();
+		boot.chatSessionsQuietRefresh.mockClear();
 		boot.setFileImages.mockClear();
 	});
 
@@ -394,6 +400,11 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 			const { workspace, drafts } = boot.harness;
 			expect(workspace.ownerReady).toBe(true);
 			const initialEpoch = workspace.ownerEpoch;
+			expect(boot.chatSessionsSetOwner).toHaveBeenLastCalledWith(AUTH_KEY, {
+				active: true,
+				verifiedLogout: false,
+			});
+			expect(boot.chatSessionsQuietRefresh).not.toHaveBeenCalled();
 			const draft = workspace.createDraft();
 			expect(drafts.has(draft.id)).toBe(true);
 
@@ -402,6 +413,10 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 			expect(boot.auth.isAuthenticated).toBe(false);
 			expect(boot.auth.presentationOwner).toEqual({ mode: 'authenticated', key: 'user-a' });
 			expect(workspace.ownerReady).toBe(false);
+			expect(boot.chatSessionsSetOwner).toHaveBeenLastCalledWith(AUTH_KEY, {
+				active: false,
+				verifiedLogout: false,
+			});
 			expect(workspace.ownerEpoch).toBe(initialEpoch + 1);
 			expect(workspace.draft(draft.id)).toBe(draft);
 			expect(drafts.has(draft.id)).toBe(true);
@@ -413,6 +428,10 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 			flushSync();
 			expect(boot.auth.isAuthenticated).toBe(true);
 			expect(workspace.ownerReady).toBe(true);
+			expect(boot.chatSessionsSetOwner).toHaveBeenLastCalledWith(AUTH_KEY, {
+				active: true,
+				verifiedLogout: false,
+			});
 			expect(workspace.ownerEpoch).toBe(initialEpoch + 2);
 			expect(workspace.draft(draft.id)).toBe(draft);
 			expect(drafts.has(draft.id)).toBe(true);
@@ -434,6 +453,10 @@ describe('WorkspaceBoot workflow owner wiring', () => {
 		flushSync();
 
 		expect(workspace.ownerReady).toBe(false);
+		expect(boot.chatSessionsSetOwner).toHaveBeenLastCalledWith(null, {
+			active: false,
+			verifiedLogout: true,
+		});
 		expect(workspace.draft(draft.id)).toBeNull();
 		expect(drafts.size).toBe(0);
 	});

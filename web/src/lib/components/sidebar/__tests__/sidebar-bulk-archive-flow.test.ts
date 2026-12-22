@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chatsApi from '$lib/api/chats';
 import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte';
-import type { ChatListEntry } from '$shared/chat-list';
+import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
 import SidebarHost from './SidebarHost.svelte';
 import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte';
 
@@ -43,6 +43,16 @@ function makeServerChat(
 	};
 }
 
+function makeRoster(entries: ChatListEntry[], lastSelectedChatId: string | null): ChatListResponse {
+	return {
+		sessions: entries,
+		total: entries.length,
+		lastSelectedChatId,
+		workflowRuns: [],
+		sidebarOrder: entries.map((entry) => entry.id),
+	};
+}
+
 function deferred<T>() {
 	let resolve!: (value: T) => void;
 	const promise = new Promise<T>((resolvePromise) => {
@@ -71,7 +81,7 @@ describe('sidebar bulk archive flow', () => {
 		];
 		const chatSessions = new ChatSessionsStore({
 			setChatArchived: chatsApi.setChatArchived,
-			listChats: async () => ({ sessions: entries, total: 2, lastSelectedChatId: 'parent' }),
+			listChats: async () => makeRoster(entries, 'parent'),
 		});
 		await chatSessions.refreshChats();
 		vi.mocked(chatsApi.setChatArchived).mockResolvedValue({
@@ -117,16 +127,17 @@ describe('sidebar bulk archive flow', () => {
 	it('moves selected chats ahead of archived rows before the requests complete', async () => {
 		const archive = deferred<Awaited<ReturnType<typeof chatsApi.setChatArchived>>>();
 		vi.mocked(chatsApi.setChatArchived).mockReturnValueOnce(archive.promise);
-		const listChats = vi.fn(async () => ({
-			sessions: [
-				makeServerChat('recent-order-neighbor', false, '2026-01-01T00:00:00.000Z'),
-				makeServerChat('selected', true, '2026-02-01T00:00:00.000Z'),
-				makeServerChat('manual-order-neighbor', false, '2026-03-01T00:00:00.000Z'),
-				makeServerChat('archived', true, '2026-03-01T00:00:00.000Z'),
-			],
-			total: 4,
-			lastSelectedChatId: 'recent-order-neighbor',
-		}));
+		const listChats = vi.fn(async () =>
+			makeRoster(
+				[
+					makeServerChat('recent-order-neighbor', false, '2026-01-01T00:00:00.000Z'),
+					makeServerChat('selected', true, '2026-02-01T00:00:00.000Z'),
+					makeServerChat('manual-order-neighbor', false, '2026-03-01T00:00:00.000Z'),
+					makeServerChat('archived', true, '2026-03-01T00:00:00.000Z'),
+				],
+				'recent-order-neighbor',
+			),
+		);
 		const chatSessions = new ChatSessionsStore({
 			setChatArchived: chatsApi.setChatArchived,
 			listChats,
@@ -137,11 +148,7 @@ describe('sidebar bulk archive flow', () => {
 			makeServerChat('recent-order-neighbor', false, '2026-01-01T00:00:00.000Z'),
 			makeServerChat('archived', true, '2026-03-01T00:00:00.000Z'),
 		];
-		listChats.mockResolvedValueOnce({
-			sessions: initialEntries,
-			total: initialEntries.length,
-			lastSelectedChatId: 'selected',
-		});
+		listChats.mockResolvedValueOnce(makeRoster(initialEntries, 'selected'));
 		await chatSessions.refreshChats();
 		listChats.mockClear();
 		const onChatSelect = vi.fn();

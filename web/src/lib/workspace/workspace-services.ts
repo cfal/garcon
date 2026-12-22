@@ -555,16 +555,27 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		onTerminalLauncherDismissed: deps.onTerminalLauncherDismissed,
 		getRouteIdentity: deps.getRouteIdentity,
 	});
-	workflows.sidebar.bindRunSurfaces({
-		openRunIds: () =>
-			Object.values(layout.snapshot.surfaces).flatMap((surface) =>
-				surface.type === 'workflow-run' ? [surface.runId] : [],
-			),
-		closeRun: (runId) => {
-			void coordinator.closeSurface(workflowRunSurface(runId).id).catch((error) => {
-				deps.notifications.error(error instanceof Error ? error.message : String(error));
-			});
-		},
+	let runSurfacesAtFetchStart: { generation: number; runIds: readonly string[] } | null = null;
+	const openRunIds = () =>
+		Object.values(layout.snapshot.surfaces).flatMap((surface) =>
+			surface.type === 'workflow-run' ? [surface.runId] : [],
+		);
+	const closeRun = (runId: string) => {
+		void coordinator.closeSurface(workflowRunSurface(runId).id).catch((error) => {
+			deps.notifications.error(error instanceof Error ? error.message : String(error));
+		});
+	};
+	const stopRunSurfaceFetchStart = deps.chatSessions.onChatListFetchStart((generation) => {
+		runSurfacesAtFetchStart = { generation, runIds: openRunIds() };
+	});
+	const stopRunSurfaceRefresh = deps.chatSessions.onChatListRefresh((generation) => {
+		if (runSurfacesAtFetchStart?.generation !== generation) return;
+		const openAtStart = runSurfacesAtFetchStart.runIds;
+		runSurfacesAtFetchStart = null;
+		const currentRunIds = new Set(deps.chatSessions.workflowRuns.map((run) => run.runId));
+		for (const runId of openAtStart) {
+			if (!currentRunIds.has(runId)) closeRun(runId);
+		}
 	});
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);
 	placement = coordinator;
@@ -632,6 +643,8 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		commands,
 		destroy() {
 			linkGeneration++;
+			stopRunSurfaceFetchStart();
+			stopRunSurfaceRefresh();
 			stopGitExecutorBinding();
 			windowDnd.endDrag();
 			unregisterWorkspaceInteraction();

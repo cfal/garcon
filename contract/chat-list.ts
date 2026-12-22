@@ -8,6 +8,8 @@ import { parseChatId } from './chat-id.js';
 import { isRecord } from './json.js';
 import { isExecutorId } from './executors.js';
 import { isChatActivityStatus, type ChatActivityStatus } from './chat-activity.js';
+import type { WorkflowSidebarRun } from './workflow-types.js';
+import { parseWorkflowSidebarRun } from './workflow-sidebar-run.js';
 
 export interface ChatListEntry {
   id: string;
@@ -56,10 +58,20 @@ const CHAT_ORDER_GROUPS: readonly ChatOrderGroup[] = [
   'archived',
 ];
 
+const CHAT_LIST_RESPONSE_KEYS: readonly string[] = [
+  'sessions',
+  'total',
+  'lastSelectedChatId',
+  'workflowRuns',
+  'sidebarOrder',
+];
+
 export interface ChatListResponse {
   sessions: ChatListEntry[];
   total: number;
   lastSelectedChatId: string | null;
+  workflowRuns: WorkflowSidebarRun[];
+  sidebarOrder: string[];
 }
 
 export class ChatListContractError extends Error {
@@ -71,18 +83,67 @@ export class ChatListContractError extends Error {
 
 export function parseChatListResponse(value: unknown): ChatListResponse {
   if (!isRecord(value) || !Array.isArray(value.sessions)) fail('sessions');
+  const unknown = Object.keys(value).find((key) => !CHAT_LIST_RESPONSE_KEYS.includes(key));
+  if (unknown !== undefined) fail(unknown);
   const total = requireNonNegativeInteger(value.total, 'total');
-  const sessions = value.sessions.map((entry, index) => parseChatListEntry(entry, index));
+  const roster = new Set<string>();
+  const sessions = parseSessions(value.sessions, roster);
   if (total !== sessions.length) fail('total does not match sessions');
   const lastSelectedChatId = value.lastSelectedChatId;
   if (lastSelectedChatId !== null && !validChatId(lastSelectedChatId)) {
     fail('lastSelectedChatId');
   }
+  const workflowRuns = parseWorkflowRuns(value.workflowRuns, roster);
   return {
     sessions,
     total,
     lastSelectedChatId,
+    workflowRuns,
+    sidebarOrder: parseSidebarOrder(value.sidebarOrder, sessions, roster),
   };
+}
+
+function parseSessions(value: unknown[], roster: Set<string>): ChatListEntry[] {
+  return value.map((entry, index) => {
+    const session = parseChatListEntry(entry, index);
+    if (roster.has(session.id)) fail(`sessions[${index}].id`);
+    roster.add(session.id);
+    return session;
+  });
+}
+
+function parseWorkflowRuns(value: unknown, roster: Set<string>): WorkflowSidebarRun[] {
+  if (!Array.isArray(value)) fail('workflowRuns');
+  return value.map((entry, index) => {
+    const field = `workflowRuns[${index}]`;
+    const run = parseWorkflowSidebarRun(entry, field, fail);
+    if (roster.has(run.runId)) fail(`${field}.runId`);
+    roster.add(run.runId);
+    return run;
+  });
+}
+
+function parseSidebarOrder(
+  value: unknown,
+  sessions: ChatListEntry[],
+  roster: Set<string>,
+): string[] {
+  if (!Array.isArray(value)) fail('sidebarOrder');
+  const order: string[] = [];
+  let nextChat = 0;
+  value.forEach((id, index) => {
+    if (typeof id !== 'string') fail(`sidebarOrder[${index}]`);
+    if (!roster.delete(id)) {
+      fail(order.includes(id)
+        ? 'sidebarOrder contains a duplicate ID'
+        : 'sidebarOrder names an ID that is neither a session nor a workflow run');
+    }
+    if (sessions[nextChat]?.id === id) nextChat += 1;
+    order.push(id);
+  });
+  if (roster.size !== 0) fail('sidebarOrder is missing a session or workflow run');
+  if (nextChat !== sessions.length) fail('sidebarOrder does not preserve the session order');
+  return order;
 }
 
 function parseChatListEntry(value: unknown, index: number): ChatListEntry {

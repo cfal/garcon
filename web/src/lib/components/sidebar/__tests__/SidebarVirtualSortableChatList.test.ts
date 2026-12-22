@@ -203,16 +203,12 @@ function makeWorkflowControls(
 ): SidebarWorkflowControls {
 	const noop = () => {};
 	return {
-		loading: false,
-		failed: false,
-		ownershipPending: false,
-		stale: false,
-		hasSnapshot: false,
+		runs: [],
 		toggle: noop,
 		openRun: noop,
 		openChat: noop,
 		chatTitle: () => '',
-		retry: noop,
+		refresh: noop,
 		...overrides,
 	};
 }

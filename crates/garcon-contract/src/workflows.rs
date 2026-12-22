@@ -26,8 +26,8 @@ pub use records::{
     WorkflowTurnStatus,
 };
 pub use sidebar::{
-    SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarOrders, WorkflowSidebarResponse,
-    WorkflowSidebarRun,
+    SidebarAttemptLink, WorkflowSidebarAttention, WorkflowSidebarRun,
+    validate_workflow_sidebar_runs,
 };
 
 pub type WorkflowData = BTreeMap<String, Value>;

@@ -36,7 +36,13 @@ function runningEntry(id: string): ChatListEntry {
 }
 
 function response(...sessions: ChatListEntry[]): ChatListResponse {
-	return { sessions, total: sessions.length, lastSelectedChatId: null };
+	return {
+		sessions,
+		total: sessions.length,
+		lastSelectedChatId: null,
+		workflowRuns: [],
+		sidebarOrder: sessions.map((session) => session.id),
+	};
 }
 
 function deferredList() {

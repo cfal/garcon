@@ -363,6 +363,7 @@ pub(super) fn compose_features<'r>(
             search_settings: chats.search_settings(),
             telegram_transport: inputs.telegram_transport,
         })?);
+    chats.bind_workflow_summaries(inputs.workflow_journal.sidebar_reader(chats))?;
     let workflows = slots
         .workflows
         .insert(WorkflowFeatures::compose(WorkflowDeps {

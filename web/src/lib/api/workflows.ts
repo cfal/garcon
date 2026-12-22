@@ -11,7 +11,6 @@ import type {
 	WorkflowDeleteRunRequest,
 	WorkflowDeleteDefinitionRequest,
 	WorkflowRunCommand,
-	WorkflowSidebarResponse,
 	WorkflowSimulateRequest,
 	WorkflowStartRequest,
 	WorkflowValidateRequest,
@@ -20,7 +19,6 @@ import { WORKFLOW_CAPTURE_PATH, type WorkflowCaptureRequest } from '$shared/work
 import { liveWorkflowChatId } from '$lib/workflows/trace/workflow-live-chat-id.js';
 import { apiGet, apiPost } from './client.js';
 import {
-	WorkflowDecodeError,
 	decodeBundleResponse,
 	decodeCaptureResponse,
 	decodeDefinition,
@@ -29,7 +27,6 @@ import {
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
 } from './workflow-decoders.js';
@@ -122,20 +119,6 @@ export async function getWorkflowRun(runId: string, cursor?: string, signal?: Ab
 	return decodeRunDetail(
 		await apiGet<unknown>(`${endpoint}/runs/detail${query({ runId, cursor })}`, { signal }),
 	);
-}
-
-export async function getWorkflowSidebar(
-	signal: AbortSignal,
-	offset = 0,
-): Promise<WorkflowSidebarResponse> {
-	const suffix = query({ offset: offset === 0 ? undefined : String(offset) });
-	const response = decodeSidebarResponse(
-		await apiGet<unknown>(`${endpoint}/runs/sidebar${suffix}`, { signal }),
-	);
-	if ((offset === 0) !== (response.runIds !== undefined)) {
-		throw new WorkflowDecodeError('sidebar.runIds');
-	}
-	return response;
 }
 
 export async function previewWorkflowBudget(

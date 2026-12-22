@@ -677,7 +677,7 @@ describe('WorkflowLibrary navigation', () => {
 		const definitionLists = definitionApi.list.mock.calls.length;
 		const saveEpoch = workspace.saveEpoch;
 
-		workspace.invalidate(3);
+		workspace.invalidate();
 		await waitFor(() => expect(screen.getByText("Couldn't check the latest save")).toBeTruthy());
 		expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy();
 		expect(definitionApi.detail).toHaveBeenCalledTimes(detailCalls);

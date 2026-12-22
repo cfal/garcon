@@ -51,7 +51,6 @@ const api = vi.hoisted(() => ({
 vi.mock('$lib/api/workflows.js', () => ({
 	listWorkflowRuns: api.listWorkflowRuns,
 	listWorkflowDefinitions: async () => ({ definitions: [] }),
-	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	getWorkflowDefinition: async (id: string, cursor: string | undefined, signal: AbortSignal) => {
 		api.detailCalls.push({ id, cursor });
 		if (api.detailGate) await api.detailGate;

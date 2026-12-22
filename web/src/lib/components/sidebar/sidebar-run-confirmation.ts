@@ -1,13 +1,19 @@
 import { createContext } from 'svelte';
 import type { WorkflowRunCommand, WorkflowSidebarRun } from '$shared/workflow-types';
 
-type Action = 'archive' | 'stop' | 'delete' | 'branch';
-export interface Confirmation {
-	action: Action;
+export type RunAction = 'archive' | 'stop' | 'delete' | 'branch';
+export interface RunActionConfirmation {
+	action: RunAction;
 	command: WorkflowRunCommand;
 	runName: string;
 	chats: ReadonlyMap<string, string>;
 }
+export interface RunDetailsRequest {
+	action: 'details';
+	runId: string;
+	returnFocusTo: HTMLElement | null;
+}
+export type Confirmation = RunActionConfirmation | RunDetailsRequest;
 
 export const [getRunConfirmation, setRunConfirmation] =
 	createContext<(request: Confirmation) => void>();

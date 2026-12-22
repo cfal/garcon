@@ -76,7 +76,6 @@ import {
 } from './workflow-decode-fields.js';
 
 export { WorkflowDecodeError } from './workflow-decode-error.js';
-export { decodeSidebarResponse } from './workflow-sidebar-decoder.js';
 
 const scalarType = oneOf(['text', 'number', 'boolean', 'json', 'model', 'project'] as const);
 const fieldType: Decoder<WorkflowFieldType> = (value, path) => {

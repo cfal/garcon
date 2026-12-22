@@ -63,17 +63,7 @@ export function projectionInput(
 }
 
 export function sortableRun(run: WorkflowSidebarRun) {
-	const { allChats } = sidebarEntries(
-		[],
-		{
-			runs: [run],
-			runIds: [run.runId],
-			hasMoreTerminal: false,
-			orders: { normal: [run.runId], pinned: [], archived: [] },
-			revision: 1,
-		},
-		'',
-	);
+	const { allChats } = sidebarEntries([], [run], [run.runId], '');
 	const [row] = buildSidebarRowModel(projectionInput(allChats)).rows;
 	if (row.type !== 'chat') throw new Error('Expected sortable row');
 	return row;

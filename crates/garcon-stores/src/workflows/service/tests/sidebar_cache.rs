@@ -218,7 +218,7 @@ async fn confirm(harness: &Harness, run_id: &str, operation: &str, attempt: u32,
 async fn sidebar(harness: &Harness) -> SidebarSnapshot {
     harness
         .journal
-        .sidebar_history_page(&CancellationToken::new(), 0)
+        .sidebar_summaries(&CancellationToken::new())
         .await
         .unwrap()
 }
@@ -563,7 +563,7 @@ fn sidebar_cache_survives_noop_rollback_and_cancelled_reads() {
         assert_eq!(
             harness
                 .journal
-                .sidebar_history_page(&cancelled, 0)
+                .sidebar_summaries(&cancelled)
                 .await
                 .unwrap_err()
                 .kind,
@@ -941,7 +941,7 @@ fn per_run_storage_survives_restart_and_retains_receipts_after_deletion() {
             id
         );
         let archived = journal
-            .sidebar_history_page(&CancellationToken::new(), 0)
+            .sidebar_summaries(&CancellationToken::new())
             .await
             .unwrap();
         assert!(find(&archived, id).is_archived);

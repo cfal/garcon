@@ -394,7 +394,9 @@
           "value": {
             "lastSelectedChatId": null,
             "sessions": [],
-            "total": 0
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -2360,7 +2362,7 @@
           "kind": "empty"
         },
         "headers": {
-          "content-length": "51",
+          "content-length": "87",
           "content-type": "application/json;charset=utf-8"
         },
         "request": {
@@ -2400,7 +2402,9 @@
           "value": {
             "lastSelectedChatId": null,
             "sessions": [],
-            "total": 0
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -2465,7 +2469,9 @@
           "value": {
             "lastSelectedChatId": null,
             "sessions": [],
-            "total": 0
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {

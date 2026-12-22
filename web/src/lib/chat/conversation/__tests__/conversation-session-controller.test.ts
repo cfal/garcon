@@ -2448,7 +2448,11 @@ describe('ConversationSessionController', () => {
 				ws: { isConnected: false, sendRequest: vi.fn(), addMessageConsumer },
 				panels: registry,
 				conversationUi: ui,
-				sessions: { selectedChatId: chatId, quietRefreshChats: vi.fn(async () => {}) },
+				sessions: {
+					selectedChatId: chatId,
+					refreshAfterReconnect: vi.fn(async () => undefined),
+					confirmController: vi.fn(),
+				},
 				getBackgroundCursors: () => [],
 				markBackgroundStale() {},
 			},

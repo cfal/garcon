@@ -257,7 +257,6 @@
 		data-sidebar-workflow-key={row.key}
 		data-sidebar-workflow-row="workflow-run"
 		data-sidebar-workflow-selected={row.selected ? 'true' : undefined}
-		data-sidebar-workflow-stale={controls.stale ? 'true' : undefined}
 		data-sidebar-workflow-unresolved={run.hasUnresolvedAttempts ? 'true' : 'false'}
 		data-sidebar-row-depth={row.depth}
 		tabindex="-1"
@@ -353,25 +352,10 @@
 							>{m.sidebar_workflow_item_more_steps()}</span
 						>
 					{/if}
-					{#if controls.stale}
-						<span class="shrink-0 truncate text-status-warning" data-sidebar-workflow-stale-label
-							>{m.sidebar_workflow_item_stale()}</span
-						>
-					{/if}
 				</span>
 			{:else}
 				{#if run.linksTruncated}
 					<span class="sr-only">{m.sidebar_workflow_item_more_steps()}</span>
-				{/if}
-				{#if controls.stale}
-					<span
-						class="col-start-1 inline-flex shrink-0 items-center text-status-warning"
-						title={m.sidebar_workflow_item_stale()}
-						data-sidebar-workflow-stale-label
-					>
-						<span class="sr-only">{m.sidebar_workflow_item_stale()}</span>
-						<TriangleAlert class="size-3" aria-hidden="true" />
-					</span>
 				{/if}
 			{/if}
 			{#each ownedLinkLabels as item (item.chatId)}

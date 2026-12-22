@@ -1,6 +1,12 @@
 <script lang="ts">
 	import type { SearchResultSelection } from '$lib/sidebar/search/search-result-navigation-controller.js';
-	let { onSelectResult }: { onSelectResult(selection: SearchResultSelection): void } = $props();
+	let {
+		onSelectResult,
+		onSelectRun,
+	}: {
+		onSelectResult(selection: SearchResultSelection): void;
+		onSelectRun(runId: string): void;
+	} = $props();
 </script>
 
 <button onclick={() => onSelectResult({ chatId: 'first', target: null })}
@@ -9,3 +15,4 @@
 <button onclick={() => onSelectResult({ chatId: 'second', target: null })}
 	>Second search result</button
 >
+<button onclick={() => onSelectRun('run-a')}>Workflow search result</button>

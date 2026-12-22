@@ -21,7 +21,7 @@ For code review, open Git Workbench beside the chat. Use Chat Map to trace forks
 
 Rename chats to describe their outcome. Tag related work, pin conversations you return to, and archive completed work rather than deleting useful context. Filters and saved searches make large collections manageable; manual ordering lets you position a chat at the top or bottom of its section.
 
-The sidebar lists [workflow runs](/workflows/#runs-in-the-sidebar) in the same list as chats. A run uses the same row, grouping, ordering, pins and archive as a chat, and the chats it created sit under it. Search with `workflow:` to find runs.
+The sidebar loads chats and [workflow runs](/workflows/#runs-in-the-sidebar) as one list. A run uses the same row, grouping, ordering, pins and archive as a chat, and the chats it created sit under it. [Search](/search/) opens a chat or run directly, and `workflow:` narrows the list to runs.
 
 Archive Undo restores confirmed archived chats, including the confirmed subset of a partially successful batch. Undo changes archive state, not your selection. Deletion is a separate destructive operation.
 

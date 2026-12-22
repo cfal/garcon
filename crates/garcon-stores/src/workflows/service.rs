@@ -1097,14 +1097,13 @@ impl WorkflowJournal {
         })
     }
 
-    pub async fn sidebar_history_page(
+    pub async fn sidebar_summaries(
         &self,
         signal: &CancellationToken,
-        offset: usize,
     ) -> WorkflowResult<SidebarSnapshot> {
         let worker_signal = signal.clone();
         self.read_cancellable(signal, move |db, cache| {
-            sidebar::history_page(db, &worker_signal, cache, offset)
+            sidebar::summaries(db, &worker_signal, cache)
         })
         .await
     }

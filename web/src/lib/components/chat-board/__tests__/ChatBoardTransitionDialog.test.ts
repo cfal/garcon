@@ -101,7 +101,13 @@ describe('ChatBoardTransitionDialog', () => {
 		}));
 		const sessions = new ChatSessionsStore({
 			transitionChatTags: transition,
-			listChats: async () => ({ sessions: [], lastSelectedChatId: null, total: 0 }),
+			listChats: async () => ({
+					sessions: [],
+					lastSelectedChatId: null,
+					total: 0,
+					workflowRuns: [],
+					sidebarOrder: [],
+				}),
 		});
 		sessions.byId = { 'chat-1': chat() };
 		sessions.order = ['chat-1'];
@@ -241,7 +247,13 @@ describe('ChatBoardTransitionDialog', () => {
 		}));
 		const sessions = new ChatSessionsStore({
 			transitionChatTags: transition,
-			listChats: async () => ({ sessions: [], lastSelectedChatId: null, total: 0 }),
+			listChats: async () => ({
+					sessions: [],
+					lastSelectedChatId: null,
+					total: 0,
+					workflowRuns: [],
+					sidebarOrder: [],
+				}),
 		});
 		sessions.byId = { 'chat-1': chat() };
 		sessions.order = ['chat-1'];

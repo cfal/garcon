@@ -1,10 +1,16 @@
+import type { PinnedInsertPosition } from '$shared/settings';
 import { sidebarEntries } from './sidebar-workflow-rows';
 
-export function deriveSidebarEntries(read: () => Parameters<typeof sidebarEntries>) {
+type SidebarOrderEntriesInput = [
+	...Parameters<typeof sidebarEntries>,
+	pinnedInsertPosition?: PinnedInsertPosition,
+];
+
+export function deriveSidebarEntries(read: () => SidebarOrderEntriesInput) {
 	const entries = $derived.by(() => {
-		const [chats, snapshot, query, matches, pinnedInsertPosition = 'top'] = read();
+		const [chats, runs, sidebarOrder, query, matches, pinnedInsertPosition = 'top'] = read();
 		return {
-			...sidebarEntries(chats, snapshot, query, matches, pinnedInsertPosition),
+			...sidebarEntries(chats, runs, sidebarOrder, query, matches),
 			pinnedInsertPosition,
 		};
 	});

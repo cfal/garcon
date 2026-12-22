@@ -1,12 +1,12 @@
 import { expect, test } from 'bun:test';
 import { expect as browserExpect } from 'playwright/test';
 import type {
-  Locator, Page, Request, WebSocket as BrowserWebSocket, WebSocketRoute,
+  Locator, Page, Request, Response, WebSocket as BrowserWebSocket, WebSocketRoute,
 } from 'playwright';
 import type {
-  WorkflowDefinition, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowSidebarResponse,
+  WorkflowDefinition, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse,
 } from '../../../contract/workflow-types.js';
-import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { authenticateChromiumContext, withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred } from '../../support/deferred.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
@@ -14,6 +14,8 @@ import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser
 import { singleFileWorkflowBundle, startWorkflowWithoutBypass, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const BASE = '/api/v1/workflows';
+const CHAT_LIST_PATH = '/api/v1/chats';
+const REMOVED_SIDEBAR_PATH = `${BASE}/runs/sidebar`;
 const CHATS_DIALOG = { name: 'Chats', exact: true } as const;
 
 function instantSource(name: string): string {
@@ -133,13 +135,74 @@ async function openSidebar(
   return sidebar;
 }
 
-async function applySidebarSearch(sidebar: Locator, page: Page, query: string): Promise<void> {
-  await sidebar.getByRole('button', { name: 'Search chats...', exact: true }).click();
-  const dialog = page.getByRole('dialog', { name: 'Search chats...', exact: true });
-  const input = dialog.getByRole('textbox');
+interface ListRequests {
+  readonly chatList: () => number;
+  readonly removedSidebar: () => number;
+}
+
+function isChatListRequest(request: Request): boolean {
+  return request.method() === 'GET' && new URL(request.url()).pathname === CHAT_LIST_PATH;
+}
+
+function isChatListResponse(response: Response): boolean {
+  return isChatListRequest(response.request());
+}
+
+const isChatListPath = (url: URL) => url.pathname === CHAT_LIST_PATH;
+
+function listFailure(sidebar: Locator): Locator {
+  return sidebar.locator('[data-slot="sidebar-list-status"][data-sidebar-list-status="failed"]');
+}
+
+function listRetry(sidebar: Locator): Locator {
+  return sidebar.locator('[data-sidebar-list-retry]');
+}
+
+function trackListRequests(page: Page): ListRequests {
+  let chatList = 0;
+  let removedSidebar = 0;
+  page.on('request', (request) => {
+    const pathname = new URL(request.url()).pathname;
+    if (pathname === REMOVED_SIDEBAR_PATH) removedSidebar += 1;
+    if (isChatListRequest(request)) chatList += 1;
+  });
+  return { chatList: () => chatList, removedSidebar: () => removedSidebar };
+}
+
+function searchDialog(page: Page): Locator {
+  return page.getByRole('dialog', { name: 'Search chats...', exact: true });
+}
+
+function searchResults(page: Page): Locator {
+  return searchDialog(page).locator('[data-slot="search-dialog-results"]');
+}
+
+async function expectNoApplyRow(page: Page): Promise<void> {
+  const dialog = searchDialog(page);
+  await browserExpect(dialog.locator('[data-sidebar-apply-filter]')).toHaveCount(0);
+  await browserExpect(dialog.getByRole('button', { name: /^Apply\b/ })).toHaveCount(0);
+}
+
+const activateByTouch = (control: Locator) => control.tap();
+
+async function openSearch(
+  sidebar: Locator,
+  page: Page,
+  query: string,
+  activate: (control: Locator) => Promise<void> = control => control.click(),
+): Promise<Locator> {
+  await activate(sidebar.getByRole('button', { name: 'Search chats...', exact: true }));
+  const input = searchDialog(page).getByRole('textbox');
   await input.fill(query);
+  await expectNoApplyRow(page);
+  return input;
+}
+
+async function applySidebarSearch(sidebar: Locator, page: Page, query: string): Promise<void> {
+  const input = await openSearch(sidebar, page, query);
   await input.press('Enter');
-  await browserExpect(dialog).toHaveCount(0);
+  await browserExpect(searchDialog(page)).toHaveCount(0);
+  await browserExpect(sidebar.locator('[data-slot="active-search-banner"]')).toBeVisible();
 }
 
 async function clearSidebarSearch(sidebar: Locator): Promise<void> {
@@ -341,13 +404,15 @@ async function firstFullyVisibleChatId(page: Page): Promise<string> {
   return chatId;
 }
 
-test('manual order survives chat refresh and delayed workflow history in a mixed sidebar', async () => {
+test('manual order survives chat refresh and a pending unified list refresh in a mixed sidebar', async () => {
   await withChromiumFixture('workflow-sidebar-manual-order', async ({ page, integration, assertNoBrowserErrors }, phase) => {
     await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual', sidebarNestDelegatedChats: false });
+    const requests = trackListRequests(page);
     const { client } = integration;
     const first = await seedChat(integration, 'Synthetic first chat');
     const { runId } = await launchInstantRun(integration, 'Synthetic manual ordering');
     await client.reorderChat({ chatId: first, placement: { kind: 'boundary', boundary: 'bottom' } });
+    expect((await client.listChats()).sidebarOrder).toEqual([runId, first]);
     const sidebar = await openSidebar(page, integration, `/chat/${first}`);
     const order = () => sidebar.locator('[data-sidebar-virtual-row]').evaluateAll(rows =>
       rows.map(row => row.getAttribute('data-sidebar-virtual-row')),
@@ -360,10 +425,9 @@ test('manual order survives chat refresh and delayed workflow history in a mixed
     await client.reorderChat({ chatId: first, placement: { kind: 'boundary', boundary: 'top' } });
     await browserExpect.poll(order).toEqual([first, added, runId]);
 
-    phase('keeping the dragged chat below the run while the workflow snapshot is pending');
+    phase('keeping the dragged chat below the run while the unified list refresh is pending');
     const release = new Deferred<void>();
-    const history = '**/api/v1/workflows/runs/sidebar*';
-    await page.route(history, async route => {
+    await page.route(isChatListPath, async route => {
       await release.promise;
       await route.continue();
     });
@@ -376,31 +440,29 @@ test('manual order survives chat refresh and delayed workflow history in a mixed
       await page.mouse.down();
       await page.mouse.move(box.x + box.width / 2, box.y + box.height * 0.8, { steps: 12 });
       await browserExpect(sidebar.locator('[data-sidebar-branch-drop-indicator]')).toBeVisible();
-      const [write, chats] = await Promise.all([
+      const [write, refresh] = await Promise.all([
         page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/chats/reorder'),
-        page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/v1/chats'),
-        page.waitForRequest(history),
+        page.waitForRequest(request => isChatListRequest(request)),
         page.mouse.up(),
       ]);
       expect(await write.json()).toMatchObject({ success: true, changed: true, chatId: first });
-      await chats.finished();
       await settleFrames(page);
       expect(await order()).toEqual([added, runId, first]);
-      const refreshed = page.waitForResponse(history);
-      release.resolve();
-      const response = await refreshed;
-      expect(response.ok()).toBe(true);
-      await response.finished();
+      const [reply] = await Promise.all([
+        page.waitForResponse(response => response.request() === refresh),
+        release.resolve(),
+      ]);
+      expect(reply.ok()).toBe(true);
+      await reply.finished();
       await settleFrames(page);
       expect(await order()).toEqual([added, runId, first]);
+      expect((await client.listChats()).sidebarOrder).toEqual([added, runId, first]);
     } finally {
       release.resolve();
-      await page.unroute(history);
+      await page.unroute(isChatListPath);
     }
 
     phase('applying an external pin and unpin after the drag settles');
-    const snapshot = await client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
-    expect(snapshot.orders.normal).toEqual([added, runId, first]);
     await client.togglePinned(runId);
     await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'pinned');
     await expectRunStateBadge(chatRow(sidebar, runId), 'Pinned');
@@ -408,8 +470,10 @@ test('manual order survives chat refresh and delayed workflow history in a mixed
     await client.togglePinned(runId);
     await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'normal');
     await expectRunStateBadge(chatRow(sidebar, runId), null);
-    const current = await client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
-    await browserExpect.poll(order).toEqual(current.orders.normal);
+    const current = await client.listChats();
+    await browserExpect.poll(order).toEqual(current.sidebarOrder);
+    expect(requests.chatList()).toBeGreaterThan(0);
+    expect(requests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
   });
 }, 180_000);
@@ -504,18 +568,40 @@ test('sidebar mixed chats and workflow runs filter, navigate, and keep chat oper
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${linked.chatId}$`));
     await browserExpect(page.locator('[data-composer] textarea')).toBeVisible();
 
-    phase('checking local run search and chat-only filtering');
+    phase('showing and copying run details opened from the run menu');
+    const definitionId = doneRun.published?.definitionId;
+    if (!definitionId) throw new Error('Missing published definition for the completed run');
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    await runMenu.click();
+    await page.getByRole('menuitem', { name: 'Details', exact: true }).click();
+    const details = page.locator(`[data-sidebar-run-details="${doneRun.runId}"]`);
+    await browserExpect(details).toBeVisible();
+    await browserExpect(details.getByRole('region', { name: 'Run ID', exact: true })).toHaveText(doneRun.runId);
+    await browserExpect(details.getByRole('region', { name: 'Definition ID', exact: true })).toHaveText(definitionId);
+    const runIdField = details.locator(`[data-sidebar-run-details-id="${doneRun.runId}"]`);
+    await runIdField.getByRole('button', { name: 'Copy to clipboard', exact: true }).click();
+    await browserExpect(runIdField.locator('.lucide-check')).toBeVisible();
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toBe(doneRun.runId);
+    await page.keyboard.press('Escape');
+    await browserExpect(details).toHaveCount(0);
+    await browserExpect(runMenu).toBeFocused();
+    await browserExpect(runSurface(page, `workflow-run:${doneRun.runId}`)).toHaveCount(0);
+
+    phase('checking direct run search and chat-only filtering');
     await applySidebarSearch(sidebar, page, 'workflow:"Synthetic Release Check"');
+    await browserExpect(runSurface(page, `workflow-run:${doneRun.runId}`)).toBeVisible();
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, decisionRun.runId)).toHaveCount(0);
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toHaveCount(0);
     await clearSidebarSearch(sidebar);
     await applySidebarSearch(sidebar, page, 'Synthetic Linked Chat');
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${linked.chatId}$`));
     await browserExpect(workflowRow(sidebar, linked.run.runId)).toBeVisible();
     await browserExpect(chatRow(sidebar, linked.chatId)).toBeVisible();
     await browserExpect(workflowRow(sidebar, doneRun.runId)).toHaveCount(0);
     await clearSidebarSearch(sidebar);
     await applySidebarSearch(sidebar, page, 'title:beta');
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatBeta}$`));
     await browserExpect(sidebar.locator('[data-sidebar-workflow-key]')).toHaveCount(0);
     await browserExpect(chatRow(sidebar, chatBeta)).toBeVisible();
     await browserExpect(chatRow(sidebar, chatAlpha)).toHaveCount(0);
@@ -578,13 +664,10 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
       chats.push(await seedChat(integration, `Synthetic Scroll Chat ${index}`));
     }
     const baselineRun = await launchInstantRun(integration, 'Synthetic Baseline Run');
-    let sidebarRequests = 0;
-    page.on('request', (request) => {
-      if (new URL(request.url()).pathname === `${BASE}/runs/sidebar`) sidebarRequests += 1;
-    });
+    const pageRequests = trackListRequests(page);
     const sidebar = await openSidebar(page, integration, `/chat/${chats[0]}`);
     await browserExpect(workflowRow(sidebar, baselineRun.runId)).toBeVisible();
-    await browserExpect.poll(() => sidebarRequests).toBeGreaterThan(0);
+    await browserExpect.poll(pageRequests.chatList).toBeGreaterThan(0);
     const visibleChat = await firstFullyVisibleChatId(page);
     await expectMatchingRowHeights(sidebar, visibleChat, baselineRun.runId);
     await expectRunHeaderParity(sidebar, visibleChat, baselineRun.runId);
@@ -609,12 +692,12 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
     if (!anchor) throw new Error('The sidebar has no visible anchor row.');
     const composerElement = await composer.elementHandle();
     if (!composerElement) throw new Error('The composer element is unavailable.');
-    const requestsBeforeInsert = sidebarRequests;
+    const requestsBeforeInsert = pageRequests.chatList();
     const invalidationsBefore = await page.evaluate(
       () => (window as typeof window & { __workflowInvalidations?: number[] }).__workflowInvalidations?.length ?? 0,
     );
     const insertedRun = await launchInstantRun(integration, 'Synthetic Inserted Run');
-    await browserExpect.poll(() => sidebarRequests).toBeGreaterThan(requestsBeforeInsert);
+    await browserExpect.poll(pageRequests.chatList).toBeGreaterThan(requestsBeforeInsert);
     await browserExpect(workflowRow(sidebar, insertedRun.runId)).toBeVisible();
     await browserExpect.poll(() => page.evaluate(
       () => (window as typeof window & { __workflowInvalidations?: number[] }).__workflowInvalidations?.length ?? 0,
@@ -630,21 +713,18 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
 
     phase('checking companion tab invalidation and detail-only archive');
     const peer = await context.newPage();
-    let peerRequests = 0;
-    peer.on('request', (request) => {
-      if (new URL(request.url()).pathname === `${BASE}/runs/sidebar`) peerRequests += 1;
-    });
+    const peerRequests = trackListRequests(peer);
     await peer.goto(`${integration.garcon.baseUrl}/chat/${targetChatId}`);
     await dismissWorkflowSetup(peer);
     const peerSidebar = peer.locator('[data-workspace-chat-list]');
     await browserExpect(peerSidebar).toBeVisible();
     await browserExpect(workflowRow(peerSidebar, insertedRun.runId)).toBeVisible();
-    await browserExpect.poll(() => peerRequests).toBeGreaterThan(0);
-    const pageRequestsBefore = sidebarRequests;
-    const peerRequestsBefore = peerRequests;
+    await browserExpect.poll(peerRequests.chatList).toBeGreaterThan(0);
+    const pageRequestsBefore = pageRequests.chatList();
+    const peerRequestsBefore = peerRequests.chatList();
     const sharedRun = await launchInstantRun(integration, 'Synthetic Companion Run');
-    await browserExpect.poll(() => sidebarRequests).toBeGreaterThan(pageRequestsBefore);
-    await browserExpect.poll(() => peerRequests).toBeGreaterThan(peerRequestsBefore);
+    await browserExpect.poll(pageRequests.chatList).toBeGreaterThan(pageRequestsBefore);
+    await browserExpect.poll(peerRequests.chatList).toBeGreaterThan(peerRequestsBefore);
     await browserExpect(workflowRow(sidebar, sharedRun.runId)).toBeVisible();
     await browserExpect(workflowRow(peerSidebar, sharedRun.runId)).toBeVisible();
     await viewport.evaluate((element) => {
@@ -678,11 +758,13 @@ test('sidebar refreshes from authenticated workflow invalidations across compani
     for (const chatId of chats) expect(remainingChats).toContain(chatId);
     expect(remainingChats).toContain(targetChatId);
     await peer.close();
+    expect(pageRequests.removedSidebar()).toBe(0);
+    expect(peerRequests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
   });
 }, 180_000);
 
-test('sidebar recovers missed workflow revisions after reconnect', async () => {
+test('sidebar recovers missed workflow changes after reconnect', async () => {
   await withChromiumFixture('workflow-sidebar-reconnect', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     let firstSocket: WebSocketRoute | undefined;
     let browserSocket: BrowserWebSocket | undefined;
@@ -706,14 +788,17 @@ test('sidebar recovers missed workflow revisions after reconnect', async () => {
     });
     const chatId = await seedChat(integration, 'Synthetic Reconnect Chat');
     const initialRun = await launchInstantRun(integration, 'Synthetic Initial Run');
-    let sidebarRequests = 0;
+    const requests = trackListRequests(page);
+    let offlineRequests = 0;
     page.on('request', (request) => {
-      const pathname = new URL(request.url()).pathname;
-      if (pathname === `${BASE}/runs/sidebar`) sidebarRequests += 1;
+      if (!allowReconnect && isChatListRequest(request)) offlineRequests += 1;
     });
     const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
     await browserExpect(workflowRow(sidebar, initialRun.runId)).toBeVisible();
-    if (!firstSocket || !browserSocket) throw new Error('The browser WebSocket did not connect.');
+    await browserExpect.poll(() => firstSocket !== undefined && browserSocket !== undefined, {
+      message: 'The browser WebSocket did not connect.',
+      timeout: 20_000,
+    }).toBe(true);
 
     const composer = page.locator('[data-composer] textarea').first();
     await composer.click();
@@ -725,9 +810,9 @@ test('sidebar recovers missed workflow revisions after reconnect', async () => {
     allowReconnect = false;
     dropFirstSocketMessages = true;
     const closed = new Promise<void>(resolve => browserSocket!.once('close', () => resolve()));
-    firstSocket.close({ code: 1000, reason: 'Synthetic reconnect' });
+    firstSocket!.close({ code: 1000, reason: 'Synthetic reconnect' });
     await closed;
-    const requestsBeforeMissed = sidebarRequests;
+    const requestsBeforeMissed = requests.chatList();
 
     phase('creating and archiving runs while disconnected');
     const missedRun = await launchInstantRun(integration, 'Synthetic Missed Run');
@@ -737,12 +822,12 @@ test('sidebar recovers missed workflow revisions after reconnect', async () => {
     });
     expect(archived.run.archived).toBe(true);
     await settleFrames(page);
-    expect(sidebarRequests).toBe(requestsBeforeMissed);
+    expect(offlineRequests).toBe(0);
     await browserExpect(workflowRow(sidebar, missedRun.runId)).toHaveCount(0);
 
-    phase('reconnecting and refreshing sidebar history');
+    phase('reconnecting and refreshing the unified list');
     allowReconnect = true;
-    await browserExpect.poll(() => sidebarRequests, { timeout: 20_000 }).toBeGreaterThan(requestsBeforeMissed);
+    await browserExpect.poll(requests.chatList, { timeout: 20_000 }).toBeGreaterThan(requestsBeforeMissed);
     await browserExpect(workflowRow(sidebar, missedRun.runId)).toBeVisible({ timeout: 20_000 });
     await browserExpect(chatRow(sidebar, initialRun.runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'archived');
     await expectRunStateBadge(chatRow(sidebar, initialRun.runId), 'Archived');
@@ -750,6 +835,7 @@ test('sidebar recovers missed workflow revisions after reconnect', async () => {
     await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
     await browserExpect(composer).toHaveValue('Synthetic reconnect draft');
     await browserExpect(chatRow(sidebar, chatId).locator('[aria-current="page"]')).toHaveCount(1);
+    expect(requests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
   });
 }, 180_000);
@@ -931,6 +1017,7 @@ test('sidebar workflow rows stay usable in compact and mobile layouts', async ()
 
 test('a run-only workspace scrolls through the entire history', async () => {
   await withChromiumFixture('workflow-sidebar-run-only', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const requests = trackListRequests(page);
     await page.addInitScript(seedLocalSettings, { sidebarSortMode: 'manual' });
     const definition = await publishWorkflow(
       integration,
@@ -941,35 +1028,38 @@ test('a run-only workspace scrolls through the entire history', async () => {
       const run = await launchWorkflow(integration, definition);
       await waitForRunDetail(integration, run.runId, detail => detail.run.status === 'completed');
     }
-    const snapshot = await integration.client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
-    expect(snapshot.runs).toHaveLength(51);
-    expect(snapshot.hasMoreTerminal).toBe(false);
+    const snapshot = await integration.client.listChats();
+    expect(snapshot.sessions).toEqual([]);
+    expect(snapshot.total).toBe(0);
+    expect(snapshot.workflowRuns).toHaveLength(51);
+    expect(snapshot.sidebarOrder).toHaveLength(51);
 
     phase('opening the empty-chat workspace');
     const sidebar = await openSidebar(page, integration);
-    expect(new Set(snapshot.orders.normal)).toEqual(new Set(snapshot.runs.map(run => run.runId)));
-    for (const run of snapshot.runs) {
+    expect(new Set(snapshot.sidebarOrder)).toEqual(new Set(snapshot.workflowRuns.map(run => run.runId)));
+    for (const run of snapshot.workflowRuns) {
       expect(run.runId).toMatch(/^\d{16}$/);
       expect(run.definitionId).toBe(definition.definitionId);
     }
     const viewport = sidebar.locator('[data-scroll-area-viewport]');
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
-    const lastId = snapshot.orders.normal.at(-1);
+    const lastId = snapshot.sidebarOrder.at(-1);
     if (!lastId) throw new Error('Missing last run');
     await viewport.evaluate(element => { element.scrollTop = element.scrollHeight; });
     await browserExpect(workflowRow(sidebar, lastId)).toBeInViewport();
     await applySidebarSearch(sidebar, page, `workflow:id:${definition.definitionId}`);
     await browserExpect(sidebar.locator('[data-sidebar-workflow-run]').first()).toBeVisible();
-
+    expect(requests.removedSidebar()).toBe(0);
     assertNoBrowserErrors();
   });
 }, 180_000);
 
-test('sidebar reports workflow load failure and retries', async () => {
+test('sidebar keeps a persistent failure state with Retry for a failed first read and a failed refresh', async () => {
   await withChromiumFixture('workflow-sidebar-retry', async ({ page, integration, withExpectedConsoleErrors, assertNoBrowserErrors }, phase) => {
     const firstRun = await launchInstantRun(integration, 'Synthetic Retry First');
+    const requests = trackListRequests(page);
     let failMode = true;
-    await page.route('**/api/v1/workflows/runs/sidebar', async (route) => {
+    await page.route(isChatListPath, async (route) => {
       if (!failMode) return route.continue();
       await route.fulfill({
         status: 503,
@@ -977,30 +1067,173 @@ test('sidebar reports workflow load failure and retries', async () => {
         body: JSON.stringify({ errorCode: 'WORKFLOW_STORAGE_UNAVAILABLE' }),
       });
     });
+    const failedRead = () => page.waitForResponse(
+      response => isChatListResponse(response) && response.status() === 503,
+    );
     await withExpectedConsoleErrors(
-      ['Failed to load resource: the server responded with a status of 503 (Service Unavailable)'],
+      [
+        'Failed to load resource: the server responded with a status of 503 (Service Unavailable)',
+        /^\[ChatSessionsStore\] Failed to fetch chats: [\s\S]*$/,
+        /^\[ChatSessionsStore\] Quiet refresh failed: [\s\S]*$/,
+      ],
       async () => {
-        phase('retrying the initial failed load');
+        phase('showing the failed first read instead of an empty list');
         const sidebar = await openSidebar(page, integration);
-        await browserExpect(sidebar.locator('[data-sidebar-workflow-status="failed"]')).toBeVisible();
-        failMode = false;
-        await sidebar.locator('[data-sidebar-workflow-retry]').click();
-        await browserExpect(workflowRow(sidebar, firstRun.runId)).toBeVisible();
+        const failure = listFailure(sidebar);
+        const retry = listRetry(sidebar);
+        await browserExpect(failure).toBeVisible();
+        await browserExpect(sidebar.getByRole('alert')).toBeVisible();
+        await browserExpect(retry).toBeVisible();
+        await browserExpect(sidebar.getByText('No chats yet', { exact: true })).toHaveCount(0);
+        await browserExpect(sidebar.locator('[data-sidebar-virtual-row]')).toHaveCount(0);
 
-        phase('retrying a failed refresh while keeping the last good snapshot');
+        phase('retrying the first read');
+        failMode = false;
+        const beforeFirstRetry = requests.chatList();
+        await retry.click();
+        await browserExpect.poll(requests.chatList).toBeGreaterThan(beforeFirstRetry);
+        await browserExpect(workflowRow(sidebar, firstRun.runId)).toBeVisible();
+        await browserExpect(failure).toHaveCount(0);
+
+        phase('keeping the last good list and showing the failure after a failed refresh');
         failMode = true;
-        const secondRun = await launchInstantRun(integration, 'Synthetic Retry Second');
-        await browserExpect(
-          sidebar.locator('[data-slot="sidebar-workflow-status"][data-sidebar-workflow-status="failed"]'),
-        ).toBeVisible();
+        const [, secondRun] = await Promise.all([failedRead(), launchInstantRun(integration, 'Synthetic Retry Second')]);
+        await browserExpect(failure).toBeVisible();
+        await browserExpect(retry).toBeVisible();
         await browserExpect(workflowRow(sidebar, firstRun.runId)).toBeVisible();
         await browserExpect(workflowRow(sidebar, secondRun.runId)).toHaveCount(0);
+
+        phase('retrying the failed refresh from the keyboard');
         failMode = false;
-        await sidebar.locator('[data-sidebar-workflow-retry]').click();
+        const beforeSecondRetry = requests.chatList();
+        await retry.focus();
+        await page.keyboard.press('Enter');
+        await browserExpect.poll(requests.chatList).toBeGreaterThan(beforeSecondRetry);
         await browserExpect(workflowRow(sidebar, secondRun.runId)).toBeVisible();
-        await browserExpect(sidebar.locator('[data-slot="sidebar-workflow-status"]')).toHaveCount(0);
+        await browserExpect(workflowRow(sidebar, firstRun.runId)).toBeVisible();
+        await browserExpect(failure).toHaveCount(0);
+        expect(requests.removedSidebar()).toBe(0);
       },
     );
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('search opens a workflow run from the keyboard without an Apply row or a separate run request', async () => {
+  await withChromiumFixture('workflow-sidebar-search-keyboard', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const requests = trackListRequests(page);
+    const chatId = await seedChat(integration, 'Synthetic Keyboard Search Chat');
+    const olderRun = await launchInstantRun(integration, 'Synthetic Keyboard Run');
+    const newerRun = await launchInstantRun(integration, 'Synthetic Keyboard Second Run');
+
+    phase('opening the highlighted run with Enter');
+    const sidebar = await openSidebar(page, integration, `/chat/${chatId}`);
+    await browserExpect(workflowRow(sidebar, newerRun.runId)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, olderRun.runId)).toBeVisible();
+    let input = await openSearch(sidebar, page, 'workflow:"Synthetic Keyboard Run"');
+    const results = searchResults(page);
+    await browserExpect(results.getByRole('option')).toHaveCount(1);
+    const onlyResult = results.getByRole('option');
+    await browserExpect(onlyResult).toHaveAttribute('data-search-result-kind', 'workflow-run');
+    await browserExpect(onlyResult).toHaveAttribute('data-sidebar-workflow-run', olderRun.runId);
+    await browserExpect(onlyResult).toHaveAttribute('aria-selected', 'true');
+    await input.press('Enter');
+    await browserExpect(searchDialog(page)).toHaveCount(0);
+    await browserExpect(runSurface(page, `workflow-run:${olderRun.runId}`)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, olderRun.runId)).toHaveAttribute('data-sidebar-workflow-selected', 'true');
+    await browserExpect(sidebar.locator('[data-slot="active-search-banner"]')).toBeVisible();
+    await browserExpect(workflowRow(sidebar, newerRun.runId)).toHaveCount(0);
+    await browserExpect(page).toHaveURL(new RegExp(`/chat/${chatId}$`));
+
+    phase('moving the highlight with the arrow keys before opening the run');
+    await clearSidebarSearch(sidebar);
+    input = await openSearch(sidebar, page, 'workflow:Synthetic Keyboard');
+    const options = results.getByRole('option');
+    await browserExpect(options).toHaveCount(2);
+    await browserExpect(options.nth(0)).toHaveAttribute('aria-selected', 'true');
+    await input.press('ArrowDown');
+    await browserExpect(options.nth(1)).toHaveAttribute('aria-selected', 'true');
+    await browserExpect(options.nth(0)).toHaveAttribute('aria-selected', 'false');
+    const firstRun = await options.nth(0).getAttribute('data-sidebar-workflow-run');
+    const highlightedRun = await options.nth(1).getAttribute('data-sidebar-workflow-run');
+    expect(new Set([firstRun, highlightedRun])).toEqual(new Set([olderRun.runId, newerRun.runId]));
+    await input.press('Enter');
+    await browserExpect(searchDialog(page)).toHaveCount(0);
+    await browserExpect(runSurface(page, `workflow-run:${highlightedRun}`)).toBeVisible();
+
+    phase('leaving the list unfiltered when Enter finds nothing and when Escape cancels');
+    await clearSidebarSearch(sidebar);
+    const selectedUrl = page.url();
+    input = await openSearch(sidebar, page, 'workflow:"Synthetic Missing Run"');
+    await browserExpect(options).toHaveCount(0);
+    await browserExpect(results).toContainText('No matching chats or workflow runs');
+    await input.press('Enter');
+    await browserExpect(searchDialog(page)).toBeVisible();
+    await page.keyboard.press('Escape');
+    await browserExpect(searchDialog(page)).toHaveCount(0);
+    await browserExpect(sidebar.locator('[data-slot="active-search-banner"]')).toHaveCount(0);
+    await browserExpect(workflowRow(sidebar, olderRun.runId)).toBeVisible();
+    await browserExpect(workflowRow(sidebar, newerRun.runId)).toBeVisible();
+    expect(page.url()).toBe(selectedUrl);
+    expect(requests.chatList()).toBeGreaterThan(0);
+    expect(requests.removedSidebar()).toBe(0);
+    assertNoBrowserErrors();
+  });
+}, 180_000);
+
+test('mobile search opens a workflow run from a real touch on the result and closes the drawer', async () => {
+  await withChromiumFixture('workflow-sidebar-search-mobile', async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }, phase) => {
+    const chatId = await seedChat(integration, 'Synthetic Mobile Search Chat');
+    const run = await launchInstantRun(integration, 'Synthetic Mobile Run');
+    const touchContext = await browser.newContext({
+      viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true, serviceWorkers: 'block',
+    });
+    watchBrowserErrors(touchContext);
+    try {
+      await authenticateChromiumContext(touchContext, integration);
+      await touchContext.addInitScript(seedLocalSettings, { allowDirectChats: true });
+      const page = await touchContext.newPage();
+      page.setDefaultTimeout(20_000);
+      page.setDefaultNavigationTimeout(20_000);
+      const requests = trackListRequests(page);
+      const touchedRuns = () => page.evaluate(
+        () => (window as typeof window & { __touchEndTargets?: string[] }).__touchEndTargets ?? [],
+      );
+
+      phase('opening the run from a real touch on the mobile search result');
+      await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+      await dismissWorkflowSetup(page);
+      await browserExpect(page.locator('.mobile-shell')).toHaveCount(1);
+      await page.getByRole('button', { name: 'Menu', exact: true }).tap();
+      const drawer = page.getByRole('dialog', CHATS_DIALOG);
+      await browserExpect(drawer).toBeVisible();
+      await browserExpect(workflowRow(drawer, run.runId)).toBeVisible();
+      await openSearch(drawer, page, 'workflow:"Synthetic Mobile Run"', activateByTouch);
+      const results = searchResults(page);
+      await browserExpect(results.getByRole('option')).toHaveCount(1);
+      const option = results.getByRole('option');
+      await browserExpect(option).toHaveAttribute('data-search-result-kind', 'workflow-run');
+      await browserExpect(option).toHaveAttribute('data-sidebar-workflow-run', run.runId);
+      await browserExpect(option).toContainText('Synthetic Mobile Run');
+      await browserExpect(option).toBeInViewport();
+      await page.evaluate(() => {
+        const targets: string[] = [];
+        (window as typeof window & { __touchEndTargets?: string[] }).__touchEndTargets = targets;
+        document.addEventListener('touchend', (event) => {
+          targets.push((event.target as Element).closest('[role="option"]')?.getAttribute('data-sidebar-workflow-run') ?? '');
+        }, true);
+      });
+      await option.tap();
+      expect(await touchedRuns()).toEqual([run.runId]);
+      await browserExpect(searchDialog(page)).toHaveCount(0);
+      await browserExpect(drawer).toHaveCount(0);
+      await browserExpect(runSurface(page, `workflow-run:${run.runId}`)).toBeVisible();
+      await browserExpect(page.locator('.mobile-shell')).toHaveCount(1);
+      expect(requests.chatList()).toBeGreaterThan(0);
+      expect(requests.removedSidebar()).toBe(0);
+    } finally {
+      await touchContext.close();
+    }
     assertNoBrowserErrors();
   });
 }, 180_000);
@@ -1110,9 +1343,15 @@ test('sidebar archive keeps an unrelated delegated descendant out of the owned b
     await browserExpect(dialog.getByText(/run and its owned chats will be archived together/)).toBeVisible();
     await confirmRunAction(dialog, 'archive');
     await browserExpect(chatRow(sidebar, runId)).toHaveAttribute('data-sidebar-virtual-list-row', 'archived');
-    const snapshot = await integration.client.get<WorkflowSidebarResponse>(`${BASE}/runs/sidebar`);
-    expect(new Set(snapshot.orders.archived)).toEqual(new Set([runId, chatId]));
-    expect(snapshot.orders.normal).toContain(unrelated);
+    const snapshot = await integration.client.listChats();
+    const archivedIds = [
+      ...snapshot.sessions.filter(chat => chat.isArchived).map(chat => chat.id),
+      ...snapshot.workflowRuns.filter(run => run.isArchived).map(run => run.runId),
+    ];
+    expect(new Set(archivedIds)).toEqual(new Set([runId, chatId]));
+    expect(snapshot.sidebarOrder.indexOf(unrelated)).toBeLessThan(
+      Math.min(...archivedIds.map(id => snapshot.sidebarOrder.indexOf(id))),
+    );
     assertNoBrowserErrors();
   });
 }, 180_000);

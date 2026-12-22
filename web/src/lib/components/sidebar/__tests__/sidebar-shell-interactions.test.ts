@@ -9,6 +9,7 @@ import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures
 import { getSavedSearches } from '$lib/api/settings';
 import { createSidebarSearchStore } from '$lib/sidebar/search/sidebar-search-store.svelte.js';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import {
 	installResizeObserverHarness,
 	ResizeObserverHarness,
@@ -60,6 +61,13 @@ function createChat(
 		lineage: overrides.lineage ?? null,
 		agentOwnershipEpoch: overrides.agentOwnershipEpoch ?? null,
 	};
+}
+
+function createChatSessions(chats: readonly ChatSessionRecord[]): ChatSessionsStore {
+	const sessions = new ChatSessionsStore();
+	sessions.byId = Object.fromEntries(chats.map((chat) => [chat.id, chat]));
+	sessions.order = chats.map((chat) => chat.id);
+	return sessions;
 }
 
 describe('sidebar search dialog flow', () => {
@@ -235,8 +243,10 @@ describe('sidebar search dialog flow', () => {
 		sidebarSearch.transcript.refreshTranscriptSearch = refreshTranscriptSearch;
 		sidebarSearch.transcript.scheduleTranscriptSearchRevalidation =
 			scheduleTranscriptSearchRevalidation;
+		const chatSessions = createChatSessions(chats);
 		const view = render(SidebarHost, {
 			chats,
+			chatSessions,
 			sidebarSearch,
 			sidebarSearchResultSort: 'activity',
 			autoLoadSavedSearches: false,
@@ -246,8 +256,10 @@ describe('sidebar search dialog flow', () => {
 		scheduleTranscriptSearchRevalidation.mockClear();
 
 		chats = [{ ...chats[0], lastActivityAt: '2025-02-01T00:00:00.000Z' }];
+		chatSessions.byId = Object.fromEntries(chats.map((chat) => [chat.id, chat]));
 		await view.rerender({
 			chats,
+			chatSessions,
 			sidebarSearch,
 			sidebarSearchResultSort: 'activity',
 			autoLoadSavedSearches: false,
@@ -259,8 +271,10 @@ describe('sidebar search dialog flow', () => {
 	});
 
 	it('restores the search dialog draft after cancelling add saved search', async () => {
+		const chats = [createChat('chat-1', 'First chat')];
 		render(SidebarHost, {
-			chats: [createChat('chat-1', 'First chat')],
+			chats,
+			chatSessions: createChatSessions(chats),
 		});
 
 		await waitFor(() => {

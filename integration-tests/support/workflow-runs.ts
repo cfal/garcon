@@ -2,7 +2,7 @@ import { scriptPreset } from '../../contract/script-permissions.js';
 import { WORKFLOW_SEMANTICS } from '../../contract/workflow-types.js';
 import type {
   WorkflowBundle, WorkflowControllerActions, WorkflowDefinition, WorkflowLaunchSource, WorkflowPublishRequest, WorkflowPreviewRequest,
-  WorkflowPreviewResponse, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowStartRequest,
+  WorkflowPreviewResponse, WorkflowRun, WorkflowRunDetail, WorkflowRunResponse, WorkflowSidebarRun, WorkflowStartRequest,
 } from '../../contract/workflow-types.js';
 import { setExecutorScriptRules } from './garcon-script.js';
 import type { IntegrationFixture } from './integration-fixture.js';
@@ -44,6 +44,15 @@ export async function startWorkflowWithoutBypass(
   const { run } = await client.post<WorkflowRunResponse>('/api/v1/workflows/runs', {
     ...intent, previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
   } satisfies WorkflowStartRequest);
+  return run;
+}
+
+export async function sidebarRun(
+  client: IntegrationFixture['client'],
+  runId: string,
+): Promise<WorkflowSidebarRun> {
+  const run = (await client.listChats()).workflowRuns.find(item => item.runId === runId);
+  if (!run) throw new Error(`Workflow run ${runId} is missing from the chat list.`);
   return run;
 }
 

@@ -130,11 +130,13 @@ Garcon starts no workflow from a pull request event. The [pull request view](/pu
 
 ## Runs in the sidebar
 
-Runs appear in the same sidebar list as chats, with their status and origin. A run groups under its primary executor and project, and the chats it created sit under it with the usual indentation. Expand a run to open its chats. A chat that a run only resumed or steered keeps its own parent. Each chat appears once, and grouping grants no extra chat permissions.
+Runs appear in the same sidebar list as chats, with their status and origin. The sidebar loads chats and runs together and shows one loading state. A run groups under its primary executor and project, and the chats it created sit under it with the usual indentation. Expand a run to open its chats. A chat that a run only resumed or steered keeps its own parent. Each chat appears once, and grouping grants no extra chat permissions.
 
-Search with `workflow:` for all runs, `workflow:"Release notes"` for one saved workflow, or `workflow:id:<id>` for its stable identity across renames. Add `is:archived` to include archived runs. **View runs** applies this filter, and opening a run keeps it. Clear the search to restore the combined list. Older history loads as you scroll.
+Open a run from [search](/search/#open-a-chat-or-run-from-search), or narrow the list with `workflow:` for all runs, `workflow:release` for runs whose name contains that text, `workflow:"Release notes"` for one saved workflow, or `workflow:id:<id>` for its stable identity across renames. Add `is:archived` to include archived runs. **View runs** applies the identity filter, and opening a run keeps it. Clear the search to restore the combined list.
 
 Select a run to open it in the main pane. The header shows its status, revision and origin. **Stop** cancels the turns the run owns. **Trace** shows the graph and **Pinned source** shows the exact revision. Select a step to see its inputs, result and source, then open its chat. A failed or unknown attempt offers **Retry** or **Abandon run**. A pending question shows its fields, or its choices for a decision. A finished run shows its result and offers **Run again**.
+
+**Details** in a run's row menu shows its status and origin, its executor and project, and copy buttons for the run ID and for the ID of its saved workflow when it has one.
 
 A settled run can be archived with the chats it owns, and archived runs stay searchable. The run menu offers **Delete run**, which keeps its chats as independent chats, and **Delete run and child chats**. That choice opens a confirmation listing every chat the run owns by name and ID, including delegated chats that were later moved under other chats. If that list changes while the dialog is open, confirm is disabled until you cancel and reopen the action. If the deletion stops partway, the run and the remaining chats are archived, and nothing else is deleted until you confirm the remaining list again. Garcon never finishes it on its own, even after a restart. Chats the run only contacted are always kept. A live run or a run with unknown outcomes cannot be archived or deleted.
 

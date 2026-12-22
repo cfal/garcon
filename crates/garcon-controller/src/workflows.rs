@@ -37,9 +37,12 @@ use garcon_http::{
     compose_routes::{DuplicateRoute, RouteMap, compose_routes},
     http_route_types::Route,
     json_codec::JsonCodec,
-    routes::workflows::{
-        WorkflowRuns, capture::create_workflow_capture_routes, create_workflow_authoring_routes,
-        create_workflow_run_routes_with_error,
+    routes::{
+        chats::WorkflowSidebarSummaries,
+        workflows::{
+            WorkflowRuns, capture::create_workflow_capture_routes,
+            create_workflow_authoring_routes, create_workflow_run_routes_with_error,
+        },
     },
 };
 use garcon_interface::domain_error::DomainError;
@@ -71,6 +74,18 @@ pub(crate) struct OpenedWorkflowJournal {
 }
 
 impl OpenedWorkflowJournal {
+    pub(crate) fn sidebar_reader(
+        &self,
+        chats: &StartedChatSurface,
+    ) -> Rc<dyn WorkflowSidebarSummaries> {
+        Rc::new(projection::WorkflowSidebarReader {
+            journal: self.opened.as_ref().map(|(journal, _)| journal.clone()),
+            unavailable: self.unavailable,
+            registry: chats.registry(),
+            settings: chats.settings.clone(),
+        })
+    }
+
     pub(crate) fn chat_deletion_guard(&self) -> Rc<ChatDeletionGuard> {
         let unavailable = self.unavailable;
         let journal = self.opened.as_ref().map(|(journal, _)| journal.clone());
@@ -159,7 +174,7 @@ struct LiveWorkflows {
     driver: Rc<WorkflowDriver>,
     opened: RefCell<Option<OpenedJournal>>,
     observer: Rc<ManagedTurnObserver>,
-    invalidations: WorkflowInvalidation,
+    invalidations: Rc<WorkflowInvalidation>,
 }
 
 pub(crate) struct WorkflowFeatures {
@@ -232,7 +247,7 @@ impl WorkflowFeatures {
         let run_service = live.as_ref().map(|live| {
             Rc::new(WorkflowRunService {
                 metadata: Some(chats.chat_metadata().clone()),
-                lifecycle: lifecycle::Lifecycle::new(chats, scheduled),
+                lifecycle: lifecycle::Lifecycle::new(chats, scheduled, live.invalidations.clone()),
                 registry: chats.registry(),
                 settings: chats.settings.clone(),
                 journal: live.journal.clone(),
@@ -377,7 +392,7 @@ fn compose_live(
         allocate_chat_id: Rc::new(move || chat_ids.allocate(|id| registry.has_chat(id))),
         new_id: Rc::new(|| uuid::Uuid::new_v4().to_string()),
     });
-    let invalidations = WorkflowInvalidation::attach(&journal, &chats.sockets);
+    let invalidations = Rc::new(WorkflowInvalidation::attach(&journal, &chats.sockets));
     Rc::new(LiveWorkflows {
         _metadata_subscription: runs::publish_metadata(&journal, chats.chat_metadata().clone()),
         journal,

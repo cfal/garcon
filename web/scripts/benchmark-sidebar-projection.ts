@@ -5,11 +5,7 @@ import {
 	buildSidebarRowModel,
 } from '../src/lib/sidebar/display/sidebar-row-model.js';
 import { matchesChatFilter, parseChatSearch } from '../../contract/chat-filter-query.js';
-import type {
-	WorkflowRunOrigin,
-	WorkflowSidebarResponse,
-	WorkflowSidebarRun,
-} from '../../contract/workflow-types.js';
+import type { WorkflowRunOrigin, WorkflowSidebarRun } from '../../contract/workflow-types.js';
 import { type SidebarVirtualWorkflowRunRow } from '../src/lib/sidebar/display/sidebar-virtual-chat-list.js';
 import {
 	buildSidebarWorkflowRows,
@@ -198,7 +194,8 @@ type WorkflowFixtureKind = 'delegated-branch' | 'many-runs';
 
 interface WorkflowFixture {
 	readonly chats: ChatSessionRecord[];
-	readonly snapshot: WorkflowSidebarResponse;
+	readonly runs: WorkflowSidebarRun[];
+	readonly sidebarOrder: string[];
 }
 
 interface WorkflowLayoutMetrics {
@@ -514,19 +511,14 @@ function buildWorkflowFixture(kind: WorkflowFixtureKind): WorkflowFixture {
 	orders.normal.push(...runs.map((run) => run.runId));
 	return {
 		chats,
-		snapshot: {
-			revision: 1,
-			runs,
-			runIds: runs.map((run) => run.runId),
-			hasMoreTerminal: false,
-			orders,
-		},
+		runs,
+		sidebarOrder: [...orders.pinned, ...orders.normal, ...orders.archived],
 	};
 }
 function workflowScenario(kind: WorkflowFixtureKind) {
-	const { chats, snapshot } = buildWorkflowFixture(kind);
+	const { chats, runs, sidebarOrder } = buildWorkflowFixture(kind);
 	const iterations = Math.max(2, Math.floor(4000 / chats.length));
-	const collapsed = new Set(snapshot.runs.map((run) => 'delegation:' + run.runId));
+	const collapsed = new Set(runs.map((run) => 'delegation:' + run.runId));
 	const expanded = new Set<string>();
 	const layouts = [
 		{ name: 'recent', groupingFields: [] },
@@ -547,7 +539,7 @@ function workflowScenario(kind: WorkflowFixtureKind) {
 			groupNestedProjectPaths: false,
 		};
 		const buildCombined = (collapsedProjectKeys: ReadonlySet<string>) => {
-			const { allChats } = sidebarEntries(chats, snapshot, '');
+			const { allChats } = sidebarEntries(chats, runs, sidebarOrder, '');
 			return buildSidebarWorkflowRows(
 				buildSidebarRowModel({
 					...projectionInput,
@@ -578,10 +570,10 @@ function workflowScenario(kind: WorkflowFixtureKind) {
 	return {
 		name: kind,
 		chats: chats.length,
-		runs: snapshot.runs.length,
+		runs: runs.length,
 		liveRuns: WORKFLOW_LIVE_RUNS,
 		terminalRuns: WORKFLOW_TERMINAL_RUNS,
-		links: snapshot.runs.reduce((sum, run) => sum + run.links.length, 0),
+		links: runs.reduce((sum, run) => sum + run.links.length, 0),
 		iterations,
 		layouts: layoutMetrics,
 	};

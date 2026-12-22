@@ -368,7 +368,7 @@ fn sidebar_snapshot(run: SidebarRun) -> SidebarSnapshot {
 }
 
 #[tokio::test]
-async fn sidebar_pages_join_current_membership_and_preserve_moved_descendants() {
+async fn sidebar_rows_join_current_membership_and_preserve_moved_descendants() {
     use garcon_chats::{
         registry_contracts::WorkflowRunEntry,
         store::{ChatRegistry, ChatRemovalReason, NewChatRegistryEntry},
@@ -385,21 +385,18 @@ async fn sidebar_pages_join_current_membership_and_preserve_moved_descendants() 
                 .await
                 .unwrap();
             let run = ChatId::parse_str("1787000000000100").unwrap();
-            let other = ChatId::parse_str("1787000000000101").unwrap();
-            for id in [&run, &other] {
-                registry
-                    .register_workflow_run(
-                        id.clone(),
-                        WorkflowRunEntry {
-                            definition_id: "definition".into(),
-                            project_path: "/project".into(),
-                            executor_id: "local".into(),
-                            title: "Workflow".into(),
-                        },
-                    )
-                    .await
-                    .unwrap();
-            }
+            registry
+                .register_workflow_run(
+                    run.clone(),
+                    WorkflowRunEntry {
+                        definition_id: "definition".into(),
+                        project_path: "/project".into(),
+                        executor_id: "local".into(),
+                        title: "Workflow".into(),
+                    },
+                )
+                .await
+                .unwrap();
             let direct = ChatId::parse_str(SIDEBAR_CHAT_A).unwrap();
             let moved = ChatId::parse_str(SIDEBAR_CHAT_B).unwrap();
             let entry = |id| {
@@ -430,49 +427,31 @@ async fn sidebar_pages_join_current_membership_and_preserve_moved_descendants() 
                 .await
                 .unwrap()
                 .unwrap();
-            let page = |offset| {
-                let mut response =
-                    sidebar_view(sidebar_snapshot(sidebar_run(&run, vec![]))).unwrap();
-                super::decorate_sidebar_page(
-                    &mut response,
-                    offset,
-                    &registry,
-                    &settings.snapshot(),
-                );
-                response
+            let page = || {
+                let mut runs = sidebar_view(sidebar_snapshot(sidebar_run(&run, vec![]))).unwrap();
+                super::decorate_sidebar_runs(&mut runs, &registry, &settings.snapshot());
+                runs
             };
-            let first = page(0);
-            assert_eq!(first.run_ids, Some(vec![run.clone(), other.clone()]));
+            let first = page();
             assert_eq!(
-                first.runs[0].child_chat_ids.as_slice(),
+                first[0].child_chat_ids.as_slice(),
                 std::slice::from_ref(&direct)
             );
-            assert_eq!(
-                first.runs[0].owned_chat_ids,
-                [direct.clone(), moved.clone()]
-            );
-            assert!(!first.runs[0].is_pinned);
+            assert_eq!(first[0].owned_chat_ids, [direct.clone(), moved.clone()]);
+            assert!(!first[0].is_pinned);
             let pins = registry.pinned_chat_ids(&settings.snapshot());
             registry
                 .remove_chat(&direct, ChatRemovalReason::UserDeletion)
                 .unwrap();
-            let later = page(256);
+            let later = page();
             assert!(Rc::ptr_eq(
                 &pins,
                 &registry.pinned_chat_ids(&settings.snapshot())
             ));
-            assert!(
-                serde_json::to_value(&later)
-                    .unwrap()
-                    .get("runIds")
-                    .is_none()
-            );
-            assert!(later.runs[0].child_chat_ids.is_empty());
-            assert_eq!(later.runs[0].owned_chat_ids, [moved]);
+            assert!(later[0].child_chat_ids.is_empty());
+            assert_eq!(later[0].owned_chat_ids, [moved]);
             settings.toggle_pin(&run).await.unwrap();
-            assert!(page(256).runs[0].is_pinned);
-            registry.remove_workflow_run(&other).await.unwrap();
-            assert_eq!(page(0).run_ids.as_deref(), Some(std::slice::from_ref(&run)));
+            assert!(page()[0].is_pinned);
         })
         .await;
 }
@@ -524,15 +503,13 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
         awaiting_decision: 1,
         ..RunAttention::default()
     };
-    let response = sidebar_view(SidebarSnapshot {
+    let runs = sidebar_view(SidebarSnapshot {
         revision: u64::MAX,
         runs: vec![active, running],
         has_more_terminal: true,
     })
     .unwrap();
-    assert_eq!(response.revision, JsSafeU64::MAX);
-    assert!(response.has_more_terminal);
-    let first = &response.runs[0];
+    let first = &runs[0];
     assert_eq!(first.run_id, SIDEBAR_RUN_A);
     assert_eq!(first.status, WorkflowRunStatus::NeedsAttention);
     assert_eq!(
@@ -561,7 +538,7 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
     assert_eq!(first.links[0].attempt_count, 3);
     assert!(first.links[0].active);
     assert!(!first.links[1].active);
-    let second = &response.runs[1];
+    let second = &runs[1];
     assert_eq!(second.status, WorkflowRunStatus::Running);
     assert_eq!(second.attention.running, 1);
     assert_eq!(second.attention.awaiting_decision, 1);
@@ -570,75 +547,70 @@ fn sidebar_projection_maps_mixed_activity_links_and_omissions() {
     assert!(!second.has_unresolved_attempts);
     assert!(!second.links_truncated);
     assert!(second.links.is_empty());
-    let encoded = serde_json::to_value(&response).unwrap();
+    let encoded = serde_json::to_value(&runs).unwrap();
     assert_eq!(
         encoded,
-        json!({
-            "revision": JsSafeU64::MAX.get(),
-            "runs": [
-                {
-                    "runId": SIDEBAR_RUN_A,
-                    "name": "Release",
-                    "status": "needs-attention",
-                    "origin": {
-                        "kind": "schedule",
-                        "scheduleId": "schedule-a",
-                        "slotUtc": "2026-12-12T17:00:00.000Z"
-                    },
-                    "definitionId": "review",
-                    "updatedAt": "2025-01-02T00:00:05.000Z",
-                    "journalVersion": 12,
-                    "attention": {
-                        "running": 2,
-                        "awaitingDecision": 1,
-                        "failed": 1,
-                        "unknown": 1,
-                        "budgetLimited": 1
-                    },
-                    "hasUnresolvedAttempts": true,
-                    "links": [
-                        {
-                            "operationId": operation_id(SIDEBAR_RUN_A, &[], 1),
-                            "attempt": 2,
-                            "chatId": SIDEBAR_CHAT_A,
-                            "attemptCount": 3,
-                            "active": true
-                        },
-                        {
-                            "operationId": operation_id(SIDEBAR_RUN_A, &[], 2),
-                            "attempt": 1,
-                            "chatId": SIDEBAR_CHAT_B,
-                            "attemptCount": 1
-                        }
-                    ],
-                    "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
-                    "linksTruncated": true
+        json!([
+            {
+                "runId": SIDEBAR_RUN_A,
+                "name": "Release",
+                "status": "needs-attention",
+                "origin": {
+                    "kind": "schedule",
+                    "scheduleId": "schedule-a",
+                    "slotUtc": "2026-12-12T17:00:00.000Z"
                 },
-                {
-                    "runId": SIDEBAR_RUN_B,
-                    "name": "Draft",
-                    "status": "running",
-                    "origin": {"kind": "manual"},
-                    "updatedAt": "2025-01-02T00:00:04.000Z",
-                    "journalVersion": JsSafeU64::MAX.get(),
-                    "attention": {
-                        "running": 1,
-                        "awaitingDecision": 1,
-                        "failed": 0,
-                        "unknown": 0,
-                        "budgetLimited": 0
+                "definitionId": "review",
+                "updatedAt": "2025-01-02T00:00:05.000Z",
+                "journalVersion": 12,
+                "attention": {
+                    "running": 2,
+                    "awaitingDecision": 1,
+                    "failed": 1,
+                    "unknown": 1,
+                    "budgetLimited": 1
+                },
+                "hasUnresolvedAttempts": true,
+                "links": [
+                    {
+                        "operationId": operation_id(SIDEBAR_RUN_A, &[], 1),
+                        "attempt": 2,
+                        "chatId": SIDEBAR_CHAT_A,
+                        "attemptCount": 3,
+                        "active": true
                     },
-                    "hasUnresolvedAttempts": false,
-                    "links": [],
-                    "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
-                    "linksTruncated": false
-                }
-            ],
-            "orders":{"pinned":[],"normal":[],"archived":[]},
-            "hasMoreTerminal": true
-        })
+                    {
+                        "operationId": operation_id(SIDEBAR_RUN_A, &[], 2),
+                        "attempt": 1,
+                        "chatId": SIDEBAR_CHAT_B,
+                        "attemptCount": 1
+                    }
+                ],
+                "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
+                "linksTruncated": true
+            },
+            {
+                "runId": SIDEBAR_RUN_B,
+                "name": "Draft",
+                "status": "running",
+                "origin": {"kind": "manual"},
+                "updatedAt": "2025-01-02T00:00:04.000Z",
+                "journalVersion": JsSafeU64::MAX.get(),
+                "attention": {
+                    "running": 1,
+                    "awaitingDecision": 1,
+                    "failed": 0,
+                    "unknown": 0,
+                    "budgetLimited": 0
+                },
+                "hasUnresolvedAttempts": false,
+                "links": [],
+                "childChatIds":[],"ownedChatIds":[],"isPinned":false,"isArchived":false,"executorId":"","projectPath":"",
+                "linksTruncated": false
+            }
+        ])
     );
-    assert!(encoded["runs"][1].get("definitionId").is_none());
+    assert!(encoded[1].get("definitionId").is_none());
 }
 
 #[test]
@@ -651,16 +623,15 @@ fn sidebar_projection_accepts_the_same_chat_in_different_runs() {
         SIDEBAR_RUN_B,
         vec![sidebar_link(SIDEBAR_RUN_B, 1, SIDEBAR_CHAT_A)],
     );
-    let response = sidebar_view(SidebarSnapshot {
+    let runs = sidebar_view(SidebarSnapshot {
         revision: 0,
         runs: vec![first, second],
         has_more_terminal: false,
     })
     .unwrap();
-    assert_eq!(response.revision, JsSafeU64::ZERO);
-    assert_eq!(response.runs.len(), 2);
-    assert_eq!(response.runs[0].links[0].chat_id, SIDEBAR_CHAT_A);
-    assert_eq!(response.runs[1].links[0].chat_id, SIDEBAR_CHAT_A);
+    assert_eq!(runs.len(), 2);
+    assert_eq!(runs[0].links[0].chat_id, SIDEBAR_CHAT_A);
+    assert_eq!(runs[1].links[0].chat_id, SIDEBAR_CHAT_A);
 }
 
 #[test]

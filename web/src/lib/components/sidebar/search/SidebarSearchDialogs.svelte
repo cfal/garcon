@@ -1,11 +1,14 @@
 <script lang="ts">
 	import { hasWorkflowFilter } from '$lib/sidebar/display/sidebar-workflow-rows';
+	import { filterWorkflowRunSearchResults } from '$lib/sidebar/search/workflow-run-search.js';
+	import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
 	import { onMount, untrack } from 'svelte';
 	import type { SearchResultSelection } from '$lib/sidebar/search/search-result-navigation-controller.js';
 	import { Button } from '$lib/components/ui/button';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import {
 		getAppShell,
+		getChatSessions,
 		getLocalSettings,
 		getMinuteClock,
 		getRemoteSettings,
@@ -26,10 +29,12 @@
 	interface SidebarSearchDialogsProps {
 		chats: ChatSessionRecord[];
 		onSelectResult: (selection: SearchResultSelection) => void;
+		onSelectRun: (runId: string) => void;
 	}
 
-	let { chats, onSelectResult }: SidebarSearchDialogsProps = $props();
+	let { chats, onSelectResult, onSelectRun }: SidebarSearchDialogsProps = $props();
 	const appShell = getAppShell();
+	const chatSessions = getChatSessions();
 	const localSettings = getLocalSettings();
 	const minuteClock = getMinuteClock();
 	const remoteSettings = getRemoteSettings();
@@ -40,9 +45,26 @@
 	let transcriptSearchTarget = $derived(
 		sidebarSearch.searchDialogOpen ? sidebarSearch.draftQuery : sidebarSearch.activeQuery,
 	);
-	const workflowFilter = $derived(hasWorkflowFilter(transcriptSearchTarget));
+	const dialogWorkflowFilter = $derived(hasWorkflowFilter(sidebarSearch.draftQuery));
+	const transcriptWorkflowFilter = $derived(
+		sidebarSearch.searchDialogOpen
+			? dialogWorkflowFilter
+			: hasWorkflowFilter(sidebarSearch.activeQuery),
+	);
+	const matchingWorkflowRuns = $derived(
+		filterWorkflowRunSearchResults(chatSessions.workflowRuns, sidebarSearch.draftQuery),
+	);
+	const searchResults = $derived(
+		mergeSidebarSearchResults(
+			dialogWorkflowFilter ? [] : sidebarSearch.dialogDisplayChats,
+			matchingWorkflowRuns,
+			chatSessions.sidebarOrder,
+			localSettings.sidebarSearchResultSort,
+		),
+	);
 	let transcriptSearchEnabled = $derived(
-		!workflowFilter && remoteSettings.snapshot?.features?.transcriptSearch.enabled === true,
+		!transcriptWorkflowFilter &&
+			remoteSettings.snapshot?.features?.transcriptSearch.enabled === true,
 	);
 	let transcriptSearchInvalidation = $derived.by(() => {
 		if (!transcriptSearchEnabled) return EMPTY_TRANSCRIPT_SEARCH_INVALIDATION;
@@ -56,6 +78,12 @@
 	let transcriptSearchCandidateSet = $derived(transcriptSearchInvalidation.candidateSignature);
 	let transcriptSearchContentRevision = $derived(transcriptSearchInvalidation.contentSignature);
 	let transcriptSearchTimeOrder = $derived(transcriptSearchInvalidation.timeOrderSignature);
+
+	$effect(() => {
+		if (!sidebarSearch.searchDialogOpen) return;
+		const results = searchResults;
+		untrack(() => sidebarSearch.syncDialogHighlight(results));
+	});
 
 	$effect(() => {
 		const query = transcriptSearchTarget;
@@ -96,6 +124,11 @@
 		onSelectResult({ chatId, target });
 	}
 
+	function handleSearchSelectRun(runId: string): void {
+		sidebarSearch.confirmSearchDialog();
+		onSelectRun(runId);
+	}
+
 	function handleApplySavedSearch(search: SavedChatSearch): void {
 		sidebarSearch.updateDraftQuery(search.query);
 	}
@@ -106,20 +139,25 @@
 		sidebarSearch.resetTranscriptSearchForSortChange();
 	}
 
-	onMount(() =>
-		appShell.onSidebarSearchRequested(() => {
+	onMount(() => {
+		const unbindResults = sidebarSearch.bindDialogResults(() => searchResults);
+		const unbindRequest = appShell.onSidebarSearchRequested(() => {
 			sidebarSearch.toggleSearchDialog();
-		}),
-	);
+		});
+		return () => {
+			unbindRequest();
+			unbindResults();
+		};
+	});
 </script>
 
 {#if sidebarSearch.searchDialogOpen}
 	<SidebarSearchDialog
 		open={sidebarSearch.searchDialogOpen}
 		query={sidebarSearch.draftQuery}
-		filteredChats={workflowFilter ? [] : sidebarSearch.dialogDisplayChats}
-		{workflowFilter}
-		onApplyFilter={() => sidebarSearch.confirmSearchDialog()}
+		filteredChats={dialogWorkflowFilter ? [] : sidebarSearch.dialogDisplayChats}
+		results={searchResults}
+		emptyResultsLabel={m.sidebar_workflow_filter_no_matches()}
 		savedSearches={sidebarSearch.searchDialogSavedSearches}
 		transcriptMatchesByChatId={sidebarSearch.transcript.transcriptSearchResultsByChatId}
 		{transcriptSearchEnabled}
@@ -146,6 +184,7 @@
 		highlightedIndex={sidebarSearch.highlightedResultIndex}
 		onQueryChange={(query) => sidebarSearch.updateDraftQuery(query)}
 		onSelectChat={handleSearchSelectChat}
+		onSelectRun={handleSearchSelectRun}
 		onApplySavedSearch={handleApplySavedSearch}
 		onOpenManager={() => sidebarSearch.openManagerFromSearchDialog()}
 		onCreateSavedSearch={() => sidebarSearch.openEditorForCreateFromSearchDialog()}

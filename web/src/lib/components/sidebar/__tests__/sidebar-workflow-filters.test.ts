@@ -38,11 +38,6 @@ vi.mock('$lib/paraglide/messages.js', async (importOriginal) => {
 		sidebar_run_keep_children: () => 'Keep chats',
 		sidebar_run_owned_count: ({ count }: { count: number }) => `Chats to delete (${count})`,
 		sidebar_run_membership_changed: () => 'Review the new list.',
-		sidebar_workflow_filter_loading: () => 'Loading workflow runs...',
-		sidebar_workflow_filter_failed: () => 'Workflow runs could not be loaded.',
-		sidebar_workflow_filter_stale: () => 'Showing saved workflow runs.',
-		sidebar_workflow_filter_waiting: () => 'Waiting to reconnect to load workflow runs',
-		sidebar_workflow_filter_retry: () => 'Retry',
 		sidebar_workflow_filter_no_matches: () => 'No matching chats or workflow runs',
 	};
 });
@@ -53,32 +48,24 @@ interface ControlsFixture {
 		toggle: ReturnType<typeof vi.fn>;
 		openRun: ReturnType<typeof vi.fn>;
 		openChat: ReturnType<typeof vi.fn>;
-		retry: ReturnType<typeof vi.fn>;
+		refresh: ReturnType<typeof vi.fn>;
 	};
 }
 
-function makeControls(
-	overrides: Partial<
-		Pick<SidebarWorkflowControls, 'loading' | 'failed' | 'stale' | 'hasSnapshot'>
-	> = {},
-): ControlsFixture {
+function makeControls(): ControlsFixture {
 	const calls = {
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),
-		retry: vi.fn(),
+		refresh: vi.fn(),
 	};
 	const controls: SidebarWorkflowControls = {
-		loading: overrides.loading ?? false,
-		failed: overrides.failed ?? false,
-		stale: overrides.stale ?? false,
-		ownershipPending: false,
-		hasSnapshot: overrides.hasSnapshot ?? false,
+		runs: [],
 		toggle: calls.toggle,
 		openRun: calls.openRun,
 		openChat: calls.openChat,
 		chatTitle: (chatId) => `Chat ${chatId}`,
-		retry: calls.retry,
+		refresh: calls.refresh,
 	};
 	return { controls, calls };
 }
@@ -247,196 +234,158 @@ describe('sidebar workflow list states', () => {
 		expect(screen.getByText('Release check')).toBeTruthy();
 	});
 
-	it('keeps ordinary chat creation available during workflow loading', async () => {
-		const { controls } = makeControls({ loading: true });
-		const onNewChat = vi.fn();
+	it('uses one initial loading state for an empty unified roster', () => {
+		const { controls } = makeControls();
 		render(SidebarChatListHost, {
-			props: { chats: [], onNewChat, workflowControls: controls },
+			props: { chats: [], isLoading: true, workflowControls: controls },
 		});
-		expect(screen.getByText('No chats yet')).toBeTruthy();
-		const strip = document.querySelector('[data-slot="sidebar-workflow-status"]');
-		expect(strip?.getAttribute('data-sidebar-workflow-status')).toBe('loading');
-		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		await fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
-		expect(onNewChat).toHaveBeenCalledOnce();
-	});
-
-	it('keeps ordinary chat creation available during workflow failure', async () => {
-		const { controls, calls } = makeControls({ failed: true });
-		const onNewChat = vi.fn();
-		render(SidebarChatListHost, {
-			props: { chats: [], onNewChat, workflowControls: controls },
-		});
-		expect(screen.getByText('No chats yet')).toBeTruthy();
-		const strip = document.querySelector('[data-slot="sidebar-workflow-status"]');
-		expect(strip?.getAttribute('data-sidebar-workflow-status')).toBe('failed');
-		const retry = document.querySelector<HTMLButtonElement>('[data-sidebar-workflow-retry]');
-		expect(retry).toBeTruthy();
-		await fireEvent.click(retry!);
-		expect(calls.retry).toHaveBeenCalledOnce();
-		await fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
-		expect(onNewChat).toHaveBeenCalledOnce();
-	});
-
-	it('does not insert a status strip during a healthy refresh with visible chats', () => {
-		const { controls } = makeControls({
-			loading: true,
-			stale: false,
-			failed: false,
-			hasSnapshot: true,
-		});
-		render(SidebarChatListHost, {
-			props: { chats: [makeChat(1)], workflowControls: controls },
-		});
-		expect(screen.getByText('Chat 1')).toBeTruthy();
+		expect(screen.getByText('Loading chats...')).toBeTruthy();
 		expect(document.querySelector('[data-slot="sidebar-workflow-status"]')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-status="loading"]')).toBeNull();
 		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(screen.queryByText('Loading workflow runs...')).toBeNull();
 	});
 
-	it('does not insert a status strip during a healthy refresh with visible workflow rows', () => {
-		const { controls } = makeControls({
-			loading: true,
-			stale: false,
-			failed: false,
-			hasSnapshot: true,
-		});
+	it('uses the shared loading status instead of showing a false empty roster', () => {
+		const { controls } = makeControls();
 		render(SidebarChatListHost, {
 			props: {
 				chats: [],
 				workflowControls: controls,
-				projection: makeProjection([makeRunRow()]),
+				chatListStatus: 'loading',
 			},
 		});
-		expect(document.querySelector('[data-sidebar-workflow-run="run-1"]')).toBeTruthy();
-		expect(document.querySelector('[data-slot="sidebar-workflow-status"]')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-status="loading"]')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(screen.queryByText('Loading workflow runs...')).toBeNull();
+		expect(screen.getByText('Loading chats...')).toBeTruthy();
+		expect(screen.queryByText('No chats yet')).toBeNull();
 	});
 
-	it('hides Retry while refreshing a stale snapshot', () => {
-		const { controls } = makeControls({
-			loading: true,
-			stale: true,
-			hasSnapshot: true,
-		});
+	it('keeps visible rows usable during loading without a workflow status strip', () => {
+		const { controls } = makeControls();
 		render(SidebarChatListHost, {
-			props: { chats: [makeChat(1)], workflowControls: controls },
+			props: {
+				chats: [makeChat(1)],
+				isLoading: true,
+				workflowControls: controls,
+			},
 		});
-		const strip = document.querySelector('[data-slot="sidebar-workflow-status"]');
-		expect(strip?.getAttribute('data-sidebar-workflow-status')).toBeNull();
-		expect(strip?.getAttribute('data-sidebar-workflow-stale')).toBe('true');
-		expect(strip?.textContent).toContain('Showing saved workflow runs.');
+		expect(screen.getByText('Chat 1')).toBeTruthy();
+		expect(screen.queryByText('Loading chats...')).toBeNull();
+		expect(document.querySelector('[data-slot="sidebar-workflow-status"]')).toBeNull();
 		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(screen.queryByText('Loading workflow runs...')).toBeNull();
 	});
 
-	it('shows waiting-to-reconnect status and keeps New Chat', async () => {
-		const { controls } = makeControls({
-			stale: true,
-			loading: false,
-			failed: false,
-			hasSnapshot: false,
+	it('shows a failed-list retry instead of false empty search states', async () => {
+		const { controls } = makeControls();
+		const onRetry = vi.fn();
+		render(SidebarChatListHost, {
+			props: {
+				chats: [],
+				searchFilter: 'zzz',
+				workflowControls: controls,
+				chatListStatus: 'error',
+				chatListError: 'Workflow storage unavailable',
+				onRetry,
+			},
 		});
+		const alert = screen.getByRole('alert');
+		expect(alert.getAttribute('data-slot')).toBe('sidebar-list-status');
+		expect(alert.getAttribute('data-sidebar-list-status')).toBe('failed');
+		expect(alert.textContent).toContain('Workflow storage unavailable');
+		expect(screen.queryByText('No chats yet')).toBeNull();
+		expect(screen.queryByText('No matching chats or workflow runs')).toBeNull();
+		await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it('keeps stale rows visible with a persistent quiet-refresh failure and retry', async () => {
+		const { controls } = makeControls();
+		const onRetry = vi.fn();
+		render(SidebarHost, {
+			props: {
+				chats: [makeChat(1)],
+				workflowControls: controls,
+				chatListStatus: 'ready',
+				chatListError: 'Quiet refresh failed',
+				onRetry,
+				autoLoadSavedSearches: false,
+			},
+		});
+		expect(screen.getByText('Chat 1')).toBeTruthy();
+		const alert = screen.getByRole('alert');
+		expect(alert.textContent).toContain('Quiet refresh failed');
+		await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+		expect(onRetry).toHaveBeenCalledOnce();
+	});
+
+	it('disables list retry while a retry is loading and preserves stale rows', () => {
+		const { controls } = makeControls();
+		render(SidebarHost, {
+			props: {
+				chats: [makeChat(1)],
+				isLoading: true,
+				workflowControls: controls,
+				chatListStatus: 'ready',
+				chatListError: 'Quiet refresh failed',
+				autoLoadSavedSearches: false,
+			},
+		});
+		expect(screen.getByText('Chat 1')).toBeTruthy();
+		expect(screen.getByRole('button', { name: 'Retry' })).toHaveProperty('disabled', true);
+	});
+
+	it('keeps quiet-refresh retry outside the scroll viewport without changing its offset', async () => {
+		const { controls } = makeControls();
+		const onRetry = vi.fn();
+		const chats = Array.from({ length: 40 }, (_, index) => makeChat(index));
+		const view = render(SidebarHost, {
+			props: {
+				chats,
+				workflowControls: controls,
+				chatListStatus: 'ready',
+				onRetry,
+				sidebarGroupingFields: [],
+				autoLoadSavedSearches: false,
+			},
+		});
+		const viewport = view.container.querySelector<HTMLElement>(
+			'[data-slot="scroll-area-viewport"]',
+		)!;
+		const scrollArea = view.container.querySelector('[data-slot="scroll-area"]');
+		viewport.scrollTop = 320;
+		await fireEvent.scroll(viewport);
+		expect(viewport.scrollTop).toBe(320);
+
+		await view.rerender({ chatListError: 'Quiet refresh failed' });
+
+		const alert = screen.getByRole('alert');
+		expect(alert.closest('[data-slot="scroll-area-viewport"]')).toBeNull();
+		expect(alert.nextElementSibling).toBe(scrollArea);
+		expect(viewport.scrollTop).toBe(320);
+		await fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }));
+		expect(onRetry).toHaveBeenCalledOnce();
+
+		await view.rerender({ chatListError: null });
+		expect(screen.queryByRole('alert')).toBeNull();
+		expect(viewport.scrollTop).toBe(320);
+	});
+
+	it('keeps ordinary chat creation available in an empty ready roster', async () => {
+		const { controls } = makeControls();
 		const onNewChat = vi.fn();
 		render(SidebarChatListHost, {
 			props: { chats: [], onNewChat, workflowControls: controls },
 		});
-		expect(screen.getByText('Waiting to reconnect to load workflow runs')).toBeTruthy();
-		expect(
-			document
-				.querySelector('[data-slot="sidebar-workflow-status"]')
-				?.getAttribute('data-sidebar-workflow-status'),
-		).toBe('waiting');
 		expect(screen.getByText('No chats yet')).toBeTruthy();
-		expect(screen.queryByText('Showing saved workflow runs.')).toBeNull();
-		expect(screen.queryByText('No workflow runs yet')).toBeNull();
+		expect(document.querySelector('[data-slot="sidebar-workflow-status"]')).toBeNull();
 		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
 		await fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
 		expect(onNewChat).toHaveBeenCalledOnce();
-	});
-
-	it('shows waiting-to-reconnect status above visible chats', () => {
-		const { controls } = makeControls({
-			stale: true,
-			loading: false,
-			failed: false,
-			hasSnapshot: false,
-		});
-		render(SidebarChatListHost, {
-			props: { chats: [makeChat(1)], workflowControls: controls },
-		});
-		expect(screen.getByText('Chat 1')).toBeTruthy();
-		expect(screen.getByText('Waiting to reconnect to load workflow runs')).toBeTruthy();
-		expect(screen.queryByText('Showing saved workflow runs.')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-	});
-
-	it('keeps visible chats usable while showing workflow failure and retry', async () => {
-		const { controls, calls } = makeControls({
-			failed: true,
-			stale: true,
-		});
-		render(SidebarChatListHost, {
-			props: { chats: [makeChat(1)], workflowControls: controls },
-		});
-		expect(screen.getByText('Chat 1')).toBeTruthy();
-		const strip = document.querySelector('[data-slot="sidebar-workflow-status"]');
-		expect(strip?.getAttribute('data-sidebar-workflow-status')).toBe('failed');
-		expect(strip?.getAttribute('data-sidebar-workflow-stale')).toBe('true');
-		const retry = document.querySelector<HTMLButtonElement>('[data-sidebar-workflow-retry]');
-		expect(retry).toBeTruthy();
-		await fireEvent.click(retry!);
-		expect(calls.retry).toHaveBeenCalledOnce();
 	});
 
 	it('uses workflow-aware search empty states', () => {
-		const all = makeControls({ hasSnapshot: true });
-		const second = render(SidebarChatListHost, {
-			props: { chats: [], searchFilter: 'zzz', workflowControls: all.controls },
-		});
-		expect(screen.getByText('No matching chats or workflow runs')).toBeTruthy();
-		second.unmount();
-	});
-
-	it('waits for the first snapshot when never connected', async () => {
-		const { controls } = makeControls({
-			stale: false,
-			loading: false,
-			failed: false,
-			hasSnapshot: false,
-		});
-		const onNewChat = vi.fn();
-		render(SidebarChatListHost, {
-			props: { chats: [], onNewChat, workflowControls: controls },
-		});
-		expect(screen.getByText('Waiting to reconnect to load workflow runs')).toBeTruthy();
-		expect(document.querySelector('[data-sidebar-workflow-status="waiting"]')).toBeTruthy();
-		expect(screen.queryByText('Showing saved workflow runs.')).toBeNull();
-		expect(screen.queryByText('No workflow runs yet')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(screen.getByText('No chats yet')).toBeTruthy();
-		await fireEvent.click(screen.getByRole('button', { name: 'New Chat' }));
-		expect(onNewChat).toHaveBeenCalledOnce();
-	});
-
-	it('does not claim no-match results without a snapshot', () => {
-		const { controls } = makeControls({
-			stale: false,
-			loading: false,
-			failed: false,
-			hasSnapshot: false,
-		});
+		const { controls } = makeControls();
 		render(SidebarChatListHost, {
 			props: { chats: [], searchFilter: 'zzz', workflowControls: controls },
 		});
-		expect(screen.getByText('Waiting to reconnect to load workflow runs')).toBeTruthy();
-		expect(screen.queryByText('No matching workflow runs')).toBeNull();
-		expect(screen.queryByText('No matching chats or workflow runs')).toBeNull();
-		expect(document.querySelector('[data-sidebar-workflow-retry]')).toBeNull();
-		expect(screen.getByText('No matching chats')).toBeTruthy();
+		expect(screen.getByText('No matching chats or workflow runs')).toBeTruthy();
 	});
 });
 
@@ -517,7 +466,7 @@ describe('unified sidebar run menu', () => {
 			expect(trigger).toHaveProperty('disabled', true);
 			result.resolve({ success: true, isPinned: !run.isPinned });
 			await waitFor(() => expect(trigger).toHaveProperty('disabled', false));
-			expect(calls.retry).not.toHaveBeenCalled();
+			expect(calls.refresh).not.toHaveBeenCalled();
 			expect(error).not.toHaveBeenCalled();
 		},
 	);
@@ -528,7 +477,7 @@ describe('unified sidebar run menu', () => {
 		await fireEvent.click(await screen.findByRole('button', { name: 'Run actions' }));
 		await fireEvent.click(await screen.findByRole('menuitem', { name: 'Pin' }));
 		await waitFor(() => expect(error).toHaveBeenCalledWith('Lost response'));
-		expect(calls.retry).toHaveBeenCalledOnce();
+		expect(calls.refresh).toHaveBeenCalledOnce();
 		expect(togglePinned).toHaveBeenCalledOnce();
 	});
 
@@ -697,7 +646,7 @@ describe('unified sidebar run menu', () => {
 					requestId: expect.any(String),
 				}),
 			);
-			expect(calls.retry).toHaveBeenCalledOnce();
+			expect(calls.refresh).toHaveBeenCalledOnce();
 		},
 	);
 	it.each([false, true])(
@@ -708,16 +657,7 @@ describe('unified sidebar run menu', () => {
 			const runs = [
 				makeRun({ status: 'completed', childChatIds: ['child'], ownedChatIds: ['child'] }),
 			];
-			const entries = sidebarEntries(
-				[sidebarChat('child')],
-				{
-					runs,
-					orders: { pinned: [], archived: [], normal: ['run-1', 'child'] },
-					revision: 1,
-					hasMoreTerminal: false,
-				},
-				'',
-			);
+			const entries = sidebarEntries([sidebarChat('child')], runs, ['run-1', 'child'], '');
 			const rowModel = buildSidebarWorkflowRows(
 				buildSidebarChatListProjection(projectionInput(entries.allChats)).rowModel,
 				null,
@@ -748,7 +688,7 @@ describe('unified sidebar run menu', () => {
 				expect(vi.mocked(deleteWorkflowRun).mock.calls[0][0]).not.toHaveProperty(
 					'expectedChildChatIds',
 				);
-			expect(calls.retry).toHaveBeenCalledOnce();
+			expect(calls.refresh).toHaveBeenCalledOnce();
 			if (deleteChildChats) {
 				await waitFor(() => expect(screen.queryByRole('button', { name })).toBeNull());
 				const next = await openAction(name);

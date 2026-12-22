@@ -92,12 +92,13 @@ describe('SidebarOrderController', () => {
 		expect(f.readInput).toHaveBeenCalledTimes(2);
 	});
 
-	it('reuses merged entries across selection changes and updates them when chats change', () => {
+	it('reuses derived entries across selection changes and updates them when chats change', () => {
 		const sessions = new SidebarOrderTestInput(projectionInput([chat('a')]));
 		const display = new SidebarOrderTestInput(projectionInput([]));
 		const entries = deriveSidebarEntries(() => [
 			sessions.current.allChats.filter((entry) => 'orderGroup' in entry),
-			null,
+			[],
+			sessions.current.allChats.map((entry) => entry.id),
 			'',
 		]);
 		const controller = new SidebarOrderController({
@@ -110,10 +111,10 @@ describe('SidebarOrderController', () => {
 			onError: vi.fn(),
 		});
 		const initial = controller.projection;
-		const merged = entries();
+		const derivedEntries = entries();
 		display.current = { ...display.current, selectedChatId: 'a' };
 		expect(controller.projection).not.toBe(initial);
-		expect(entries()).toBe(merged);
+		expect(entries()).toBe(derivedEntries);
 		sessions.current = projectionInput([chat('b')]);
 		expect(controller.orders.normal).toEqual(['b']);
 		expect(controller.projection.rowModel.visibleChatIds).toEqual(['b']);

@@ -333,13 +333,14 @@
 	}
 
 	function openWorkflowRun(runId: string): void {
-		const generation = workflows.sidebar.generation;
+		cancelSearchResultNavigation();
+		const ownerEpoch = workflows.ownerEpoch;
 		void (async () => {
 			if (isMobile) {
 				mobileDrawer.close();
 				await tick();
 			}
-			if (workflows.sidebar.generation !== generation) return;
+			if (workflows.ownerEpoch !== ownerEpoch) return;
 			workflows.openRun(runId);
 			await workspace.openWorkflowSurface(workflowRunSurface(runId));
 		})().catch(reportWorkspaceOpenError);
@@ -675,6 +676,9 @@
 		selectedChatId={sessions.selectedChatId}
 		isLoading={sessions.isLoadingChats}
 		rosterReady={sessions.chatListStatus === 'ready'}
+		chatListStatus={sessions.chatListStatus}
+		chatListError={sessions.chatListError}
+		onRetry={() => sessions.retryChatList()}
 		{isMobile}
 		{onChatSelect}
 		{...sidebarActions}
@@ -820,7 +824,11 @@
 	</div>
 </div>
 
-<SidebarSearchDialogs chats={sessions.orderedChats} onSelectResult={handleSearchResultSelect} />
+<SidebarSearchDialogs
+	chats={sessions.orderedChats}
+	onSelectResult={handleSearchResultSelect}
+	onSelectRun={(runId) => openWorkflowRun(runId)}
+/>
 
 <AppShellChatDialogs {chatActionDialogs} {chatActionController} {isMobile} />
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import { setNotifications } from '$lib/context';
 	import { untrack } from 'svelte';
 	import { setExecutorsTestContext } from '$lib/executors/__tests__/executors-test-context';
@@ -31,6 +32,9 @@
 		selectedChatId?: string | null;
 		isMobile?: boolean;
 		isLoading?: boolean;
+		chatListStatus?: ChatListLoadStatus;
+		chatListError?: string | null;
+		onRetry?: () => Promise<void> | void;
 		displayOptions?: Partial<SidebarDisplayOptions>;
 		collapsedProjectKeys?: ReadonlySet<string>;
 		onToggleProjectCollapsed?: (projectKey: string) => void;
@@ -54,6 +58,9 @@
 		selectedChatId = null,
 		isMobile = false,
 		isLoading = false,
+		chatListStatus = 'ready',
+		chatListError = null,
+		onRetry = () => {},
 		displayOptions: displayOptionsInput = {},
 		collapsedProjectKeys = new Set<string>(),
 		onToggleProjectCollapsed,
@@ -166,6 +173,9 @@
 		{workflowControls}
 		{selectedChatId}
 		{isLoading}
+		{chatListStatus}
+		{chatListError}
+		{onRetry}
 		{isMobile}
 		currentTime={new Date('2025-01-01T03:00:00.000Z')}
 		{searchFilter}

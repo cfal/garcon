@@ -2,12 +2,38 @@ import type {
 	WorkflowCause,
 	WorkflowPendingFixture,
 	WorkflowRunDetail,
+	WorkflowSidebarRun,
 	WorkflowSimulateResponse,
 	WorkflowTraceOperation,
 	WorkflowValidateResponse,
 } from '$shared/workflow-types';
 
 export const SYNTHETIC_DIGEST = 'sha256:synthetic-review';
+
+export function workflowSidebarRun(
+	runId: string,
+	overrides: Partial<WorkflowSidebarRun> = {},
+): WorkflowSidebarRun {
+	return {
+		runId,
+		name: `Synthetic run ${runId}`,
+		status: 'running',
+		origin: { kind: 'manual' },
+		updatedAt: '2026-12-11T00:00:00Z',
+		journalVersion: 1,
+		attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: false,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/synthetic',
+		executorId: 'local',
+		isArchived: false,
+		isPinned: false,
+		childChatIds: [],
+		ownedChatIds: [],
+		...overrides,
+	};
+}
 
 function operation(
 	id: string,

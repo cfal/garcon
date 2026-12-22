@@ -1,4 +1,11 @@
-use std::{cell::RefCell, collections::HashSet, future::Future, path::Path, pin::Pin, rc::Rc};
+use std::{
+    cell::{OnceCell, RefCell},
+    collections::HashSet,
+    future::Future,
+    path::Path,
+    pin::Pin,
+    rc::Rc,
+};
 
 use crate::execution::{
     CommandSurface, ExecutionAdoption, ExecutionFoundation, ExecutionHandles, ExecutionStartup,
@@ -52,7 +59,8 @@ use garcon_http::{
     http_route_types::{Route, WorkspaceWriteFence},
     routes::{
         chat_commands::ForkHandoffRoutes, chat_order::ChatOrderRoutes,
-        chat_read::create_chat_read_routes, shares::SharedPageOptions,
+        chat_read::create_chat_read_routes, chats::WorkflowSidebarSummaries,
+        shares::SharedPageOptions,
     },
     server_event_wiring::ServerEventWiring,
     terminal_controller::TerminalController,
@@ -165,6 +173,7 @@ pub(crate) struct StartedChatSurface {
     reload: Rc<garcon_http::ws::ChatReloadHandler>,
     feeds: Rc<ChatTransientFeedStore>,
     last_selected: Rc<InMemoryLastSelectedChatState>,
+    workflow_summaries: Rc<OnceCell<Rc<dyn WorkflowSidebarSummaries>>>,
     carryover: Rc<CarryoverLifecycle>,
     metadata: Rc<MetadataIndex>,
     reader: Rc<TranscriptViewReader>,
@@ -581,6 +590,7 @@ pub(crate) async fn start_chat_surface(
         reload,
         feeds: surface.feeds,
         last_selected: surface.last_selected,
+        workflow_summaries: surface.workflow_summaries,
         carryover: opened.carryover,
         metadata: surface.metadata,
         reader: surface.reader,
@@ -600,6 +610,15 @@ pub(crate) async fn start_chat_surface(
 }
 
 impl StartedChatSurface {
+    pub(crate) fn bind_workflow_summaries(
+        &self,
+        summaries: Rc<dyn WorkflowSidebarSummaries>,
+    ) -> Result<(), &'static str> {
+        self.workflow_summaries
+            .set(summaries)
+            .map_err(|_| "Workflow sidebar summaries were already bound")
+    }
+
     pub(crate) fn bind_agent_commands(
         &mut self,
         clock: Rc<dyn Clock>,

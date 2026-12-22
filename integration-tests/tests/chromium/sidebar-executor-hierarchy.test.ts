@@ -5,6 +5,7 @@ import { join } from 'node:path';
 import type { Page } from 'playwright';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { collapseCanonicalFilesWindow } from '../../support/chromium-workspace.js';
+import { chatOnlyList } from '../../support/chat-list-fixture.js';
 import type { ChatListEntry, ChatListResponse } from '../../../contract/chat-list.js';
 import type { ExecutorSnapshot } from '../../../contract/executors.js';
 
@@ -96,7 +97,7 @@ test('sidebar executor hierarchy separates executors, sections, projects, and ch
       { ...live, title: 'Feed error investigation' },
       ...fixtures.map((chat, index) => fixtureSession(live, chat, String((Date.now() - chat.ageMs) * 1000 + index))),
     ];
-    const snapshot: ChatListResponse = { ...listed, sessions, total: sessions.length };
+    const snapshot: ChatListResponse = chatOnlyList(listed, sessions);
     await page.route('**/api/v1/chats', (route) => route.fulfill({ json: snapshot }));
     await page.route('**/api/v1/executors', (route) => route.fulfill({ json: { executors } }));
     await context.addInitScript(() => localStorage.setItem('pref_local_settings', JSON.stringify({

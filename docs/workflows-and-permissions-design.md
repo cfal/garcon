@@ -70,6 +70,8 @@ Use one maximizable Workflows modal. Import before running. Provide Edit, Run, V
 
 Open executions in the main pane. View runs filters the regular sidebar by stable definition identity. Support workflow: searches, quoted names, archive filters and all history. Use the same chat rows, grouping, activity, ordering, drag, pins and child branches, without filter tabs. Keep sidebar grouping independent of where individual steps execute. Use a single unambiguous launch project or the effective project default for grouping. Leave a run with no clear primary project ungrouped. Later step choices never move it between groups. Chats created by a workflow belong under its execution and can have delegated children. Existing chats contacted by a run keep their parent. Keep one entry per chat. Grouping does not grant control.
 
+The [sidebar search and loading design](sidebar-search-and-loading.md) refines this list. Chats and runs load together in one response with one loading state, and the search dialog opens a matching run directly.
+
 ## Identity, storage and deletion
 
 Use the existing 16-digit epoch microsecond format and one allocator. Begin at the current time or the last allocation plus one, whichever is later. Check both chats and executions, including archived and reserved IDs. Add one microsecond on each collision until free. Check and reserve together. Preserve launch deduplication across retries and restarts with a durable receipt. Each new execution has its own ID and references the saved definition.

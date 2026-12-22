@@ -21,7 +21,13 @@ function createCollapseStore() {
 }
 
 function roster(...sessions: ChatListEntry[]): ChatListResponse {
-	return { sessions, total: sessions.length, lastSelectedChatId: null };
+	return {
+		sessions,
+		total: sessions.length,
+		lastSelectedChatId: null,
+		workflowRuns: [],
+		sidebarOrder: sessions.map((entry) => entry.id),
+	};
 }
 
 function rosterEntry(id: string): ChatListEntry {
@@ -123,26 +129,25 @@ it('leaves choices alone after a failed load and prunes only groups from a ready
 	);
 });
 
-it('keeps saved workflow project choices until the delayed historical roster arrives', async () => {
+it('keeps saved workflow project choices until the unified roster is ready', async () => {
 	const key = (path: string) =>
 		sidebarGroupCollapseKey(null, [['project', sidebarProjectKey(path)]]);
 	const saved = { collapsedProjectKeys: [key('/older'), key('/gone')], expandedDelegationKeys: [] };
 	localStorage.setItem(LOCAL_STORAGE_KEYS.sidebarProjectCollapse, JSON.stringify(saved));
 	const projectCollapse = createCollapseStore();
+	const chatSessions = new ChatSessionsStore();
+	chatSessions.chatListStatus = 'loading';
+	chatSessions.isLoadingChats = true;
 	const controls = {
-		hasSnapshot: true,
-		hasCompleteRoster: false,
-		loading: true,
-		ownershipPending: false,
-		stale: false,
-		failed: false,
+		runs: [],
 		toggle: vi.fn(),
 		openRun: vi.fn(),
 		openChat: vi.fn(),
 		chatTitle: () => '',
-		retry: vi.fn(),
+		refresh: vi.fn(),
 	};
 	const { rerender } = render(SidebarHost, {
+		chatSessions,
 		workflowControls: controls,
 		projectCollapse,
 		autoLoadSavedSearches: false,
@@ -153,8 +158,6 @@ it('keeps saved workflow project choices until the delayed historical roster arr
 	);
 	const ready = {
 		...controls,
-		loading: false,
-		hasCompleteRoster: true,
 		runs: [
 			{
 				runId: 'older',
@@ -177,6 +180,9 @@ it('keeps saved workflow project choices until the delayed historical roster arr
 		],
 	};
 	await rerender({ workflowControls: ready });
+	chatSessions.chatListStatus = 'ready';
+	chatSessions.isLoadingChats = false;
+	await rerender({});
 	await tick();
 	expect(projectCollapse.snapshot().collapsedProjectKeys).toEqual([key('/older')]);
 });

@@ -31,7 +31,7 @@ impl WorkflowInvalidation {
         )
     }
 
-    fn attach_to(journal: &WorkflowJournal, publish: Rc<Publish>) -> Self {
+    pub(super) fn attach_to(journal: &WorkflowJournal, publish: Rc<Publish>) -> Self {
         let state = InvalidationState::new(publish);
         let subscription = journal.subscribe_revision(Rc::new({
             let state = Rc::downgrade(&state);
@@ -45,6 +45,10 @@ impl WorkflowInvalidation {
             state,
             subscription: RefCell::new(Some(subscription)),
         }
+    }
+
+    pub(super) fn request_refresh(&self, revision: u64) {
+        self.state.record(revision);
     }
 
     pub(super) fn seal(&self) {

@@ -14,6 +14,8 @@ import { ApiError } from '$lib/api/client';
 import type { TranscriptSearchStatusV1 } from '$shared/chat-search';
 import type { ChatSearchPage, ChatSearchResponse } from '$shared/chat-search';
 import { ReactiveChatList } from './reactive-chat-list.svelte.js';
+import { mergeSidebarSearchResults } from '$lib/sidebar/search/search-result-order.js';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 function makeChat(overrides: Partial<ChatSessionRecord>): ChatSessionRecord {
 	return {
@@ -42,6 +44,28 @@ function makeChat(overrides: Partial<ChatSessionRecord>): ChatSessionRecord {
 		parentChatId: overrides.parentChatId ?? null,
 		lineage: overrides.lineage ?? null,
 		agentOwnershipEpoch: overrides.agentOwnershipEpoch ?? null,
+	};
+}
+
+function makeRun(id: string): WorkflowSidebarRun {
+	return {
+		runId: id,
+		name: id,
+		status: 'running',
+		origin: { kind: 'manual' },
+		definitionId: 'definition-1',
+		updatedAt: '2026-03-27T08:00:00.000Z',
+		journalVersion: 1,
+		attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+		hasUnresolvedAttempts: true,
+		links: [],
+		linksTruncated: false,
+		projectPath: '/workspace/project',
+		executorId: 'local',
+		childChatIds: [],
+		ownedChatIds: [],
+		isArchived: false,
+		isPinned: false,
 	};
 }
 
@@ -150,6 +174,59 @@ describe('SidebarSearchStore', () => {
 			expect(store.searchDialogOpen).toBe(true);
 			expect(store.draftQuery).toBe('');
 			expect(store.highlightedResultIndex).toBe(1);
+		});
+
+		it('keeps mixed-result highlight identity through reorder and removal', () => {
+			const chats = [makeChat({ id: 'c1' }), makeChat({ id: 'c2' })];
+			const runs = [makeRun('run-1')];
+			const { store } = createStore(chats);
+			let results = mergeSidebarSearchResults(chats, runs, ['c1', 'run-1', 'c2']);
+			const unbind = store.bindDialogResults(() => results);
+			store.highlightedResultIndex = 1;
+			expect(results[store.highlightedResultIndex]?.id).toBe('run-1');
+
+			results = mergeSidebarSearchResults(chats, runs, ['run-1', 'c2', 'c1']);
+			expect(store.highlightedResultIndex).toBe(0);
+			expect(results[store.highlightedResultIndex]?.id).toBe('run-1');
+
+			results = mergeSidebarSearchResults(chats, [], ['c1', 'c2']);
+			expect(store.highlightedResultIndex).toBe(-1);
+			unbind();
+		});
+
+		it('keeps an existing chat highlighted when an earlier run disappears', () => {
+			const chats = [makeChat({ id: 'c1' }), makeChat({ id: 'c2' })];
+			const { store } = createStore(chats);
+			let results = mergeSidebarSearchResults(chats, [makeRun('run-1')], ['run-1', 'c1', 'c2']);
+			store.bindDialogResults(() => results);
+			store.highlightedResultIndex = 2;
+			expect(results[store.highlightedResultIndex]?.id).toBe('c2');
+
+			results = mergeSidebarSearchResults(chats, [], ['c1', 'c2']);
+			expect(store.highlightedResultIndex).toBe(1);
+			expect(results[store.highlightedResultIndex]?.id).toBe('c2');
+		});
+
+		it('latches the first asynchronous hit once and never substitutes its successor', () => {
+			const first = makeChat({ id: 'first' });
+			const second = makeChat({ id: 'second' });
+			const { store } = createStore([]);
+			let results = mergeSidebarSearchResults([]);
+			const unbind = store.bindDialogResults(() => results);
+			store.updateDraftQuery('needle');
+			expect(store.highlightedResultIndex).toBe(0);
+
+			results = mergeSidebarSearchResults([first, second]);
+			store.syncDialogHighlight(results);
+			expect(store.highlightedResultIndex).toBe(0);
+			expect(results[store.highlightedResultIndex]?.id).toBe('first');
+
+			results = mergeSidebarSearchResults([second, first]);
+			expect(store.highlightedResultIndex).toBe(1);
+			results = mergeSidebarSearchResults([second]);
+			store.syncDialogHighlight(results);
+			expect(store.highlightedResultIndex).toBe(-1);
+			unbind();
 		});
 
 		it('indexes the selected chat in the exact time-sorted dialog projection', () => {

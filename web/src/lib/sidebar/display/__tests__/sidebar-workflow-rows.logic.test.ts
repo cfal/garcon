@@ -2,9 +2,9 @@ import { SidebarOrderController } from '../sidebar-order-controller.svelte';
 import { SidebarOrderTestInput } from './sidebar-order-test-input.svelte';
 import { createSidebarProjectCollapseStore } from '../../projects/sidebar-project-collapse.svelte';
 import { describe, it, expect, onTestFinished, vi } from 'vitest';
-import type { WorkflowSidebarRun, WorkflowSidebarResponse } from '$shared/workflow-types';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { buildSidebarChatListProjection, type SidebarRowModelInput } from '../sidebar-row-model';
-import { sidebarEntries, buildSidebarWorkflowRows } from '../sidebar-workflow-rows';
+import { sidebarEntries, buildSidebarWorkflowRows, matchesWorkflowRun } from '../sidebar-workflow-rows';
 import { chat, delegated, projectionInput } from './sidebar-fixtures';
 function manualRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSidebarRun {
 	return {
@@ -37,20 +37,27 @@ const run = manualRun({
 	ownedChatIds: ['owned'],
 	links: [{ operationId: 'step', attempt: 1, chatId: 'existing', attemptCount: 1 }],
 });
-const snapshot: WorkflowSidebarResponse = {
-	revision: 1,
-	runIds: ['run-a', 'old'],
-	hasMoreTerminal: false,
+interface SidebarRoster {
+	runs: readonly WorkflowSidebarRun[];
+	sidebarOrder: readonly string[];
+}
+
+const snapshot: SidebarRoster = {
 	runs: [
 		run,
 		manualRun({ runId: 'old', name: 'Release check', definitionId: 'other', isArchived: true }),
 	],
-	orders: {
-		normal: ['other', 'run-a', 'owned', 'child', 'existing'],
-		pinned: [],
-		archived: ['old'],
-	},
+	sidebarOrder: ['other', 'run-a', 'owned', 'child', 'existing', 'old'],
 };
+
+function projectEntries(
+	chats: Parameters<typeof sidebarEntries>[0],
+	data: SidebarRoster,
+	query: string,
+	matches?: ReadonlySet<string>,
+) {
+	return sidebarEntries(chats, data.runs, data.sidebarOrder, query, matches);
+}
 function project(query = '', options: Partial<SidebarRowModelInput> = {}, data = snapshot) {
 	const chats = [
 		chat('other'),
@@ -58,7 +65,7 @@ function project(query = '', options: Partial<SidebarRowModelInput> = {}, data =
 		delegated('child', 'owned'),
 		delegated('existing', 'other'),
 	];
-	const entries = sidebarEntries(chats, data, query, query ? new Set() : undefined);
+	const entries = projectEntries(chats, data, query, query ? new Set() : undefined);
 	const input = projectionInput(entries.allChats, {
 		groupingFields: [],
 		...options,
@@ -99,7 +106,7 @@ describe('shared sidebar order', () => {
 		onTestFinished(() => store.destroy());
 		const run = manualRun({ executorId: '', projectPath: '' });
 		const local = chat('other', { projectPath: '' });
-		const { allChats } = sidebarEntries([local], { ...snapshot, runs: [run] }, '');
+		const { allChats } = projectEntries([local], { ...snapshot, runs: [run] }, '');
 		const rows = () => {
 			const input = projectionInput(allChats, {
 				groupingFields: [outer, inner].map((field) => ({ field, enabled: true })),
@@ -134,7 +141,7 @@ describe('shared sidebar order', () => {
 		});
 		const pending = { activityStatus: 'pending-user-action' } as const;
 		const approvals = (run: WorkflowSidebarRun, revoked = false) => {
-			const { allChats } = sidebarEntries(
+			const { allChats } = projectEntries(
 				[
 					chat('owned', pending),
 					chat('existing', { activityStatus: revoked ? 'working' : 'pending-user-action' }),
@@ -164,7 +171,7 @@ describe('shared sidebar order', () => {
 			chat(id, { activityStatus: 'pending-user-action' }),
 		);
 		const approvals = (run: WorkflowSidebarRun) =>
-			sidebarEntries(chats, { ...snapshot, runs: [run] }, '').allChats.find((item) => 'run' in item)
+			projectEntries(chats, { ...snapshot, runs: [run] }, '').allChats.find((item) => 'run' in item)
 				?.approvals;
 		expect(approvals(active)).toBe(1);
 		expect(approvals({ ...active, linksTruncated: false })).toBe(0);
@@ -175,7 +182,7 @@ describe('shared sidebar order', () => {
 		const sessions = new SidebarOrderTestInput(projectionInput([chat('other')]));
 		const refresh = vi.fn(async () => true);
 		const merge = vi.fn(() =>
-			sidebarEntries(
+			projectEntries(
 				sessions.current.allChats.filter((entry) => 'orderGroup' in entry),
 				snapshot,
 				'',
@@ -202,67 +209,56 @@ describe('shared sidebar order', () => {
 		expect(refresh).not.toHaveBeenCalled();
 		controller.destroy();
 	});
-	it('uses refreshed chat order around stable run slots without reloading the snapshot', () => {
+	it('follows authoritative order and keeps newly arrived chats visible before refresh', () => {
 		const data = {
 			...snapshot,
 			runs: [manualRun(), manualRun({ runId: 'second' })],
-			orders: { pinned: [], normal: ['run-a', 'a', 'second', 'b'], archived: [] },
+			sidebarOrder: ['run-a', 'a', 'second', 'b'],
 		};
 		const order = (ids: string[]) =>
-			sidebarEntries(
+			projectEntries(
 				ids.map((id) => chat(id)),
 				data,
 				'',
 			).allChats.map((entry) => entry.id);
 		expect(order(['a', 'b'])).toEqual(['run-a', 'a', 'second', 'b']);
 		expect(order(['new', 'a', 'b'])).toEqual(['new', 'run-a', 'a', 'second', 'b']);
-		expect(order(['new', 'b', 'a'])).toEqual(['new', 'run-a', 'b', 'second', 'a']);
+		expect(order(['new', 'b', 'a'])).toEqual(['new', 'run-a', 'a', 'second', 'b']);
 		expect(order(['new', 'b'])).toEqual(['new', 'run-a', 'second', 'b']);
 	});
-	it.each(['top', 'bottom'] as const)(
-		'merges pin changes at the %s edge without a workflow revision change',
-		(position) => {
-			const data = {
-				...snapshot,
-				runs: [manualRun(), manualRun({ runId: 'pin', isPinned: true })],
-				orders: { pinned: ['pin', 'p'], normal: ['run-a', 'a', 'b'], archived: [] },
-			};
-			const pinned = (id: string) => chat(id, { isPinned: true, orderGroup: 'pinned' });
-			const chats = position === 'top' ? [pinned('a'), pinned('p')] : [pinned('p'), pinned('a')];
-			const entries = sidebarEntries(
-				[...chats, chat('new'), chat('b')],
-				data,
-				'',
-				undefined,
-				position,
-			);
-			expect(entries.allChats.map((entry) => entry.id)).toEqual([
-				...(position === 'top' ? ['a', 'pin', 'p'] : ['pin', 'p', 'a']),
-				'new',
-				'run-a',
-				'b',
-			]);
-			const unpinned = sidebarEntries(
-				[chat('p'), chat('a'), chat('b')],
-				data,
-				'',
-				undefined,
-				position,
-			);
-			expect(unpinned.allChats.map((entry) => entry.id)).toEqual(['pin', 'p', 'run-a', 'a', 'b']);
-		},
-	);
-	it('keeps newly archived chats at the head of their own band and ignores stale slots', () => {
+	it('uses authoritative pin order when chat records change', () => {
 		const data = {
 			...snapshot,
-			orders: { normal: ['gone', 'a', 'run-a', 'run-a', 'b'], pinned: [], archived: ['old'] },
+			runs: [manualRun(), manualRun({ runId: 'pin', isPinned: true })],
+			sidebarOrder: ['pin', 'p', 'a', 'run-a', 'b'],
 		};
-		const entries = sidebarEntries(
+		const pinned = (id: string) => chat(id, { isPinned: true, orderGroup: 'pinned' });
+		const entries = projectEntries([pinned('p'), pinned('a'), chat('b')], data, '');
+		expect(entries.allChats.map((entry) => entry.id)).toEqual(['pin', 'p', 'a', 'run-a', 'b']);
+		const refreshed = projectEntries(
+			[chat('p'), chat('a'), chat('b')],
+			{ ...data, sidebarOrder: ['pin', 'p', 'run-a', 'a', 'b'] },
+			'',
+		);
+		expect(refreshed.allChats.map((entry) => entry.id)).toEqual([
+			'pin',
+			'p',
+			'run-a',
+			'a',
+			'b',
+		]);
+	});
+	it('keeps archived entries in their authoritative positions', () => {
+		const data = {
+			...snapshot,
+			sidebarOrder: ['a', 'run-a', 'b', 'old'],
+		};
+		const entries = projectEntries(
 			[chat('b'), chat('a', { isArchived: true, orderGroup: 'archived' })],
 			data,
 			'',
 		);
-		expect(entries.allChats.map((entry) => entry.id)).toEqual(['run-a', 'b', 'a', 'old']);
+		expect(entries.allChats.map((entry) => entry.id)).toEqual(['a', 'run-a', 'b', 'old']);
 	});
 	it('nests owned branches once and leaves contacted chats under their own parent', () => {
 		const model = project();
@@ -325,6 +321,11 @@ describe('shared sidebar order', () => {
 		['workflow:release is:!archived', ['run:run-a']],
 	] as const)('filters %s', (query, keys) => {
 		expect(project(query).rows.map((row) => row.key)).toEqual(keys);
+		expect(
+			snapshot.runs
+				.filter((candidate) => matchesWorkflowRun(candidate, query))
+				.map((candidate) => `run:${candidate.runId}`),
+		).toEqual(keys);
 	});
 });
 
@@ -355,7 +356,7 @@ describe('shared activity and branches', () => {
 			delegated('child', 'owned', { isProcessing: true }),
 			chat('existing'),
 		];
-		const entries = sidebarEntries(chats, snapshot, '');
+		const entries = projectEntries(chats, snapshot, '');
 		const model = buildSidebarWorkflowRows(
 			buildSidebarChatListProjection(
 				projectionInput(entries.allChats, {
@@ -374,7 +375,7 @@ describe('shared activity and branches', () => {
 		expect(model.visibleChatIds).toEqual(['existing']);
 	});
 	it('reveals matching children through collapsed ancestors without exposing them to bulk actions', () => {
-		const entries = sidebarEntries(
+		const entries = projectEntries(
 			[chat('owned'), delegated('child', 'owned')],
 			snapshot,
 			'child',
@@ -392,7 +393,7 @@ describe('shared activity and branches', () => {
 
 describe('shared drag gestures', () => {
 	it('accepts a manual run move beside a chat and rejects a child or archived target', () => {
-		const { allChats } = sidebarEntries([chat('other'), chat('owned')], snapshot, '');
+		const { allChats } = projectEntries([chat('other'), chat('owned')], snapshot, '');
 		const controller = new SidebarOrderController({
 			input: projectionInput(allChats),
 			write: async () => {
@@ -435,7 +436,7 @@ describe('shared drag gestures', () => {
 		});
 	});
 	it('keeps archived groups under the correct executor and separates archived children', () => {
-		const { allChats } = sidebarEntries([chat('owned', { isArchived: true })], snapshot, '');
+		const { allChats } = projectEntries([chat('owned', { isArchived: true })], snapshot, '');
 		const model = buildSidebarWorkflowRows(
 			buildSidebarChatListProjection(
 				projectionInput(allChats, {

@@ -2,7 +2,6 @@ import { deriveSidebarEntries } from '$lib/sidebar/display/sidebar-order-entries
 import { untrack } from 'svelte';
 import {
 	getChatSessions,
-	getWorkflowWorkspace,
 	getExecutors,
 	getLocalSettings,
 	getMinuteClock,
@@ -18,7 +17,6 @@ import { hidesIdleDelegatedChats } from '$lib/sidebar/display/sidebar-idle-deleg
 import { sidebarOrderErrorMessage } from '../sidebar/sidebar-order-notifications';
 
 export function createAppShellSidebarOrder(): SidebarOrderController {
-	const sidebar = getWorkflowWorkspace().sidebar;
 	const sessions = getChatSessions();
 	const executors = getExecutors();
 	const localSettings = getLocalSettings();
@@ -31,7 +29,8 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 		const query = sidebarSearch.activeQuery;
 		return [
 			sessions.orderedChats,
-			sidebar.snapshot,
+			sessions.workflowRuns,
+			sessions.sidebarOrder,
 			query,
 			query.trim() ? new Set(sidebarSearch.filteredChats.map((chat) => chat.id)) : undefined,
 			remoteSettings.snapshot?.ui?.pinnedInsertPosition ?? 'top',
@@ -72,13 +71,7 @@ export function createAppShellSidebarOrder(): SidebarOrderController {
 			};
 		},
 		write: reorderChat,
-		refresh: async () => {
-			const [chats, sharedOrder] = await Promise.all([
-				sessions.refreshOrderSnapshot(),
-				sidebar.refreshOrder(),
-			]);
-			return chats && sharedOrder;
-		},
+		refresh: () => sessions.refreshOrderSnapshot(),
 		sort: (sortKey) => sortChatOrder({ sortKey }),
 		onError: (_error, outcome) => notifications.error(sidebarOrderErrorMessage(outcome)),
 	});

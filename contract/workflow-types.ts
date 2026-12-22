@@ -1,3 +1,4 @@
+import { isRecord } from './json.js';
 import type { JsonObject, JsonValue } from './json.js';
 import type { ChatSearchResponse } from './chat-search.js';
 import type { ChatMessage } from './chat-types.js';
@@ -407,6 +408,46 @@ export type WorkflowRunOrigin =
   | { kind: 'schedule'; scheduleId: string; slotUtc: string };
 export type WorkflowRunOriginKind = WorkflowRunOrigin['kind'];
 
+const WORKFLOW_RUN_STATUSES: Record<WorkflowRunStatus, true> = {
+  running: true,
+  'awaiting-decision': true,
+  'needs-attention': true,
+  completed: true,
+  failed: true,
+  stopped: true,
+  abandoned: true,
+};
+
+export function isWorkflowRunStatus(value: unknown): value is WorkflowRunStatus {
+  return typeof value === 'string' && Object.hasOwn(WORKFLOW_RUN_STATUSES, value);
+}
+
+const RUN_ORIGIN_KEYS: Record<WorkflowRunOriginKind, readonly string[]> = {
+  manual: ['kind'],
+  schedule: ['kind', 'scheduleId', 'slotUtc'],
+};
+
+export function parseWorkflowRunOrigin(
+  value: unknown,
+  path: string,
+  fail: (field: string) => never,
+): WorkflowRunOrigin {
+  const source = isRecord(value) ? value : fail(path);
+  const kind = source.kind === 'manual' || source.kind === 'schedule'
+    ? source.kind
+    : fail(`${path}.kind`);
+  const unknown = Object.keys(source).find((key) => !RUN_ORIGIN_KEYS[kind].includes(key));
+  if (unknown !== undefined) fail(`${path}.${unknown}`);
+  if (kind === 'manual') return { kind };
+  const scheduleId = typeof source.scheduleId === 'string'
+    ? source.scheduleId
+    : fail(`${path}.scheduleId`);
+  const slotUtc = typeof source.slotUtc === 'string'
+    ? source.slotUtc
+    : fail(`${path}.slotUtc`);
+  return { kind, scheduleId, slotUtc };
+}
+
 export interface WorkflowPublishedIdentity {
   definitionId: string;
   revision: number;
@@ -459,13 +500,6 @@ export interface WorkflowSidebarRun {
   hasUnresolvedAttempts: boolean;
   links: SidebarAttemptLink[];
   linksTruncated: boolean;
-}
-export interface WorkflowSidebarResponse {
-  orders: { pinned: string[]; normal: string[]; archived: string[] };
-  revision: number;
-  runs: WorkflowSidebarRun[];
-  runIds?: string[];
-  hasMoreTerminal: boolean;
 }
 export interface WorkflowRunDetail extends WorkflowRunResponse {
   launchTarget: WorkflowTarget;

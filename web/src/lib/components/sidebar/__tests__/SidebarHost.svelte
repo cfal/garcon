@@ -37,6 +37,7 @@
 		createSidebarSearchStore,
 		type SidebarSearchStore,
 	} from '$lib/sidebar/search/sidebar-search-store.svelte.js';
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 	import { SidebarProjectCollapseStore } from '$lib/sidebar/projects/sidebar-project-collapse.svelte';
@@ -48,6 +49,10 @@
 	interface SidebarHostProps extends Partial<SidebarDisplayPreferences> {
 		executors?: readonly ExecutorSnapshot[];
 		chats?: ChatSessionRecord[];
+		isLoading?: boolean;
+		chatListStatus?: ChatListLoadStatus;
+		chatListError?: string | null;
+		onRetry?: () => Promise<void> | void;
 		chatSessions?: ChatSessionsStore;
 		projectCollapse?: SidebarProjectCollapseStore;
 		isMobile?: boolean;
@@ -73,6 +78,10 @@
 	let {
 		executors,
 		chats = [],
+		isLoading = false,
+		chatListStatus = 'ready',
+		chatListError = null,
+		onRetry,
 		chatSessions,
 		projectCollapse,
 		isMobile = false,
@@ -276,6 +285,8 @@
 	setChatSessions(
 		untrack(() => chatSessions) ??
 			({
+				workflowRuns: [],
+				sidebarOrder: [],
 				get selectedChat() {
 					return null;
 				},
@@ -335,8 +346,11 @@
 	{workflowControls}
 	chats={displayedChats}
 	{selectedChatId}
-	isLoading={chatSessions?.isLoadingChats ?? false}
+	isLoading={chatSessions?.isLoadingChats ?? isLoading}
 	rosterReady={chatSessions ? chatSessions.chatListStatus === 'ready' : true}
+	chatListStatus={chatSessions?.chatListStatus ?? chatListStatus}
+	chatListError={chatSessions ? chatSessions.chatListError : chatListError}
+	onRetry={chatSessions ? () => chatSessions.refreshChats() : (onRetry ?? onQuietRefresh)}
 	{isMobile}
 	{onChatSelect}
 	{onTileWorkingChats}
@@ -374,6 +388,7 @@
 <SidebarSearchDialogs
 	chats={displayedChats}
 	onSelectResult={({ chatId }) => onChatSelect(chatId)}
+	onSelectRun={() => {}}
 />
 
 {#if displayOpen}<SidebarDisplayDialog

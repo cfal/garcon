@@ -472,7 +472,7 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(onOpenRun).not.toHaveBeenCalled();
 	});
 
-	it('marks truncated links, draft tests and stale data without hiding status', () => {
+	it('marks truncated links and draft tests without hiding status', () => {
 		const view = render(SidebarWorkflowRunItemHost, {
 			row: makeRunRow(
 				makeRun({
@@ -487,10 +487,7 @@ describe('SidebarWorkflowRunItem', () => {
 				}),
 			),
 			layout: 'detailed',
-			stale: true,
 		});
-		const root = view.container.querySelector('[data-sidebar-workflow-key="run:run-1"]');
-		expect(root?.getAttribute('data-sidebar-workflow-stale')).toBe('true');
 		const runButton = view.container.querySelector<HTMLButtonElement>(
 			'[data-sidebar-workflow-run="run-1"]',
 		);
@@ -498,7 +495,6 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.textContent).toContain('Scheduled');
 		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
-		expect(runButton?.textContent).toContain('Outdated');
 		expect(runButton?.querySelector('[data-sidebar-workflow-origin="schedule"]')).not.toBeNull();
 	});
 
@@ -512,7 +508,6 @@ describe('SidebarWorkflowRunItem', () => {
 				}),
 			),
 			layout: 'single-line',
-			stale: true,
 		});
 		const runButton = view.container.querySelector<HTMLButtonElement>(
 			'[data-sidebar-workflow-run="run-1"]',
@@ -522,7 +517,6 @@ describe('SidebarWorkflowRunItem', () => {
 		expect(runButton?.textContent).toContain('Manual');
 		expect(runButton?.textContent).toContain('Draft test');
 		expect(runButton?.textContent).toContain('More steps in run');
-		expect(runButton?.textContent).toContain('Outdated');
 	});
 
 	it('renders non-collapsible runs without a disclosure control or chat controls', async () => {

@@ -4,9 +4,10 @@ import type { Locator, Page } from 'playwright';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { chatOnlyList } from '../../support/chat-list-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { createSidebarDelegationFixture } from '../../support/sidebar-delegation-fixture.js';
-import { parseChatListResponse } from '../../../contract/chat-list.js';
+import { parseChatListResponse, type ChatListEntry } from '../../../contract/chat-list.js';
 import { chatIdFromTimestamp } from '../../../contract/chat-id.js';
 
 async function openSidebar(page: Page): Promise<void> {
@@ -187,7 +188,7 @@ test('chats align with the innermost chevron and inherited groups only indent de
     const snapshot = await integration.client.listChats();
     let differing = false;
     await page.route(url => url.pathname === '/api/v1/chats', async route => {
-      const sessions = snapshot.sessions.filter(chat => chat.id === a || chat.id === a1).map(chat => ({
+      const sessions = snapshot.sessions.filter(chat => chat.id === a || chat.id === a1).map((chat): ChatListEntry => ({
         ...chat,
         executorId: differing && chat.id === a1 ? '00000000-0000-4000-8000-000000000001' : 'local',
         projectPath: differing && chat.id === a1 ? '/synthetic/other' : chat.projectPath,
@@ -196,7 +197,7 @@ test('chats align with the innermost chevron and inherited groups only indent de
         orderGroup: differing && chat.id === a1 ? 'archived' : 'normal',
         isUnread: differing && chat.id === a1,
       }));
-      await route.fulfill({ json: parseChatListResponse({ ...snapshot, sessions, total: sessions.length }) });
+      await route.fulfill({ json: parseChatListResponse(chatOnlyList(snapshot, sessions)) });
     });
     await page.addInitScript(seedLocalSettings, {
       sidebarSortMode: 'manual', sidebarNestDelegatedChats: true, sidebarSeparateArchivedBranches: false,
@@ -260,7 +261,7 @@ test('hidden inactive delegates do not add a redundant activity header', async (
       { ...child, id: old, parentChatId: b, title: 'Old task', isUnread: false,
         activity: { createdAt: timestamp, lastActivityAt: timestamp, lastReadAt: timestamp } },
     ];
-    const response = parseChatListResponse({ ...snapshot, sessions, total: sessions.length });
+    const response = parseChatListResponse(chatOnlyList(snapshot, sessions));
     await page.route('**/api/v1/chats', route => route.fulfill({ json: response }));
     await page.addInitScript(seedLocalSettings, {
       sidebarNestDelegatedChats: true, sidebarSortMode: 'manual', sidebarHideIdleDelegatedChats: true,

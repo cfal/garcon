@@ -16,9 +16,11 @@ import { localExecutor } from '$lib/executors/__tests__/fixtures';
 import { createNavigationStore } from '$lib/stores/navigation.js';
 import { createNotificationsStore } from '$lib/stores/notifications.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
-import type { ChatListEntry } from '$shared/chat-list';
+import type { ChatListEntry, ChatListResponse } from '$shared/chat-list';
+import { chatListResponse } from '$lib/chat/sessions/__tests__/chat-list-fixtures.js';
+import { workflowSidebarRun } from '$lib/workflows/__tests__/workflow-fixtures.js';
 import type { ProjectTarget } from '$shared/project-resolution';
-import { fileSurfaceId, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
+import { fileSurfaceId, workflowRunSurface, type WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import { createChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-board-invalidation-hub.js';
 import { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
 import { windowNodeById } from '../window-tree.js';
@@ -123,6 +125,7 @@ function makeChatEntry(overrides: Partial<ChatListEntry> = {}): ChatListEntry {
 function assembleWorkspaceServices(
 	localSettings: LocalSettingsStore,
 	clientId: string | null = 'test-client',
+	chatSessions = createChatSessionsStore(),
 ): {
 	services: WorkspaceServices;
 	executors: ExecutorsStore;
@@ -132,7 +135,6 @@ function assembleWorkspaceServices(
 } {
 	const notifications = createNotificationsStore();
 	const ghCapability = createGhCapabilityStore();
-	const chatSessions = createChatSessionsStore();
 	ghCapability.forExecutor('local').hasChecked = true;
 	ghCapability.forExecutor('local').available = true;
 	const ws = {
@@ -1045,6 +1047,43 @@ describe('createWorkspaceServices', () => {
 		pendingRefresh.resolve();
 		await pendingRefresh.promise;
 		lease.release();
+	});
+
+	it('reconciles deleted run surfaces only for runs open when an accepted fetch began', async () => {
+		const pending = Promise.withResolvers<ChatListResponse>();
+		const listChats = vi.fn()
+			.mockResolvedValueOnce(chatListResponse({
+				workflowRuns: [workflowSidebarRun('run-existing')],
+			}))
+			.mockRejectedValueOnce(new Error('Offline'))
+			.mockReturnValueOnce(pending.promise);
+		const chatSessions = createChatSessionsStore({ listChats });
+		rootLocalSettings = createLocalSettingsStore();
+		const assembled = assembleWorkspaceServices(rootLocalSettings, 'test-client', chatSessions);
+		services = assembled.services;
+		vi.spyOn(services.surfaceFrames, 'waitFor').mockResolvedValue({
+			element: document.createElement('div'),
+			attachRetainedRenderer() {},
+			focusPrimary() {},
+		});
+		const existing = workflowRunSurface('run-existing');
+		const openedDuringFetch = workflowRunSurface('run-new');
+		await services.coordinator.openWorkflowSurface(existing);
+		await chatSessions.refreshChats();
+		expect(services.layout.snapshot.surfaces[existing.id]).toBeDefined();
+		vi.spyOn(console, 'error').mockImplementation(() => undefined);
+
+		await chatSessions.quietRefreshChats();
+		expect(services.layout.snapshot.surfaces[existing.id]).toBeDefined();
+
+		const refreshing = chatSessions.quietRefreshChats();
+		await services.coordinator.openWorkflowSurface(openedDuringFetch);
+		pending.resolve(chatListResponse());
+		await refreshing;
+		await vi.waitFor(() => {
+			expect(assembled.services.layout.snapshot.surfaces[existing.id]).toBeUndefined();
+		});
+		expect(services.layout.snapshot.surfaces[openedDuringFetch.id]).toBeDefined();
 	});
 
 	it('resolves partition bounds from the shared host measurement', async () => {

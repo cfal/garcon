@@ -4,10 +4,18 @@
 		type ChatReconnectCoordinatorOptions,
 	} from '../reconnect-coordinator.svelte.js';
 
-	let { options }: { options: ChatReconnectCoordinatorOptions } = $props();
+	let {
+		options,
+		onCreated,
+	}: {
+		options: ChatReconnectCoordinatorOptions;
+		onCreated?: (coordinator: ChatReconnectCoordinator) => void;
+	} = $props();
 
 	function mountCoordinator(): void {
-		new ChatReconnectCoordinator(options).mount();
+		const coordinator = new ChatReconnectCoordinator(options);
+		onCreated?.(coordinator);
+		coordinator.mount();
 	}
 
 	mountCoordinator();

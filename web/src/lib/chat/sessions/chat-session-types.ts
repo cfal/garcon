@@ -5,9 +5,20 @@ import type { ChatOrderGroup } from '$shared/chat-list';
 import type { ChatLineage } from '$shared/chat-parentage';
 import type { ChatProcessingPhase } from '$shared/chat-types';
 import type { ChatActivityStatus } from '$shared/chat-activity';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 
 export type ChatStatus = 'draft' | 'running';
 export type SessionAgentId = string;
+
+export interface WorkflowListProjection {
+	readonly workflowRuns: readonly WorkflowSidebarRun[];
+	readonly sidebarOrder: readonly string[];
+}
+
+export const EMPTY_WORKFLOW_LIST: WorkflowListProjection = {
+	workflowRuns: [],
+	sidebarOrder: [],
+};
 
 export interface ChatStartupConfig {
 	executorId?: string;

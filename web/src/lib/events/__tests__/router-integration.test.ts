@@ -503,7 +503,11 @@ describe('event router integration', () => {
 		const refresh = vi.fn(async () => ({ control: queued }));
 		const coordinator = render(ReconnectCoordinatorTestHost, { options: {
 			ws: connection, panels, conversationUi: ui,
-			sessions: { selectedChatId: 'chat-a', quietRefreshChats: vi.fn(async () => {}) },
+			sessions: {
+				selectedChatId: 'chat-a',
+				refreshAfterReconnect: vi.fn(async () => undefined),
+				confirmController: vi.fn(),
+			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
 		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
@@ -587,7 +591,11 @@ describe('event router integration', () => {
 		vi.mocked(getChatSnapshot).mockReturnValueOnce(catchup.promise).mockResolvedValue(snapshot);
 		const coordinator = render(ReconnectCoordinatorTestHost, { options: {
 			ws: connection, panels, conversationUi: ui,
-			sessions: { selectedChatId: 'chat-a', quietRefreshChats: vi.fn(async () => {}) },
+			sessions: {
+				selectedChatId: 'chat-a',
+				refreshAfterReconnect: vi.fn(async () => undefined),
+				confirmController: vi.fn(),
+			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
 		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
@@ -691,7 +699,11 @@ describe('event router integration', () => {
 		vi.mocked(getChatSnapshot).mockReturnValueOnce(held.promise).mockResolvedValue(current);
 		const coordinator = render(ReconnectCoordinatorTestHost, { options: {
 			ws: connection, panels, conversationUi: ui,
-			sessions: { selectedChatId: 'chat-a', quietRefreshChats: vi.fn(async () => {}) },
+			sessions: {
+				selectedChatId: 'chat-a',
+				refreshAfterReconnect: vi.fn(async () => undefined),
+				confirmController: vi.fn(),
+			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
 		const router = render(RouterIntegrationHost, { connection, drainHandle: drain, stores: createStores({ conversationUi: ui }) });
@@ -777,7 +789,11 @@ describe('event router integration', () => {
 		const refresh = vi.fn(async () => ({ control }));
 		const coordinator = render(ReconnectCoordinatorTestHost, { options: {
 			ws: connection, panels, conversationUi: ui,
-			sessions: { selectedChatId: 'chat-a', quietRefreshChats: vi.fn(async () => {}) },
+			sessions: {
+				selectedChatId: 'chat-a',
+				refreshAfterReconnect: vi.fn(async () => undefined),
+				confirmController: vi.fn(),
+			},
 			getExecutionControl: refresh, getBackgroundCursors: () => [], markBackgroundStale() {},
 		} });
 		const defaults = createStores({ conversationUi: ui });
@@ -886,7 +902,7 @@ describe('event router integration', () => {
 
 		expect(stores.chatPresentations.clearDeletedChat).toHaveBeenCalledWith('chat-a');
 		expect(stores.sessions.applyServerDeletion).toHaveBeenCalledWith('chat-a');
-		expect(stores.sessions.quietRefreshChats).not.toHaveBeenCalled();
+		expect(stores.sessions.quietRefreshChats).toHaveBeenCalledOnce();
 	});
 
 	it('routes ws-fault through normalize + global filter + handler without a chat ID', () => {
