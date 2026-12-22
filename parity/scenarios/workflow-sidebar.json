@@ -1,6 +1,6 @@
 {
   "name": "workflow-sidebar",
-  "description": "Empty workflow sidebar snapshot, query and browser boundaries, a deterministic committed definition save with stable collection revision, duplicate and stale saves, and restart persistence. Saved-only launch, budget-bound preview validation, completed run and durable retry.",
+  "description": "Empty unified chat list with its workflow runs and sidebar order, the removed workflow sidebar route and browser authentication boundaries, a deterministic committed definition save with an unchanged list across duplicate and stale saves, and restart persistence. Saved-only launch, budget-bound preview validation, completed run and durable retry.",
   "server": {
     "files": {
       "workspace/workspace-version.json": "{\"version\":10}",
@@ -12,21 +12,21 @@
       "name": "sidebar-empty",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
-      "name": "sidebar-query-rejected",
+      "name": "sidebar-route-removed",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar?origin=manual"
+        "path": "/api/v1/workflows/runs/sidebar"
       }
     },
     {
       "name": "sidebar-unauthenticated",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar",
+        "path": "/api/v1/chats",
         "auth": "none"
       }
     },
@@ -34,7 +34,7 @@
       "name": "sidebar-forged",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar",
+        "path": "/api/v1/chats",
         "auth": "forged"
       }
     },
@@ -61,7 +61,7 @@
       "name": "sidebar-after-publish",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -87,7 +87,7 @@
       "name": "sidebar-after-retry",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -114,7 +114,7 @@
       "name": "sidebar-after-stale",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -250,7 +250,7 @@
       "name": "sidebar-after-run",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -261,7 +261,7 @@
       "name": "sidebar-after-restart",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     },
     {
@@ -308,7 +308,7 @@
       "name": "sidebar-after-launch-retry",
       "http": {
         "method": "GET",
-        "path": "/api/v1/workflows/runs/sidebar"
+        "path": "/api/v1/chats"
       }
     }
   ]

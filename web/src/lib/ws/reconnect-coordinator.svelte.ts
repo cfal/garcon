@@ -76,7 +76,7 @@ export interface ChatReconnectCoordinatorOptions {
 	ws: ReconnectWsPort;
 	panels: ReconnectPanelRegistryPort;
 	conversationUi: ReconnectConversationUiState;
-	sessions: Pick<ChatSessionsPort, 'selectedChatId' | 'quietRefreshChats'>;
+	sessions: Pick<ChatSessionsPort, 'selectedChatId' | 'refreshAfterReconnect' | 'confirmController'>;
 	getExecutionControl?: (chatId: string) => Promise<{ control: ChatExecutionControlState }>;
 	getBackgroundCursors: (limit: number) => ChatTranscriptCursor[];
 	markBackgroundStale: (chatId: string) => void;
@@ -143,9 +143,12 @@ export class ChatReconnectCoordinator {
 			case 'ws-pong': {
 				if (context.requestStartedAt === undefined) return false;
 				const message = parseServerWsMessage(data);
-				if (message instanceof WsPongMessage
-					&& this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt)) {
-					void this.#refreshSuppressedChats(message.serverInstanceId);
+				if (message instanceof WsPongMessage) {
+					const decision = this.#confirmSocketInstance(message.serverInstanceId, context.requestStartedAt);
+					if (decision !== null) {
+						if (decision === 'restart') void this.#refreshChatsAfterConfirmation();
+						void this.#refreshSuppressedChats(message.serverInstanceId);
+					}
 				}
 				return false;
 			}
@@ -170,10 +173,11 @@ export class ChatReconnectCoordinator {
 		}
 	}
 
-	#confirmSocketInstance(serverInstanceId: string, probeStartedAt: number): boolean {
+	#confirmSocketInstance(serverInstanceId: string, probeStartedAt: number) {
 		const decision = this.options.conversationUi.confirmExecutionControlSocketInstance(serverInstanceId, probeStartedAt);
 		if (decision === 'restart') this.options.panels.clearResendExclusionsAfterRestart();
-		return decision !== null;
+		if (decision !== null) this.options.sessions.confirmController(serverInstanceId);
+		return decision;
 	}
 
 	async handleConnectionState(connected: boolean): Promise<void> {
@@ -196,7 +200,7 @@ export class ChatReconnectCoordinator {
 		if (!this.#hasConnectedBefore) {
 			this.#hasConnectedBefore = true;
 			const epoch = ++this.#reconnectEpoch;
-			const globalState = await this.#reconcileGlobalState(chatId, epoch);
+			const globalState = await this.#reconcileGlobalState(chatId, epoch, true);
 			if (epoch === this.#reconnectEpoch) await globalState.controlRefresh;
 			return;
 		}
@@ -291,6 +295,7 @@ export class ChatReconnectCoordinator {
 	async #reconcileGlobalState(
 		selectedChatId: string | null,
 		epoch: number,
+		initialConnection = false,
 	): Promise<{ controlRefresh: Promise<void> }> {
 		const { controlRefresh } = await this.#requestReconnectState(
 			this.#knownControlChatIds(selectedChatId),
@@ -300,7 +305,7 @@ export class ChatReconnectCoordinator {
 			return { controlRefresh: Promise.resolve() };
 		}
 
-		await this.#refreshChatsQuietly();
+		await this.#refreshChatsAfterConfirmation(initialConnection);
 		if (epoch !== this.#reconnectEpoch) {
 			return { controlRefresh: Promise.resolve() };
 		}
@@ -323,7 +328,7 @@ export class ChatReconnectCoordinator {
 			if (!(message instanceof ReconnectStateMessage) || epoch !== this.#reconnectEpoch) {
 				throw new Error('Unexpected reconnect-state response');
 			}
-			if (!this.#confirmSocketInstance(message.serverInstanceId, probeStartedAt)) {
+			if (this.#confirmSocketInstance(message.serverInstanceId, probeStartedAt) === null) {
 				throw new Error('Reconnect authority changed during the query');
 			}
 
@@ -493,7 +498,7 @@ export class ChatReconnectCoordinator {
 		}
 
 		if (epoch === this.#reconnectEpoch && shouldRefresh) {
-			await this.#refreshChatsQuietly();
+			await this.#refreshChatsAfterConfirmation();
 		}
 	}
 
@@ -543,9 +548,9 @@ export class ChatReconnectCoordinator {
 		return result.kind === 'applied' && result.localRecoverySurfaceIds.length === 0;
 	}
 
-	async #refreshChatsQuietly(): Promise<void> {
+	async #refreshChatsAfterConfirmation(initialConnection = false): Promise<void> {
 		try {
-			await this.options.sessions.quietRefreshChats();
+			await this.options.sessions.refreshAfterReconnect(initialConnection);
 		} catch (error) {
 			console.warn('[ChatReconnectCoordinator] Chat-list refresh failed', error);
 		}

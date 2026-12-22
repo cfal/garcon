@@ -10,7 +10,8 @@
 		DropdownMenuContent,
 		DropdownMenuItem,
 	} from '$lib/components/ui/dropdown-menu';
-	import { getRunConfirmation, runActions, type Confirmation } from './sidebar-run-confirmation';
+	import Info from '@lucide/svelte/icons/info';
+	import { getRunConfirmation, runActions, type RunAction } from './sidebar-run-confirmation';
 	import { getNotifications } from '$lib/context';
 	import { togglePinned } from '$lib/api/chats';
 	import type { SidebarVirtualWorkflowRunRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
@@ -35,17 +36,20 @@
 	const run = $derived(row.run);
 	let menuTrigger = $state<HTMLButtonElement | null>(null);
 	const notifications = getNotifications();
-	const confirmRun = getRunConfirmation();
+	const requestRunDialog = getRunConfirmation();
 	let busy = $state(false);
 	const actions = $derived(runActions(run));
-	function openConfirmation(action: Confirmation['action']): void {
+	function openDetails(): void {
+		requestRunDialog({ action: 'details', runId: run.runId, returnFocusTo: menuTrigger });
+	}
+	function openConfirmation(action: RunAction): void {
 		const chats = new Map<string, string>();
 		if (action === 'branch') {
 			for (const id of run.ownedChatIds)
 				chats.set(id, controls.chatTitle(id).trim() || m.sidebar_chats_unnamed());
 			if (!chats.size) return;
 		}
-		confirmRun({
+		requestRunDialog({
 			action,
 			command: { runId: run.runId, requestId: createRandomId() },
 			runName: run.name,
@@ -53,13 +57,13 @@
 		});
 	}
 	async function pin(): Promise<void> {
-		if (busy || controls.stale) return;
+		if (busy) return;
 		busy = true;
 		try {
 			await togglePinned(run.runId);
 		} catch (error) {
 			notifications.error(error instanceof Error ? error.message : m.sidebar_run_error());
-			controls.retry();
+			controls.refresh();
 		} finally {
 			busy = false;
 		}
@@ -92,7 +96,7 @@
 			data-sidebar-touch-drag-ignore
 			data-sidebar-run-menu={run.runId}
 			aria-label={m.sidebar_run_menu({ name: run.name })}
-			disabled={busy || controls.stale}
+			disabled={busy}
 			><EllipsisVertical class={isMobile ? 'size-4' : 'size-3.5'} /></DropdownMenuTrigger
 		>
 		{#if isMobile || menuOpen || retainMenuContent}
@@ -111,6 +115,10 @@
 				{#if onMoveDown}<DropdownMenuItem onclick={onMoveDown}
 						>{m.sidebar_move_down()}</DropdownMenuItem
 					>{/if}
+				<DropdownMenuItem onclick={openDetails} data-sidebar-run-details-action={run.runId}>
+					<Info />
+					{m.sidebar_chats_details()}
+				</DropdownMenuItem>
 				{#if actions.stop}
 					<DropdownMenuItem onclick={() => openConfirmation('stop')}
 						>{m.workflow_stop()}</DropdownMenuItem

@@ -1,16 +1,10 @@
 import { isTerminalRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
 import {
-	PERSISTED_CHAT_ORDER_GROUPS,
-	type PersistedChatOrderGroup,
-} from '$shared/chat-order-contracts';
-import type { PinnedInsertPosition } from '$shared/settings';
-import {
-	chatOrderGroupFor,
 	matchesChatFilter,
 	parseChatSearch,
 	tokenizeChatFilter,
 } from '$shared/chat-filter-query';
-import type { WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 import type { SidebarRowModel, SidebarVirtualRow } from './sidebar-virtual-chat-list';
 
@@ -80,108 +74,88 @@ function runEntry(
 function isWorkflowTerm(term: { source: string }): boolean {
 	return /^workflow:/i.test(term.source);
 }
+
 export function hasWorkflowFilter(query: string): boolean {
 	return tokenizeChatFilter(query).some(isWorkflowTerm);
 }
-function mergeSidebarOrder(
-	entries: Map<string, SidebarEntry>,
-	orders: WorkflowSidebarResponse['orders'],
-	pinnedInsertPosition: PinnedInsertPosition,
-): SidebarEntry[] {
-	const chats: Record<PersistedChatOrderGroup, ChatSessionRecord[]> = {
-		pinned: [],
-		normal: [],
-		archived: [],
-	};
-	for (const entry of entries.values()) {
-		if (!('run' in entry)) chats[chatOrderGroupFor(entry)].push(entry);
-	}
-	const merged: SidebarEntry[] = [];
-	for (const group of PERSISTED_CHAT_ORDER_GROUPS) {
-		const current = chats[group];
-		const slots = new Set(orders[group]);
-		let index = 0;
-		if (group !== 'pinned' || pinnedInsertPosition === 'top') {
-			while (index < current.length && !slots.has(current[index].id)) merged.push(current[index++]);
-		}
-		for (const id of slots) {
-			const entry = entries.get(id);
-			if (!entry || chatOrderGroupFor(entry) !== group) continue;
-			if ('run' in entry) {
-				merged.push(entry);
-				entries.delete(id);
-			} else {
-				while (index < current.length) {
-					const chat = current[index++];
-					merged.push(chat);
-					if (slots.has(chat.id)) break;
-				}
-			}
-		}
-		while (index < current.length) merged.push(current[index++]);
-	}
-	for (const entry of entries.values()) if ('run' in entry) merged.push(entry);
-	return merged;
-}
 
-export function sidebarEntries(
-	chats: readonly ChatSessionRecord[],
-	snapshot: WorkflowSidebarResponse | null,
-	query: string,
-	matches?: Set<string>,
-	pinnedInsertPosition: PinnedInsertPosition = 'top',
-) {
+function workflowRunMatcher(query: string): (run: WorkflowSidebarRun, entry?: RunEntry) => boolean {
 	const terms = tokenizeChatFilter(query);
-	const filters = terms.filter(isWorkflowTerm);
+	const workflowTerms = terms.filter(isWorkflowTerm);
 	const spec = parseChatSearch(
 		terms
 			.filter((term) => !isWorkflowTerm(term))
 			.map((term) => term.source)
 			.join(' '),
 	);
-	const matchingChatIds = filters.length ? new Set<string>() : matches && new Set(matches);
-	const chatsById = new Map(chats.map((chat) => [chat.id, chat]));
-	const parents = new Map<string, string>();
-	const entries = new Map<string, SidebarEntry>();
-	for (const run of snapshot?.runs ?? []) {
-		const entry = runEntry(run, chatsById);
-		if (run.links.some((link) => !chatsById.has(link.chatId))) {
-			entry.run = { ...run, links: run.links.filter((link) => chatsById.has(link.chatId)) };
-		}
-		entries.set(entry.id, entry);
-		for (const child of run.childChatIds) parents.set(child, entry.id);
-		if (!matchingChatIds) continue;
+	return (run, entry = runEntry(run, new Map())) => {
 		if (
-			!filters.every((term) => {
+			!workflowTerms.every((term) => {
 				const value = term.text.slice('workflow:'.length);
 				if (term.quoted) return value.toLowerCase() === run.name.toLowerCase();
 				if (value.startsWith('id:')) return value.slice(3) === run.definitionId;
 				return value === run.definitionId || run.name.toLowerCase().includes(value.toLowerCase());
 			})
 		)
-			continue;
-		if (
-			matchesChatFilter(
-				{
-					...entry,
-					agentId: '',
-					model: null,
-					tags: [],
-					lineage: null,
-					lastMessage: [run.runId, ...Object.values(run.origin)].join(' '),
-				},
-				spec,
-			)
-		)
-			matchingChatIds.add(entry.id);
+			return false;
+		return matchesChatFilter(
+			{
+				...entry,
+				agentId: '',
+				model: null,
+				tags: [],
+				lineage: null,
+				lastMessage: [run.runId, ...Object.values(run.origin)].join(' '),
+			},
+			spec,
+		);
+	};
+}
+
+export function matchesWorkflowRun(run: WorkflowSidebarRun, query: string): boolean {
+	return workflowRunMatcher(query)(run);
+}
+
+export function sidebarEntries(
+	chats: readonly ChatSessionRecord[],
+	runs: readonly WorkflowSidebarRun[],
+	sidebarOrder: readonly string[],
+	query: string,
+	matches?: ReadonlySet<string>,
+) {
+	const chatsById = new Map(chats.map((chat) => [chat.id, chat]));
+	const parents = new Map<string, string>();
+	const entries = new Map<string, SidebarEntry>();
+	const matchingChatIds = hasWorkflowFilter(query)
+		? new Set<string>()
+		: matches && new Set(matches);
+	const matchesRun = matchingChatIds ? workflowRunMatcher(query) : null;
+	for (const run of runs) {
+		const entry = runEntry(run, chatsById);
+		if (run.links.some((link) => !chatsById.has(link.chatId))) {
+			entry.run = { ...run, links: run.links.filter((link) => chatsById.has(link.chatId)) };
+		}
+		entries.set(entry.id, entry);
+		for (const child of run.childChatIds) parents.set(child, entry.id);
+		if (matchesRun && !matchesRun(run, entry)) continue;
+		if (matchingChatIds) matchingChatIds.add(entry.id);
 	}
 	for (const chat of chats) {
 		const parentChatId = parents.get(chat.id);
 		entries.set(chat.id, parentChatId && !chat.parentChatId ? { ...chat, parentChatId } : chat);
 	}
-	const allChats = snapshot?.runs.length
-		? mergeSidebarOrder(entries, snapshot.orders, pinnedInsertPosition)
-		: Array.from(entries.values());
+	const authoritativeIds = new Set(sidebarOrder);
+	const localIds = [...chats.map((chat) => chat.id), ...runs.map((run) => run.runId)].filter(
+		(id) => !authoritativeIds.has(id),
+	);
+	const allChats: SidebarEntry[] = [];
+	const added = new Set<string>();
+	for (const id of [...localIds, ...sidebarOrder]) {
+		const entry = entries.get(id);
+		if (!entry || added.has(id)) continue;
+		added.add(id);
+		allChats.push(entry);
+	}
 	return { allChats, matchingChatIds };
 }
 

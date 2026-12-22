@@ -16,7 +16,10 @@
 		getSidebarSearch,
 		getRemoteSettings,
 	} from '$lib/context';
-	import type { ChatArchiveMutation } from '$lib/chat/sessions/chat-sessions-contract';
+	import type {
+		ChatArchiveMutation,
+		ChatListLoadStatus,
+	} from '$lib/chat/sessions/chat-sessions-contract';
 	import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
 	import type { ChatOrderSortKey } from '$shared/chat-order-sort';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
@@ -42,10 +45,13 @@
 		onShowDisplay: (returnFocus: () => void) => void;
 		chats: ChatSessionRecord[];
 		projection: SidebarChatListProjection;
-		workflowControls?: SidebarWorkflowControls & { readonly hasCompleteRoster?: boolean };
+		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
 		rosterReady: boolean;
+		chatListStatus: ChatListLoadStatus;
+		chatListError: string | null;
+		onRetry: () => Promise<void> | void;
 		isMobile?: boolean;
 		onChatSelect: (chatId: string) => void;
 		onNewChat: () => void;
@@ -84,6 +90,9 @@
 		selectedChatId,
 		isLoading,
 		rosterReady,
+		chatListStatus,
+		chatListError,
+		onRetry,
 		isMobile = false,
 		onChatSelect,
 		onNewChat,
@@ -265,17 +274,14 @@
 
 	$effect(() => {
 		if (isLoading || !rosterReady) return;
-		if (workflowControls && !workflowControls.hasCompleteRoster) return;
-		const roster = workflowControls?.runs
-			? [
-					...chats,
-					...workflowControls.runs.map((run) => ({
-						id: run.runId,
-						projectPath: run.projectPath,
-						executorId: run.executorId,
-					})),
-				]
-			: chats;
+		const roster = [
+			...chats,
+			...(workflowControls?.runs ?? []).map((run) => ({
+				id: run.runId,
+				projectPath: run.projectPath,
+				executorId: run.executorId,
+			})),
+		];
 		untrack(() => projectCollapse.pruneGroupChoices(roster));
 	});
 
@@ -467,6 +473,9 @@
 			{reorder}
 			{selectedChatId}
 			{isLoading}
+			{chatListStatus}
+			{chatListError}
+			{onRetry}
 			{isMobile}
 			{currentTime}
 			searchFilter={sidebarSearch.activeQuery}

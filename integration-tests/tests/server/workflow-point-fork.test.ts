@@ -4,13 +4,12 @@ import { mkdir, realpath, symlink } from 'node:fs/promises';
 import { join, sep } from 'node:path';
 import type {
   SidebarAttemptLink, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunResponse,
-  WorkflowSidebarResponse, WorkflowSidebarRun,
 } from '../../../contract/workflow-types.js';
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
-import { type IntegrationFixture, withIntegrationFixture } from '../../support/integration-fixture.js';
+import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeStartRequest } from '../../support/live-claude.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
-import { saveWorkflowSource, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, sidebarRun, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const entry = 'review.py';
 const source = `async def run(wf, inputs):
@@ -23,13 +22,6 @@ const source = `async def run(wf, inputs):
             return draft["text"]
         draft = await wf.fork(draft["checkpoint"], "Correct this draft.", name="fix", data={"feedback": answer["feedback"]})
 workflow(name="Point-in-time revision", run=run)`;
-
-async function sidebarRun(fixture: IntegrationFixture, runId: string): Promise<WorkflowSidebarRun> {
-  const response = await fixture.client.get<WorkflowSidebarResponse>('/api/v1/workflows/runs/sidebar');
-  const run = response.runs.find(item => item.runId === runId);
-  if (!run) throw new Error('Missing sidebar run');
-  return run;
-}
 
 test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks the chosen completion in the approved %s folder', async (spelling) => {
   const env = await startScriptedClaudeTestEnvironment();
@@ -68,7 +60,7 @@ test.each(['canonical', 'alias', 'trailing-slash'] as const)('each review forks 
       const chats = new Set<string>();
       const expectedLinks: SidebarAttemptLink[] = [];
       const expectSidebar = async (status: 'awaiting-decision' | 'completed') => {
-        const entry = await sidebarRun(fixture, run.runId);
+        const entry = await sidebarRun(fixture.client, run.runId);
         expect(entry).toMatchObject({
           runId: run.runId,
           status,
@@ -202,7 +194,7 @@ workflow(name="External checkpoint", inputs={"source_chat": "text"}, run=run)`;
       expect(child?.forkFrom).toBe(captured?.id);
       expect(done.result).toEqual({ chat_id: childChatId, text: 'SYNTHETIC_FORK_REPLY' });
       expect(done.budget.launchesUsed).toBe(1);
-      const sidebarEntry = await sidebarRun(fixture, run.runId);
+      const sidebarEntry = await sidebarRun(fixture.client, run.runId);
       expect(sidebarEntry).toMatchObject({
         runId: run.runId,
         status: 'completed',
@@ -301,7 +293,7 @@ test.each([
       const sourceOperation = refused.trace.find(op => op.kind === 'agent');
       const sourceAttempt = sourceOperation?.attempts.at(-1);
       if (!sourceOperation || !sourceAttempt) throw new Error('Missing completed draft operation');
-      const sidebarEntry = await sidebarRun(fixture, run.runId);
+      const sidebarEntry = await sidebarRun(fixture.client, run.runId);
       expect(sidebarEntry).toMatchObject({
         runId: run.runId,
         status: 'needs-attention',

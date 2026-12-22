@@ -862,8 +862,8 @@ Restart, replay, shares, and frozen forks preserve CLI presentation. Explicit na
 
 ## Search And Chat History
 
-List a bounded page of chat metadata, optionally using the same filter language
-as the sidebar. The controller filters and pages the catalog. After endpoint
+List a bounded page of chat metadata, optionally using the sidebar's chat filter
+operators. The controller filters and pages the catalog. After endpoint
 discovery, each `chats`, `search`, or `read` command issues one typed request
 on either CLI listener. The client does not prefetch the chat catalog or page
 through the transcript.
@@ -891,6 +891,8 @@ match chat title, project path, and tags; first and last previews count only
 when the caller also has transcript access. Without that access, the metadata
 projection also omits titles derived from the first message. `chats` sorts
 by effective activity descending and uses the chat ID as a stable tie-breaker.
+The sidebar's `workflow:` operator filters workflow runs in the browser, and
+`chats --filter` reads it as a bare term.
 
 `parent:<chat-id>` lists direct delegated children; `source:<chat-id>` lists
 forks and handoff continuations created from that source. Neither follows

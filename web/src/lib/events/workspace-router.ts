@@ -7,6 +7,7 @@ import type { ScheduledPromptsStore } from '$lib/scheduling/scheduled-prompts-st
 import type { SnippetsStore } from '$lib/snippets/snippets-store.svelte.js';
 import type { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 import type { TicketsInvalidationHub } from '$lib/tickets/catalog/tickets-invalidation-hub.js';
+import type { ChatSessionsStore } from '$lib/chat/sessions/chat-sessions.svelte.js';
 import type { WorkflowWorkspace } from '$lib/workflows/workflow-workspace.svelte.js';
 import type { WsPushEvents } from '$lib/ws/connection.svelte.js';
 
@@ -20,9 +21,8 @@ interface WorkspaceEventTargets {
 	scheduledPrompts: Pick<ScheduledPromptsStore, 'refreshIfLoaded'>;
 	snippets: Pick<SnippetsStore, 'refreshIfLoaded'>;
 	ticketsInvalidations: Pick<TicketsInvalidationHub, 'publish'>;
-	workflows: Pick<WorkflowWorkspace, 'invalidate'> & {
-		sidebar: Pick<WorkflowWorkspace['sidebar'], 'refreshOrder' | 'refreshRegistry'>;
-	};
+	chatSessions: Pick<ChatSessionsStore, 'quietRefreshChats'>;
+	workflows: Pick<WorkflowWorkspace, 'invalidate'>;
 }
 
 export function subscribeWorkspaceEvents(
@@ -52,24 +52,10 @@ export function subscribeWorkspaceEvents(
 		ws.onMessageType('tickets-invalidated', ({ revision }) =>
 			targets.ticketsInvalidations.publish({ kind: 'collection', revision }),
 		),
-		ws.onMessageType('chat-session-created', () => targets.workflows.sidebar.refreshRegistry()),
-		ws.onMessageType('chat-session-deleted', () => targets.workflows.sidebar.refreshRegistry()),
-		ws.onMessageType('chat-list-refresh-requested', ({ reason }) => {
-			if (reason === 'chat-added') {
-				targets.workflows.sidebar.refreshRegistry();
-				return;
-			}
-			if (
-				reason !== 'chats-reordered' &&
-				reason !== 'pinned-toggled' &&
-				reason !== 'archive-toggled'
-			)
-				return;
-			void targets.workflows.sidebar.refreshOrder();
+		ws.onMessageType('workflows-invalidated', () => {
+			targets.workflows.invalidate();
+			void targets.chatSessions.quietRefreshChats();
 		}),
-		ws.onMessageType('workflows-invalidated', ({ revision }) =>
-			targets.workflows.invalidate(revision),
-		),
 	];
 	return () => {
 		for (const unsubscribe of unsubscribers) unsubscribe();

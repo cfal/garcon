@@ -59,12 +59,24 @@ describe('ChatSessionsStore', () => {
 		let resolveList!: (value: ChatListResponse) => void;
 		const listChats = vi.fn()
 			.mockImplementationOnce(() => new Promise((resolve) => { resolveList = resolve; }))
-			.mockResolvedValue({ sessions: [makeServerSession({ activityStatus: 'error' })], total: 1, lastSelectedChatId: null });
+			.mockResolvedValue({
+				sessions: [makeServerSession({ activityStatus: 'error' })],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: ['a'],
+			});
 		const store = new ChatSessionsStore({ listChats });
 		store.upsertFromServer([makeServerSession({ activityStatus: 'working' })]);
 		const refresh = store.quietRefreshChats();
 		store.patchChat('a', { activityStatus: 'error' });
-		resolveList({ sessions: [makeServerSession({ activityStatus: 'working' })], total: 1, lastSelectedChatId: null });
+		resolveList({
+			sessions: [makeServerSession({ activityStatus: 'working' })],
+			total: 1,
+			lastSelectedChatId: null,
+			workflowRuns: [],
+			sidebarOrder: ['a'],
+		});
 		await refresh;
 		expect(listChats).toHaveBeenCalledTimes(1);
 		expect(store.byId.a.activityStatus).toBe('error');
@@ -299,7 +311,13 @@ describe('ChatSessionsStore', () => {
 	it('creates a pending draft and applies its projected start entry', () => {
 		const started = makeServerSession({ id: 'draft-1', title: 'Hello' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.createDraft({
@@ -707,7 +725,13 @@ describe('ChatSessionsStore', () => {
 	it('reapplying a server entry does not duplicate a running chat', () => {
 		const started = makeServerSession({ id: 'a' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.upsertFromServer([makeServerSession({ id: 'a' })]);
@@ -789,7 +813,13 @@ describe('ChatSessionsStore', () => {
 	it('isDraft returns false after promotion', () => {
 		const started = makeServerSession({ id: 'draft-1', title: 'Hello' });
 		const store = new ChatSessionsStore({
-			listChats: async () => ({ sessions: [started], total: 1, lastSelectedChatId: null }),
+			listChats: async () => ({
+				sessions: [started],
+				total: 1,
+				lastSelectedChatId: null,
+				workflowRuns: [],
+				sidebarOrder: [started.id],
+			}),
 		});
 
 		store.createDraft({

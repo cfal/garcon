@@ -5,7 +5,7 @@ import type {
 } from '../../../contract/workflow-types.js';
 import { withChromiumFixture } from '../../support/chromium-fixture.js';
 import { Deferred, withTimeout } from '../../support/deferred.js';
-import { dismissWorkflowSetup, expectServedWebBuild, openLiveRunById, runSurface } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, expectServedWebBuild, runSurface } from '../../support/workflow-browser.js';
 import { saveWorkflowSource, singleFileWorkflowBundle, waitForRunDetail } from '../../support/workflow-runs.js';
 
 const api = '/api/v1/workflows';
@@ -48,10 +48,12 @@ workflow(name="Earlier review", run=run)`);
     await page.getByRole('button', { name: 'Search chats...', exact: true }).click();
     const search = page.getByRole('dialog', { name: 'Search chats...' }).getByRole('textbox');
     await search.fill('workflow:"Earlier review"');
+    await expect(page.getByRole('dialog', { name: 'Search chats...' }).getByRole('option')).toHaveCount(1);
     await search.press('Enter');
+    await expect(page.getByRole('dialog', { name: 'Search chats...' })).toHaveCount(0);
     await expect(page.locator('[data-slot="active-search-banner"]')).toBeVisible();
-    await openLiveRunById(page, run.runId);
     const surface = runSurface(page, `workflow-run:${run.runId}`);
+    await expect(surface).toBeVisible();
     await expect(surface.locator('[data-workflow-stop]')).toBeEnabled();
 
     phase('committing a decision but holding its acknowledgement');

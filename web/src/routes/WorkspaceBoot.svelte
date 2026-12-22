@@ -138,6 +138,7 @@
 	});
 	const appShell = createAppShellStore();
 	const ws = createWsConnection();
+	chatSessions.setConnected(ws.isConnected);
 	const chatProcessingReconciler = new ChatProcessingReconciler(ws, chatSessions);
 	const readReceiptOutbox = createReadReceiptOutbox(chatSessions);
 	const modelCatalog = createModelCatalogStore();
@@ -217,30 +218,23 @@
 	});
 	$effect(() => {
 		const workspaceVisible = visible;
-		const syncVisibility = () => {
-			workflowWorkspace.sidebar.setVisible(
-				workspaceVisible && document.visibilityState === 'visible',
-			);
-		};
 		const hide = () => {
 			workflowWorkspace.persistAll();
 			workflowWorkspace.suspendRequests();
-			workflowWorkspace.sidebar.setVisible(false);
 		};
 		const show = (event: PageTransitionEvent) => {
-			if (event.persisted) {
-				workflowWorkspace.resumeRequests();
-				syncVisibility();
-			}
+			if (!event.persisted) return;
+			workflowWorkspace.resumeRequests();
+			if (workspaceVisible) void chatSessions.quietRefreshChats();
 		};
 		const visibility = () => {
-			if (document.visibilityState === 'visible') workflowWorkspace.invalidateDefinitionCatalog();
-			syncVisibility();
+			if (document.visibilityState !== 'visible') return;
+			workflowWorkspace.invalidateDefinitionCatalog();
+			if (workspaceVisible) void chatSessions.quietRefreshChats();
 		};
 		window.addEventListener('pagehide', hide);
 		window.addEventListener('pageshow', show);
 		document.addEventListener('visibilitychange', visibility);
-		syncVisibility();
 		return () => {
 			window.removeEventListener('pagehide', hide);
 			window.removeEventListener('pageshow', show);
@@ -331,7 +325,7 @@
 			fileImages.setOwner(key);
 			modelCatalog.setOwner(key);
 			workflowWorkspace.setOwner(authenticated ? key : null, { verifiedLogout });
-			if (authenticated && key !== null) workflowWorkspace.sidebar.setConnected(ws.isConnected);
+			chatSessions.setOwner(key, { active: authenticated, verifiedLogout });
 			if (key !== presentationOwnerKey) {
 				presentationOwnerKey = key;
 				ticketsInvalidations.publishAuthority(authenticated);
@@ -385,9 +379,8 @@
 	});
 	onMount(() => {
 		browserNotifications.start();
-		workflowWorkspace.sidebar.setConnected(ws.isConnected);
 		return ws.onConnectionChange((connected) => {
-			workflowWorkspace.sidebar.setConnected(connected);
+			chatSessions.setConnected(connected);
 			if (connected) {
 				void remoteSettings.refreshLatest().catch((error: unknown) =>
 					console.warn('Failed to refresh remote settings on connection:', error));
@@ -416,6 +409,7 @@
 		scheduledPrompts,
 		snippets,
 		ticketsInvalidations,
+		chatSessions,
 		workflows: workflowWorkspace,
 	});
 	browserNotificationsRouter.start();
@@ -533,6 +527,7 @@
 		chatProcessingReconciler.destroy();
 		ws.disconnect();
 		workspaceServices.destroy();
+		chatSessions.setOwner(null, { verifiedLogout: true });
 		terminalIdentity.destroy();
 	});
 

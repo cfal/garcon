@@ -7,15 +7,11 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [],
-              "pinned": []
-            },
-            "revision": 0,
-            "runIds": [],
-            "runs": []
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -26,35 +22,29 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
       "noise": []
     },
     {
-      "name": "sidebar-query-rejected",
+      "name": "sidebar-route-removed",
       "expected": {
         "body": {
-          "kind": "json",
-          "value": {
-            "error": "Invalid workflow sidebar offset",
-            "errorCode": "WORKFLOW_VALIDATION_FAILED",
-            "retryable": false,
-            "success": false
-          }
+          "kind": "text",
+          "value": "Not found"
         },
         "headers": {
-          "content-encoding": "gzip",
-          "content-type": "application/json;charset=utf-8",
-          "vary": "Accept-Encoding"
+          "content-length": "9",
+          "content-type": "text/plain;charset=utf-8"
         },
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar?origin=manual"
+          "path": "/api/v1/workflows/runs/sidebar"
         },
-        "status": 400
+        "status": 404
       },
       "noise": []
     },
@@ -71,7 +61,6 @@
           }
         },
         "headers": {
-          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -79,7 +68,7 @@
         "request": {
           "auth": "none",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 401
       },
@@ -98,7 +87,6 @@
           }
         },
         "headers": {
-          "cache-control": "no-store",
           "content-encoding": "gzip",
           "content-type": "application/json;charset=utf-8",
           "vary": "Accept-Encoding"
@@ -106,7 +94,7 @@
         "request": {
           "auth": "forged",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 401
       },
@@ -144,15 +132,11 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [],
-              "pinned": []
-            },
-            "revision": 1,
-            "runIds": [],
-            "runs": []
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -163,7 +147,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
@@ -201,15 +185,11 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [],
-              "pinned": []
-            },
-            "revision": 1,
-            "runIds": [],
-            "runs": []
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -220,7 +200,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
@@ -258,15 +238,11 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [],
-              "pinned": []
-            },
-            "revision": 1,
-            "runIds": [],
-            "runs": []
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -277,7 +253,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
@@ -531,19 +507,13 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [
-                "{{launch-saved.body.run.runId}}"
-              ],
-              "pinned": []
-            },
-            "revision": 3,
-            "runIds": [
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [
               "{{launch-saved.body.run.runId}}"
             ],
-            "runs": [
+            "total": 0,
+            "workflowRuns": [
               {
                 "attention": {
                   "awaitingDecision": 0,
@@ -582,7 +552,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
@@ -1600,19 +1570,13 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [
-                "{{launch-saved.body.run.runId}}"
-              ],
-              "pinned": []
-            },
-            "revision": 3,
-            "runIds": [
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [
               "{{launch-saved.body.run.runId}}"
             ],
-            "runs": [
+            "total": 0,
+            "workflowRuns": [
               {
                 "attention": {
                   "awaitingDecision": 0,
@@ -1651,7 +1615,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },
@@ -1793,19 +1757,13 @@
         "body": {
           "kind": "json",
           "value": {
-            "hasMoreTerminal": false,
-            "orders": {
-              "archived": [],
-              "normal": [
-                "{{launch-saved.body.run.runId}}"
-              ],
-              "pinned": []
-            },
-            "revision": 3,
-            "runIds": [
+            "lastSelectedChatId": null,
+            "sessions": [],
+            "sidebarOrder": [
               "{{launch-saved.body.run.runId}}"
             ],
-            "runs": [
+            "total": 0,
+            "workflowRuns": [
               {
                 "attention": {
                   "awaitingDecision": 0,
@@ -1844,7 +1802,7 @@
         "request": {
           "auth": "token",
           "method": "GET",
-          "path": "/api/v1/workflows/runs/sidebar"
+          "path": "/api/v1/chats"
         },
         "status": 200
       },

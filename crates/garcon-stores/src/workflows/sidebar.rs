@@ -3,193 +3,255 @@ pub(crate) mod links;
 #[cfg(test)]
 mod tests;
 
-use std::{cmp::Reverse, collections::HashMap};
+use std::{
+    cmp::Reverse,
+    collections::{BTreeMap, BTreeSet, HashMap},
+};
 
-use rusqlite::{Connection, Row};
+use rusqlite::{Connection, OptionalExtension, Row};
 use tokio_util::sync::CancellationToken;
 
 use super::{
     errors::{FaultResult, cancelled},
-    records::{SidebarRun, SidebarSnapshot},
+    records::{RunSummary, SidebarRun, SidebarSnapshot},
     store::{json_column, uint},
 };
-
-const HISTORY_PAGE_SIZE: usize = 256;
-const MAX_CACHED_RUNS: usize = 2 * HISTORY_PAGE_SIZE;
 
 #[derive(Default)]
 pub(crate) struct SidebarCache {
     revision: Option<u64>,
-    entries: HashMap<String, CachedRun>,
-    next: Option<HistoryPosition>,
+    entries: BTreeMap<HistoryPosition, CachedRun>,
+    positions: HashMap<String, String>,
+    dirty: BTreeSet<String>,
+    complete: bool,
+    projected: bool,
 }
 
+#[derive(PartialEq, Eq, PartialOrd, Ord)]
 struct HistoryPosition {
-    offset: usize,
-    updated_at: String,
-    id: String,
+    updated_at: Reverse<String>,
+    run_id: String,
+}
+
+impl HistoryPosition {
+    fn new(updated_at: &str, run_id: &str) -> Self {
+        Self {
+            updated_at: Reverse(updated_at.to_owned()),
+            run_id: run_id.to_owned(),
+        }
+    }
 }
 
 struct CachedRun {
-    updated_at: String,
+    run: SidebarRun,
     links: links::RunLinkCandidates,
 }
 
-impl SidebarCache {
-    fn trim_history(&mut self) {
-        if self.entries.len() <= MAX_CACHED_RUNS {
-            return;
-        }
-        let mut order: Vec<_> = self
-            .entries
-            .iter()
-            .map(|(id, entry)| (Reverse(&entry.updated_at), id))
-            .collect();
-        let (Reverse(updated_at), id) = *order.select_nth_unstable(MAX_CACHED_RUNS).1;
-        let cutoff_time = updated_at.clone();
-        let cutoff_id = id.clone();
-        self.entries.retain(|id, entry| {
-            (Reverse(&entry.updated_at), id) < (Reverse(&cutoff_time), &cutoff_id)
-        });
+impl CachedRun {
+    fn position(&self) -> HistoryPosition {
+        HistoryPosition::new(&self.run.updated_at, &self.run.run_id)
     }
+}
 
+impl SidebarCache {
     pub(crate) fn commit(&mut self, revision: u64, change: super::store::SidebarChange) {
         use super::store::SidebarChange;
 
-        self.next = None;
+        self.projected = false;
         let continuous = self
             .revision
             .is_some_and(|current| current.checked_add(1) == Some(revision));
         match change {
-            SidebarChange::Unchanged if continuous => {}
-            SidebarChange::Run(run_id) if continuous => {
-                self.entries.remove(&run_id);
+            SidebarChange::Unchanged if continuous && self.complete => {}
+            SidebarChange::Run(run_id) if continuous && self.complete => {
+                self.dirty.insert(run_id);
             }
-            _ => self.entries.clear(),
+            _ => {
+                self.complete = false;
+                self.dirty.clear();
+                self.entries.clear();
+                self.positions.clear();
+            }
         }
         self.revision = Some(revision);
     }
+
+    pub(crate) fn update_summary(&mut self, summary: &RunSummary) {
+        self.projected = false;
+        if !self.complete || self.dirty.contains(&summary.id) {
+            return;
+        }
+        let Some(mut entry) = self.remove_run(&summary.id) else {
+            self.complete = false;
+            return;
+        };
+        let unresolved = entry.run.has_unresolved_attempts;
+        entry.run = sidebar_run(summary.clone());
+        entry.run.has_unresolved_attempts = unresolved;
+        self.insert_run(entry);
+    }
+
+    fn remove_run(&mut self, run_id: &str) -> Option<CachedRun> {
+        self.projected = false;
+        let updated_at = self.positions.remove(run_id)?;
+        self.entries
+            .remove(&HistoryPosition::new(&updated_at, run_id))
+    }
+
+    fn insert_run(&mut self, entry: CachedRun) {
+        self.projected = false;
+        let position = entry.position();
+        self.positions
+            .insert(position.run_id.clone(), position.updated_at.0.clone());
+        self.entries.insert(position, entry);
+    }
 }
 
-const HISTORY_SQL: &str = "SELECT summary_json,links_json,unresolved FROM workflow_runs
-    ORDER BY updated_at DESC,id ASC LIMIT ? OFFSET ?";
-const CONTINUE_SQL: &str = "SELECT summary_json,links_json,unresolved,updated_at,id FROM workflow_runs
-    WHERE updated_at=?1 AND id>?2
-    UNION ALL SELECT summary_json,links_json,unresolved,updated_at,id FROM workflow_runs WHERE updated_at<?1
-    ORDER BY updated_at DESC,id ASC LIMIT ?3";
+const SUMMARIES_SQL: &str =
+    "SELECT summary_json,links_json,unresolved,id,updated_at FROM workflow_runs
+    ORDER BY updated_at DESC,id ASC";
+const TARGETED_SUMMARY_SQL: &str =
+    "SELECT summary_json,links_json,unresolved,id,updated_at FROM workflow_runs WHERE id=?";
 
-pub(crate) fn history_page(
+pub(crate) fn summaries(
     db: &Connection,
     signal: &CancellationToken,
     cache: &mut SidebarCache,
-    offset: usize,
 ) -> FaultResult<SidebarSnapshot> {
-    check_cancelled(signal)?;
-    let limit = HISTORY_PAGE_SIZE as i64 + 1;
-    let revision = meta_revision(db)?;
-    check_cancelled(signal)?;
-    let mut statement;
-    let mut rows = match &cache.next {
-        Some(next) if next.offset == offset && cache.revision == Some(revision) => {
-            statement = db.prepare_cached(CONTINUE_SQL)?;
-            statement.query(rusqlite::params![next.updated_at, next.id, limit])?
-        }
-        _ => {
-            let start = i64::try_from(offset)
-                .map_err(|_| super::errors::invalid("Invalid sidebar offset."))?;
-            statement = db.prepare_cached(HISTORY_SQL)?;
-            statement.query([limit, start])?
-        }
-    };
-    let page = snapshot(&mut rows, signal, cache, offset, revision)?;
-    cache.next = page
-        .runs
-        .last()
-        .filter(|_| page.has_more_terminal)
-        .map(|last| HistoryPosition {
-            offset: offset + page.runs.len(),
-            updated_at: last.updated_at.clone(),
-            id: last.run_id.clone(),
-        });
-    Ok(page)
+    let outcome = summaries_inner(db, signal, cache);
+    if outcome.is_err() {
+        cache.projected = false;
+    }
+    outcome
 }
 
-fn decode_links(row: &Row<'_>) -> rusqlite::Result<links::RunLinkCandidates> {
-    let mut links: links::RunLinkCandidates = json_column(row, 1)?;
-    links.has_unresolved_attempts = row.get(2)?;
-    Ok(links)
-}
-
-fn snapshot(
-    rows: &mut rusqlite::Rows<'_>,
+fn summaries_inner(
+    db: &Connection,
     signal: &CancellationToken,
     cache: &mut SidebarCache,
-    offset: usize,
+) -> FaultResult<SidebarSnapshot> {
+    check_cancelled(signal)?;
+    let revision = meta_revision(db)?;
+    check_cancelled(signal)?;
+    if cache.complete && cache.revision == Some(revision) {
+        if cache.dirty.is_empty() {
+            return project_entries(signal, revision, cache);
+        }
+        return refresh_dirty(db, signal, cache, revision);
+    }
+    rebuild(db, signal, cache, revision)
+}
+
+fn rebuild(
+    db: &Connection,
+    signal: &CancellationToken,
+    cache: &mut SidebarCache,
     revision: u64,
 ) -> FaultResult<SidebarSnapshot> {
-    let cache_current = cache.revision == Some(revision);
-    let mut runs = Vec::new();
-    let mut cached = Vec::new();
-    let mut fresh_links = Vec::new();
-    let mut more = false;
+    let mut rebuilt = SidebarCache {
+        revision: Some(revision),
+        complete: true,
+        ..SidebarCache::default()
+    };
+    let mut statement = db.prepare_cached(SUMMARIES_SQL)?;
+    let mut rows = statement.query([])?;
     while let Some(row) = rows.next()? {
         check_cancelled(signal)?;
-        if runs.len() == HISTORY_PAGE_SIZE {
-            more = true;
-            break;
-        }
-        let run = read_sidebar_run(row)?;
-        let entry = cache.entries.get(&run.run_id).filter(|_| cache_current);
-        fresh_links.push(match entry {
-            Some(_) => links::RunLinkCandidates::default(),
-            None => decode_links(row)?,
-        });
-        cached.push(entry);
-        runs.push(run);
+        rebuilt.insert_run(read_cached_run(row)?);
     }
     check_cancelled(signal)?;
-    let mut remaining_bytes = links::reserve_link_bytes(&runs)?;
-    let candidates: Vec<&links::RunLinkCandidates> = cached
-        .iter()
-        .enumerate()
-        .map(|(index, entry)| match entry {
-            Some(entry) => &entry.links,
-            None => &fresh_links[index],
-        })
-        .collect();
+    let snapshot = project_entries(signal, revision, &mut rebuilt)?;
+    *cache = rebuilt;
+    Ok(snapshot)
+}
+
+fn refresh_dirty(
+    db: &Connection,
+    signal: &CancellationToken,
+    cache: &mut SidebarCache,
+    revision: u64,
+) -> FaultResult<SidebarSnapshot> {
+    let dirty: Vec<String> = cache.dirty.iter().cloned().collect();
+    let mut pending = Vec::new();
+    let mut statement = db.prepare_cached(TARGETED_SUMMARY_SQL)?;
+    for run_id in &dirty {
+        check_cancelled(signal)?;
+        if let Some(entry) = statement.query_row([run_id], read_cached_run).optional()? {
+            pending.push(entry);
+        }
+        check_cancelled(signal)?;
+    }
+    check_cancelled(signal)?;
+    for run_id in &dirty {
+        drop(cache.remove_run(run_id));
+    }
+    for entry in pending {
+        cache.insert_run(entry);
+    }
+    cache.dirty.clear();
+    project_entries(signal, revision, cache)
+}
+
+fn project_entries(
+    signal: &CancellationToken,
+    revision: u64,
+    cache: &mut SidebarCache,
+) -> FaultResult<SidebarSnapshot> {
+    if cache.projected {
+        return clone_projection(signal, revision, cache);
+    }
+    check_cancelled(signal)?;
+    let mut runs = Vec::new();
+    let mut candidates = Vec::new();
+    for entry in cache.entries.values() {
+        runs.push(entry.run.clone());
+        candidates.push(&entry.links);
+    }
+    let mut remaining_bytes = links::link_byte_budget();
     let admitted = links::admit_links(&runs, &candidates, &mut remaining_bytes);
     check_cancelled(signal)?;
     for (index, run) in runs.iter_mut().enumerate() {
-        run.has_unresolved_attempts = candidates[index].has_unresolved_attempts;
         links::apply_admitted(run, candidates[index], admitted[index]);
+        check_cancelled(signal)?;
     }
-    check_cancelled(signal)?;
-    if !cache_current {
-        cache.entries.clear();
+    drop(candidates);
+    for (entry, run) in cache.entries.values_mut().zip(&runs) {
+        entry.run.links.clone_from(&run.links);
+        entry.run.links_truncated = run.links_truncated;
+        check_cancelled(signal)?;
     }
-    let capacity = MAX_CACHED_RUNS.saturating_sub(offset);
-    for (index, run) in runs.iter().take(capacity).enumerate() {
-        if let Some(entry) = cache.entries.get_mut(&run.run_id) {
-            if entry.updated_at != run.updated_at {
-                entry.updated_at.clone_from(&run.updated_at);
-            }
-            continue;
-        }
-        cache.entries.insert(
-            run.run_id.clone(),
-            CachedRun {
-                updated_at: run.updated_at.clone(),
-                links: std::mem::take(&mut fresh_links[index]),
-            },
-        );
-    }
-    cache.trim_history();
-    cache.revision = Some(revision);
+    cache.projected = true;
     Ok(SidebarSnapshot {
         revision,
         runs,
-        has_more_terminal: more,
+        has_more_terminal: false,
     })
+}
+
+fn clone_projection(
+    signal: &CancellationToken,
+    revision: u64,
+    cache: &SidebarCache,
+) -> FaultResult<SidebarSnapshot> {
+    check_cancelled(signal)?;
+    let mut runs = Vec::with_capacity(cache.entries.len());
+    for entry in cache.entries.values() {
+        runs.push(entry.run.clone());
+        check_cancelled(signal)?;
+    }
+    Ok(SidebarSnapshot {
+        revision,
+        runs,
+        has_more_terminal: false,
+    })
+}
+
+fn read_cached_run(row: &Row<'_>) -> rusqlite::Result<CachedRun> {
+    let mut run = sidebar_run(json_column(row, 0)?);
+    let mut links: links::RunLinkCandidates = json_column(row, 1)?;
+    links.has_unresolved_attempts = row.get(2)?;
+    run.has_unresolved_attempts = links.has_unresolved_attempts;
+    Ok(CachedRun { run, links })
 }
 
 pub(super) fn check_cancelled(signal: &CancellationToken) -> FaultResult<()> {
@@ -205,9 +267,8 @@ fn meta_revision(db: &Connection) -> FaultResult<u64> {
         .query_row([], |row| uint(row, 0))?)
 }
 
-fn read_sidebar_run(row: &Row<'_>) -> rusqlite::Result<SidebarRun> {
-    let summary: super::records::RunSummary = json_column(row, 0)?;
-    Ok(SidebarRun {
+fn sidebar_run(summary: RunSummary) -> SidebarRun {
+    SidebarRun {
         is_archived: summary.archived_at.is_some(),
         run_id: summary.id,
         name: summary.name,
@@ -220,5 +281,5 @@ fn read_sidebar_run(row: &Row<'_>) -> rusqlite::Result<SidebarRun> {
         has_unresolved_attempts: false,
         links: Vec::new(),
         links_truncated: false,
-    })
+    }
 }

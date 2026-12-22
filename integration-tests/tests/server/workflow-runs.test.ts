@@ -3,12 +3,12 @@ import { readFile, writeFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import type {
   WorkflowBudgetPreviewRequest, WorkflowDefinition, WorkflowExtendBudgetRequest, WorkflowFixture, WorkflowPreviewRequest, WorkflowPreviewResponse,
-  WorkflowRunResponse, WorkflowRunsResponse, WorkflowSidebarResponse, WorkflowSimulateRequest,
+  WorkflowRunResponse, WorkflowRunsResponse, WorkflowSimulateRequest,
   WorkflowSimulateResponse, WorkflowStartRequest, WorkflowValidateResponse,
 } from '../../../contract/workflow-types.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { seedCurrentWorkspace } from '../../support/current-workspace.js';
-import { saveWorkflowSource, singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
+import { saveWorkflowSource, sidebarRun, singleFileWorkflowBundle as bundle, waitForRunDetail } from '../../support/workflow-runs.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 import { claudeText } from '../../support/fake-claude-model.js';
 import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claude.js';
@@ -66,7 +66,10 @@ test('an unreadable workflow journal fences live routes and deletion but leaves 
     expect((await fixture.client.waitForTurnTerminal(chatId, started.turnId)).type).toBe('agent-run-finished');
     await fixture.client.waitForProcessing(chatId, false);
     expect(await rejectionOf(fixture.client.deleteChat(chatId))).toMatchObject(unavailable);
-    expect((await fixture.client.listChats()).sessions.some(s => s.id === chatId)).toBe(true);
+    const listed = await fixture.client.listChats();
+    expect(listed.sessions.some(s => s.id === chatId)).toBe(true);
+    expect(listed.workflowRuns).toEqual([]);
+    expect(listed.sidebarOrder).toEqual(listed.sessions.map(session => session.id));
     expect(await readFile(join(fixture.dirs.workspace, 'workflows.sqlite'), 'utf8')).toBe(damaged);
   }, { projectRoots: 'separate', prepareControllerWorkspace: async dirs => {
     await seedCurrentWorkspace(dirs.workspace);
@@ -281,8 +284,7 @@ workflow(name="Inspect data", inputs={"label": "text"}, run=run)`);
     expect(await rejectionOf(fixture.client.deleteChat(attempt.chatId))).toMatchObject({
       status: 409, body: { errorCode: 'WORKFLOW_CHAT_IN_USE' },
     });
-    const ownedChatIds = (await fixture.client.get<WorkflowSidebarResponse>(base + '/runs/sidebar')).runs
-      .find(item => item.runId === run.runId)?.ownedChatIds;
+    const ownedChatIds = (await sidebarRun(fixture.client, run.runId)).ownedChatIds;
     expect(ownedChatIds).toEqual([attempt.chatId]);
     await fixture.client.post(base + '/runs/delete', {
       runId: run.runId, requestId: crypto.randomUUID(), deleteChildChats: true, expectedChildChatIds: ownedChatIds,

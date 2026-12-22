@@ -18,7 +18,7 @@ GET /api/v1/browser/policy | Reads the agent site policy.
 GET /api/v1/browser/tabs | Lists an executor's browser tabs.
 GET /api/v1/chat-boards | Loads board records.
 GET /api/v1/chat-canvases | Reads and parses stored canvases; corruption is returned, not quarantined.
-GET /api/v1/chats | Projects the chat list without repairing order.
+GET /api/v1/chats | Projects the combined chat and workflow sidebar list without repairing order.
 GET /api/v1/chats/preambles | Reads chat preamble selections.
 GET /api/v1/chats/queue | Reads the in-memory queue.
 GET /api/v1/chats/script-permissions | Reads effective executor rules and temporary chat approvals.
@@ -72,7 +72,6 @@ GET /api/v1/workflows/definitions | Lists published workflow definitions.
 GET /api/v1/workflows/definitions/detail | Reads a workflow definition and its revisions.
 GET /api/v1/workflows/runs | Lists workflow runs.
 GET /api/v1/workflows/runs/detail | Reads one workflow run and its trace page.
-GET /api/v1/workflows/runs/sidebar | Reads the sidebar run snapshot.
 GET /chat | Serves the SPA.
 GET /chat/ | Serves the SPA.
 GET /chat/:id | Serves the SPA.

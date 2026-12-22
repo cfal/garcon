@@ -8,46 +8,24 @@
 		row: SidebarVirtualWorkflowRunRow;
 		layout?: ChatItemLayout;
 		isMobile?: boolean;
-		loading?: boolean;
-		failed?: boolean;
-		stale?: boolean;
-		hasSnapshot?: boolean;
 		chatTitles?: Record<string, string>;
 		onToggle?: (key: string) => void;
 		onOpenRun?: (runId: string) => void;
 		onOpenChat?: (chatId: string) => void;
-		onRetry?: () => void;
 	}
 
 	let {
 		row,
 		layout = 'detailed',
 		isMobile = false,
-		loading = false,
-		failed = false,
-		stale = false,
-		hasSnapshot = false,
 		chatTitles = {},
 		onToggle = () => {},
 		onOpenRun = () => {},
 		onOpenChat = () => {},
-		onRetry = () => {},
 	}: SidebarWorkflowRunItemHostProps = $props();
 
 	const controls: SidebarWorkflowControls = {
-		get loading() {
-			return loading;
-		},
-		get failed() {
-			return failed;
-		},
-		get stale() {
-			return stale;
-		},
-		ownershipPending: false,
-		get hasSnapshot() {
-			return hasSnapshot;
-		},
+		runs: [],
 		toggle(key) {
 			onToggle(key);
 		},
@@ -60,9 +38,7 @@
 		chatTitle(chatId) {
 			return chatTitles[chatId] ?? '';
 		},
-		retry() {
-			onRetry();
-		},
+		refresh() {},
 	};
 </script>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+	import type { ChatListLoadStatus } from '$lib/chat/sessions/chat-sessions-contract';
 	import SidebarRunDialog from './SidebarRunDialog.svelte';
 	import { setRunConfirmation, type Confirmation } from './sidebar-run-confirmation';
 	import type { SidebarRowActions } from './sidebar-row-actions.js';
@@ -7,7 +8,6 @@
 	import Search from '@lucide/svelte/icons/search';
 	import MessageSquarePlus from '@lucide/svelte/icons/message-square-plus';
 	import { Button } from '$lib/components/ui/button';
-	import { cn } from '$lib/utils/cn';
 	import SidebarVirtualSortableChatList from './SidebarVirtualSortableChatList.svelte';
 	import type { SidebarOrderController } from '$lib/sidebar/display/sidebar-order-controller.svelte';
 	import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workflow-controls';
@@ -27,6 +27,9 @@
 		workflowControls?: SidebarWorkflowControls;
 		selectedChatId: string | null;
 		isLoading: boolean;
+		chatListStatus: ChatListLoadStatus;
+		chatListError: string | null;
+		onRetry: () => Promise<void> | void;
 		isMobile?: boolean;
 		currentTime: Date;
 		searchFilter: string;
@@ -48,6 +51,9 @@
 		workflowControls,
 		selectedChatId,
 		isLoading,
+		chatListStatus,
+		chatListError,
+		onRetry,
 		isMobile = false,
 		currentTime,
 		searchFilter,
@@ -61,38 +67,29 @@
 	}: SidebarChatListProps = $props();
 	let isFiltered = $derived(searchFilter.trim().length > 0);
 	let hasVisibleRows = $derived(projection.rowModel.rows.length > 0);
-	let showChatsLoading = $derived(isLoading && (workflowControls === undefined || !hasVisibleRows));
-	let workflowHasSnapshot = $derived(workflowControls?.hasSnapshot === true);
-	let showWorkflowLoadingStatus = $derived(
-		workflowControls !== undefined && workflowControls.loading && !workflowHasSnapshot,
+	let hasListError = $derived(chatListStatus === 'error' || chatListError !== null);
+	let showChatsLoading = $derived(
+		(isLoading || chatListStatus === 'loading') && !hasVisibleRows,
 	);
-	let workflowWaitingForSnapshot = $derived(
-		workflowControls !== undefined &&
-			!workflowHasSnapshot &&
-			!workflowControls.failed &&
-			!workflowControls.loading,
-	);
-	let showWorkflowStatusStrip = $derived(
-		workflowControls !== undefined &&
-			(workflowControls.failed ||
-				workflowControls.stale ||
-				showWorkflowLoadingStatus ||
-				workflowWaitingForSnapshot),
-	);
-	let showWorkflowRetry = $derived(
-		workflowControls !== undefined &&
-			!workflowControls.loading &&
-			!workflowWaitingForSnapshot &&
-			(workflowControls.failed || workflowControls.stale),
-	);
-	let showCombinedEmpty = $derived(
-		workflowControls !== undefined && isFiltered && workflowHasSnapshot,
-	);
+	let showCombinedEmpty = $derived(isFiltered && workflowControls !== undefined);
 	let pending = $state.raw<Confirmation | null>(null);
 	setRunConfirmation((request) => {
 		if (!pending) pending = request;
 	});
 </script>
+
+{#snippet listRetry()}
+	<Button
+		variant="outline"
+		size="sm"
+		class="shrink-0"
+		disabled={isLoading}
+		data-sidebar-list-retry
+		onclick={() => void onRetry()}
+	>
+		{m.common_retry()}
+	</Button>
+{/snippet}
 
 {#if showChatsLoading}
 	<div class="flex h-full items-center justify-center px-4">
@@ -111,48 +108,24 @@
 		</div>
 	</div>
 {:else}
-	{#if showWorkflowStatusStrip && workflowControls}
+	{#if hasListError && !hasVisibleRows}
 		<div
-			class="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-border/60 bg-card px-2 py-1 text-[11px] text-muted-foreground"
-			data-slot="sidebar-workflow-status"
-			data-sidebar-workflow-status={workflowControls.failed
-				? 'failed'
-				: workflowWaitingForSnapshot
-					? 'waiting'
-					: showWorkflowLoadingStatus
-						? 'loading'
-						: undefined}
-			data-sidebar-workflow-stale={workflowControls.stale && !workflowWaitingForSnapshot
-				? 'true'
-				: undefined}
+			class="flex h-full items-center justify-center px-4"
+			role="alert"
+			data-slot="sidebar-list-status"
+			data-sidebar-list-status="failed"
 		>
-			<span
-				class={cn('min-w-0 flex-1', workflowControls.failed ? 'text-destructive' : undefined)}
-				role={workflowControls.failed ? 'alert' : 'status'}
-			>
-				{#if workflowControls.failed}
-					{m.sidebar_workflow_filter_failed()}
-				{:else if workflowWaitingForSnapshot}
-					{m.sidebar_workflow_filter_waiting()}
-				{:else if showWorkflowLoadingStatus}
-					{m.sidebar_workflow_filter_loading()}
-				{:else if workflowControls.stale}
-					{m.sidebar_workflow_filter_stale()}
+			<div class="w-full max-w-sm text-center">
+				<h3 class="mb-2 text-base font-medium text-destructive">
+					{m.notifications_refresh_chats_failed()}
+				</h3>
+				{#if chatListError}
+					<p class="mb-4 break-words text-sm text-muted-foreground">{chatListError}</p>
 				{/if}
-			</span>
-			{#if showWorkflowRetry}
-				<button
-					type="button"
-					class="shrink-0 rounded px-1.5 py-0.5 font-medium text-foreground underline underline-offset-2 hover:bg-sidebar-chat-item-hover-bg focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
-					data-sidebar-workflow-retry
-					onclick={() => workflowControls?.retry()}
-				>
-					{m.sidebar_workflow_filter_retry()}
-				</button>
-			{/if}
+				{@render listRetry()}
+			</div>
 		</div>
-	{/if}
-	{#if !hasVisibleRows}
+	{:else if !hasVisibleRows}
 		{#if showCombinedEmpty}
 			<div class="px-4 py-12 text-center md:py-8">
 				<div

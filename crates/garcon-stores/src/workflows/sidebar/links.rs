@@ -1,26 +1,17 @@
-use garcon_contract::workflows::WorkflowRunOrigin;
 use rusqlite::{Connection, params};
 use tokio_util::sync::CancellationToken;
 
 use super::super::{
-    errors::{FaultResult, limit_reached},
-    records::{RunAttention, RunStatus, SidebarLink, SidebarRun},
+    errors::FaultResult,
+    records::{RunStatus, SidebarLink, SidebarRun},
 };
 use super::check_cancelled;
 
 const MAX_LINKS_PER_RUN: i64 = 32;
 const MAX_TOTAL_LINKS: usize = 1024;
-const MAX_SIDEBAR_BYTES: usize = 2 * 1024 * 1024;
-const SNAPSHOT_ENVELOPE_BYTES: usize = 512;
-const RUN_FIXED_BYTES: usize = 169;
-const STATUS_BYTES: usize = 32;
-const ATTENTION_FIXED_BYTES: usize = 70;
+const MAX_LINK_BYTES: usize = 2 * 1024 * 1024;
 const LINK_FIXED_BYTES: usize = 53;
 const ACTIVE_LINK_BYTES: usize = r#","active":true"#.len();
-const ORIGIN_MANUAL_BYTES: usize = 17;
-const ORIGIN_SCHEDULE_FIXED_BYTES: usize = 44;
-const BOOLEAN_BYTES: usize = 5;
-const EMPTY_LINKS_BYTES: usize = 2;
 
 const RUN_LINKS_SQL: &str = "WITH launches AS NOT MATERIALIZED (
     SELECT id FROM workflow_operations WHERE run_id=?1
@@ -74,17 +65,8 @@ pub(crate) struct RunLinkCandidates {
     pub(crate) has_more: bool,
 }
 
-pub(crate) fn reserve_link_bytes(runs: &[SidebarRun]) -> FaultResult<usize> {
-    let mut reserved_bytes = SNAPSHOT_ENVELOPE_BYTES;
-    for run in runs.iter() {
-        reserved_bytes = reserved_bytes.saturating_add(summary_bound(run));
-    }
-    if reserved_bytes > MAX_SIDEBAR_BYTES {
-        return Err(limit_reached(
-            "The workflow sidebar snapshot exceeds its encoded size budget.",
-        ));
-    }
-    Ok(MAX_SIDEBAR_BYTES - reserved_bytes)
+pub(crate) fn link_byte_budget() -> usize {
+    MAX_LINK_BYTES
 }
 
 pub(crate) fn collect_run_links(
@@ -200,49 +182,6 @@ pub(crate) fn apply_admitted(
 
 fn is_live(status: RunStatus) -> bool {
     matches!(status, RunStatus::Active | RunStatus::Blocked)
-}
-
-fn summary_bound(run: &SidebarRun) -> usize {
-    let mut bytes = RUN_FIXED_BYTES;
-    bytes = bytes.saturating_add(quoted_bytes(&run.run_id));
-    bytes = bytes.saturating_add(quoted_bytes(&run.name));
-    bytes = bytes.saturating_add(STATUS_BYTES);
-    bytes = bytes.saturating_add(origin_bound(&run.origin));
-    if let Some(definition_id) = &run.definition_id {
-        bytes = bytes.saturating_add(quoted_bytes(definition_id));
-    }
-    bytes = bytes.saturating_add(quoted_bytes(&run.updated_at));
-    bytes = bytes.saturating_add(decimal_digits(run.journal_version));
-    bytes = bytes.saturating_add(attention_bound(&run.attention));
-    bytes = bytes.saturating_add(BOOLEAN_BYTES);
-    bytes = bytes.saturating_add(EMPTY_LINKS_BYTES);
-    bytes.saturating_add(BOOLEAN_BYTES)
-}
-
-fn origin_bound(origin: &WorkflowRunOrigin) -> usize {
-    match origin {
-        WorkflowRunOrigin::Manual => ORIGIN_MANUAL_BYTES,
-        WorkflowRunOrigin::Schedule {
-            schedule_id,
-            slot_utc,
-        } => ORIGIN_SCHEDULE_FIXED_BYTES
-            .saturating_add(quoted_bytes(schedule_id))
-            .saturating_add(quoted_bytes(slot_utc)),
-    }
-}
-
-fn attention_bound(attention: &RunAttention) -> usize {
-    [
-        attention.running,
-        attention.awaiting_decision,
-        attention.failed,
-        attention.unknown,
-        attention.budget_limited,
-    ]
-    .into_iter()
-    .fold(ATTENTION_FIXED_BYTES, |total, count| {
-        total.saturating_add(decimal_digits(u64::from(count)))
-    })
 }
 
 fn link_bytes(link: &SidebarLink) -> usize {

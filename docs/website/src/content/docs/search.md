@@ -1,13 +1,21 @@
 ---
 title: "Finding chats"
-description: "Find Garcon chats with metadata filters and transcript search, inspect indexed results and restore archived conversations."
+description: "Open a chat or workflow run from search, narrow the sidebar with metadata filters and search transcripts for what was actually said."
 ---
 
-Use chat filters to narrow a collection and transcript search to find what was actually said. These are separate operations with different inputs and storage requirements.
+Use search to open a chat or workflow run, chat filters to narrow the sidebar, and transcript search to find what was actually said. Filters and transcript search are separate operations with different inputs and storage requirements.
+
+## Open a chat or run from search
+
+Select the search button at the top of the sidebar, or press Primary+S while a chat is active. As you type, the results list matching chats and [workflow runs](/workflows/#runs-in-the-sidebar) together. Select a result, or press Enter on the highlighted row, to open that chat or run in the main pane. The query then narrows the sidebar until you clear it. The up and down arrow keys move the highlight. Escape closes search and discards the typed query, and the sidebar keeps its current filter.
+
+The sort menu orders results by **Best match**, **Recent activity** or **Creation time**. With [transcript search](#enable-transcript-search) enabled, a chat whose transcript matches also appears with a snippet of the match and opens at that message. Saved searches marked **Show in search dialog** appear as pills above the results.
 
 ## Filter the chat list
 
-Search titles and metadata in the sidebar. Quote values containing spaces and use pipes for alternatives inside an operator:
+A query narrows the sidebar to matching chats and runs. A saved search applies its query from a pill in the sidebar or from the sidebar's **More actions** menu, and selecting a tag on a chat row adds it to the current query. The banner above the list shows the active query, and its close button clears it.
+
+Search titles and metadata. Quote values containing spaces and use pipes for alternatives inside an operator:
 
 ```text
 tag:review agent:claude|codex is:!archived
@@ -26,9 +34,13 @@ Use `created-before:`, `created-after:`, `updated-before:` and `updated-after:` 
 tag:review created-after:2026-10-01 updated-before:2026-10-20T12:00:00Z
 ```
 
-[Workflow runs](/workflows/#runs-in-the-sidebar) share the list. Use `workflow:` for every run, `workflow:"Release notes"` for the runs of one saved workflow, or `workflow:id:<id>` for its stable identity across renames and revisions. Add `is:archived` to include archived runs.
-
 See the [CLI search reference](/cli-reference/#search-and-chat-history) for phrase, word, literal and prefix query modes, sort order, pagination and bounded result reading.
+
+## Find workflow runs
+
+[Workflow runs](/workflows/#runs-in-the-sidebar) share the list and accept the same queries. `workflow:` matches every run, `workflow:release` matches runs whose name contains that text, `workflow:"Release notes"` matches runs of the saved workflow with that exact name, and `workflow:id:<id>` matches one saved workflow by its stable identity across renames and revisions. Add `is:archived` to include archived runs.
+
+`title:`, `project:`, `status:`, `is:`, `id:` and the time filters apply to runs as well, and plain text matches a run by its name and project path. `tag:`, `agent:`, `model:`, `parent:` and `source:` match chats only. Transcript hits belong to chats, so a run appears when its own summary matches. **View runs** in Workflows sets the sidebar filter to the runs of one saved workflow. Clear the search to restore the combined list.
 
 ## Enable transcript search
 

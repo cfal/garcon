@@ -11,7 +11,7 @@ use garcon_contract::{
         WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse,
         WorkflowPublishRequest, WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand,
         WorkflowRunDetail, WorkflowRunOriginKind, WorkflowRunResponse, WorkflowRunsResponse,
-        WorkflowSidebarResponse, WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
+        WorkflowStartRequest, workflow_data_digest, workflow_json_digest,
     },
 };
 use garcon_interface::resources::ExecutorResult;
@@ -241,11 +241,6 @@ pub trait WorkflowRuns {
         request: &WorkflowRequest,
         query: WorkflowRunsQuery,
     ) -> ExecutorResult<WorkflowRunsResponse>;
-    async fn sidebar_runs(
-        &self,
-        request: &WorkflowRequest,
-        offset: usize,
-    ) -> ExecutorResult<WorkflowSidebarResponse>;
     async fn run_detail(
         &self,
         request: &WorkflowRequest,
@@ -324,7 +319,6 @@ enum RunAction {
     Preview,
     Start,
     Runs,
-    SidebarRuns,
     RunDetail,
     Decide,
     AddItem,
@@ -359,7 +353,6 @@ impl RunAction {
                 | Self::Preview
                 | Self::BudgetPreview
                 | Self::Runs
-                | Self::SidebarRuns
                 | Self::RunDetail
         )
     }
@@ -413,7 +406,6 @@ pub fn create_workflow_run_routes_with_error(
         ("/preview", Method::POST, Preview),
         ("/runs", Method::POST, Start),
         ("/runs", Method::GET, Runs),
-        ("/runs/sidebar", Method::GET, SidebarRuns),
         ("/runs/detail", Method::GET, RunDetail),
         ("/runs/decide", Method::POST, Decide),
         ("/runs/items", Method::POST, AddItem),
@@ -690,13 +682,6 @@ async fn handle_run_action(
             let service = require_runs(runs.as_deref(), unavailable)?;
             transport.reply(service.runs(access, query).await).await
         }
-        SidebarRuns => {
-            let offset = sidebar_offset(url)?;
-            let service = require_runs(runs.as_deref(), unavailable)?;
-            transport
-                .reply(service.sidebar_runs(access, offset).await)
-                .await
-        }
         RunDetail => {
             let run_id = required_id(url, "runId")?;
             let cursor = cursor(url)?;
@@ -787,20 +772,6 @@ fn browser_required() -> DomainError {
 
 fn invalid_query(message: &str) -> Box<dyn Error> {
     DomainError::new(ErrorCode::WORKFLOW_VALIDATION_FAILED, message, 400, false).into()
-}
-
-fn sidebar_offset(url: &Url) -> ExecutorResult<usize> {
-    let mut params = url.query_pairs();
-    let Some((key, value)) = params.next() else {
-        return Ok(0);
-    };
-    if key == "offset"
-        && params.next().is_none()
-        && let Ok(offset) = value.parse::<u32>()
-    {
-        return Ok(offset as usize);
-    }
-    Err(invalid_query("Invalid workflow sidebar offset"))
 }
 
 fn query_value(url: &Url, name: &str) -> Option<String> {

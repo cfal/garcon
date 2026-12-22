@@ -35,12 +35,27 @@ async fn exchange(
     path: &str,
     body: Option<&Value>,
 ) -> (u16, Value) {
+    exchange_path(
+        address,
+        method,
+        &format!("/fixture/api/v1/workflows{path}"),
+        body,
+    )
+    .await
+}
+
+async fn exchange_path(
+    address: SocketAddr,
+    method: &str,
+    path: &str,
+    body: Option<&Value>,
+) -> (u16, Value) {
     let mut stream = TcpStream::connect(address).await.unwrap();
     let body = body.map(Value::to_string).unwrap_or_default();
     stream
         .write_all(
             format!(
-                "{method} /fixture/api/v1/workflows{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
+                "{method} {path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\nContent-Type: application/json\r\nContent-Length: {}\r\n\r\n{body}",
                 body.len()
             )
             .as_bytes(),
@@ -261,37 +276,34 @@ async fn start_sidebar_run_with_id(service: &WorkflowRunService, id: &str) -> St
 }
 
 #[tokio::test]
-async fn sidebar_snapshot_is_served_without_mutating_workflow_state() {
+async fn chat_list_serves_workflow_summaries_without_mutating_workflow_state() {
     LocalSet::new()
         .run_until(async {
             let (_root, _, controller) = start_with_http_chats(&[]).await;
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let (status, empty) = exchange(address, "GET", "/runs/sidebar", None).await;
+            let (status, empty) =
+                exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
             assert_eq!(status, 200, "{empty}");
-            assert_eq!(
-                empty,
-                json!({"revision": 0, "runs": [], "runIds": [], "orders":{"normal":[],"pinned":[],"archived":[]}, "hasMoreTerminal": false})
-            );
-            let (status, rejected) =
-                exchange(address, "GET", "/runs/sidebar?origin=manual", None).await;
-            assert_eq!(status, 400, "{rejected}");
-            assert_eq!(rejected["errorCode"], "WORKFLOW_VALIDATION_FAILED");
-            let service = controller
-                .resources
-                .workflows
-                .as_ref()
-                .unwrap()
-                .run_service()
-                .unwrap();
-            let run_id = start_sidebar_run(&service).await;
+            assert_eq!(empty["sessions"], json!([]));
+            assert_eq!(empty["total"], 0);
+            assert_eq!(empty["lastSelectedChatId"], Value::Null);
+            assert_eq!(empty["workflowRuns"], json!([]));
+            assert_eq!(empty["sidebarOrder"], json!([]));
+            for legacy in ["revision", "runs", "runIds", "orders", "hasMoreTerminal"] {
+                assert!(empty.get(legacy).is_none(), "{legacy}");
+            }
+            let (status, _) = exchange(address, "GET", "/runs/sidebar", None).await;
+            assert_eq!(status, 404);
+            let (service, run_id) = owned_branch(&controller, &[]).await;
             let (status, before) = exchange(address, "GET", "/runs", None).await;
             assert_eq!(status, 200, "{before}");
             let revision = service.journal.revision();
-            let (status, sidebar) = exchange(address, "GET", "/runs/sidebar", None).await;
+            let (status, sidebar) =
+                exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
             assert_eq!(status, 200, "{sidebar}");
-            assert_eq!(sidebar["revision"].as_u64().unwrap(), revision);
-            assert_eq!(sidebar["hasMoreTerminal"], false);
-            let runs = sidebar["runs"].as_array().unwrap();
+            assert_eq!(sidebar["sidebarOrder"], json!([run_id]));
+            assert_eq!(sidebar["total"], 0);
+            let runs = sidebar["workflowRuns"].as_array().unwrap();
             assert_eq!(runs.len(), 1);
             let run = &runs[0];
             assert_eq!(run["runId"], run_id);
@@ -314,6 +326,8 @@ async fn sidebar_snapshot_is_served_without_mutating_workflow_state() {
             assert_eq!(run["hasUnresolvedAttempts"], false);
             assert_eq!(run["links"], json!([]));
             assert_eq!(run["linksTruncated"], false);
+            assert_eq!(run["projectPath"], "/projects/synthetic");
+            assert_eq!(run["executorId"], "local");
             let (status, after) = exchange(address, "GET", "/runs", None).await;
             assert_eq!(status, 200, "{after}");
             assert_eq!(after, before);
@@ -324,7 +338,7 @@ async fn sidebar_snapshot_is_served_without_mutating_workflow_state() {
 }
 
 #[tokio::test]
-async fn sidebar_snapshot_is_unavailable_when_the_workflow_journal_cannot_open() {
+async fn chat_list_is_unavailable_when_registered_runs_cannot_be_read() {
     LocalSet::new()
         .run_until(async {
             let root = tempfile::tempdir().unwrap();
@@ -334,6 +348,23 @@ async fn sidebar_snapshot_is_unavailable_when_the_workflow_journal_cannot_open()
                 .await
                 .unwrap();
             std::fs::write(
+                workspace.join("chats.json"),
+                json!({
+                    "version": 6,
+                    "sessions": {},
+                    "workflowRuns": {
+                        "1783725900000123": {
+                            "definitionId": "synthetic",
+                            "projectPath": "",
+                            "executorId": "",
+                            "title": "Synthetic run"
+                        }
+                    }
+                })
+                .to_string(),
+            )
+            .unwrap();
+            std::fs::write(
                 workspace.join("workflows.sqlite"),
                 b"not a workflow journal",
             )
@@ -342,7 +373,7 @@ async fn sidebar_snapshot_is_unavailable_when_the_workflow_journal_cannot_open()
             config.auth_disabled = true;
             let controller = super::Controller::start_for_test(config).await.unwrap();
             let address = SocketAddr::from(([127, 0, 0, 1], controller.address.port()));
-            let (status, body) = exchange(address, "GET", "/runs/sidebar", None).await;
+            let (status, body) = exchange_path(address, "GET", "/fixture/api/v1/chats", None).await;
             assert_eq!(status, 503, "{body}");
             assert_eq!(body["errorCode"], "WORKFLOW_STORAGE_UNAVAILABLE");
             controller.shutdown().await.unwrap();

@@ -33,7 +33,6 @@ const server = vi.hoisted(() => ({
 }));
 
 vi.mock('$lib/api/workflows.js', () => ({
-	getWorkflowSidebar: async () => ({ revision: 0, runs: [], hasMoreTerminal: false }),
 	previewWorkflow: async (request: WorkflowPreviewRequest, signal: AbortSignal): Promise<WorkflowPreviewResponse> => {
 		server.previews.push(request);
 		const pending = server.holdPreview(signal);

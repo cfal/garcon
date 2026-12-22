@@ -4,14 +4,13 @@ use tokio_util::sync::CancellationToken;
 
 use super::super::super::{
     errors::{Fault, FaultResult, WorkflowStoreErrorKind},
-    records::{RunAttention, RunStatus, SidebarRun, SidebarSnapshot},
+    records::{RunAttention, RunStatus, SidebarRun},
     schema::JOURNAL_SCHEMA,
 };
 use super::super::check_cancelled;
 use super::{
-    MAX_LINKS_PER_RUN, MAX_SIDEBAR_BYTES, RUN_LINKS_SQL, RunLinkCandidates,
-    SNAPSHOT_ENVELOPE_BYTES, admit_links, apply_admitted, collect_run_links, reserve_link_bytes,
-    summary_bound,
+    MAX_LINK_BYTES, MAX_LINKS_PER_RUN, RUN_LINKS_SQL, RunLinkCandidates, admit_links,
+    apply_admitted, collect_run_links, link_byte_budget,
 };
 
 fn database() -> Connection {
@@ -182,7 +181,7 @@ fn populate(
     runs: &mut [SidebarRun],
 ) -> FaultResult<()> {
     check_cancelled(signal)?;
-    let mut remaining_bytes = reserve_link_bytes(runs)?;
+    let mut remaining_bytes = link_byte_budget();
     let mut candidates: Vec<RunLinkCandidates> = Vec::with_capacity(runs.len());
     for run in runs.iter() {
         check_cancelled(signal)?;
@@ -654,12 +653,12 @@ fn max_run(index: usize) -> SidebarRun {
 }
 
 #[test]
-fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
+fn large_history_keeps_live_links_within_independent_budget() {
     let db = database();
     let operation_id = "\"".repeat(256);
     let chat_id = "\"".repeat(256);
     let mut runs = Vec::new();
-    for index in 0..350usize {
+    for index in 0..650usize {
         let run = max_run(index);
         insert_operation(&db, &run.run_id, &operation_id, 1, "agent");
         insert_attempt(
@@ -677,67 +676,40 @@ fn worst_case_summaries_fit_and_curtail_links_within_two_mib() {
         );
         runs.push(run);
     }
-    let reserved = runs.iter().fold(SNAPSHOT_ENVELOPE_BYTES, |total, run| {
-        total.saturating_add(summary_bound(run))
-    });
-    assert!(reserved <= MAX_SIDEBAR_BYTES);
-    for run in runs.iter() {
-        let mut value = serde_json::to_value(run).unwrap();
-        value["status"] = serde_json::Value::String("awaiting-decision".to_owned());
-        assert!(summary_bound(run) >= serde_json::to_vec(&value).unwrap().len());
-    }
+    assert!(serde_json::to_vec(&runs).unwrap().len() > MAX_LINK_BYTES);
     populate(&db, &CancellationToken::new(), &mut runs).unwrap();
-    let live_count = runs.iter().filter(|run| live(run.status)).count();
-    let linked_live = runs
-        .iter()
-        .filter(|run| live(run.status) && run.links.len() == 1)
-        .count();
-    let linked_terminal = runs
-        .iter()
-        .filter(|run| !live(run.status) && run.links.len() == 1)
-        .count();
-    let unlinked_terminal = runs
-        .iter()
-        .filter(|run| !live(run.status) && run.links.is_empty())
-        .count();
-    assert_eq!(linked_live, live_count);
-    assert!(linked_terminal > 0);
-    assert!(unlinked_terminal > 0);
-    assert!(linked_live + linked_terminal <= 1024);
+    assert!(runs.iter().any(|run| live(run.status)));
     assert!(
         runs.iter()
-            .all(|run| run.links.len() <= 1 && run.links_truncated == run.links.is_empty())
+            .all(|run| run.links.len() == 1 && !run.links_truncated)
     );
-    for run in runs.iter() {
-        assert_eq!(run.run_id.len(), 256);
-        assert_eq!(run.name.len(), 512);
-        assert_eq!(run.definition_id.as_ref().unwrap().len(), 256);
-        assert_eq!(run.updated_at, "2026-01-01T00:00:00.000Z");
-        assert_eq!(run.journal_version, u64::MAX);
-        assert_eq!(run.attention.budget_limited, u32::MAX);
-        assert!(matches!(run.origin, WorkflowRunOrigin::Schedule { .. }));
-    }
-    let snapshot = SidebarSnapshot {
-        revision: u64::MAX,
-        runs,
-        has_more_terminal: false,
-    };
-    let encoded = serde_json::to_vec(&snapshot).unwrap();
-    assert!(encoded.len() <= MAX_SIDEBAR_BYTES);
+    assert_eq!(runs.iter().map(|run| run.links.len()).sum::<usize>(), 650);
 }
 
 #[test]
-fn oversized_summaries_fail_instead_of_omitting_runs() {
+fn oversized_summaries_are_returned_with_live_links() {
     let db = database();
     let mut run = sidebar_run("run", RunStatus::Active);
-    run.name = "x".repeat(MAX_SIDEBAR_BYTES);
+    run.name = "x".repeat(MAX_LINK_BYTES + 1);
+    insert_operation(&db, "run", "op", 1, "agent");
+    insert_attempt(
+        &db,
+        &AttemptSpec {
+            run_id: "run",
+            operation_id: "op",
+            number: 1,
+            status: "succeeded",
+            executor_id: Some("executor"),
+            chat_id: Some("chat"),
+            chat_confirmed: true,
+            late_outcome_json: None,
+        },
+    );
     let mut runs = vec![run];
-    let error = populate(&db, &CancellationToken::new(), &mut runs).unwrap_err();
-    assert!(matches!(
-        error,
-        Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::LimitReached
-    ));
-    assert!(runs[0].links.is_empty());
+    populate(&db, &CancellationToken::new(), &mut runs).unwrap();
+    assert!(serde_json::to_vec(&runs).unwrap().len() > MAX_LINK_BYTES);
+    assert_eq!(runs[0].links.len(), 1);
+    assert_eq!(runs[0].links[0].chat_id, "chat");
     assert!(!runs[0].links_truncated);
 }
 

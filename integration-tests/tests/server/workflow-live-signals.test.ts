@@ -2,7 +2,7 @@ import { WORKFLOW_SEMANTICS } from '../../../contract/workflow-types.js';
 import { expect, test } from 'bun:test';
 import type {
   SidebarAttemptLink, WorkflowItemRequest, WorkflowPreviewRequest, WorkflowPreviewResponse, WorkflowRunDetail, WorkflowRunResponse,
-  WorkflowSidebarResponse, WorkflowTraceOperation,
+  WorkflowTraceOperation,
 } from '../../../contract/workflow-types.js';
 import type { ChatMessagesMessage } from '../../../contract/ws-events.js';
 import type { TicketActivity, TicketPage, TicketSequencePage } from '../../../contract/tickets.js';
@@ -120,12 +120,11 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       const { run } = await post<WorkflowRunResponse>('/runs', {
         ...intent, previewDigest: preview.previewDigest, confirmBypass: false, requestId: crypto.randomUUID(),
       });
-      const sidebarPath = '/api/v1/workflows/runs/sidebar';
       const contactOf = async () => {
-        const snapshot = await fixture.client.get<WorkflowSidebarResponse>(sidebarPath);
-        const entry = snapshot.runs.find(item => item.runId === run.runId);
-        if (!entry) throw new Error('Missing contacting run in the workflow sidebar');
-        return { entry, links: snapshot.runs.flatMap(item => item.links).filter(link => link.chatId === chatId) };
+        const { workflowRuns } = await fixture.client.listChats();
+        const entry = workflowRuns.find(item => item.runId === run.runId);
+        if (!entry) throw new Error('Missing contacting run in the chat list');
+        return { entry, links: workflowRuns.flatMap(item => item.links).filter(link => link.chatId === chatId) };
       };
       const unowned = { childChatIds: [], ownedChatIds: [], linksTruncated: false };
       const awaiting = await waitForRunDetail(fixture, run.runId, d => d.pending.length === 1);
@@ -164,7 +163,7 @@ workflow(name="Read and send", inputs={"recipient": "text"}, run=run)`;
       const remaining = (await fixture.client.listChats()).sessions;
       expect(remaining.map(chat => chat.id)).toContain(chatId);
       expect(remaining.find(chat => chat.id === chatId)).toMatchObject(placement);
-      expect((await fixture.client.get<WorkflowSidebarResponse>(sidebarPath)).runs).toEqual([]);
+      expect((await fixture.client.listChats()).workflowRuns).toEqual([]);
       expect(fixture.fakeProviders.openAi.requests().filter(r => r.lastUserText === 'Synthetic workflow delivery.')).toHaveLength(1);
     } finally {
       delivery.releaseText('Synthetic workflow delivery received.');

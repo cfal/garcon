@@ -1,6 +1,5 @@
 import {
 	getChatSessions,
-	getWorkflowWorkspace,
 	getSidebarProjectCollapse,
 	getLocalSettings,
 } from '$lib/context';
@@ -8,6 +7,7 @@ import type { SidebarWorkflowControls } from '$lib/sidebar/display/sidebar-workf
 import { buildSidebarWorkflowRows } from '$lib/sidebar/display/sidebar-workflow-rows';
 import type { SidebarRowModel } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import { sidebarCollapsesDelegatedChatsByDefault } from '$lib/sidebar/display/sidebar-idle-delegated-chats';
+
 export interface AppShellSidebarWorkflowsOptions {
 	getChatProjection(): SidebarRowModel;
 	getSelectedRunId(): string | null;
@@ -20,37 +20,13 @@ export class AppShellSidebarWorkflows implements SidebarWorkflowControls {
 	readonly #sessions = getChatSessions();
 	readonly #localSettings = getLocalSettings();
 	readonly #collapse = getSidebarProjectCollapse();
-	readonly #sidebar = getWorkflowWorkspace().sidebar;
+
 	constructor(options: AppShellSidebarWorkflowsOptions) {
 		this.#options = options;
 	}
 
 	get controls(): SidebarWorkflowControls {
 		return this;
-	}
-
-	get loading(): boolean {
-		return this.#sidebar.loading;
-	}
-
-	get failed(): boolean {
-		return this.#sidebar.failed;
-	}
-
-	get stale(): boolean {
-		return this.#sidebar.stale;
-	}
-
-	get ownershipPending(): boolean {
-		return this.#sidebar.ownershipPending;
-	}
-
-	get hasCompleteRoster(): boolean {
-		return this.#sidebar.snapshot?.hasMoreTerminal === false;
-	}
-
-	get hasSnapshot(): boolean {
-		return this.#sidebar.snapshot !== null;
 	}
 
 	projection = $derived.by(() => ({
@@ -61,8 +37,9 @@ export class AppShellSidebarWorkflows implements SidebarWorkflowControls {
 	}));
 
 	get runs() {
-		return this.#sidebar.snapshot?.runs;
+		return this.#sessions.workflowRuns;
 	}
+
 	toggle(key: string): void {
 		const row = this.projection.rowModel.rows.find((row) => row.key === key);
 		if (row?.type !== 'workflow-run' || !row.sortable.branch?.collapsible) return;
@@ -90,7 +67,7 @@ export class AppShellSidebarWorkflows implements SidebarWorkflowControls {
 		return this.#sessions.orderedChats.find((entry) => entry.id === chatId)?.title ?? '';
 	}
 
-	retry(): void {
-		this.#sidebar.retry();
+	refresh(): void {
+		void this.#sessions.quietRefreshChats();
 	}
 }

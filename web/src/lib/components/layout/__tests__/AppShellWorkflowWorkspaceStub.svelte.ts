@@ -1,8 +1,6 @@
-import { AppShellWorkflowSidebarStub } from './AppShellWorkflowSidebarStub.svelte.js';
-
 export class AppShellWorkflowWorkspaceStub {
 	ownerReady = $state(false);
-	readonly sidebar = new AppShellWorkflowSidebarStub();
+	ownerEpoch = $state(0);
 	readonly openRunCalls: string[] = [];
 
 	openRun(runId: string): void {

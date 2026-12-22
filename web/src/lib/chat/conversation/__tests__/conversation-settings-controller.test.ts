@@ -628,6 +628,8 @@ describe('ConversationSettingsController', () => {
 			sessions: [{ ...entry, permissionMode: 'bypassPermissions' }],
 			total: 1,
 			lastSelectedChatId: entry.id,
+			workflowRuns: [],
+			sidebarOrder: [entry.id],
 		};
 		const fetchChats = vi.fn().mockReturnValueOnce(stale.promise).mockResolvedValue(latest);
 		const sessions = new ChatSessionsStore({ listChats: fetchChats });
@@ -639,7 +641,13 @@ describe('ConversationSettingsController', () => {
 		controller.handlePermissionModeChange('bypassPermissions');
 		await vi.waitFor(() => expect(updateExecutionSettings).toHaveBeenCalledOnce());
 		await Promise.resolve();
-		stale.resolve({ sessions: [entry], total: 1, lastSelectedChatId: entry.id });
+		stale.resolve({
+			sessions: [entry],
+			total: 1,
+			lastSelectedChatId: entry.id,
+			workflowRuns: [],
+			sidebarOrder: [entry.id],
+		});
 		await before;
 		await sessions.settingsMutations.pendingFor(entry.id);
 		expect(fetchChats).toHaveBeenCalledTimes(2);

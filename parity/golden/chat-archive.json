@@ -903,7 +903,11 @@
                 "title": "New Session"
               }
             ],
-            "total": 1
+            "sidebarOrder": [
+              "1000000000000001"
+            ],
+            "total": 1,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -1024,7 +1028,11 @@
                 "title": "New Session"
               }
             ],
-            "total": 1
+            "sidebarOrder": [
+              "1000000000000001"
+            ],
+            "total": 1,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -1165,7 +1173,11 @@
                 "title": "New Session"
               }
             ],
-            "total": 1
+            "sidebarOrder": [
+              "1000000000000001"
+            ],
+            "total": 1,
+            "workflowRuns": []
           }
         },
         "headers": {
@@ -1254,7 +1266,11 @@
                 "title": "New Session"
               }
             ],
-            "total": 1
+            "sidebarOrder": [
+              "1000000000000001"
+            ],
+            "total": 1,
+            "workflowRuns": []
           }
         },
         "headers": {

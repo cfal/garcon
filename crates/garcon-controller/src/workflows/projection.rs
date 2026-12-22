@@ -1,3 +1,6 @@
+use std::rc::Rc;
+
+use async_trait::async_trait;
 use garcon_contract::{
     error_codes::ErrorCode,
     js_safe_u64::JsSafeU64,
@@ -6,22 +9,30 @@ use garcon_contract::{
         WorkflowBudgetUsage, WorkflowDefinition, WorkflowObservationKind, WorkflowOperationKind,
         WorkflowOperationStatus, WorkflowPendingFixture, WorkflowPublishedIdentity, WorkflowRun,
         WorkflowRunAdditions, WorkflowRunDetail, WorkflowRunOutstanding, WorkflowRunStatus,
-        WorkflowSettings, WorkflowSidebarAttention, WorkflowSidebarResponse, WorkflowSidebarRun,
-        WorkflowTraceAttempt, WorkflowTraceOperation, WorkflowTurnReceipt, WorkflowTurnResult,
+        WorkflowSettings, WorkflowSidebarAttention, WorkflowSidebarRun, WorkflowTraceAttempt,
+        WorkflowTraceOperation, WorkflowTurnReceipt, WorkflowTurnResult,
+        validate_workflow_sidebar_runs,
     },
 };
-use garcon_interface::domain_error::DomainError;
-use garcon_stores::workflows::{
-    identity::checkpoint_source,
-    records::{
-        AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
-        JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
-        RunAttention, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
-        SidebarLink, SidebarRun, SidebarSnapshot,
+use garcon_http::routes::chats::WorkflowSidebarSummaries;
+use garcon_interface::{domain_error::DomainError, resources::ExecutorResult};
+use garcon_stores::{
+    settings::SettingsStore,
+    workflows::{
+        WorkflowJournal,
+        errors::WorkflowStoreError,
+        identity::checkpoint_source,
+        records::{
+            AttemptRecord, AttemptStatus, BudgetUsage, Cursor, DefinitionSummary, JournalEvent,
+            JournalEventKind, LinkedOperation, OperationRecord, PendingDecision, PublishedRevision,
+            RunAttention, RunOutstanding, RunPageRecord, RunStatus, RunSummary, RunTerminal,
+            SidebarLink, SidebarRun, SidebarSnapshot,
+        },
     },
 };
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
+use tokio_util::sync::CancellationToken;
 
 const MAX_CURSOR_DIGITS: usize = 16;
 
@@ -188,24 +199,45 @@ fn run_status(status: RunStatus, attention: &RunAttention) -> WorkflowRunStatus 
     }
 }
 
-pub(super) fn decorate_sidebar_page(
-    response: &mut WorkflowSidebarResponse,
-    offset: usize,
+pub(crate) struct WorkflowSidebarReader {
+    pub journal: Option<Rc<WorkflowJournal>>,
+    pub unavailable: ErrorCode,
+    pub registry: Rc<garcon_chats::store::ChatRegistry>,
+    pub settings: Rc<SettingsStore>,
+}
+
+#[async_trait(?Send)]
+impl WorkflowSidebarSummaries for WorkflowSidebarReader {
+    async fn sidebar_summaries(
+        &self,
+        signal: &CancellationToken,
+    ) -> ExecutorResult<Vec<WorkflowSidebarRun>> {
+        let Some(journal) = &self.journal else {
+            let error = if self.unavailable == ErrorCode::WORKFLOW_SCHEMA_INCOMPATIBLE {
+                super::errors::incompatible_schema()
+            } else {
+                super::errors::store_error(WorkflowStoreError::unavailable())
+            };
+            return Err(error.into());
+        };
+        let snapshot = journal
+            .sidebar_summaries(signal)
+            .await
+            .map_err(super::errors::store_error)?;
+        let mut runs = sidebar_view(snapshot)?;
+        decorate_sidebar_runs(&mut runs, &self.registry, &self.settings.snapshot());
+        Ok(runs)
+    }
+}
+
+fn decorate_sidebar_runs(
+    runs: &mut [WorkflowSidebarRun],
     registry: &garcon_chats::store::ChatRegistry,
-    settings: &std::rc::Rc<garcon_stores::settings::ProjectSettings>,
+    settings: &Rc<garcon_stores::settings::ProjectSettings>,
 ) {
     let snapshot = registry.snapshot();
-    response.run_ids = (offset == 0).then(|| snapshot.workflow_runs.keys().cloned().collect());
-    if offset == 0 {
-        response.orders.pinned.clone_from(&settings.pinned_chat_ids);
-        response.orders.normal.clone_from(&settings.normal_chat_ids);
-        response
-            .orders
-            .archived
-            .clone_from(&settings.archived_chat_ids);
-    }
     let pinned = registry.pinned_chat_ids(settings);
-    for run in &mut response.runs {
+    for run in runs {
         if let Some(entry) = snapshot.workflow_runs.get(run.run_id.as_str()) {
             run.executor_id.clone_from(&entry.executor_id);
             run.project_path.clone_from(&entry.project_path);
@@ -223,28 +255,21 @@ pub(super) fn decorate_sidebar_page(
 
 pub(crate) fn sidebar_view(
     snapshot: SidebarSnapshot,
-) -> Result<WorkflowSidebarResponse, DomainError> {
-    let SidebarSnapshot {
-        revision,
-        runs,
-        has_more_terminal,
-    } = snapshot;
-    let response = WorkflowSidebarResponse {
-        run_ids: None,
-        orders: Default::default(),
-        revision: JsSafeU64::saturating_from_u64(revision),
-        runs: runs.into_iter().map(sidebar_run_view).collect(),
-        has_more_terminal,
-    };
-    if response.validate() {
-        Ok(response)
-    } else {
+) -> Result<Vec<WorkflowSidebarRun>, DomainError> {
+    let runs = snapshot
+        .runs
+        .into_iter()
+        .map(sidebar_run_view)
+        .collect::<Vec<_>>();
+    if validate_workflow_sidebar_runs(&runs).is_err() {
         Err(DomainError::new(
             ErrorCode::INTERNAL_ERROR,
             "The workflow sidebar snapshot is not valid.",
             500,
             false,
         ))
+    } else {
+        Ok(runs)
     }
 }
 

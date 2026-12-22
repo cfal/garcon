@@ -6,12 +6,9 @@ use crate::chat_export_contracts::is_canonical_timestamp;
 use crate::chat_id::ChatId;
 use crate::js_safe_u64::JsSafeU64;
 
-use super::{
-    WorkflowRunOrigin, WorkflowRunStatus, present_chat_ids, present_string, unique_chat_ids,
-};
+use super::{WorkflowRunOrigin, WorkflowRunStatus, present_string, unique_chat_ids};
 
 const MAX_LINKS_PER_RUN: usize = 32;
-const MAX_LINKS: usize = 1024;
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(try_from = "SidebarAttemptLinkWire")]
@@ -138,6 +135,10 @@ struct WorkflowSidebarRunWire {
 }
 
 impl WorkflowSidebarRun {
+    pub fn validate(&self) -> bool {
+        self.check().is_ok()
+    }
+
     fn check(&self) -> Result<(), &'static str> {
         if !is_canonical_timestamp(&self.updated_at) {
             return Err("updatedAt must be a canonical UTC timestamp");
@@ -224,93 +225,15 @@ impl Serialize for WorkflowSidebarRun {
     }
 }
 
-#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct WorkflowSidebarOrders {
-    pub pinned: Vec<String>,
-    pub normal: Vec<String>,
-    pub archived: Vec<String>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(try_from = "WorkflowSidebarResponseWire")]
-pub struct WorkflowSidebarResponse {
-    pub revision: JsSafeU64,
-    pub runs: Vec<WorkflowSidebarRun>,
-    pub run_ids: Option<Vec<ChatId>>,
-    pub has_more_terminal: bool,
-    pub orders: WorkflowSidebarOrders,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WorkflowSidebarResponseWire {
-    revision: JsSafeU64,
-    runs: Vec<WorkflowSidebarRun>,
-    #[serde(default, deserialize_with = "present_chat_ids")]
-    run_ids: Option<Vec<ChatId>>,
-    has_more_terminal: bool,
-    orders: WorkflowSidebarOrders,
-}
-
-impl WorkflowSidebarResponse {
-    pub fn validate(&self) -> bool {
-        self.check().is_ok()
-    }
-
-    fn check(&self) -> Result<(), &'static str> {
-        if let Some(ids) = &self.run_ids {
-            unique_chat_ids(ids)?;
+pub fn validate_workflow_sidebar_runs(runs: &[WorkflowSidebarRun]) -> Result<(), &'static str> {
+    let mut run_ids = HashSet::with_capacity(runs.len());
+    for run in runs {
+        run.check()?;
+        if !run_ids.insert(run.run_id.as_str()) {
+            return Err("runId appears more than once in the workflow sidebar runs");
         }
-        let mut run_ids = HashSet::with_capacity(self.runs.len());
-        let mut links = 0_usize;
-        for run in &self.runs {
-            run.check()?;
-            if !run_ids.insert(run.run_id.as_str()) {
-                return Err("runId appears more than once in workflow sidebar response");
-            }
-            links = links.saturating_add(run.links.len());
-            if links > MAX_LINKS {
-                return Err("links exceed the workflow sidebar response link limit");
-            }
-        }
-        Ok(())
     }
-}
-
-impl TryFrom<WorkflowSidebarResponseWire> for WorkflowSidebarResponse {
-    type Error = &'static str;
-
-    fn try_from(wire: WorkflowSidebarResponseWire) -> Result<Self, Self::Error> {
-        let response = Self {
-            orders: wire.orders,
-            revision: wire.revision,
-            runs: wire.runs,
-            run_ids: wire.run_ids,
-            has_more_terminal: wire.has_more_terminal,
-        };
-        response.check()?;
-        Ok(response)
-    }
-}
-
-impl Serialize for WorkflowSidebarResponse {
-    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        self.check()
-            .map_err(<S::Error as serde::ser::Error>::custom)?;
-        let mut wire = serializer.serialize_struct(
-            "WorkflowSidebarResponse",
-            4 + usize::from(self.run_ids.is_some()),
-        )?;
-        wire.serialize_field("revision", &self.revision)?;
-        wire.serialize_field("runs", &self.runs)?;
-        if let Some(ids) = &self.run_ids {
-            wire.serialize_field("runIds", ids)?;
-        }
-        wire.serialize_field("orders", &self.orders)?;
-        wire.serialize_field("hasMoreTerminal", &self.has_more_terminal)?;
-        wire.end()
-    }
+    Ok(())
 }
 
 #[cfg(test)]

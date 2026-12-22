@@ -1,5 +1,7 @@
 import type { SavedChatSearch } from '$lib/api/settings';
 import type { ChatSessionRecord } from '$lib/chat/sessions/chat-session-types';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
+import type { SidebarSearchResult } from '$lib/sidebar/search/search-result-order.js';
 import type {
 	ChatSearchIndexStatus,
 	ChatSearchResult,
@@ -13,6 +15,10 @@ export const SIDEBAR_SEARCH_DIALOG_CONTENT_CLASS =
 export interface SidebarSearchPanelProps {
 	query: string;
 	filteredChats: ChatSessionRecord[];
+	results?: readonly SidebarSearchResult[];
+	workflowRuns?: readonly WorkflowSidebarRun[];
+	sidebarOrder?: readonly string[];
+	emptyResultsLabel?: string;
 	savedSearches: SavedChatSearch[];
 	transcriptMatchesByChatId?: Map<string, ChatSearchResult>;
 	transcriptSearchEnabled?: boolean;
@@ -36,9 +42,8 @@ export interface SidebarSearchPanelProps {
 	currentTime: Date;
 	highlightedIndex: number;
 	onQueryChange: (query: string) => void;
-	workflowFilter?: boolean;
-	onApplyFilter?: () => void;
 	onSelectChat: (chatId: string) => void;
+	onSelectRun?: (runId: string) => void;
 	onApplySavedSearch: (search: SavedChatSearch) => void;
 	onCreateSavedSearch: () => void;
 	onOpenManager: () => void;

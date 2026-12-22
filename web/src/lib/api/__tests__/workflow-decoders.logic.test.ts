@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import type { WorkflowDefinition, WorkflowRun, WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
+import type { WorkflowDefinition, WorkflowRun } from '$shared/workflow-types';
 import {
 	decodeBundleResponse,
 	decodeWorkflowDefaults,
@@ -10,13 +10,13 @@ import {
 	decodePreviewResponse,
 	decodeRunDetail,
 	decodeRunResponse,
-	decodeSidebarResponse,
 	decodeSimulateResponse,
 	decodeValidateResponse,
 	decodeWorkflowWorkspaceFixtureResult,
 	decodeWorkflowWorkspaceResult,
 	WorkflowDecodeError,
 } from '../workflow-decoders.js';
+import { runOrigin, runStatus } from '../workflow-decode-fields.js';
 import {
 	pendingDecision,
 	simulateResponse,
@@ -524,376 +524,36 @@ describe('workflow boundary decoders', () => {
 			.toThrow('preview.actions[0].nativePointFork');
 	});
 
-	const sidebarPlacement = {
-		projectPath: '/repo',
-		executorId: 'local',
-		isArchived: false,
-		isPinned: false,
-		childChatIds: [],
-		ownedChatIds: [],
-	};
-	const orders = { pinned: [], normal: [], archived: [] };
-
-	it('decodes sidebar snapshots with curated fields and optional draft definition IDs', () => {
-		const run = {
-			runId: 'run-synthetic',
-			name: 'Synthetic run',
-			status: 'running',
-			origin: { kind: 'manual' },
-			definitionId: 'synthetic-definition',
-			updatedAt: '2026-12-11T00:00:00.000Z',
-			journalVersion: 7,
-			attention: { running: 1, awaitingDecision: 2, failed: 0, unknown: 0, budgetLimited: 0 },
-			hasUnresolvedAttempts: true,
-			links: [
-				{
-					operationId: 'run/run-synthetic/0',
-					attempt: 1,
-					chatId: '1700000000000001',
-					attemptCount: 2,
-					active: true,
-				},
-				{
-					operationId: 'run/run-synthetic/1',
-					attempt: 2,
-					chatId: '1700000000000002',
-					attemptCount: 1,
-				},
-			],
-			...sidebarPlacement,
-			linksTruncated: false,
-		} satisfies WorkflowSidebarRun;
-		const snapshot = {
-			revision: 12,
-			runs: [
-				run,
-				{
-					runId: 'run-scheduled',
-					name: 'Scheduled run',
-					status: 'completed',
-					origin: {
-						kind: 'schedule',
-						scheduleId: 'schedule-a',
-						slotUtc: '2026-12-10T09:00:00.000Z',
-					},
-					updatedAt: '2026-12-10T09:00:00.000Z',
-					journalVersion: 3,
-					attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
-					hasUnresolvedAttempts: false,
-					links: [],
-					...sidebarPlacement,
-					linksTruncated: false,
-				},
-			],
-			orders,
-			hasMoreTerminal: true,
-		} satisfies WorkflowSidebarResponse;
-		const decoded = decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)));
-		expect(decoded).toEqual(snapshot);
-		expect(Object.hasOwn(decoded.runs[1]!, 'definitionId')).toBe(false);
-		expect(Object.keys(decoded)).toEqual(['orders', 'revision', 'runs', 'hasMoreTerminal']);
-		expect(Object.keys(decoded.runs[0]!).sort()).toEqual([
-			'attention',
-			'childChatIds',
-			'definitionId',
-			'executorId',
-			'hasUnresolvedAttempts',
-			'isArchived',
-			'isPinned',
-			'journalVersion',
-			'links',
-			'linksTruncated',
-			'name',
-			'origin',
-			'ownedChatIds',
-			'projectPath',
-			'runId',
-			'status',
-			'updatedAt',
-		]);
-		expect(Object.keys(decoded.runs[0]!.attention).sort()).toEqual([
-			'awaitingDecision',
-			'budgetLimited',
-			'failed',
-			'running',
-			'unknown',
-		]);
-		expect(decoded.runs[0]!.links[0]!.active).toBe(true);
-		expect(decoded.runs[0]!.links[1]!.active).toBeUndefined();
-		expect(Object.keys(decoded.runs[0]!.links[0]!).sort()).toEqual([
-			'active',
-			'attempt',
-			'attemptCount',
-			'chatId',
-			'operationId',
-		]);
-	});
-
-	it('rejects malformed sidebar revisions, counts, booleans, statuses and timestamps', () => {
-		const run = {
-			runId: 'run-synthetic',
-			name: 'Synthetic run',
-			status: 'running',
-			origin: { kind: 'manual' },
-			updatedAt: '2026-12-11T00:00:00.000Z',
-			journalVersion: 7,
-			attention: { running: 1, awaitingDecision: 2, failed: 0, unknown: 0, budgetLimited: 0 },
-			hasUnresolvedAttempts: true,
-			links: [
-				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
-			],
-			...sidebarPlacement,
-			linksTruncated: false,
-		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
-		for (const revision of [-1, 1.5, 2 ** 53, '12', null, undefined]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, revision })).toThrow('sidebar.revision');
-		}
-		for (const journalVersion of [-1, 1.5, 2 ** 53, '7', null, undefined]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, journalVersion }] }))
-				.toThrow('sidebar.runs[0].journalVersion');
-		}
-		for (const key of ['running', 'awaitingDecision', 'failed', 'unknown', 'budgetLimited'] as const) {
-			for (const value of [-1, 1.5, 0x1_0000_0000, 2 ** 53, '0', null, undefined]) {
-				expect(() => decodeSidebarResponse({
-					...snapshot,
-					runs: [{ ...run, attention: { ...run.attention, [key]: value } }],
-				})).toThrow(`sidebar.runs[0].attention.${key}`);
-			}
-		}
-		for (const hasUnresolvedAttempts of [undefined, null, 'false', 0]) {
-			expect(() => decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [], hasUnresolvedAttempts }],
-			})).toThrow('sidebar.runs[0].hasUnresolvedAttempts');
-		}
-		for (const linksTruncated of [undefined, null, 'false', 0]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, linksTruncated }] }))
-				.toThrow('sidebar.runs[0].linksTruncated');
-		}
-		for (const hasMoreTerminal of [undefined, null, 'true', 1]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, hasMoreTerminal }))
-				.toThrow('sidebar.hasMoreTerminal');
-		}
+	it('reports malformed run statuses and origins at their field', () => {
+		expect(runStatus('awaiting-decision', 'run.status')).toBe('awaiting-decision');
 		for (const status of ['blocked', 'needs_attention', 'running ', undefined, null]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, status }] }))
-				.toThrow('sidebar.runs[0].status');
+			expect(() => runStatus(status, 'run.status')).toThrow('run.status');
 		}
-		for (const [origin, path] of [
-			[undefined, 'sidebar.runs[0].origin'],
-			[null, 'sidebar.runs[0].origin'],
-			[{ kind: 'unknown' }, 'sidebar.runs[0].origin.kind'],
-			[{ kind: 'schedule' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ kind: 'schedule', scheduleId: 'schedule-a', slotUtc: '2026-12-10T09:00:00.000Z', extra: true }, 'sidebar.runs[0].origin.extra'],
-			[{ kind: 'manual', scheduleId: 'schedule-a' }, 'sidebar.runs[0].origin.scheduleId'],
-			[{ kind: 'manual', extra: true }, 'sidebar.runs[0].origin.extra'],
-		] as const) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, origin }] }))
-				.toThrow(path);
-		}
-		for (const updatedAt of [
-			'2026-12-11T00:00:00Z',
-			'2026-12-11T00:00:00.000+00:00',
-			'2026-13-11T00:00:00.000Z',
-			'not-a-date',
-			'',
-			null,
-			undefined,
-		]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, updatedAt }] }))
-				.toThrow('sidebar.runs[0].updatedAt');
-		}
-	});
-
-	it('validates sidebar link tuples, duplicates and link caps', () => {
-		const run = {
-			runId: 'run-synthetic',
-			name: 'Synthetic run',
-			status: 'running',
-			origin: { kind: 'manual' },
-			updatedAt: '2026-12-11T00:00:00.000Z',
-			journalVersion: 7,
-			attention: { running: 0, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
-			hasUnresolvedAttempts: false,
-			links: [
-				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
-			],
-			...sidebarPlacement,
-			linksTruncated: false,
-		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
-		const link = run.links[0]!;
-		for (const attempt of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
-			expect(() => decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [{ ...link, attempt }] }],
-			})).toThrow('sidebar.runs[0].links[0].attempt');
-		}
-		expect(() =>
-			decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [{ ...link, active: 'yes' }] }],
-			}),
-		).toThrow('sidebar.runs[0].links[0].active');
-		for (const attemptCount of [0, -1, 1.5, 0x1_0000_0000, '1', 2 ** 53, null, undefined]) {
-			expect(() => decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [{ ...link, attemptCount }] }],
-			})).toThrow('sidebar.runs[0].links[0].attemptCount');
-		}
-		for (const chatId of [
-			'sim:sim/1:1',
-			'0000000000000000',
-			'170000000000000a',
-			'123',
-			1700000000000001,
-			null,
-			undefined,
-		]) {
-			expect(() => decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [{ ...link, chatId }] }],
-			})).toThrow('sidebar.runs[0].links[0].chatId');
-		}
-		for (const operationId of [null, undefined, 3]) {
-			expect(() => decodeSidebarResponse({
-				...snapshot,
-				runs: [{ ...run, links: [{ ...link, operationId }] }],
-			})).toThrow('sidebar.runs[0].links[0].operationId');
-		}
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{ ...run, links: [{ ...link, extra: true }] }],
-		})).toThrow('sidebar.runs[0].links[0].extra');
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{ ...run, links: [{ ...link }, { ...link, operationId: 'run/run-synthetic/1' }] }],
-		})).toThrow('sidebar.runs[0].links[1].chatId');
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{
-				...run,
-				links: [{ ...link }, { ...link, chatId: '1700000000000002' }],
-			}],
-		})).toThrow('sidebar.runs[0].links[1].attempt');
-		const sameOperation = {
-			...run,
-			links: [{ ...link }, { ...link, attempt: 2, chatId: '1700000000000002' }],
+		const scheduled = {
+			kind: 'schedule',
+			scheduleId: 'schedule-a',
+			slotUtc: '2026-12-10T09:00:00.000Z',
 		};
-		expect(decodeSidebarResponse({ ...snapshot, runs: [sameOperation] }).runs[0]!.links)
-			.toEqual(sameOperation.links);
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [run, { ...run, links: [], linksTruncated: false }],
-		})).toThrow('sidebar.runs[1].runId');
-		const crossRun = { ...run, runId: 'run-other' };
-		expect(decodeSidebarResponse({ ...snapshot, runs: [run, crossRun] }).runs).toHaveLength(2);
-		const links32 = Array.from({ length: 32 }, (_, index) => ({
-			operationId: `run/run-synthetic/${index}`,
-			attempt: 1,
-			chatId: String(1_700_000_000_000_000 + index),
-			attemptCount: 1,
-		}));
-		expect(decodeSidebarResponse({
-			...snapshot,
-			runs: [{ ...run, links: links32, linksTruncated: true }],
-		}).runs[0]!.links).toHaveLength(32);
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{
-				...run,
-				links: [
-					...links32,
-					{ operationId: 'run/run-synthetic/32', attempt: 1, chatId: String(1_700_000_000_000_032), attemptCount: 1 },
-				],
-			}],
-		})).toThrow('sidebar.runs[0].links');
-		const runs1024 = Array.from({ length: 32 }, (_, runIndex) => ({
-			...run,
-			runId: `run-cap-${runIndex}`,
-			links: links32.map((entry, linkIndex) => ({
-				...entry,
-				operationId: `run/run-cap-${runIndex}/${linkIndex}`,
-			})),
-		}));
-		expect(decodeSidebarResponse({ ...snapshot, runs: runs1024 }).runs
-			.reduce((total, entry) => total + entry.links.length, 0)).toBe(1024);
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [
-				...runs1024,
+		expect(runOrigin(scheduled, 'run.origin')).toEqual(scheduled);
+		for (const [origin, path] of [
+			[undefined, 'run.origin'],
+			[null, 'run.origin'],
+			[{ kind: 'unknown' }, 'run.origin.kind'],
+			[{ kind: 'schedule' }, 'run.origin.scheduleId'],
+			[{ kind: 'schedule', scheduleId: 'schedule-a' }, 'run.origin.slotUtc'],
+			[
 				{
-					...run,
-					runId: 'run-extra',
-					links: [{ operationId: 'run/run-extra/0', attempt: 1, chatId: '1700000000000001', attemptCount: 1 }],
+					kind: 'schedule',
+					scheduleId: 'schedule-a',
+					slotUtc: '2026-12-10T09:00:00.000Z',
+					extra: true,
 				},
+				'run.origin.extra',
 			],
-		})).toThrow('sidebar.runs[32].links');
-	});
-
-	it('rejects sidebar payloads with extra or forbidden fields', () => {
-		const run = {
-			runId: 'run-synthetic',
-			name: 'Synthetic run',
-			status: 'running',
-			origin: { kind: 'manual' },
-			definitionId: 'synthetic-definition',
-			updatedAt: '2026-12-11T00:00:00.000Z',
-			journalVersion: 7,
-			attention: { running: 1, awaitingDecision: 2, failed: 0, unknown: 0, budgetLimited: 0 },
-			hasUnresolvedAttempts: true,
-			links: [
-				{ operationId: 'run/run-synthetic/0', attempt: 1, chatId: '1700000000000001', attemptCount: 2 },
-			],
-			...sidebarPlacement,
-			linksTruncated: false,
-		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 12, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
-		for (const extra of [
-			{ archived: false },
-			{ bundle: { entry: 'main.py', files: {} } },
-			{ inputs: {} },
-			{ createdAt: '2026-12-11T00:00:00.000Z' },
-		]) {
-			expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, ...extra }] }))
-				.toThrow(/^Invalid workflow response at sidebar\.runs\[0\]\./);
+			[{ kind: 'manual', scheduleId: 'schedule-a' }, 'run.origin.scheduleId'],
+			[{ kind: 'manual', extra: true }, 'run.origin.extra'],
+		] as const) {
+			expect(() => runOrigin(origin, 'run.origin')).toThrow(path);
 		}
-		expect(() => decodeSidebarResponse({ ...snapshot, extra: true })).toThrow('sidebar.extra');
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{ ...run, attention: { ...run.attention, total: 0 } }],
-		})).toThrow('sidebar.runs[0].attention.total');
-		expect(() => decodeSidebarResponse({
-			...snapshot,
-			runs: [{ ...run, links: [{ ...run.links[0], sequence: 1 }] }],
-		})).toThrow('sidebar.runs[0].links[0].sequence');
-		expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, definitionId: null }] }))
-			.toThrow('sidebar.runs[0].definitionId');
-		expect(() => decodeSidebarResponse({ ...snapshot, runs: {} })).toThrow('sidebar.runs');
-		expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, attention: undefined }] }))
-			.toThrow('sidebar.runs[0].attention');
-		expect(() => decodeSidebarResponse({ ...snapshot, runs: [{ ...run, links: undefined }] }))
-			.toThrow('sidebar.runs[0].links');
-		expect(() => decodeSidebarResponse(null)).toThrow('sidebar');
-	});
-
-	it('accepts sidebar u32 maximums', () => {
-		const run = {
-			runId: 'run-u32',
-			name: 'Synthetic run',
-			status: 'completed',
-			origin: { kind: 'manual' },
-			updatedAt: '2026-12-11T00:00:00.000Z',
-			journalVersion: 0x1f_ffff_ffff_ffff,
-			attention: { running: 0xffff_ffff, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
-			hasUnresolvedAttempts: false,
-			links: [
-				{ operationId: 'run/run-u32/0', attempt: 0xffff_ffff, chatId: '1700000000000001', attemptCount: 0xffff_ffff },
-			],
-			...sidebarPlacement,
-			linksTruncated: false,
-		} satisfies WorkflowSidebarRun;
-		const snapshot = { revision: 0x1f_ffff_ffff_ffff, runs: [run], orders, hasMoreTerminal: false } satisfies WorkflowSidebarResponse;
-		expect(decodeSidebarResponse(JSON.parse(JSON.stringify(snapshot)))).toEqual(snapshot);
 	});
 });

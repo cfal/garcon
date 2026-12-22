@@ -244,9 +244,11 @@ impl WorkflowStore {
         }
         tx.commit()?;
         if let Some(commit) = &commit {
-            self.sidebar_cache
-                .borrow_mut()
-                .commit(commit.revision, changes.sidebar);
+            let mut cache = self.sidebar_cache.borrow_mut();
+            cache.commit(commit.revision, changes.sidebar);
+            if let Some(summary) = &commit.summary {
+                cache.update_summary(summary);
+            }
         }
         Ok((value, commit))
     }

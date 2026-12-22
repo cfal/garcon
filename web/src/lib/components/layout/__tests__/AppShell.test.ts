@@ -33,13 +33,11 @@ import * as sidebarRows from '$lib/sidebar/display/sidebar-row-model';
 import { MinuteClockStore } from '$lib/stores/minute-clock.svelte';
 import { formatRelativeTimestamp } from '$lib/utils/relative-timestamp';
 import ChatSummary from '../../chat/ChatSummary.svelte';
-import { openPushFixture } from '$lib/ws/__tests__/push-fixture';
-import { subscribeWorkspaceEvents } from '$lib/events/workspace-router';
 import * as chatApi from '$lib/api/chats';
-import { WorkflowSidebar } from '$lib/workflows/runs/workflow-sidebar.svelte';
 import { createAppShellSidebarOrder } from '../app-shell-sidebar-order';
 import { AppShellWorkflowWorkspaceStub } from './AppShellWorkflowWorkspaceStub.svelte.js';
-import type { WorkflowSidebarResponse, WorkflowSidebarRun } from '$shared/workflow-types';
+import { AppShellSidebarRosterStub } from './AppShellSidebarRosterStub.svelte.js';
+import type { WorkflowSidebarRun } from '$shared/workflow-types';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 
 const testContext = vi.hoisted(() => ({ current: null as Record<string, unknown> | null }));
@@ -166,16 +164,6 @@ function sidebarRun(overrides: Partial<WorkflowSidebarRun> = {}): WorkflowSideba
 	};
 }
 
-function sidebarSnapshot(runs: WorkflowSidebarRun[]): WorkflowSidebarResponse {
-	return {
-		revision: 1,
-		runs,
-		runIds: runs.map((run) => run.runId),
-		hasMoreTerminal: false,
-		orders: { pinned: [], normal: runs.map((run) => run.runId), archived: [] },
-	};
-}
-
 class TestMediaQueryList {
 	readonly media: string;
 	onchange: ((this: MediaQueryList, ev: MediaQueryListEvent) => unknown) | null = null;
@@ -246,9 +234,23 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 	vi.spyOn(notifications, 'hasKey');
 	vi.spyOn(notifications, 'dismissKey');
 	let selectedChatId: string | null = null;
+	const sidebarRoster = new AppShellSidebarRosterStub();
+	sidebarRoster.sidebarOrder = chats.map((entry) => entry.id);
 	const sessions = {
 		settingsMutations: new ChatSettingsMutations(),
 		orderedChats: chats,
+		get workflowRuns() {
+			return sidebarRoster.workflowRuns;
+		},
+		set workflowRuns(runs) {
+			sidebarRoster.workflowRuns = runs;
+		},
+		get sidebarOrder() {
+			return sidebarRoster.sidebarOrder;
+		},
+		set sidebarOrder(order) {
+			sidebarRoster.sidebarOrder = order;
+		},
 		get selectedChatId() {
 			return selectedChatId;
 		},
@@ -256,6 +258,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		lastSelectedChatId: null,
 		isLoadingChats: false,
 		chatListStatus: 'ready',
+		chatListError: null,
 		order: chats.map((entry) => entry.id),
 		byId: {},
 		setSelectedChatId: vi.fn((chatId: string | null) => {
@@ -263,6 +266,7 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		}),
 		rememberSelectedChat: vi.fn(),
 		refreshChats: vi.fn(async () => undefined),
+		retryChatList: vi.fn(async () => undefined),
 		quietRefreshChats: vi.fn(async () => undefined),
 		refreshOrderSnapshot: vi.fn(async () => true),
 		isChatOptimisticallyArchived: vi.fn(() => false),
@@ -278,16 +282,20 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 	} satisfies Pick<
 		ChatSessionsStore,
 		| 'orderedChats'
+		| 'workflowRuns'
+		| 'sidebarOrder'
 		| 'selectedChatId'
 		| 'selectedChat'
 		| 'lastSelectedChatId'
 		| 'isLoadingChats'
 		| 'chatListStatus'
+		| 'chatListError'
 		| 'order'
 		| 'byId'
 		| 'setSelectedChatId'
 		| 'rememberSelectedChat'
 		| 'refreshChats'
+		| 'retryChatList'
 		| 'quietRefreshChats'
 		| 'settingsMutations'
 		| 'refreshOrderSnapshot'
@@ -340,6 +348,19 @@ function installContext(chats: ChatSessionRecord[] = []): AppShellBreakpointWork
 		ghCapability: { available: true },
 	};
 	return workspace;
+}
+
+function unifiedSessions() {
+	return testContext.current!.sessions as {
+		workflowRuns: WorkflowSidebarRun[];
+		sidebarOrder: string[];
+		refreshOrderSnapshot: ReturnType<typeof vi.fn>;
+		quietRefreshChats: ReturnType<typeof vi.fn>;
+		refreshChats: ReturnType<typeof vi.fn>;
+		retryChatList: ReturnType<typeof vi.fn>;
+		chatListStatus: ChatSessionsStore['chatListStatus'];
+		chatListError: string | null;
+	};
 }
 
 describe('AppShell responsive workspace binding', () => {
@@ -1349,79 +1370,38 @@ describe('AppShell responsive workspace binding', () => {
 		},
 	);
 
-	it('refreshes shared order and pin state from socket events at the same workflow revision', async () => {
+	it('projects shared order and pin state from accepted session lists', async () => {
 		const chatId = '1700000000000001';
 		const runId = '1700000000000002';
 		installContext([chat(chatId)]);
-		const initial = sidebarSnapshot([sidebarRun({ runId })]);
-		initial.orders.normal = [runId, chatId];
-		const read = vi
-			.fn<() => Promise<WorkflowSidebarResponse>>()
-			.mockResolvedValueOnce(initial)
-			.mockResolvedValueOnce({
-				...initial,
-				orders: { ...initial.orders, normal: [chatId, runId] },
-			})
-			.mockResolvedValueOnce({
-				...initial,
-				runs: [sidebarRun({ runId, isPinned: true })],
-				orders: { ...initial.orders, pinned: [runId], normal: [chatId] },
-			});
-		const sidebar = new WorkflowSidebar(read);
-		onTestFinished(() => sidebar.dispose());
-		testContext.current!.workflows = { sidebar };
-		sidebar.setOwner('test');
-		sidebar.setConnected(true);
-		sidebar.setVisible(true);
-		await waitFor(() => expect(sidebar.loading).toBe(false));
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun({ runId })];
+		sessions.sidebarOrder = [runId, chatId];
 		const order = createAppShellSidebarOrder();
 		onTestFinished(() => order.destroy());
-		const fixture = openPushFixture();
-		onTestFinished(() => fixture.close());
-		const unsubscribe = subscribeWorkspaceEvents(fixture.ws, {
-			apiProviders: { invalidate: vi.fn() },
-			chatBoardInvalidations: { publish: vi.fn() },
-			executors: { applySnapshot: vi.fn() },
-			preambles: { refreshIfLoaded: vi.fn() },
-			preambleSelections: { publish: vi.fn() },
-			remoteSettings: { applySnapshot: vi.fn() },
-			scheduledPrompts: { refreshIfLoaded: vi.fn() },
-			snippets: { refreshIfLoaded: vi.fn() },
-			ticketsInvalidations: { publish: vi.fn() },
-			workflows: { sidebar, invalidate: vi.fn() },
-		});
-		onTestFinished(unsubscribe);
 		expect(order.orders.normal).toEqual([runId, chatId]);
-		fixture.send({ type: 'chat-list-refresh-requested', reason: 'tags-updated', chatId });
+
+		sessions.sidebarOrder = [chatId, runId];
 		await tick();
-		expect(read).toHaveBeenCalledOnce();
-		fixture.send({ type: 'chat-list-refresh-requested', reason: 'chats-reordered', chatId });
-		await waitFor(() => expect(order.orders.normal).toEqual([chatId, runId]));
-		fixture.send({ type: 'chat-list-refresh-requested', reason: 'pinned-toggled', chatId: runId });
-		await waitFor(() => expect(order.orders.pinned).toEqual([runId]));
+		expect(order.orders.normal).toEqual([chatId, runId]);
+
+		sessions.workflowRuns = [sidebarRun({ runId, isPinned: true })];
+		sessions.sidebarOrder = [runId, chatId];
+		await tick();
+		expect(order.orders.pinned).toEqual([runId]);
 		expect(order.projection.rowModel.rows[0]).toMatchObject({ isPinned: true });
 		expect(order.orders.normal).toEqual([chatId]);
-		expect(read).toHaveBeenCalledTimes(3);
 	});
 
 	it.each([true, false])(
 		'holds manual placement until the shared order refresh succeeds (%s)',
 		async (success) => {
 			installContext([chat('new'), chat('other')]);
-			const response = sidebarSnapshot([sidebarRun()]);
-			response.orders.normal = ['run-a', 'other'];
-			const pending = Promise.withResolvers<WorkflowSidebarResponse>();
-			const read = vi
-				.fn<() => Promise<WorkflowSidebarResponse>>()
-				.mockResolvedValueOnce(response)
-				.mockReturnValueOnce(pending.promise);
-			const sidebar = new WorkflowSidebar(read);
-			onTestFinished(() => sidebar.dispose());
-			testContext.current!.workflows = { sidebar };
-			sidebar.setOwner('test');
-			sidebar.setConnected(true);
-			sidebar.setVisible(true);
-			await waitFor(() => expect(sidebar.loading).toBe(false));
+			const sessions = unifiedSessions();
+			sessions.workflowRuns = [sidebarRun()];
+			sessions.sidebarOrder = ['run-a', 'other'];
+			const pending = Promise.withResolvers<boolean>();
+			sessions.refreshOrderSnapshot.mockReturnValueOnce(pending.promise);
 			vi.spyOn(chatApi, 'reorderChat').mockResolvedValue({
 				success: true,
 				chatId: 'new',
@@ -1435,42 +1415,43 @@ describe('AppShell responsive workspace binding', () => {
 			const move = order.moveAdjacent({ list: 'normal', chatId: 'new', offset: 1 });
 			expect(move).not.toBeNull();
 			order.submit(move!);
-			await waitFor(() => expect(read).toHaveBeenCalledTimes(2));
+			await waitFor(() => expect(sessions.refreshOrderSnapshot).toHaveBeenCalledOnce());
 			expect(order.hasPendingMove).toBe(true);
 			expect(keys()).toEqual(['run:run-a', 'chat:new', 'chat:other']);
-			if (success) {
-				const reordered = {
-					...response,
-					orders: { ...response.orders, normal: ['run-a', 'new', 'other'] },
-				};
-				read.mockResolvedValue(reordered);
-				sidebar.refreshRegistry();
-				pending.resolve(reordered);
-			} else pending.reject(new Error('Offline'));
+			if (success) sessions.sidebarOrder = ['run-a', 'new', 'other'];
+			pending.resolve(success);
 			await waitFor(() => expect(order.recoveryRequired || !order.busy).toBe(true));
 			expect(order.recoveryRequired).toBe(!success);
 			expect(order.hasPendingMove).toBe(!success);
 			expect(keys()).toEqual(['run:run-a', 'chat:new', 'chat:other']);
 		},
 	);
-	it('provides workflow sidebar controls and reflects sidebar state', async () => {
+	it('provides workflow controls backed by the shared chat session roster', async () => {
 		installContext();
-		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
-		workflows.sidebar.snapshot = sidebarSnapshot([sidebarRun()]);
-		workflows.sidebar.loading = true;
-		workflows.sidebar.failed = true;
-		workflows.sidebar.stale = true;
-		workflows.sidebar.ownershipPending = true;
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun()];
+		sessions.sidebarOrder = ['run-a'];
 		render(AppShell);
 		const controls = await screen.findByTestId('sidebar-workflow-controls');
-		await waitFor(() => {
-			expect(controls.dataset.loading).toBe('true');
-			expect(controls.dataset.failed).toBe('true');
-			expect(controls.dataset.stale).toBe('true');
-			expect(controls.dataset.ownershipPending).toBe('true');
-		});
-		await fireEvent.click(screen.getByRole('button', { name: 'Retry workflow sidebar' }));
-		expect(workflows.sidebar.retryCalls).toBe(1);
+		expect(controls.dataset.runIds).toBe('run-a');
+		await fireEvent.click(screen.getByRole('button', { name: 'Refresh unified sidebar' }));
+		expect(sessions.quietRefreshChats).toHaveBeenCalledOnce();
+	});
+
+	it('passes list failure state and dedicated retry to the sidebar', async () => {
+		installContext();
+		const sessions = unifiedSessions();
+		sessions.chatListStatus = 'error';
+		sessions.chatListError = 'Workflow storage unavailable';
+		render(AppShell);
+		const status = await screen.findByTestId('sidebar-list-state');
+		expect(status.dataset.status).toBe('error');
+		expect(status.dataset.error).toBe('Workflow storage unavailable');
+		await waitFor(() => expect(sessions.refreshChats).toHaveBeenCalledOnce());
+		sessions.refreshChats.mockClear();
+		await fireEvent.click(screen.getByRole('button', { name: 'Retry chat list' }));
+		expect(sessions.retryChatList).toHaveBeenCalledOnce();
+		expect(sessions.refreshChats).not.toHaveBeenCalled();
 	});
 
 	it('opens a workflow run surface from sidebar controls', async () => {
@@ -1488,10 +1469,26 @@ describe('AppShell responsive workspace binding', () => {
 		);
 	});
 
-	it('passes the active workflow run selection into the sidebar projection', async () => {
+	it('opens a workflow run from the search dialog callback', async () => {
 		const workspace = installContext();
 		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
-		workflows.sidebar.snapshot = sidebarSnapshot([sidebarRun()]);
+		render(AppShell);
+
+		await fireEvent.click(screen.getByRole('button', { name: 'Workflow search result' }));
+
+		await waitFor(() => expect(workflows.openRunCalls).toEqual(['run-a']));
+		await waitFor(() =>
+			expect(workspace.openedWorkflowSurfaces).toEqual([
+				{ surface: workflowRunSurface('run-a'), windowId: undefined },
+			]),
+		);
+	});
+
+	it('passes the active workflow run selection into the sidebar projection', async () => {
+		const workspace = installContext();
+		const sessions = unifiedSessions();
+		sessions.workflowRuns = [sidebarRun()];
+		sessions.sidebarOrder = ['run-a'];
 		workspace.layout.publish(
 			workspace.layout.revision,
 			reduceWorkspaceLayout(workspace.layout.snapshot, [
@@ -1546,7 +1543,7 @@ describe('AppShell responsive workspace binding', () => {
 		await waitFor(() => expect(workspace.openedWorkflowSurfaces).toHaveLength(1));
 	});
 
-	it('ignores a workflow run open when the sidebar generation changes during the mobile close', async () => {
+	it('ignores a workflow run open when the owner epoch changes during the mobile close', async () => {
 		const workspace = installContext();
 		const workflows = testContext.current!.workflows as AppShellWorkflowWorkspaceStub;
 		const appShell = testContext.current!.appShell as AppShellStore;
@@ -1557,7 +1554,7 @@ describe('AppShell responsive workspace binding', () => {
 		await screen.findByRole('dialog', { name: 'Chats' });
 
 		screen.getByRole('button', { name: 'Open run run-a' }).click();
-		workflows.sidebar.generation += 1;
+		workflows.ownerEpoch += 1;
 		await tick();
 		await Promise.resolve();
 

@@ -14,7 +14,7 @@ pub(crate) use startup::{
     ChatSurfaceOptions, QuiescedChatSurface, StartedChatSurface, start_chat_surface,
 };
 
-use std::{collections::HashSet, path::Path, rc::Rc};
+use std::{cell::OnceCell, collections::HashSet, path::Path, rc::Rc};
 
 use async_trait::async_trait;
 use garcon_base::{KeyedLock, event_loop_stalls::ActivityTracker, log::Logger};
@@ -59,7 +59,7 @@ use garcon_http::{
         chat_messages::{ChatMessagesRoutes, create_chat_messages_routes},
         chat_rows::create_chat_row_routes,
         chat_snapshot::{ChatSnapshotRoutes, create_chat_snapshot_routes},
-        chats::{ChatListRoutes, create_chat_list_routes},
+        chats::{ChatListRoutes, WorkflowSidebarSummaries, create_chat_list_routes},
         combined_messages::{CombinedMessageRoutes, create_combined_message_routes},
     },
     server_event_wiring::{QueuedResendCandidates, ServerEventWiring, ServerEventWiringDeps},
@@ -292,6 +292,7 @@ pub(crate) struct ChatReadSurface {
     needs_resend_candidates: Rc<dyn Fn(&ChatId) -> bool>,
     pub feeds: Rc<ChatTransientFeedStore>,
     pub last_selected: Rc<InMemoryLastSelectedChatState>,
+    workflow_summaries: Rc<OnceCell<Rc<dyn WorkflowSidebarSummaries>>>,
     pub subscriptions: Rc<ChatSubscribeHandler>,
     pub session_state: Rc<ChatSessionStateHandler>,
 }
@@ -433,6 +434,7 @@ impl ChatReadStartup {
             chat_mutation_lock: self.chat_mutation_lock,
             logger: self.logger,
         });
+        let workflow_summaries = Rc::new(OnceCell::new());
         let routes = compose_routes([
             &self.artifacts.routes(
                 &self.registry,
@@ -446,6 +448,7 @@ impl ChatReadStartup {
                 settings,
                 projector: projector.clone(),
                 last_selected: selection.clone(),
+                workflow_summaries: workflow_summaries.clone(),
             })),
             &create_chat_details_routes(&Rc::new(ChatDetailsRoutes {
                 registry: self.registry.clone(),
@@ -505,6 +508,7 @@ impl ChatReadStartup {
             needs_resend_candidates,
             feeds,
             last_selected: selection,
+            workflow_summaries,
             subscriptions,
             session_state,
         })

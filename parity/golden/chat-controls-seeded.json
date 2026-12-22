@@ -704,7 +704,9 @@
           "value": {
             "lastSelectedChatId": null,
             "sessions": [],
-            "total": 0
+            "sidebarOrder": [],
+            "total": 0,
+            "workflowRuns": []
           }
         },
         "headers": {

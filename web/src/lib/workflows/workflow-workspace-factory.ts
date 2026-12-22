@@ -8,7 +8,6 @@ import {
 	extendWorkflowBudget,
 	getWorkflowBundle,
 	getWorkflowRun,
-	getWorkflowSidebar,
 	previewWorkflowBudget,
 	publishWorkflowDefinition,
 	retryWorkflowOperation,
@@ -112,7 +111,6 @@ export function createWorkflowWorkspace(
 		runViewStorage: browserRunViewStorage,
 		receiptStorage: browserIntentReceiptStorage,
 		runReceiptStorage: browserRunReceiptStorage,
-		readSidebar: getWorkflowSidebar,
 		runApi: {
 			getRun: getWorkflowRun,
 			getBundle: getWorkflowBundle,

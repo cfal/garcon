@@ -36,11 +36,9 @@ export interface TranscriptSearchDeps {
 	waitForTranscriptIndexRetry?: (delayMs: number, signal?: AbortSignal) => Promise<void>;
 }
 
-interface TranscriptSearchResultSelectionPort {
+interface TranscriptSearchDialogPort {
 	getDraftQuery(): string;
 	getDisplayChats(): ChatSessionRecord[];
-	getHighlightedIndex(): number;
-	setHighlightedIndex(index: number): void;
 }
 
 interface TranscriptSearchPageRequest {
@@ -100,7 +98,7 @@ export class TranscriptSearchController {
 		new Map(this.transcriptSearchResults.map((result) => [result.chatId, result])),
 	);
 
-	constructor(private readonly deps: TranscriptSearchDeps & TranscriptSearchResultSelectionPort) {}
+	constructor(private readonly deps: TranscriptSearchDeps & TranscriptSearchDialogPort) {}
 
 	get transcriptSearchResultsByChatId(): Map<string, ChatSearchResult> {
 		return this.#transcriptSearchResultsByChatId;
@@ -336,8 +334,6 @@ export class TranscriptSearchController {
 		})
 			.then((result) => {
 				if (!this.isCurrentTranscriptRequest(requestId, signal)) return;
-				const highlightedChatId =
-					this.deps.getDisplayChats()[this.deps.getHighlightedIndex()]?.id ?? null;
 				const previousVisibleCount = this.deps.getDisplayChats().length;
 				this.transcriptSearchResults = dedupeSearchResults([
 					...this.transcriptSearchResults,
@@ -350,7 +346,6 @@ export class TranscriptSearchController {
 				if (!this.transcriptSearchIndexing) {
 					this.transcriptSearchPendingIndexCatchUp = false;
 				}
-				this.restoreHighlightedChat(highlightedChatId);
 				const visibleCount = this.deps.getDisplayChats().length;
 				const added = Math.max(0, visibleCount - previousVisibleCount);
 				this.transcriptSearchAnnouncement =
@@ -441,8 +436,6 @@ export class TranscriptSearchController {
 		})
 			.then((result) => {
 				if (!this.isCurrentTranscriptRequest(requestId, generationSignal)) return;
-				const highlightedChatId =
-					this.deps.getDisplayChats()[this.deps.getHighlightedIndex()]?.id ?? null;
 				this.transcriptSearchCommittedTimeOrder = committedTimeOrder;
 				this.transcriptSearchResults = dedupeSearchResults(result.results);
 				this.transcriptSearchPage = result.page;
@@ -452,7 +445,6 @@ export class TranscriptSearchController {
 				if (!this.transcriptSearchIndexing) {
 					this.transcriptSearchPendingIndexCatchUp = false;
 				}
-				this.restoreHighlightedChat(highlightedChatId);
 				this.transcriptSearchRevalidationVersion += 1;
 			})
 			.catch((error) => {
@@ -551,26 +543,5 @@ export class TranscriptSearchController {
 
 	private isCurrentTranscriptRequest(requestId: number, signal?: AbortSignal): boolean {
 		return requestId === this.transcriptSearchRequestId && !signal?.aborted;
-	}
-
-	private restoreHighlightedChat(chatId: string | null): void {
-		if (!chatId) {
-			this.deps.setHighlightedIndex(
-				Math.min(
-					this.deps.getHighlightedIndex(),
-					Math.max(0, this.deps.getDisplayChats().length - 1),
-				),
-			);
-			return;
-		}
-		const index = this.deps.getDisplayChats().findIndex((chat) => chat.id === chatId);
-		this.deps.setHighlightedIndex(
-			index >= 0
-				? index
-				: Math.min(
-						this.deps.getHighlightedIndex(),
-						Math.max(0, this.deps.getDisplayChats().length - 1),
-					),
-		);
 	}
 }

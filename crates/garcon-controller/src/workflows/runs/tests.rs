@@ -5,7 +5,7 @@ use garcon_contract::workflows::workflow_data_digest;
 use garcon_contract::{
     chat_modes::PermissionMode,
     js_safe_u64::JsSafeU64,
-    workflows::{WorkflowBundle, WorkflowData, WorkflowRunStatus},
+    workflows::{WorkflowBundle, WorkflowData, WorkflowRunStatus, WorkflowSidebarRun},
 };
 use garcon_http::routes::workflows::BoundedPayload;
 use garcon_js::ManualClock;
@@ -156,6 +156,23 @@ fn intent<T: serde::Serialize + BoundedPayload>(body: T) -> WorkflowIntent<T> {
 
 fn browser() -> WorkflowRequest {
     WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser)
+}
+
+async fn sidebar(
+    service: &WorkflowRunService,
+    request: &WorkflowRequest,
+) -> ExecutorResult<Vec<WorkflowSidebarRun>> {
+    let reader = crate::workflows::projection::WorkflowSidebarReader {
+        journal: Some(service.journal.clone()),
+        unavailable: ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE,
+        registry: service.registry.clone(),
+        settings: service.settings.clone(),
+    };
+    garcon_http::routes::chats::WorkflowSidebarSummaries::sidebar_summaries(
+        &reader,
+        request.signal(),
+    )
+    .await
 }
 
 fn source() -> WorkflowLaunchSource {
@@ -477,7 +494,7 @@ async fn workflow_activity_order_reflects_commits_before_any_sidebar_read() {
                 .await
                 .unwrap();
             assert!(compare() < 0.0);
-            service.sidebar_runs(&browser(), 0).await.unwrap();
+            sidebar(service, &browser()).await.unwrap();
             assert!(compare() < 0.0);
             metadata.close().await;
             harness.close().await;
@@ -1606,11 +1623,9 @@ async fn sidebar_read_projects_mixed_activity_and_confirmed_attempt_links() {
                 Some(sidebar_chat(3)),
             )
             .await;
-            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
-            assert_eq!(snapshot.revision.get(), service.journal.revision());
-            assert!(!snapshot.has_more_terminal);
-            assert_eq!(snapshot.runs.len(), 1);
-            let view = &snapshot.runs[0];
+            let snapshot = sidebar(service, &browser()).await.unwrap();
+            assert_eq!(snapshot.len(), 1);
+            let view = &snapshot[0];
             assert_eq!(view.run_id, run_id);
             assert_eq!(view.status, WorkflowRunStatus::NeedsAttention);
             assert_eq!(view.attention.running, 1);
@@ -1656,14 +1671,14 @@ async fn sidebar_read_rejects_a_cancelled_request_without_fencing_the_journal() 
             let cancelled =
                 WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
             cancelled.signal().cancel();
-            let error = service.sidebar_runs(&cancelled, 0).await.unwrap_err();
+            let error = sidebar(service, &cancelled).await.unwrap_err();
             let refusal = error.downcast_ref::<DomainError>().unwrap();
             assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
             assert_eq!(refusal.status, 499);
             assert!(!refusal.retryable);
-            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
-            assert_eq!(snapshot.runs.len(), 1);
-            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            let snapshot = sidebar(service, &browser()).await.unwrap();
+            assert_eq!(snapshot.len(), 1);
+            assert_eq!(snapshot[0].run_id, run.run_id);
             assert_eq!(run_count(service).await, 1);
             harness.close().await;
         })
@@ -1701,12 +1716,12 @@ async fn sidebar_read_storage_failure_returns_unavailable_and_fences_the_journal
                 .await
                 .unwrap();
             fail.store(true, std::sync::atomic::Ordering::SeqCst);
-            let error = service.sidebar_runs(&browser(), 0).await.unwrap_err();
+            let error = sidebar(service, &browser()).await.unwrap_err();
             let refusal = error.downcast_ref::<DomainError>().unwrap();
             assert_eq!(refusal.code, ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE);
             assert_eq!(refusal.status, 503);
             assert!(refusal.retryable);
-            let error = service.sidebar_runs(&browser(), 0).await.unwrap_err();
+            let error = sidebar(service, &browser()).await.unwrap_err();
             assert_eq!(
                 code(error.as_ref()),
                 ErrorCode::WORKFLOW_STORAGE_UNAVAILABLE
@@ -1799,7 +1814,7 @@ async fn sidebar_read_cancelled_after_admission_leaves_the_journal_usable() {
             held.arm();
             let request =
                 WorkflowRequest::new(CancellationToken::new(), WorkflowPrincipal::LocalBrowser);
-            let mut read = Box::pin(service.sidebar_runs(&request, 0));
+            let mut read = Box::pin(sidebar(service, &request));
             assert!(futures::poll!(read.as_mut()).is_pending());
             held.wait_entered();
             request.signal().cancel();
@@ -1809,9 +1824,9 @@ async fn sidebar_read_cancelled_after_admission_leaves_the_journal_usable() {
             assert_eq!(refusal.code, ErrorCode::REQUEST_CANCELLED);
             assert_eq!(refusal.status, 499);
             assert!(!refusal.retryable);
-            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
-            assert_eq!(snapshot.runs.len(), 1);
-            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            let snapshot = sidebar(service, &browser()).await.unwrap();
+            assert_eq!(snapshot.len(), 1);
+            assert_eq!(snapshot[0].run_id, run.run_id);
             assert_eq!(run_count(service).await, 1);
             harness.close().await;
         })
@@ -1838,14 +1853,14 @@ async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
                 .unwrap();
             held.arm();
             let request = browser();
-            let mut read = Box::pin(service.sidebar_runs(&request, 0));
+            let mut read = Box::pin(sidebar(service, &request));
             assert!(futures::poll!(read.as_mut()).is_pending());
             held.wait_entered();
             drop(read);
             held.release();
-            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
-            assert_eq!(snapshot.runs.len(), 1);
-            assert_eq!(snapshot.runs[0].run_id, run.run_id);
+            let snapshot = sidebar(service, &browser()).await.unwrap();
+            assert_eq!(snapshot.len(), 1);
+            assert_eq!(snapshot[0].run_id, run.run_id);
             let second = service
                 .start(
                     &browser(),
@@ -1855,8 +1870,8 @@ async fn dropped_sidebar_read_leaves_worker_accounting_and_journal_intact() {
                 .unwrap();
             assert_ne!(second.run_id, run.run_id);
             assert_eq!(run_count(service).await, 2);
-            let snapshot = service.sidebar_runs(&browser(), 0).await.unwrap();
-            assert_eq!(snapshot.runs.len(), 2);
+            let snapshot = sidebar(service, &browser()).await.unwrap();
+            assert_eq!(snapshot.len(), 2);
             harness.close().await;
         })
         .await;
@@ -2433,10 +2448,10 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
                 )
                 .await
                 .unwrap();
-            let history = service.sidebar_runs(&request, 0).await.unwrap();
-            assert_eq!(history.runs.len(), 1);
-            assert!(history.runs[0].is_archived);
-            assert_eq!(history.runs[0].child_chat_ids, std::slice::from_ref(&child));
+            let history = sidebar(service, &request).await.unwrap();
+            assert_eq!(history.len(), 1);
+            assert!(history[0].is_archived);
+            assert_eq!(history[0].child_chat_ids, std::slice::from_ref(&child));
             assert!(service.settings.is_archived(&child));
             assert!(!service.settings.is_archived(&contacted));
             service
@@ -2451,14 +2466,104 @@ async fn archive_and_delete_preserve_contacted_chats_and_detach_owned_children()
             assert!(service.registry.has_chat(&contacted));
             assert!(service.registry.snapshot().workflow_parents.is_empty());
             assert!(!service.registry.has_entry(&id));
-            assert!(
-                service
-                    .sidebar_runs(&request, 0)
-                    .await
-                    .unwrap()
-                    .runs
-                    .is_empty()
+            assert!(sidebar(service, &request).await.unwrap().is_empty());
+            harness.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn deletion_refresh_follows_registry_detach() {
+    use garcon_contract::workflows::WorkflowDeleteRunRequest;
+    use std::{cell::RefCell, time::Duration};
+    use tokio::sync::Notify;
+
+    LocalSet::new()
+        .run_until(async {
+            let mut harness = Harness::open().await;
+            let request = browser();
+            let preview = harness
+                .service
+                .preview(&request, intent(preview_request(2)))
+                .await
+                .unwrap();
+            let run = harness
+                .service
+                .start(
+                    &request,
+                    intent(start_request(
+                        "start-detach-refresh",
+                        2,
+                        &preview.preview_digest,
+                    )),
+                )
+                .await
+                .unwrap();
+            let command = |request_id: &str| {
+                intent(WorkflowRunCommand {
+                    request_id: request_id.into(),
+                    run_id: run.run_id.clone(),
+                })
+            };
+            harness
+                .service
+                .stop(&request, command("stop-detach-refresh"))
+                .await
+                .unwrap();
+            let published = Rc::new(RefCell::new(Vec::new()));
+            let notified = Rc::new(Notify::new());
+            let registry = harness.service.registry.clone();
+            let run_id = Rc::new(RefCell::new(String::new()));
+            let invalidations = Rc::new(
+                crate::workflows::invalidation::WorkflowInvalidation::attach_to(
+                    &harness.service.journal,
+                    Rc::new({
+                        let published = published.clone();
+                        let notified = notified.clone();
+                        let run_id = run_id.clone();
+                        move |payload| {
+                            let value: serde_json::Value =
+                                garcon_js::json::from_slice(&payload).unwrap();
+                            assert_eq!(value["type"], "workflows-invalidated");
+                            let revision = value["revision"].as_u64().unwrap();
+                            let registered = registry.has_entry(run_id.borrow().as_str());
+                            published.borrow_mut().push((revision, registered));
+                            if !registered {
+                                notified.notify_one();
+                            }
+                        }
+                    }),
+                ),
             );
+            harness.service.lifecycle.invalidations = Some(invalidations.clone());
+            let service = &harness.service;
+            *run_id.borrow_mut() = run.run_id.clone();
+            service
+                .delete_run(
+                    &request,
+                    intent(WorkflowDeleteRunRequest {
+                        request_id: "delete-detach-refresh".into(),
+                        run_id: run.run_id.clone(),
+                        delete_child_chats: false,
+                        expected_child_chat_ids: None,
+                    }),
+                )
+                .await
+                .unwrap();
+            tokio::time::timeout(Duration::from_secs(5), notified.notified())
+                .await
+                .unwrap();
+            let revision = service.journal.revision();
+            assert_eq!(published.borrow().last(), Some(&(revision, false)));
+            assert!(!service.registry.has_entry(&run.run_id));
+            assert!(
+                !service
+                    .settings
+                    .snapshot()
+                    .normal_chat_ids
+                    .contains(&run.run_id)
+            );
+            invalidations.close().await;
             harness.close().await;
         })
         .await;

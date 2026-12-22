@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'bun:test';
-import { parseChatListResponse } from '../chat-list.ts';
+import { ChatListContractError, parseChatListResponse } from '../chat-list.ts';
 
 const CHAT_ID = '1785337200123456';
+const CHAT_ID_2 = '1785337200123457';
+const RUN_ID = '1785337200123460';
+const RUN_ID_2 = '1785337200123461';
 const TS = '2026-09-07T00:00:00.000Z';
 
 function response() {
@@ -36,6 +39,43 @@ function response() {
     }],
     total: 1,
     lastSelectedChatId: CHAT_ID,
+    workflowRuns: [],
+    sidebarOrder: [CHAT_ID],
+  };
+}
+
+function session(id) {
+  return { ...response().sessions[0], id };
+}
+
+function run(runId) {
+  return {
+    projectPath: '/repo',
+    executorId: 'local',
+    isArchived: false,
+    isPinned: false,
+    childChatIds: [],
+    ownedChatIds: [],
+    runId,
+    name: 'Release review',
+    status: 'running',
+    origin: { kind: 'manual' },
+    updatedAt: TS,
+    journalVersion: 3,
+    attention: { running: 1, awaitingDecision: 0, failed: 0, unknown: 0, budgetLimited: 0 },
+    hasUnresolvedAttempts: false,
+    links: [],
+    linksTruncated: false,
+  };
+}
+
+function chatList(runIds, sidebarOrder, sessions = [session(CHAT_ID)]) {
+  return {
+    sessions,
+    total: sessions.length,
+    lastSelectedChatId: null,
+    workflowRuns: runIds.map(run),
+    sidebarOrder,
   };
 }
 
@@ -160,5 +200,102 @@ describe('chat list contract', () => {
     })).toThrow('isPinned');
     expect(() => parseChatListResponse({ ...response(), lastSelectedChatId: 'bad' }))
       .toThrow('lastSelectedChatId');
+  });
+});
+
+describe('chat list workflow roster', () => {
+  it('requires the workflow runs and the combined sidebar order', () => {
+    for (const field of ['workflowRuns', 'sidebarOrder']) {
+      const missing = response();
+      delete missing[field];
+      expect(() => parseChatListResponse(missing)).toThrow(ChatListContractError);
+      expect(() => parseChatListResponse(missing)).toThrow(field);
+      for (const invalid of [null, {}, 'chat', 0]) {
+        expect(() => parseChatListResponse({ ...response(), [field]: invalid })).toThrow(field);
+      }
+    }
+  });
+
+  it('rejects response fields outside the agreed chat list shape', () => {
+    for (const field of ['revision', 'runIds', 'hasMoreTerminal', 'orders', 'workflowRevision']) {
+      expect(() => parseChatListResponse({ ...response(), [field]: 1 })).toThrow(field);
+    }
+  });
+
+  it('reads archived and unplaced runs in one authoritative order with the chats', () => {
+    for (const sidebarOrder of [
+      [CHAT_ID, RUN_ID, CHAT_ID_2, RUN_ID_2],
+      [CHAT_ID, CHAT_ID_2, RUN_ID, RUN_ID_2],
+      [RUN_ID, CHAT_ID, RUN_ID_2, CHAT_ID_2],
+    ]) {
+      const value = chatList([RUN_ID, RUN_ID_2], sidebarOrder, [session(CHAT_ID), session(CHAT_ID_2)]);
+      Object.assign(value.workflowRuns[1], { isArchived: true, status: 'completed' });
+      expect(parseChatListResponse(value)).toEqual(value);
+    }
+    const legacy = chatList(['run-synthetic'], ['run-synthetic', CHAT_ID]);
+    expect(parseChatListResponse(legacy)).toEqual(legacy);
+  });
+
+  it('rejects a repeated chat ID, a repeated run ID and a run ID that collides with a chat', () => {
+    expect(() => parseChatListResponse(chatList([], [CHAT_ID, CHAT_ID], [session(CHAT_ID), session(CHAT_ID)])))
+      .toThrow('sessions[1].id');
+    expect(() => parseChatListResponse(chatList([RUN_ID, RUN_ID], [CHAT_ID, RUN_ID])))
+      .toThrow('workflowRuns[1].runId');
+    expect(() => parseChatListResponse(chatList([CHAT_ID], [CHAT_ID])))
+      .toThrow('workflowRuns[0].runId');
+  });
+
+  it('rejects a sidebar order that leaves the roster, repeats an ID or changes the chat order', () => {
+    const sessions = [session(CHAT_ID), session(CHAT_ID_2)];
+    const cases = [
+      [[CHAT_ID, 12, RUN_ID, RUN_ID_2], 'sidebarOrder[1]'],
+      [[CHAT_ID, RUN_ID, RUN_ID_2, '1785337200123499'], 'sidebarOrder names an ID'],
+      [[CHAT_ID, RUN_ID, RUN_ID, RUN_ID_2], 'sidebarOrder contains a duplicate ID'],
+      [[CHAT_ID, RUN_ID], 'sidebarOrder is missing a session or workflow run'],
+      [[RUN_ID, RUN_ID_2], 'sidebarOrder is missing a session or workflow run'],
+      [[CHAT_ID_2, RUN_ID, CHAT_ID, RUN_ID_2], 'sidebarOrder does not preserve the session order'],
+      [[RUN_ID, CHAT_ID_2, CHAT_ID, RUN_ID_2], 'sidebarOrder does not preserve the session order'],
+    ];
+    for (const [sidebarOrder, message] of cases) {
+      expect(() => parseChatListResponse(chatList([RUN_ID, RUN_ID_2], sidebarOrder, sessions)))
+        .toThrow(message);
+    }
+  });
+
+  it('surfaces malformed run rows and links at their field', () => {
+    const value = chatList([RUN_ID], [CHAT_ID, RUN_ID]);
+    for (const [patch, field] of [
+      [{ hasUnresolvedAttempts: undefined }, 'workflowRuns[0].hasUnresolvedAttempts'],
+      [{ journalVersion: -1 }, 'workflowRuns[0].journalVersion'],
+      [{ status: 'blocked' }, 'workflowRuns[0].status'],
+      [{ bundleDigest: 'sha256:private' }, 'workflowRuns[0].bundleDigest'],
+      [{ childChatIds: ['invalid'] }, 'workflowRuns[0].childChatIds[0]'],
+      [{ childChatIds: ['1785337200123470'] }, 'workflowRuns[0].ownedChatIds'],
+      [{ links: [{ operationId: 'run/1', attempt: 0, chatId: '1785337200123470', attemptCount: 1 }] },
+        'workflowRuns[0].links[0].attempt'],
+      [{ links: [{ operationId: 'run/1', attempt: 1, chatId: 'sim:sim/run:1', attemptCount: 1 }] },
+        'workflowRuns[0].links[0].chatId'],
+    ]) {
+      expect(() => parseChatListResponse({ ...value, workflowRuns: [{ ...run(RUN_ID), ...patch }] }))
+        .toThrow(`Invalid chat list response: ${field}`);
+    }
+  });
+
+  it('accepts every registered run and its links beyond the old first page', () => {
+    const runs = Array.from({ length: 300 }, (_, runIndex) => ({
+      ...run(String(1785337200130000 + runIndex)),
+      links: Array.from({ length: 4 }, (_, linkIndex) => ({
+        operationId: `run/${runIndex}/${linkIndex}`,
+        attempt: 1,
+        chatId: String(1785337201000000 + runIndex * 10 + linkIndex),
+        attemptCount: 1,
+      })),
+    }));
+    const value = chatList(runs.map((entry) => entry.runId), [CHAT_ID, ...runs.map((entry) => entry.runId)]);
+    value.workflowRuns = runs;
+    const parsed = parseChatListResponse(value);
+    expect(parsed.workflowRuns).toHaveLength(300);
+    expect(parsed.workflowRuns.reduce((total, entry) => total + entry.links.length, 0)).toBe(1200);
+    expect(parsed).toEqual(value);
   });
 });

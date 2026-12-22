@@ -14,8 +14,8 @@ use garcon_contract::{
         WorkflowPreviewResponse, WorkflowProgram, WorkflowProjectSpec, WorkflowPublishRequest,
         WorkflowRetryRequest, WorkflowRun, WorkflowRunCommand, WorkflowRunDetail,
         WorkflowRunOrigin, WorkflowRunsResponse, WorkflowSemanticsVersion, WorkflowSeverity,
-        WorkflowSidebarResponse, WorkflowStartRequest, WorkflowTarget, workflow_data_digest,
-        workflow_decision_choice, workflow_json_digest,
+        WorkflowStartRequest, WorkflowTarget, workflow_data_digest, workflow_decision_choice,
+        workflow_json_digest,
     },
 };
 use garcon_http::routes::workflows::{
@@ -47,7 +47,7 @@ use super::{
     program::ProgramValidator,
     projection::{
         decode_cursor, definition_summary_view, definition_view, encode_cursor, run_page_view,
-        run_view, sidebar_view,
+        run_view,
     },
 };
 
@@ -975,21 +975,6 @@ impl WorkflowRuns for WorkflowRunService {
             runs: page.items.iter().map(run_view).collect(),
             next_cursor: page.next_cursor.map(encode_cursor),
         })
-    }
-
-    async fn sidebar_runs(
-        &self,
-        request: &WorkflowRequest,
-        offset: usize,
-    ) -> ExecutorResult<WorkflowSidebarResponse> {
-        let snapshot = self
-            .journal
-            .sidebar_history_page(request.signal(), offset)
-            .await
-            .map_err(store_error)?;
-        let mut response = sidebar_view(snapshot)?;
-        self.decorate_sidebar(&mut response, offset);
-        Ok(response)
     }
 
     async fn run_detail(

@@ -5,7 +5,7 @@ use garcon_base::{
     log::{Logger, create_logger},
 };
 use garcon_chats::agent_ownership_journal::AgentOwnershipJournal;
-use garcon_contract::{chat_id::ChatId, workflows::WorkflowSidebarResponse};
+use garcon_contract::chat_id::ChatId;
 use garcon_execution::{
     agent_handoff_service::AgentHandoffService,
     chat_execution_coordinator::ChatExecutionCoordinator, session_commands::SessionCommands,
@@ -16,6 +16,7 @@ use tokio_util::sync::CancellationToken;
 
 use super::{
     errors::{conflict, invalid, store_error},
+    invalidation::WorkflowInvalidation,
     runs::WorkflowRunService,
 };
 use crate::{chat_surface::StartedChatSurface, scheduled_prompts::ScheduledPrompts};
@@ -25,6 +26,7 @@ pub(crate) struct Lifecycle {
     locks: Rc<KeyedLock>,
     chats: Option<BranchCommands>,
     scheduled: Option<Rc<ScheduledPrompts>>,
+    pub(super) invalidations: Option<Rc<WorkflowInvalidation>>,
 }
 
 struct BranchCommands {
@@ -56,9 +58,14 @@ impl Lifecycle {
         Ok(())
     }
 
-    pub(super) fn new(chats: &StartedChatSurface, scheduled: Rc<ScheduledPrompts>) -> Self {
+    pub(super) fn new(
+        chats: &StartedChatSurface,
+        scheduled: Rc<ScheduledPrompts>,
+        invalidations: Rc<WorkflowInvalidation>,
+    ) -> Self {
         Self {
             scheduled: Some(scheduled),
+            invalidations: Some(invalidations),
             locks: chats
                 .execution
                 .start_commands
@@ -76,15 +83,6 @@ impl Lifecycle {
 }
 
 impl WorkflowRunService {
-    pub(super) fn decorate_sidebar(&self, response: &mut WorkflowSidebarResponse, offset: usize) {
-        super::projection::decorate_sidebar_page(
-            response,
-            offset,
-            &self.registry,
-            &self.settings.snapshot(),
-        );
-    }
-
     async fn with_run_locks<T>(
         &self,
         run: &str,
@@ -180,11 +178,14 @@ impl WorkflowRunService {
     }
 
     async fn detach_run(&self, id: &ChatId) -> ExecutorResult<()> {
-        self.settings.remove_from_all_order_lists(id).await?;
         self.registry.remove_workflow_run(id).await?;
         if let Some(metadata) = &self.metadata {
             metadata.remove_workflow(id);
         }
+        if let Some(invalidations) = &self.lifecycle.invalidations {
+            invalidations.request_refresh(self.journal.revision());
+        }
+        self.settings.remove_from_all_order_lists(id).await?;
         Ok(())
     }
 

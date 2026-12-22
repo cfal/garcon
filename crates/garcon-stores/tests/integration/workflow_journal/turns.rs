@@ -1153,7 +1153,7 @@ fn stop_waits_for_started_receipt_evidence_before_allowing_archive() {
     };
     assert!(!outstanding().can_archive);
     let unresolved = || {
-        h.block(h.journal.sidebar_history_page(&CancellationToken::new(), 0))
+        h.block(h.journal.sidebar_summaries(&CancellationToken::new()))
             .unwrap()
             .runs
             .into_iter()

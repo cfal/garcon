@@ -29,10 +29,6 @@ import {
 	type WorkflowRunViewStorage,
 } from './runs/workflow-run-session.svelte.js';
 import { WorkflowRunReceipts, type WorkflowRunReceiptStorage } from './runs/workflow-run-receipts.js';
-import {
-	WorkflowSidebar,
-	type WorkflowSidebarRead,
-} from './runs/workflow-sidebar.svelte.js';
 import { WorkflowSaveHeads } from './triggers/workflow-save-heads.svelte.js';
 
 export interface WorkflowWorkspaceDeps
@@ -41,7 +37,6 @@ export interface WorkflowWorkspaceDeps
 	runViewStorage: WorkflowRunViewStorage;
 	runReceiptStorage: WorkflowRunReceiptStorage;
 	runApi: WorkflowRunApi;
-	readSidebar?: WorkflowSidebarRead;
 	editorSettings(): Omit<EditorPresentationSettings, 'editorThemeId'>;
 }
 
@@ -81,7 +76,6 @@ export class WorkflowWorkspace {
 	runs = $state.raw<Readonly<Record<string, WorkflowRunSession>>>({});
 	ownerReady = $state(false);
 	storedDrafts = $state.raw<readonly { id: string; title: string; edited: boolean }[]>([]);
-	readonly sidebar: WorkflowSidebar;
 	#owner: string | null = null;
 	#ownerEpoch = $state(0);
 	#saveEpoch = $state(0);
@@ -89,15 +83,12 @@ export class WorkflowWorkspace {
 	#saveHeads = $state.raw(new WorkflowSaveHeads());
 	#pendingRestore: WorkflowSurfaceDescriptor[] = [];
 	#editorThemeId = $state<RendererThemeId>('standard-light');
-	#invalidationGeneration: number | null = null;
-	#invalidationRevision: number | null = null;
 	readonly #receipts: WorkflowRunReceipts;
 
 	readonly #publishedStartReceipts = new Map<string, WorkflowStartReceipt>();
 
 	constructor(private readonly deps: WorkflowWorkspaceDeps) {
 		this.#receipts = new WorkflowRunReceipts(deps.runReceiptStorage, () => this.#owner);
-		this.sidebar = new WorkflowSidebar(deps.readSidebar);
 	}
 
 	get ownerEpoch(): number {
@@ -330,7 +321,6 @@ export class WorkflowWorkspace {
 			this.#ownerEpoch += 1;
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
-			this.sidebar.setOwner(ownerKey);
 			this.#restorePending();
 			return;
 		}
@@ -338,7 +328,6 @@ export class WorkflowWorkspace {
 			this.#owner = null;
 			this.ownerReady = false;
 			this.#ownerEpoch += 1;
-			this.sidebar.setOwner(null);
 			this.#purge();
 			this.#resetSaveHeads();
 			this.#saveEpoch += 1;
@@ -347,20 +336,10 @@ export class WorkflowWorkspace {
 		if (!this.ownerReady) return;
 		this.ownerReady = false;
 		this.#ownerEpoch += 1;
-		this.sidebar.setConnected(false);
 	}
 
-	invalidate(revision: number): void {
+	invalidate(): void {
 		if (this.#destroyed) return;
-		if (!Number.isSafeInteger(revision) || revision < 0) return;
-		const generation = this.sidebar.generation;
-		if (this.#invalidationGeneration !== generation) {
-			this.#invalidationGeneration = generation;
-			this.#invalidationRevision = null;
-		}
-		if (this.#invalidationRevision !== null && revision <= this.#invalidationRevision) return;
-		this.#invalidationRevision = revision;
-		this.sidebar.invalidate(revision);
 		this.#saveHeads.markStale();
 	}
 
@@ -455,8 +434,6 @@ export class WorkflowWorkspace {
 	#purge(): void {
 		this.libraryOpen = false;
 		this.editorDraftId = null;
-		this.#invalidationGeneration = null;
-		this.#invalidationRevision = null;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
@@ -493,15 +470,12 @@ export class WorkflowWorkspace {
 		if (this.#destroyed) return;
 		this.#destroyed = true;
 		this.ownerReady = false;
-		this.#invalidationGeneration = null;
-		this.#invalidationRevision = null;
 		for (const session of Object.values(this.drafts)) session.dispose();
 		for (const session of Object.values(this.runs)) session.dispose();
 		this.drafts = {};
 		this.runs = {};
 		this.#pendingRestore = [];
 		this.#saveHeads.dispose();
-		this.sidebar.dispose();
 	}
 
 	#createDraftSession(record: PersistedWorkflowDraft, lastSaved: PersistedWorkflowDraft | null = null): WorkflowDraftSession {

@@ -13,6 +13,16 @@ use super::super::{
 use super::attention::{self, ATTENTION_DECISION_SQL, ATTENTION_STATUS_SQL};
 use super::{SidebarCache, check_cancelled};
 
+impl SidebarCache {
+    pub(super) fn contains_run(&self, run_id: &str) -> bool {
+        let Some(updated_at) = self.positions.get(run_id) else {
+            return false;
+        };
+        self.entries
+            .contains_key(&super::HistoryPosition::new(updated_at, run_id))
+    }
+}
+
 pub(super) fn read_links(
     db: &Connection,
     run_id: &str,
@@ -20,17 +30,17 @@ pub(super) fn read_links(
     Ok(db.query_row(
         "SELECT summary_json,links_json,unresolved FROM workflow_runs WHERE id=?",
         [run_id],
-        super::decode_links,
+        |row| super::read_cached_run(row).map(|entry| entry.links),
     )?)
 }
 
-fn cached_first_page(
+fn cached_summaries(
     db: &Connection,
     signal: &CancellationToken,
     cache: &mut SidebarCache,
 ) -> FaultResult<SidebarSnapshot> {
     project_runs(db)?;
-    super::history_page(db, signal, cache, 0)
+    super::summaries(db, signal, cache)
 }
 
 fn project_runs(db: &Connection) -> FaultResult<()> {
@@ -44,8 +54,8 @@ fn project_runs(db: &Connection) -> FaultResult<()> {
     Ok(())
 }
 
-fn first_page(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
-    cached_first_page(db, signal, &mut SidebarCache::default())
+fn read_summaries(db: &Connection, signal: &CancellationToken) -> FaultResult<SidebarSnapshot> {
+    cached_summaries(db, signal, &mut SidebarCache::default())
 }
 
 fn populate_attention(
@@ -201,7 +211,7 @@ fn plan(db: &Connection, sql: &str, params: impl rusqlite::Params) -> String {
 #[test]
 fn empty_journal_returns_revision_and_no_runs() {
     let db = database();
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert!(snapshot.runs.is_empty());
     assert!(!snapshot.has_more_terminal);
@@ -260,7 +270,7 @@ fn live_and_terminal_runs_merge_in_sidebar_order() {
         "2026-01-01T00:00:02.000Z",
         false,
     );
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -294,7 +304,7 @@ fn terminal_history_includes_all_unarchived_runs() {
             false,
         );
     }
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 50);
     assert!(!snapshot.has_more_terminal);
 
@@ -305,7 +315,7 @@ fn terminal_history_includes_all_unarchived_runs() {
         "2026-01-01T00:00:00.000Z",
         false,
     );
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 51);
     assert!(!snapshot.has_more_terminal);
     assert_eq!(snapshot.runs.first().unwrap().run_id, "run-00");
@@ -332,7 +342,7 @@ fn updated_older_run_is_eligible_independent_of_creation_order() {
         "2026-01-01T00:00:01.000Z",
         false,
     );
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     let ids: Vec<&str> = snapshot
         .runs
         .iter()
@@ -371,7 +381,7 @@ fn summaries_report_run_fields_and_independent_revision() {
         "2026-01-01T00:00:03.000Z",
         false,
     );
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.revision, 38);
     assert_eq!(snapshot.runs.len(), 2);
     let published = &snapshot.runs[0];
@@ -558,12 +568,12 @@ fn cancelled_signal_returns_cancelled_without_a_snapshot() {
     insert_simple(&db, "run", "active", "2026-01-01T00:00:00.000Z", false);
     let signal = CancellationToken::new();
     signal.cancel();
-    let error = first_page(&db, &signal).unwrap_err();
+    let error = read_summaries(&db, &signal).unwrap_err();
     assert!(matches!(
         error,
         Fault::Domain(error) if error.kind == WorkflowStoreErrorKind::Cancelled
     ));
-    let snapshot = first_page(&db, &CancellationToken::new()).unwrap();
+    let snapshot = read_summaries(&db, &CancellationToken::new()).unwrap();
     assert_eq!(snapshot.runs.len(), 1);
 }
 
@@ -584,13 +594,13 @@ fn attention_cancellation_is_a_domain_error() {
 #[test]
 fn sidebar_queries_use_the_expected_indexes() {
     let db = database();
-    for query in [
-        plan(&db, super::HISTORY_SQL, [257, 0]),
-        plan(&db, super::CONTINUE_SQL, params!["t0", "run", 257]),
-    ] {
-        assert!(query.contains("workflow_history"), "{query}");
-        assert!(!query.contains("TEMP B-TREE"), "{query}");
-    }
+    let query = plan(&db, super::SUMMARIES_SQL, []);
+    assert!(query.contains("workflow_history"), "{query}");
+    assert!(!query.contains("TEMP B-TREE"), "{query}");
+    let targeted = plan(&db, super::TARGETED_SUMMARY_SQL, ["run"]);
+    assert!(targeted.contains("SEARCH workflow_runs"), "{targeted}");
+    assert!(targeted.contains("USING INDEX"), "{targeted}");
+    assert!(targeted.contains("id=?"), "{targeted}");
     let status = plan(&db, ATTENTION_STATUS_SQL, ["run"]);
     assert!(
         status.contains("COVERING INDEX workflow_operations_status"),
