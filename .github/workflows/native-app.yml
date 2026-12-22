@@ -37,7 +37,6 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  CARGO_BUILD_JOBS: 1
   CARGO_INCREMENTAL: 0
 
 jobs:

@@ -175,7 +175,6 @@ jobs:
     runs-on: macos-15
     timeout-minutes: 60
     env:
-      CARGO_BUILD_JOBS: "1"
       TMPDIR: /tmp
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1

@@ -93,7 +93,6 @@ jobs:
     runs-on: ${{ matrix.platform }}
     timeout-minutes: ${{ inputs.capture && 120 || 60 }}
     env:
-      CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
       GARCON_GATE_MILESTONE: ${{ inputs.milestone }}
       GARCON_GATE_LIFECYCLE_STOPS: ${{ inputs.lifecycle-stops }}

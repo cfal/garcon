@@ -31,7 +31,6 @@ jobs:
     runs-on: windows-latest
     timeout-minutes: 105
     env:
-      CARGO_BUILD_JOBS: 2
       CARGO_INCREMENTAL: 0
     steps:
       - uses: actions/checkout@v4
@@ -447,8 +446,6 @@ jobs:
     if: github.event_name == 'workflow_dispatch' && inputs.smoke == 'windows-x64-dist'
     runs-on: windows-latest
     timeout-minutes: 120
-    env:
-      CARGO_BUILD_JOBS: 2
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2

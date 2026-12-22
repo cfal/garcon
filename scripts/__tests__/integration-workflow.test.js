@@ -10,7 +10,7 @@ const lane = workflow.jobs['chromium-e2e-shard'];
 
 test('native parity requires both named OpenCode permission-limit cases in all three lanes', () => {
   const native = Bun.YAML.parse(readFileSync(resolve(root, '.github/workflows/rust-parity.yml'), 'utf8'));
-  const steps = native.jobs['rust-parity'].steps;
+  const steps = native.jobs['release-checks'].steps;
   const build = steps.find(step => step.run === 'cargo build --locked --release --workspace');
   const step = steps.find(step => step.name === 'Verify OpenCode pending request limits on the native stack');
   expect(build).toBeDefined();
