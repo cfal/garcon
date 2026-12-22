@@ -28,6 +28,8 @@ import type {
 import type { ChatListEntry } from '$shared/chat-list';
 import { createClientCommandId } from './client-command-id.js';
 import { submitIdempotentCommand } from './idempotent-command.js';
+import { pendingScriptPolicyChanges } from './script-policy-write-barrier.js';
+import * as m from '$lib/paraglide/messages.js';
 
 export interface PreparedAcceptedInput<T> {
 	clientRequestId: string;
@@ -144,14 +146,18 @@ export class AcceptedInputSubmissionService {
 	}
 
 	#reviewedSubmission<R>(
-		{ clientRequestId, clientMessageId }: { clientRequestId: string; clientMessageId: string },
+		{ chatId, clientRequestId, clientMessageId }: { chatId: string; clientRequestId: string; clientMessageId: string },
 		submit: () => Promise<R>,
 	) {
 		let result: Promise<R> | undefined;
-		return { clientRequestId, clientMessageId, submit: () => (result ??= submit()) };
+		return {
+			clientRequestId,
+			clientMessageId,
+			submit: () => (result ??= this.#submitAfterScriptPolicyChanges(chatId, submit)),
+		};
 	}
 
-	#messageSubmission<T extends object, R>(
+	#messageSubmission<T extends { chatId: string }, R>(
 		input: InputFactory<T>,
 		submit: (request: T & { clientRequestId: string; clientMessageId: string }) => Promise<R>,
 	): PreparedAcceptedInput<R> & { clientMessageId: string } {
@@ -161,26 +167,39 @@ export class AcceptedInputSubmissionService {
 		return {
 			clientRequestId,
 			clientMessageId,
-			submit: () =>
-				submitIdempotentCommand(() => {
-					request ??= {
-						...(typeof input === 'function' ? input() : input),
-						clientRequestId,
-						clientMessageId,
-					};
-					return submit(request);
-				}),
+			submit: () => {
+				const current = (request ??= {
+					...(typeof input === 'function' ? input() : input),
+					clientRequestId,
+					clientMessageId,
+				});
+				return this.#submitAfterScriptPolicyChanges(current.chatId, () =>
+					submitIdempotentCommand(() => submit(current)),
+				);
+			},
 		};
 	}
 
-	#prepared<T extends { clientRequestId: string; clientMessageId?: string }, R>(
+	#prepared<T extends { chatId: string; clientRequestId: string; clientMessageId?: string }, R>(
 		request: T,
 		submit: () => Promise<R>,
 	): PreparedAcceptedInput<R> & Pick<T, 'clientMessageId'> {
 		return {
 			clientRequestId: request.clientRequestId,
 			...(request.clientMessageId ? { clientMessageId: request.clientMessageId } : {}),
-			submit: () => submitIdempotentCommand(submit),
+			submit: () =>
+				this.#submitAfterScriptPolicyChanges(request.chatId, () => submitIdempotentCommand(submit)),
 		};
+	}
+
+	async #submitAfterScriptPolicyChanges<R>(
+		chatId: string,
+		submit: () => Promise<R>,
+	): Promise<R> {
+		const pending = pendingScriptPolicyChanges(chatId);
+		if (pending && !(await pending)) {
+			throw new Error(m.script_permissions_policy_unavailable());
+		}
+		return submit();
 	}
 }

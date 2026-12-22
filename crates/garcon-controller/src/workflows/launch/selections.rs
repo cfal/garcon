@@ -98,7 +98,10 @@ pub(crate) fn resume_settings(chat: &ChatRegistryEntry) -> WorkflowSettings {
             .map(|id| id.as_str().to_owned()),
         permission_mode: Some(chat.permission_mode),
         thinking_mode: Some(chat.thinking_mode),
-        script_permissions: Some(chat.script_permissions.clone()),
+        script_permissions: Some(
+            chat.script_permissions
+                .intersect(&chat.chat_script_permissions),
+        ),
         ..Default::default()
     }
 }

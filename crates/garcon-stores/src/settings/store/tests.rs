@@ -51,14 +51,84 @@ fn saved_search_fixture() -> SavedChatSearch {
 }
 
 #[tokio::test]
-async fn stale_local_script_policy_does_not_grant_standard_rules_or_erase_other_settings() {
+async fn missing_workspace_policy_defaults_local_and_initial_rules_to_privileged() {
+    let root = tempfile::tempdir().unwrap();
+    let store = SettingsStore::open(root.path(), Default::default())
+        .await
+        .unwrap();
+    let policy = store.script_policy().unwrap();
+    assert_eq!(policy.local_script, ExecutorScriptRules::privileged());
+    assert_eq!(policy.initial_script, ExecutorScriptRules::privileged());
+    assert!(policy.initial_cli.rules.is_empty());
+}
+
+#[tokio::test]
+async fn stored_script_policies_default_only_absent_fields_and_fail_closed_on_malformed_values() {
+    use garcon_contract::script_permissions::ExecutorScope;
+
     let root = tempfile::tempdir().unwrap();
     let path = root.path().join("project-settings.json");
+    let privileged = ExecutorScriptRules::privileged();
+    let standard = ExecutorScriptRules::standard();
+    let read_only = ExecutorScriptRules::read_only();
     let denied = ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny);
-    for raw in [
-        json!({"scriptsEnabled":false,"scriptDefaults":{},"localScriptLimits":{"allowWorkspaceReads":false},"cliDefaults":{}}),
-        json!({"initialScript":ExecutorScriptRules::standard(),"initialCli":{"scope":"this-executor","rules":{}}}),
-    ] {
+    let custom_cli = json!({"scope":"all-executors","rules":{"execution":"allow"}});
+    let default_cli = json!({"scope":"this-executor","rules":{}});
+    let mut standard_direct = standard.clone();
+    standard_direct.scope = ExecutorScope::Direct;
+    let mut read_only_shared = read_only.clone();
+    read_only_shared.scope = ExecutorScope::AllExecutors;
+    let cases = [
+        (
+            json!({"scriptsEnabled":false,"scriptDefaults":{},"localScriptLimits":{"allowWorkspaceReads":false},"cliDefaults":{}}),
+            privileged.clone(),
+            privileged.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!({"initialScript":standard,"initialCli":custom_cli}),
+            privileged.clone(),
+            standard.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":standard_direct,"initialScript":read_only_shared,"initialCli":custom_cli}),
+            standard_direct.clone(),
+            read_only_shared.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":null,"initialScript":standard,"initialCli":custom_cli}),
+            denied.clone(),
+            standard.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            json!({"localScript":standard,"initialScript":{"scope":"this-executor","rules":{}},"initialCli":custom_cli}),
+            standard.clone(),
+            denied.clone(),
+            custom_cli.clone(),
+        ),
+        (
+            Value::Null,
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!(["malformed"]),
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+        (
+            json!("malformed"),
+            denied.clone(),
+            denied.clone(),
+            default_cli.clone(),
+        ),
+    ];
+    for (raw, local, initial, cli) in cases {
         let settings = json!({"scriptPermissions":raw,"remoteSettingsVersion":17,"ui":{"appIdentity":{"title":"Synthetic"}}});
         tokio::fs::write(&path, settings.to_string()).await.unwrap();
         let store = SettingsStore::open(root.path(), Default::default())
@@ -67,16 +137,20 @@ async fn stale_local_script_policy_does_not_grant_standard_rules_or_erase_other_
         assert_eq!(store.ui_settings()["appIdentity"]["title"], "Synthetic");
         let policy = store.script_policy().unwrap();
         assert_eq!(policy.policy_revision, "17");
-        assert_eq!(policy.local_script, denied);
-        assert_eq!(policy.initial_cli, Default::default());
+        assert_eq!(policy.local_script, local);
+        assert_eq!(policy.initial_script, initial);
+        assert_eq!(serde_json::to_value(&policy.initial_cli).unwrap(), cli);
+        let persisted: Value =
+            garcon_js::json::from_slice(&tokio::fs::read(&path).await.unwrap()).unwrap();
         assert_eq!(
-            policy.initial_script,
-            if raw.get("initialScript").is_some() {
-                ExecutorScriptRules::standard()
-            } else {
-                denied.clone()
-            }
+            persisted["scriptPermissions"]["localScript"],
+            serde_json::to_value(&local).unwrap()
         );
+        assert_eq!(
+            persisted["scriptPermissions"]["initialScript"],
+            serde_json::to_value(&initial).unwrap()
+        );
+        assert_eq!(persisted["scriptPermissions"]["initialCli"], cli);
     }
 }
 
@@ -184,6 +258,7 @@ async fn held_script_policy_write_refuses_editor_reads_until_durable_release() {
             .await
             .unwrap();
             let initial = store.script_policy_editor().unwrap();
+            let authority = store.script_authority_generation().unwrap();
             assert!(initial.policy.initial_cli.rules.is_empty());
             let request = SetWorkspaceScriptPermissionsRequest {
                 policy_revision: initial.policy.policy_revision.clone(),
@@ -209,6 +284,7 @@ async fn held_script_policy_write_refuses_editor_reads_until_durable_release() {
             writer.proceed.notify_one();
             store.drain_catalog_mutations().await;
             let confirmed = store.script_policy_editor().unwrap();
+            assert_eq!(store.script_authority_generation().unwrap(), authority);
             assert_eq!(confirmed.policy.policy_revision, "1");
             assert_eq!(
                 confirmed
@@ -279,7 +355,7 @@ async fn uncertain_local_rule_change_withholds_authority_until_confirmed() {
             assert!(
                 store
                     .set_script_policy(SetWorkspaceScriptPermissionsRequest {
-                        local_script: Default::default(),
+                        local_script: ExecutorScriptRules::standard(),
                         ..before
                     })
                     .await
@@ -291,7 +367,7 @@ async fn uncertain_local_rule_change_withholds_authority_until_confirmed() {
             store.confirm_durability().await.unwrap();
             let confirmed = store.script_policy().unwrap();
             assert_ne!(generation, store.script_authority_generation().unwrap());
-            assert_eq!(confirmed.local_script, Default::default());
+            assert_eq!(confirmed.local_script, ExecutorScriptRules::standard());
         })
         .await;
 }

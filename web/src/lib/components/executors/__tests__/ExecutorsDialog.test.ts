@@ -20,10 +20,11 @@ vi.mock('$lib/api/script-permissions', () => ({
 }));
 const workspace = {
 	policyRevision: 'ws-1',
-	localScript: { scope: 'this-executor', rules: scriptPreset('standard') },
-	initialScript: { scope: 'this-executor', rules: scriptPreset('read-only') },
+	localScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
+	initialScript: { scope: 'this-executor', rules: scriptPreset('privileged') },
 	initialCli: { scope: 'this-executor', rules: cliPreset('off') },
 } as const;
+const readOnlyScript = { scope: 'this-executor', rules: scriptPreset('read-only') } as const;
 const worker: ExecutorScriptPolicySnapshot = {
 	executorId: remoteExecutor.id,
 	policyRevision: 'remote-1',
@@ -206,7 +207,8 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.click(screen.getByRole('button', { name: `Permissions for ${label}` }));
 		expect(screen.getByRole('heading', { name: label })).toBeTruthy();
 		const [script, cli] = await screen.findAllByLabelText('Preset');
-		await fireEvent.change(script, { target: { value: 'admin' } });
+		expect((script as HTMLSelectElement).value).toBe('privileged');
+		await fireEvent.change(script, { target: { value: 'standard' } });
 		await fireEvent.change(cli, { target: { value: 'read-only' } });
 		await fireEvent.click(screen.getAllByLabelText(/Direct access to other executors/)[0]);
 		await fireEvent.click(screen.getAllByLabelText(/All executors with shared search/)[1]);
@@ -222,7 +224,7 @@ describe('ExecutorsDialog', () => {
 			remoteExecutor.id,
 			{
 				policyRevision: 'remote-1',
-				script: { scope: 'direct', rules: { ...scriptPreset('admin'), chat_id: 'deny' } },
+				script: { scope: 'direct', rules: { ...scriptPreset('standard'), chat_id: 'deny' } },
 				cliPermissions: {
 					mode: 'custom',
 					scope: 'all-executors',
@@ -236,6 +238,10 @@ describe('ExecutorsDialog', () => {
 	});
 	it('keeps draft schedule choices through independent scope and prerequisite changes', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+		vi.mocked(policy.getExecutorScriptPolicy).mockResolvedValue({
+			...worker,
+			script: readOnlyScript,
+		});
 		await openDialog();
 		await fireEvent.click(await screen.findByRole('button', { name: 'Permissions for Worker' }));
 		const [scriptPreset, cliPreset] = await screen.findAllByLabelText('Preset');
@@ -322,6 +328,91 @@ describe('ExecutorsDialog', () => {
 			expect.any(AbortSignal),
 		);
 	});
+	it('lists Privileged above Standard for Script and between Read-only and Admin for CLI', async () => {
+		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+		await openDialog();
+		expect(await screen.findByText('CLI rules · Off')).toBeTruthy();
+		await waitFor(() => expect(screen.getAllByText('Script rules · Privileged')).toHaveLength(2));
+		await fireEvent.click(await screen.findByRole('button', { name: 'Permissions for Worker' }));
+		const [script, cli] = await screen.findAllByLabelText('Preset');
+		const options = (select: HTMLElement) =>
+			Array.from((select as HTMLSelectElement).options).map((option) => option.textContent);
+		expect(options(script)).toEqual(['Off', 'Read-only', 'Standard', 'Privileged', 'Custom']);
+		expect(options(cli)).toEqual(['Off', 'Read-only', 'Privileged', 'Admin', 'Custom']);
+	});
+	it('clears a saved administration grant when CLI Privileged is selected', async () => {
+		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+		vi.mocked(policy.getExecutorScriptPolicy).mockResolvedValue({
+			...worker,
+			cliPermissions: { mode: 'custom', scope: 'this-executor', rules: cliPreset('admin') },
+			effectiveCliPermissions: {
+				rules: cliPreset('admin'),
+				scope: 'this-executor',
+				allowsManagement: true,
+			},
+			allowExecutorManagement: true,
+		});
+		await openDialog();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Permissions for Worker' }));
+		const [, preset] = await screen.findAllByLabelText('Preset');
+		const cli = within(preset.closest('section')!);
+		const management = screen.getByRole('checkbox', {
+			name: 'Allow executor administration',
+		}) as HTMLInputElement;
+		expect((preset as HTMLSelectElement).value).toBe('admin');
+		expect(management.checked).toBe(true);
+		expect(screen.getByText(/can administer other executors/)).toBeTruthy();
+		await fireEvent.change(preset, { target: { value: 'privileged' } });
+		expect((preset as HTMLSelectElement).value).toBe('privileged');
+		expect(management.checked).toBe(false);
+		expect((cli.getByLabelText('Workspace maintenance') as HTMLSelectElement).value).toBe('deny');
+		expect((cli.getByLabelText('Start and resume chats') as HTMLSelectElement).value).toBe('allow');
+		expect(screen.queryByText(/can administer other executors/)).toBeNull();
+		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+		expect(policy.setExecutorScriptPermissions).toHaveBeenCalledExactlyOnceWith(
+			remoteExecutor.id,
+			{
+				policyRevision: 'remote-1',
+				script: workspace.initialScript,
+				cliPermissions: {
+					mode: 'custom',
+					scope: 'this-executor',
+					rules: cliPreset('privileged'),
+				},
+				allowExecutorManagement: false,
+			},
+			expect.any(AbortSignal),
+		);
+	});
+	it('shows Custom for Privileged rules with a saved grant and demotes Privileged when one returns', async () => {
+		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);
+		vi.mocked(policy.getExecutorScriptPolicy).mockResolvedValue({
+			...worker,
+			cliPermissions: { mode: 'custom', scope: 'this-executor', rules: cliPreset('privileged') },
+			effectiveCliPermissions: {
+				rules: cliPreset('privileged'),
+				scope: 'this-executor',
+				allowsManagement: true,
+			},
+			allowExecutorManagement: true,
+		});
+		await openDialog();
+		expect(await screen.findByText('CLI rules · Custom')).toBeTruthy();
+		await fireEvent.click(await screen.findByRole('button', { name: 'Permissions for Worker' }));
+		const [, preset] = await screen.findAllByLabelText('Preset');
+		const management = screen.getByRole('checkbox', {
+			name: 'Allow executor administration',
+		}) as HTMLInputElement;
+		expect((preset as HTMLSelectElement).value).toBe('custom');
+		expect(management.checked).toBe(true);
+		await fireEvent.click(management);
+		expect(management.checked).toBe(false);
+		expect((preset as HTMLSelectElement).value).toBe('privileged');
+		await fireEvent.click(management);
+		expect(management.checked).toBe(true);
+		expect((preset as HTMLSelectElement).value).toBe('custom');
+		expect(policy.setExecutorScriptPermissions).not.toHaveBeenCalled();
+	});
 	it('uses touch-sized native selects for both presets and their rules', async () => {
 		await openDialog();
 		await fireEvent.click(screen.getByRole('button', { name: 'Defaults' }));
@@ -339,6 +430,7 @@ describe('ExecutorsDialog', () => {
 		await fireEvent.input(screen.getByLabelText('Label'), { target: { value: 'Draft name' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit defaults' }));
 		const [script] = await screen.findAllByLabelText('Preset');
+		expect((script as HTMLSelectElement).value).toBe('privileged');
 		await fireEvent.change(script, { target: { value: 'off' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 		expect(((await screen.findByLabelText('Label')) as HTMLInputElement).value).toBe('Draft name');
@@ -366,11 +458,12 @@ describe('ExecutorsDialog', () => {
 		shell.openSettings('executors', { section: 'executors', executorId: 'local' });
 		const preset = await screen.findByLabelText('Preset');
 		expect(document.activeElement).toBe(screen.getByRole('heading', { name: 'Local' }));
-		await fireEvent.change(preset, { target: { value: 'admin' } });
+		expect((preset as HTMLSelectElement).value).toBe('privileged');
+		await fireEvent.change(preset, { target: { value: 'standard' } });
 		await fireEvent.click(screen.getByRole('button', { name: 'Back to executors' }));
 		expect(shell.pendingSettingsDiscard).not.toBeNull();
 		shell.cancelSettingsDiscard(shell.pendingSettingsDiscard!.id);
-		expect((screen.getByLabelText('Preset') as HTMLSelectElement).value).toBe('admin');
+		expect((screen.getByLabelText('Preset') as HTMLSelectElement).value).toBe('standard');
 		expect(policy.setWorkspaceScriptPermissions).not.toHaveBeenCalled();
 	});
 	it('ignores a late response after returning to Local', async () => {
@@ -388,7 +481,7 @@ describe('ExecutorsDialog', () => {
 		pending.resolve(worker);
 		await pending.promise;
 		expect(screen.getAllByLabelText('Preset')).toHaveLength(1);
-		expect((screen.getByLabelText('Preset') as HTMLSelectElement).value).toBe('standard');
+		expect((screen.getByLabelText('Preset') as HTMLSelectElement).value).toBe('privileged');
 	});
 	it('confirms deletion without saving edits, retains conflicts, then returns to the executor list', async () => {
 		vi.mocked(api.getExecutors).mockResolvedValue([localExecutor, remoteExecutor]);

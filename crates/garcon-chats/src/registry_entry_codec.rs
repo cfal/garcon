@@ -15,6 +15,7 @@ use garcon_contract::{
         ChatPreambleSelection, PendingPreambleBoundary, normalize_chat_preamble_selection,
         normalize_pending_preamble_boundary,
     },
+    script_permissions::ScriptPermissions,
     transcript_seed::{NativeSeedReceipt, parse_native_seed_receipt},
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -215,6 +216,12 @@ pub(crate) fn assert_preamble_boundary_binding(
     Ok(())
 }
 
+fn normalize_script_permissions(value: Option<&Value>) -> ScriptPermissions {
+    value.map_or_else(ScriptPermissions::default, |value| {
+        serde_json::from_value(value.clone()).unwrap_or(ScriptPermissions::OFF)
+    })
+}
+
 pub(crate) fn normalize_agent_id(entry: &Record) -> &str {
     field(entry, "agentId").as_str().unwrap_or_default()
 }
@@ -263,13 +270,8 @@ pub fn normalize_chat_registry_entry(
     )?;
     assert_seed_receipt_binding(agent_session_id.as_deref(), native_seed_receipt.as_ref())?;
     let (permission_mode, thinking_mode) = normalize_registry_modes(raw);
-    let script_permissions = raw.get("launchScriptRestriction").map_or_else(
-        garcon_contract::script_permissions::ScriptPermissions::default,
-        |value| {
-            serde_json::from_value(value.clone())
-                .unwrap_or(garcon_contract::script_permissions::ScriptPermissions::OFF)
-        },
-    );
+    let script_permissions = normalize_script_permissions(raw.get("launchScriptRestriction"));
+    let chat_script_permissions = normalize_script_permissions(raw.get("chatScriptPermissions"));
     let parent_chat_id = require_parent_chat_id(raw.get("parentChatId"), chat_id)?;
     let script_launch = raw
         .get("scriptLaunch")
@@ -313,6 +315,7 @@ pub fn normalize_chat_registry_entry(
         last_read_at: OptionalNullable::from(nullable_string(field(raw, "lastReadAt"))),
         permission_mode,
         script_permissions,
+        chat_script_permissions,
         thinking_mode,
         carry_over_segments,
         native_seed_receipt,

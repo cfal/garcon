@@ -1,11 +1,11 @@
 use std::{cell::Cell, task::Poll};
 
-use garcon_base::event_loop_stalls::ActivityTracker;
+use garcon_base::{event_loop_stalls::ActivityTracker, json_file_store::testing::hold_rename};
 use garcon_chats::{
     chat_processing_activity::{ChatProcessingActivity, RunningChatSource, TurnReservationSource},
     chat_transient_feed::ChatTransientFeedStore,
     metadata_store::{MetadataIndex, ledger_transcript_source::LedgerMetadataSource},
-    store::{ChatRegistryOptions, NewChatRegistryEntry},
+    store::{ChatRegistryOptions, ChatRegistryPatch, NewChatRegistryEntry},
 };
 use garcon_contract::{
     chat_activity::ChatActivityStatus,
@@ -13,7 +13,7 @@ use garcon_contract::{
     preambles::ChatPreambleSelection,
     script_permissions::{
         ExecutorScope, ScriptApprovalDecision, ScriptApprovalPresentation, ScriptPermissionKey,
-        ScriptPermissionValue,
+        ScriptPermissionValue, ScriptPermissions,
     },
     ws_events::ServerWsMessage,
 };
@@ -22,6 +22,7 @@ use garcon_interface::execution_runtime::ExecutorAvailability;
 use garcon_js::{OptionalNullable, clock::ManualClock};
 use garcon_ledger::{contracts::transcript_view_id, store::InitializeViewInput};
 use garcon_remote_client::executor_manager_fixture::{ID as OFFLINE_EXECUTOR, Runtime, fixture};
+use garcon_stores::executors::config_store::ExecutorConfigStore;
 use tokio::{task::LocalSet, time::Instant};
 
 use super::*;
@@ -62,12 +63,17 @@ struct Fixture {
     ledger: Rc<TranscriptLedgerService>,
     wiring: Rc<ServerEventWiring>,
     last_activity: Rc<Cell<Option<ChatActivityStatus>>>,
+    script_invalidations: Rc<Cell<u32>>,
     id: ChatId,
     _root: tempfile::TempDir,
 }
 
 impl Fixture {
     async fn open(executor: &str) -> Self {
+        Self::open_with_launch(executor, ScriptPermissions::default()).await
+    }
+
+    async fn open_with_launch(executor: &str, launch: ScriptPermissions) -> Self {
         let (root, executors, remote) = fixture().await;
         let chats = ChatRegistry::open_with_options(root.path(), ChatRegistryOptions::default())
             .await
@@ -84,6 +90,7 @@ impl Fixture {
             },
         );
         entry.entry.executor_id = OptionalNullable::some(executor.into());
+        entry.entry.script_permissions = launch;
         assert!(chats.add_chat(entry).unwrap());
         chats.flush().await.unwrap();
 
@@ -121,6 +128,7 @@ impl Fixture {
         )
         .await;
         let last_activity = Rc::new(Cell::new(None));
+        let script_invalidations = Rc::new(Cell::new(0));
         let wiring = ServerEventWiring::new(ServerEventWiringDeps {
             registry: chats.clone(),
             ledger: ledger.clone(),
@@ -138,10 +146,18 @@ impl Fixture {
             needs_resend_candidates: Rc::new(|_| false),
             publish: Rc::new({
                 let last_activity = last_activity.clone();
+                let script_invalidations = script_invalidations.clone();
                 move |event| {
-                    if let ServerWsMessage::ChatActivityUpdated(activity) = event {
-                        assert_eq!(activity.chat_id, CHAT);
-                        last_activity.set(activity.activity_status);
+                    match event {
+                        ServerWsMessage::ChatActivityUpdated(activity) => {
+                            assert_eq!(activity.chat_id, CHAT);
+                            last_activity.set(activity.activity_status);
+                        }
+                        ServerWsMessage::ChatScriptPermissionsInvalidated(invalidation) => {
+                            assert_eq!(invalidation.chat_id, CHAT);
+                            script_invalidations.set(script_invalidations.get() + 1);
+                        }
+                        _ => {}
                     }
                     Ok(())
                 }
@@ -157,6 +173,7 @@ impl Fixture {
             ledger,
             wiring,
             last_activity,
+            script_invalidations,
             id,
             _root: root,
         }
@@ -170,7 +187,7 @@ impl Fixture {
             transcripts: self.transcripts.clone(),
             ledger: &self.ledger,
             wiring: &self.wiring,
-
+            chat_lock: Rc::new(KeyedLock::new()),
             clock: Rc::new(ManualClock::new(300_000)),
             activities: garcon_chats::script_activities::ScriptActivityStore::no_notify(),
         })
@@ -261,6 +278,22 @@ fn workspace_save(
         initial_cli: current.initial_cli,
     }
 }
+fn chat_save(current: &ChatScriptPolicySnapshot) -> SetChatScriptPermissionsRequest {
+    SetChatScriptPermissionsRequest {
+        chat_id: current.chat_id.clone(),
+        transcript_view_id: current.transcript_view_id.clone(),
+        agent_ownership_epoch: current.agent_ownership_epoch.clone(),
+        policy_revision: current.policy_revision.clone(),
+        chat_script_permissions: ScriptPermissions::OFF,
+    }
+}
+
+fn assert_error(error: Box<dyn std::error::Error>, code: ErrorCode, status: u16) {
+    let error = garcon_interface::domain_error::as_domain_error(error.as_ref()).unwrap();
+    assert_eq!(error.code, code);
+    assert_eq!(error.status, status);
+}
+
 fn origin(current: &ChatScriptPolicySnapshot, executor: &str) -> ScriptOrigin {
     ScriptOrigin {
         chat_id: current.chat_id.clone(),
@@ -289,6 +322,387 @@ fn operation(scope: u8) -> ScriptOperation {
 
 fn deadline() -> Instant {
     Instant::now() + Duration::from_secs(30)
+}
+
+#[tokio::test]
+async fn chat_choice_save_checks_fences_and_invalidates_stale_approvals() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
+            let service = f.service();
+            let signal = CancellationToken::new();
+            let (policy, disclosure, revoke) =
+                f.grant_session(&service, &signal, LOCAL_EXECUTOR_ID).await;
+            let mut held = Box::pin(service.broker.authorize(
+                &policy,
+                operation(2),
+                deadline(),
+                &signal,
+            ));
+            assert!(futures::poll!(&mut held).is_pending());
+            let current = f.snapshot(&service).await;
+            assert_eq!(
+                current.ceiling[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Ask
+            );
+            assert_eq!(
+                current.chat_script_permissions,
+                ScriptPermissions::default()
+            );
+            let file = f._root.path().join("chats.json");
+            let initial = tokio::fs::read(&file).await.unwrap();
+
+            let mut stale_view = chat_save(&current);
+            stale_view.transcript_view_id = None;
+            assert_error(
+                service.set_chat(stale_view).await.unwrap_err(),
+                ErrorCode::STALE_TRANSCRIPT_VIEW,
+                409,
+            );
+            let mut stale_owner = chat_save(&current);
+            stale_owner.agent_ownership_epoch = "previous-owner".into();
+            assert_error(
+                service.set_chat(stale_owner).await.unwrap_err(),
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                409,
+            );
+            let mut stale_policy = chat_save(&current);
+            stale_policy.policy_revision = "previous-policy".into();
+            assert_error(
+                service.set_chat(stale_policy).await.unwrap_err(),
+                ErrorCode::SCRIPT_POLICY_CHANGED,
+                409,
+            );
+            assert_eq!(tokio::fs::read(&file).await.unwrap(), initial);
+            assert!(futures::poll!(&mut held).is_pending());
+
+            let invalidations = f.script_invalidations.get();
+            let saved = service.set_chat(chat_save(&current)).await.unwrap();
+            assert_eq!(saved.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(
+                saved.ceiling[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Ask
+            );
+            assert_eq!(
+                saved.effective[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Deny
+            );
+            assert_ne!(saved.policy_revision, current.policy_revision);
+            assert!(saved.approval.is_none());
+            assert!(saved.session_grants.is_empty());
+            assert!(matches!(
+                futures::poll!(&mut held),
+                Poll::Ready(Err(ScriptPolicyError::Stale))
+            ));
+            assert_eq!(
+                service.broker.recheck_disclosure(&disclosure),
+                Err(ScriptPolicyError::Stale)
+            );
+            assert_eq!(service.broker.revoke(revoke), Err(ScriptPolicyError::Stale));
+            assert_error(
+                service.set_chat(chat_save(&current)).await.unwrap_err(),
+                ErrorCode::SCRIPT_POLICY_CHANGED,
+                409,
+            );
+            let entry = f.chats.get_chat(&f.id).unwrap();
+            assert_eq!(entry.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(entry.script_permissions, ScriptPermissions::default());
+            assert_ne!(tokio::fs::read(&file).await.unwrap(), initial);
+            f.wiring.wait_for_idle().await.unwrap();
+            assert!(f.script_invalidations.get() > invalidations);
+
+            let mut restore = chat_save(&saved);
+            restore.chat_script_permissions = ScriptPermissions::default();
+            let restored = service.set_chat(restore).await.unwrap();
+            assert_eq!(
+                restored.chat_script_permissions,
+                ScriptPermissions::default()
+            );
+            assert_eq!(
+                restored.effective[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Ask
+            );
+            assert!(restored.session_grants.is_empty());
+            assert_eq!(
+                service.broker.recheck_disclosure(&disclosure),
+                Err(ScriptPolicyError::Stale)
+            );
+            let fresh_policy = service
+                .broker
+                .snapshot(&origin(&restored, LOCAL_EXECUTOR_ID))
+                .unwrap();
+            let mut fresh_approval = Box::pin(service.broker.authorize(
+                &fresh_policy,
+                operation(3),
+                deadline(),
+                &signal,
+            ));
+            assert!(futures::poll!(&mut fresh_approval).is_pending());
+            drop(fresh_approval);
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn queued_chat_edit_rechecks_full_policy_revision_at_writer_admission() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
+            let other = ChatId::parse_str("1700000000000002").unwrap();
+            assert!(
+                f.chats
+                    .add_chat(NewChatRegistryEntry::new(
+                        other.clone(),
+                        "shell".into(),
+                        "notes".into(),
+                        "/synthetic-other".into(),
+                        ChatPreambleSelection {
+                            revision: 0,
+                            ordered_preamble_ids: Vec::new(),
+                        },
+                    ))
+                    .unwrap()
+            );
+            f.chats.flush().await.unwrap();
+            let service = f.service();
+            let gate = hold_rename(f.chats.path(), 0);
+            let other_write = f.chats.clone();
+            let other_id = other.clone();
+            let mut holder = Box::pin(other_write.update_chat_phased(
+                &other_id,
+                ChatRegistryPatch {
+                    tags: Some(vec!["other-writer".into()]),
+                    ..Default::default()
+                },
+            ));
+            assert!(futures::poll!(&mut holder).is_pending());
+            gate.entered.await.unwrap();
+
+            let current = f.snapshot(&service).await;
+            let mut edit = Box::pin(service.set_chat(chat_save(&current)));
+            assert!(futures::poll!(&mut edit).is_pending());
+            let workspace = service.workspace().unwrap().policy;
+            service
+                .set_workspace(workspace_save(workspace, false))
+                .await
+                .unwrap();
+            gate.release.send(Ok(())).unwrap();
+            holder.await.unwrap().unwrap();
+            assert_error(
+                edit.await.unwrap_err(),
+                ErrorCode::SCRIPT_POLICY_CHANGED,
+                409,
+            );
+            assert_eq!(
+                f.chats.get_chat(&f.id).unwrap().chat_script_permissions,
+                ScriptPermissions::default()
+            );
+
+            let fresh = f.snapshot(&service).await;
+            assert_ne!(fresh.policy_revision, current.policy_revision);
+            let saved = service.set_chat(chat_save(&fresh)).await.unwrap();
+            assert_eq!(saved.chat_script_permissions, ScriptPermissions::OFF);
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn immutable_launch_restriction_caps_the_editable_chat_choice() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open_with_launch(LOCAL_EXECUTOR_ID, ScriptPermissions::OFF).await;
+            let service = f.service();
+            let current = f.snapshot(&service).await;
+            assert_eq!(
+                current.ceiling[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Deny
+            );
+            let mut request = chat_save(&current);
+            request.chat_script_permissions = serde_json::from_value(serde_json::json!({
+                "mode": "custom",
+                "rules": {"schedule": "allow"}
+            }))
+            .unwrap();
+            let saved = service.set_chat(request).await.unwrap();
+            assert_eq!(
+                saved.chat_script_permissions.mode(),
+                garcon_contract::script_permissions::ScriptPermissionMode::Custom
+            );
+            assert_eq!(
+                saved.ceiling[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Deny
+            );
+            assert_eq!(
+                saved.effective[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Deny
+            );
+            let authority = f.chats.script_policy(&f.id).unwrap();
+            assert_eq!(authority.launch_script_restriction, ScriptPermissions::OFF);
+            assert_eq!(authority.script_permissions, ScriptPermissions::OFF);
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn editor_interactive_maximum_does_not_persist_unattended_denials() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
+            let service = f.service();
+            let current = f.snapshot(&service).await;
+            let mut unattended = origin(&current, LOCAL_EXECUTOR_ID);
+            unattended.profile = ScriptTurnProfile::Unattended;
+            let runtime = service.broker.snapshot(&unattended).unwrap();
+            assert_eq!(
+                runtime.effective[&ScriptPermissionKey::ForkChat].value,
+                ScriptPermissionValue::Deny
+            );
+            assert_eq!(
+                runtime.effective[&ScriptPermissionKey::ForkChat].constraint,
+                Some(garcon_contract::script_permissions::ScriptRuleConstraint::TurnProfile)
+            );
+            assert_eq!(
+                current.ceiling[&ScriptPermissionKey::ForkChat].value,
+                ScriptPermissionValue::Allow
+            );
+            assert_eq!(
+                current.ceiling[&ScriptPermissionKey::ForkChat].constraint,
+                None
+            );
+
+            let choice: ScriptPermissions = serde_json::from_value(serde_json::json!({
+                "mode": "custom",
+                "rules": {"fork_chat": "allow"}
+            }))
+            .unwrap();
+            let mut request = chat_save(&current);
+            request.chat_script_permissions = choice.clone();
+            let saved = service.set_chat(request).await.unwrap();
+            assert_eq!(saved.chat_script_permissions, choice);
+            assert_eq!(
+                saved.ceiling[&ScriptPermissionKey::ForkChat].value,
+                ScriptPermissionValue::Allow
+            );
+            assert_eq!(
+                saved.ceiling[&ScriptPermissionKey::ForkChat].constraint,
+                None
+            );
+            assert_eq!(
+                saved.effective[&ScriptPermissionKey::ForkChat].value,
+                ScriptPermissionValue::Allow
+            );
+            let interactive = origin(&saved, LOCAL_EXECUTOR_ID);
+            let runtime = service.broker.snapshot(&interactive).unwrap();
+            assert_eq!(
+                runtime.effective[&ScriptPermissionKey::ForkChat].value,
+                ScriptPermissionValue::Allow
+            );
+            assert_eq!(
+                runtime.effective[&ScriptPermissionKey::ForkChat].constraint,
+                None
+            );
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn moving_a_chat_retains_its_editable_choice_under_destination_rules() {
+    LocalSet::new()
+        .run_until(async {
+            let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
+            let service = f.service();
+            let current = f.snapshot(&service).await;
+            let saved = service.set_chat(chat_save(&current)).await.unwrap();
+            assert_eq!(saved.chat_script_permissions, ScriptPermissions::OFF);
+            f.chats
+                .install_agent_ownership(
+                    CHAT,
+                    Some(OFFLINE_EXECUTOR.into()),
+                    "/synthetic".into(),
+                    Default::default(),
+                )
+                .await
+                .unwrap()
+                .unwrap();
+            let moved = f.snapshot(&service).await;
+            assert_eq!(moved.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(
+                moved.effective[&ScriptPermissionKey::Schedule].value,
+                ScriptPermissionValue::Deny
+            );
+            let authority = f.chats.script_policy(&f.id).unwrap();
+            assert_eq!(authority.executor_id, OFFLINE_EXECUTOR);
+            assert_eq!(authority.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(
+                authority.launch_script_restriction,
+                ScriptPermissions::default()
+            );
+            service.close();
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn privileged_defaults_allow_get_chat_id_on_local_and_remote_and_explicit_deny_wins() {
+    LocalSet::new()
+        .run_until(async {
+            for executor in [LOCAL_EXECUTOR_ID, OFFLINE_EXECUTOR] {
+                let f = Fixture::open(executor).await;
+                let service = f.service();
+                let initial = f.snapshot(&service).await;
+                assert_eq!(
+                    initial.effective[&ScriptPermissionKey::ChatId].value,
+                    ScriptPermissionValue::Allow
+                );
+                assert_eq!(
+                    initial.effective[&ScriptPermissionKey::DeleteChat].value,
+                    ScriptPermissionValue::Allow
+                );
+                if executor == LOCAL_EXECUTOR_ID {
+                    let mut workspace = service.workspace().unwrap().policy;
+                    workspace
+                        .local_script
+                        .rules
+                        .insert(ScriptPermissionKey::ChatId, ScriptPermissionValue::Deny);
+                    service.set_workspace(workspace).await.unwrap();
+                } else {
+                    let current = service.executor(executor).unwrap();
+                    let mut script = current.script;
+                    script
+                        .rules
+                        .insert(ScriptPermissionKey::ChatId, ScriptPermissionValue::Deny);
+                    service
+                        .set_executor(
+                            executor.into(),
+                            SetExecutorScriptPermissionsRequest {
+                                policy_revision: current.policy_revision,
+                                script,
+                                cli_permissions: current.cli_permissions,
+                                allow_executor_management: current.allow_executor_management,
+                            },
+                        )
+                        .await
+                        .unwrap();
+                }
+                let denied = f.snapshot(&service).await;
+                assert_eq!(
+                    denied.effective[&ScriptPermissionKey::ChatId].value,
+                    ScriptPermissionValue::Deny
+                );
+                service.close();
+                f.close().await;
+            }
+        })
+        .await;
 }
 
 #[tokio::test]
@@ -424,6 +838,45 @@ async fn moving_to_an_offline_executor_drops_grants_and_uses_destination_rules()
         .run_until(async {
             let f = Fixture::open(LOCAL_EXECUTOR_ID).await;
             let service = f.service();
+            f.executors.set_cli_permission_settings(f.settings.clone());
+            let destination = service.executor(OFFLINE_EXECUTOR).unwrap();
+            assert_eq!(
+                destination.script.rules[&ScriptPermissionKey::Schedule],
+                ScriptPermissionValue::Allow
+            );
+            let mut script = destination.script;
+            script
+                .rules
+                .insert(ScriptPermissionKey::Schedule, ScriptPermissionValue::Deny);
+            let saved_destination = service
+                .set_executor(
+                    OFFLINE_EXECUTOR.into(),
+                    SetExecutorScriptPermissionsRequest {
+                        policy_revision: destination.policy_revision,
+                        script,
+                        cli_permissions: destination.cli_permissions,
+                        allow_executor_management: destination.allow_executor_management,
+                    },
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                saved_destination.script.rules[&ScriptPermissionKey::Schedule],
+                ScriptPermissionValue::Deny
+            );
+            assert_eq!(
+                service.executor(OFFLINE_EXECUTOR).unwrap().script.rules
+                    [&ScriptPermissionKey::Schedule],
+                ScriptPermissionValue::Deny
+            );
+            let persisted = ExecutorConfigStore::open(f._root.path().to_str().unwrap())
+                .await
+                .unwrap();
+            assert_eq!(
+                persisted.require(OFFLINE_EXECUTOR).unwrap().script.rules
+                    [&ScriptPermissionKey::Schedule],
+                ScriptPermissionValue::Deny
+            );
             let signal = CancellationToken::new();
             let (_, disclosure, revoke) =
                 f.grant_session(&service, &signal, LOCAL_EXECUTOR_ID).await;

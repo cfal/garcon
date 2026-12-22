@@ -81,6 +81,7 @@ In **Settings > Server > Executors**, follow the remote worker's **Permissions**
 | --- | --- |
 | Off | Denies worker CLI access. The built-in default for a new executor, which can still run remote agents. |
 | Read-only | Allows chat metadata, transcripts, ticket reads and schedule reads. |
+| Privileged | Allows every action except **Workspace maintenance**, and turns **Allow executor administration** off. |
 | Admin | Allows every action. |
 | Custom | Sets each action to **Allow** or **Deny**. Editing a preset selects Custom. |
 

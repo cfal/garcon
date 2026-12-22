@@ -160,6 +160,7 @@ struct LockedForkProject<'a> {
     approval: &'a ManagedForkProject,
     source_chat_id: &'a ChatId,
     source_epoch: &'a str,
+    source_chat_script_permissions: &'a ScriptPermissions,
 }
 
 impl LockedForkProject<'_> {
@@ -175,6 +176,7 @@ impl LockedForkProject<'_> {
                 .get_chat(self.source_chat_id)
                 .filter(|source| {
                     source.agent_ownership_epoch == self.source_epoch
+                        && &source.chat_script_permissions == self.source_chat_script_permissions
                         && effective_executor_id(source.executor_id.as_deref())
                             == approval.executor_id
                 })
@@ -448,6 +450,7 @@ impl ForkChatService {
             approval,
             source_chat_id,
             source_epoch: &source.agent_ownership_epoch,
+            source_chat_script_permissions: &source.chat_script_permissions,
         });
         let approved_source = if let Some(project) = &locked_project {
             project

@@ -1,15 +1,83 @@
 import { test } from 'bun:test';
 import { join } from 'node:path';
-import { expect } from 'playwright/test';
-import { withChromiumFixture } from '../../support/chromium-fixture.js';
+import { expect, type Locator, type Page } from 'playwright/test';
+import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
+import { withTimeout } from '../../support/deferred.js';
 import { setExecutorScriptRules } from '../../support/garcon-script.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import type { ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
+import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
 import { AssistantMessage, parseGarconScriptResultContent } from '../../../contract/chat-types.js';
 
 const chatPolicyPath = '/api/v1/chats/script-permissions';
 const chatPolicyUrl = (chatId: string) => `${chatPolicyPath}?${new URLSearchParams({ chatId })}`;
+
+type ScriptChoice = 'executor' | 'off' | 'read-only' | 'standard' | 'privileged' | 'custom';
+
+const scriptChoice = (page: Page, name: ScriptChoice) => page.locator(`[data-script-permission-choice="${name}"]`);
+const pickerSurface = (page: Page) =>
+  page.locator('[data-slot="chat-script-picker-popover"], [data-slot="chat-script-picker-dialog"]');
+const pickerTrigger = (page: Page) => page.locator('[data-composer]:visible button[data-chat-script-picker]');
+const settingsOverflow = (page: Page) => page.locator('[data-composer]:visible [data-composer-overflow="settings"]');
+const overflowEntry = (page: Page) => page.locator('[role="menuitem"][data-composer-control="script-permission"]');
+const isPolicyWrite = (method: string, url: string) => method === 'PUT' && new URL(url).pathname === chatPolicyPath;
+
+const chatPolicy = (integration: ChromiumFixture['integration'], chatId: string) =>
+  integration.client.get<ChatScriptPolicySnapshot>(chatPolicyUrl(chatId));
+
+function policyRequestIdentity(snapshot: ChatScriptPolicySnapshot) {
+  const { chatId, transcriptViewId, agentOwnershipEpoch, policyRevision } = snapshot;
+  return { chatId, transcriptViewId, agentOwnershipEpoch, policyRevision };
+}
+
+function policyWrites(page: Page) {
+  const bodies: unknown[] = [];
+  page.on('request', (request) => {
+    if (isPolicyWrite(request.method(), request.url())) bodies.push(request.postDataJSON());
+  });
+  return bodies;
+}
+
+const policyResponse = (page: Page) => page.waitForResponse((response) =>
+  isPolicyWrite(response.request().method(), response.url()));
+
+const settleLayout = (page: Page) => page.evaluate(() => new Promise<void>((resolve) =>
+  requestAnimationFrame(() => requestAnimationFrame(() => resolve()))));
+
+async function seedChat(integration: ChromiumFixture['integration'], chatId: string, content: string) {
+  const turn = await integration.client.startDirectChat({
+    chatId, content, projectPath: integration.executionDirs.project, agent: integration.directAgents.openAi,
+  });
+  await integration.client.waitForTurnTerminal(chatId, turn.turnId);
+  await integration.client.waitForProcessing(chatId, false);
+}
+
+async function openPicker(page: Page): Promise<Locator> {
+  const trigger = pickerTrigger(page);
+  if (await trigger.isVisible()) await trigger.click();
+  else {
+    await settingsOverflow(page).click();
+    await expect(overflowEntry(page)).toBeEnabled();
+    await overflowEntry(page).click();
+  }
+  const surface = pickerSurface(page);
+  await expect(surface).toBeVisible();
+  return surface;
+}
+
+async function expectPickerSelection(page: Page, selection: string) {
+  const trigger = pickerTrigger(page);
+  if (await trigger.isVisible()) {
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', `Script permissions: ${selection}`);
+    return;
+  }
+  await settingsOverflow(page).click();
+  const entry = overflowEntry(page);
+  await expect(entry).toBeEnabled();
+  await expect(entry).toHaveAttribute('title', `Script permissions: ${selection}`);
+  await page.keyboard.press('Escape');
+}
 
 test('a live script approval stays in its chat feed and a revoked session grant prompts again', async () => {
   await withChromiumFixture('script-approval-feed', async ({ page, integration, assertNoBrowserErrors }, phase) => {
@@ -338,6 +406,267 @@ test('a real script approval stays visible and actionable when script tool calls
     await expect(feed.locator('[data-garcon-script-tool]')).toHaveCount(0);
     await expect(feed.locator('[data-garcon-script-result]')).toHaveCount(0);
     await expect(feed.locator('[data-garcon-script-orphan-result]')).toHaveCount(0);
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('the composer Script picker saves from the keyboard and follows the overflow across resizes', async () => {
+  await withChromiumFixture('script-picker-composer', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const chatId = integration.newChatId();
+    await seedChat(integration, chatId, 'Synthetic picker context');
+    const before = await chatPolicy(integration, chatId);
+    const writes = policyWrites(page);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    const trigger = pickerTrigger(page);
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
+
+    phase('opening and dismissing the picker with the keyboard');
+    await trigger.focus();
+    await page.keyboard.press('Enter');
+    await expect(pickerSurface(page).getByRole('heading', { name: 'Script permissions', exact: true })).toBeVisible();
+    await expect(page.locator('[data-script-permission-choice]')).toHaveCount(6);
+    await expect(scriptChoice(page, 'executor')).toHaveAttribute('aria-pressed', 'true');
+    await page.keyboard.press('Escape');
+    await expect(pickerSurface(page)).toHaveCount(0);
+    await expect(trigger).toBeFocused();
+    expect(writes).toEqual([]);
+
+    phase('saving Off with the keyboard');
+    await trigger.press('Enter');
+    await scriptChoice(page, 'off').focus();
+    await page.keyboard.press('Enter');
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Off');
+    const focusReturnedAfterSave = await trigger.evaluate((node) => node === document.activeElement);
+    expect(writes).toEqual([{ ...policyRequestIdentity(before), chatScriptPermissions: { mode: 'off' } }]);
+
+    phase('folding the narrowed picker into the composer overflow');
+    const bottomBar = page.locator('[data-composer]:visible [data-slot="composer-bottom-bar"]');
+    await bottomBar.evaluate((bar) => { bar.style.width = '136px'; });
+    await expect(trigger).toBeHidden();
+    const overflow = settingsOverflow(page);
+    await expect(overflow).toHaveAccessibleName('More model settings: Script permissions: Off');
+    await overflow.focus();
+    await page.keyboard.press('Enter');
+    const entry = overflowEntry(page);
+    await expect(entry).toBeEnabled();
+    await expect(entry).toContainText('Off');
+    await entry.focus();
+    await page.keyboard.press('Enter');
+    const surface = pickerSurface(page);
+    await expect(surface).toBeVisible();
+    await expect(page.getByRole('menu')).toHaveCount(0);
+    const narrowed = await chatPolicy(integration, chatId);
+    writes.length = 0;
+    await scriptChoice(page, 'standard').focus();
+    await page.keyboard.press('Enter');
+    await expect(surface).toHaveCount(0);
+    await expect(overflow).toBeFocused();
+    await expect(overflow).toHaveAccessibleName('More model settings: Script permissions: Standard');
+    expect(writes).toEqual([{
+      ...policyRequestIdentity(narrowed), chatScriptPermissions: { mode: 'custom', rules: scriptPreset('standard') },
+    }]);
+
+    phase('promoting the picker and resizing the chat to a phone');
+    await bottomBar.evaluate((bar) => { bar.style.width = ''; });
+    await expect(trigger).toBeVisible();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Standard');
+    await page.setViewportSize({ width: 390, height: 844 });
+    await settleLayout(page);
+    await expectPickerSelection(page, 'Standard');
+    const phone = await openPicker(page);
+    await expect(phone).toHaveAttribute('data-slot', 'chat-script-picker-dialog');
+    const latest = await chatPolicy(integration, chatId);
+    writes.length = 0;
+    await scriptChoice(page, 'executor').focus();
+    await page.keyboard.press('Enter');
+    await expect(phone).toHaveCount(0);
+    expect(await page.evaluate(() => document.activeElement?.closest('[data-composer]') !== null)).toBe(true);
+    await expectPickerSelection(page, 'Use executor settings');
+    expect(writes).toEqual([{ ...policyRequestIdentity(latest), chatScriptPermissions: { mode: 'executor' } }]);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await settleLayout(page);
+    await expectPickerSelection(page, 'Use executor settings');
+    assertNoBrowserErrors();
+    expect(focusReturnedAfterSave, 'focus returns to the inline picker trigger after a save').toBe(true);
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('the Custom Script editor applies rules within the limits and cancelling keeps the saved choice', async () => {
+  await withChromiumFixture('script-picker-custom', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    await setExecutorScriptRules(integration, { start_chat: 'ask', delete_chat: 'deny' });
+    const chatId = integration.newChatId();
+    await seedChat(integration, chatId, 'Synthetic custom picker context');
+    const before = await chatPolicy(integration, chatId);
+    const writes = policyWrites(page);
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    const trigger = pickerTrigger(page);
+    await expect(trigger).toBeEnabled();
+    await trigger.click();
+    await scriptChoice(page, 'read-only').click();
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Read-only');
+    const readOnly = { mode: 'custom', rules: scriptPreset('read-only') };
+    expect(writes).toEqual([{ ...policyRequestIdentity(before), chatScriptPermissions: readOnly }]);
+
+    phase('showing the limits of each rule');
+    const editor = page.getByRole('dialog', { name: 'Custom Script permissions', exact: true });
+    const startChat = editor.getByRole('combobox', { name: 'Start chat', exact: true });
+    await trigger.click();
+    await scriptChoice(page, 'custom').click();
+    await expect(startChat).toHaveValue('deny');
+    await expect(editor.locator('[data-script-limit="start_chat"]')).toHaveText('Limit: Ask');
+    await expect(editor.locator('[data-script-limit="delete_chat"]')).toHaveText('Limit: Deny');
+    await startChat.selectOption('allow');
+    await expect(editor.locator('[data-script-effective="start_chat"]')).toHaveText('Effective: Ask');
+    await editor.getByRole('combobox', { name: 'Delete direct child chat', exact: true }).selectOption('allow');
+    await expect(editor.locator('[data-script-effective="delete_chat"]')).toHaveText('Effective: Deny');
+
+    phase('cancelling without a save');
+    await editor.getByRole('button', { name: 'Cancel', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Read-only');
+    expect(writes).toHaveLength(1);
+
+    phase('applying a rule inside the limits');
+    const narrowed = await chatPolicy(integration, chatId);
+    await trigger.click();
+    await scriptChoice(page, 'custom').click();
+    await startChat.selectOption('ask');
+    await editor.getByRole('button', { name: 'Save', exact: true }).click();
+    await expect(editor).toHaveCount(0);
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Custom');
+    const applied = { mode: 'custom', rules: { ...scriptPreset('read-only'), start_chat: 'ask' } };
+    expect(writes).toEqual([
+      { ...policyRequestIdentity(before), chatScriptPermissions: readOnly },
+      { ...policyRequestIdentity(narrowed), chatScriptPermissions: applied },
+    ]);
+    const saved = await chatPolicy(integration, chatId);
+    expect(saved.chatScriptPermissions).toEqual(applied);
+    expect(saved.effective.start_chat.value).toBe('ask');
+    expect(saved.effective.delete_chat.value).toBe('deny');
+
+    phase('returning to the executor rules');
+    await trigger.click();
+    await scriptChoice(page, 'executor').click();
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
+    const followed = await chatPolicy(integration, chatId);
+    expect(followed.chatScriptPermissions).toEqual({ mode: 'executor' });
+    expect(followed.effective).toEqual(followed.ceiling);
+    assertNoBrowserErrors();
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('a late picker save reply cannot cross a rapid chat switch', async () => {
+  await withChromiumFixture('script-picker-rapid-switch', async ({ page, integration, assertNoBrowserErrors }, phase) => {
+    const first = integration.newChatId();
+    const second = integration.newChatId();
+    for (const chatId of [first, second]) await seedChat(integration, chatId, 'Synthetic switch context');
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${first}`);
+    const committed = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const delivered = Promise.withResolvers<void>();
+    let held = false;
+    await page.route((url) => url.pathname === chatPolicyPath, async (route) => {
+      if (route.request().method() !== 'PUT' || held) return route.continue();
+      held = true;
+      const response = await route.fetch();
+      committed.resolve();
+      await release.promise;
+      await route.fulfill({ response }).catch(() => undefined);
+      delivered.resolve();
+    });
+    try {
+      const trigger = pickerTrigger(page);
+      const selectChat = (chatId: string) =>
+        page.locator(`[data-sidebar-virtual-row="${chatId}"] button`).first().click();
+      await expect(trigger).toBeEnabled();
+      await trigger.click();
+      await scriptChoice(page, 'off').click();
+      await withTimeout(committed.promise, 20_000, () => 'The held save never reached the server');
+      await expect(trigger).toBeDisabled();
+
+      phase('saving another chat while the first reply is held');
+      await selectChat(second);
+      await expect(trigger).toBeEnabled();
+      await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
+      await trigger.click();
+      await scriptChoice(page, 'standard').click();
+      await expect(trigger).toBeEnabled();
+      await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Standard');
+      for (const chatId of [first, second, first, second]) await selectChat(chatId);
+      await expect(trigger).toBeEnabled();
+
+      phase('releasing the stale reply of the first chat');
+      release.resolve();
+      await withTimeout(delivered.promise, 20_000, () => 'The held reply never settled');
+      await page.unrouteAll({ behavior: 'wait' });
+      await settleLayout(page);
+      await expect(trigger).toBeEnabled();
+      await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Standard');
+      expect((await chatPolicy(integration, first)).chatScriptPermissions).toEqual({ mode: 'off' });
+      expect((await chatPolicy(integration, second)).chatScriptPermissions)
+        .toEqual({ mode: 'custom', rules: scriptPreset('standard') });
+
+      phase('returning to the chat whose reply was held');
+      await selectChat(first);
+      await expect(trigger).toBeEnabled();
+      await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Off');
+      assertNoBrowserErrors();
+    } finally {
+      release.resolve();
+    }
+  }, undefined, { executionBackend: 'local' });
+}, 120_000);
+
+test('a picker save held across an executor rule change is refused and succeeds on retry', async () => {
+  await withChromiumFixture('script-picker-delayed-save', async ({ page, integration, withExpectedConsoleErrors, assertNoBrowserErrors }, phase) => {
+    const chatId = integration.newChatId();
+    await seedChat(integration, chatId, 'Synthetic delayed save context');
+    await page.setViewportSize({ width: 1680, height: 900 });
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    const trigger = pickerTrigger(page);
+    await expect(trigger).toBeEnabled();
+
+    phase('holding the save before the controller while executor rules change');
+    const held = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let pending = true;
+    await page.route((url) => url.pathname === chatPolicyPath, async (route) => {
+      if (route.request().method() !== 'PUT' || !pending) return route.continue();
+      pending = false;
+      held.resolve();
+      await release.promise;
+      await route.continue().catch(() => undefined);
+    });
+    await trigger.click();
+    await scriptChoice(page, 'off').click();
+    await withTimeout(held.promise, 20_000, () => 'The picker save never left the page');
+    await setExecutorScriptRules(integration, { send_message: 'deny' });
+    await withExpectedConsoleErrors([/Failed to load resource: the server responded with a status of 409 .*/], async () => {
+      const refused = policyResponse(page);
+      release.resolve();
+      expect((await refused).status()).toBe(409);
+      await expect(page.getByRole('alert').first()).toBeVisible();
+    });
+    await page.unrouteAll({ behavior: 'wait' });
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Use executor settings');
+    expect((await chatPolicy(integration, chatId)).chatScriptPermissions).toEqual({ mode: 'executor' });
+
+    phase('retrying with the refreshed revision');
+    const accepted = policyResponse(page);
+    await trigger.click();
+    await scriptChoice(page, 'off').click();
+    expect((await accepted).status()).toBe(200);
+    await expect(trigger).toBeEnabled();
+    await expect(trigger).toHaveAttribute('aria-label', 'Script permissions: Off');
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });
 }, 120_000);

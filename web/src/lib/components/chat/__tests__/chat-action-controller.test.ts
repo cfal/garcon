@@ -1,5 +1,9 @@
 import { permissionDestination } from '$lib/chat/conversation/permission-review.svelte.js';
 import { ChatSettingsMutations } from '$lib/chat/sessions/chat-settings-mutations.js';
+import {
+	pendingScriptPolicyAndSettings,
+	trackScriptPolicyWrite,
+} from '$lib/chat/conversation/script-policy-write-barrier.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import * as chatsApi from '$lib/api/chats';
 import { ApiError, ApiMutationOutcomeUnknownError } from '$lib/api/client.js';
@@ -135,7 +139,7 @@ function createHarness(
 		options.selectedChatId === undefined ? (chats[0]?.id ?? null) : options.selectedChatId;
 	const settings = new ChatSettingsMutations();
 	const callbacks = {
-		pendingSettings: (id: string) => settings.pendingFor(id),
+		pendingSettings: (id: string) => pendingScriptPolicyAndSettings(id, settings.pendingFor(id)),
 		projectPathRevision: vi.fn(() => 0),
 		onQuietRefresh: vi.fn(async () => undefined),
 		onSelectChat: vi.fn(),
@@ -904,6 +908,23 @@ describe('ChatActionController', () => {
 			if (outcome === 'owner-changed') source.agentOwnershipEpoch = 'new-owner';
 			if (outcome === 'rejected') second.reject(new Error('Unsupported speed'));
 			else second.resolve();
+			await fork;
+			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
+
+	it.each(['accepted', 'rejected'] as const)(
+		'waits for a source Script write before a non-selected sidebar fork: %s',
+		async (outcome) => {
+			const { controller } = createHarness({ selectedChatId: 'other' });
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			vi.mocked(chatsApi.forkChat).mockResolvedValueOnce({ success: true, chat: makeServerChat() });
+			const fork = controller.forkChat('chat-1');
+			await Promise.resolve();
+			expect(chatsApi.forkChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new Error('Policy save failed'));
 			await fork;
 			expect(chatsApi.forkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
 		},

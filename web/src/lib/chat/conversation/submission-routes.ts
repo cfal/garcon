@@ -268,6 +268,7 @@ export async function submitDraftRoute(
 		modelProtocol: startup.modelProtocol ?? null,
 		permissionMode: startup.permissionMode,
 		thinkingMode: startup.thinkingMode,
+		chatScriptPermissions: startup.chatScriptPermissions,
 		agentSettings: startup.agentSettings,
 		command: context.text,
 		images: context.images.length > 0 ? context.images : undefined,

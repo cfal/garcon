@@ -184,6 +184,7 @@ impl ForkCommands {
                 || current.agent_session_id != snapshot.agent_session_id
                 || current.agent_settings_by_id != snapshot.agent_settings_by_id
                 || current.script_permissions != snapshot.script_permissions
+                || current.chat_script_permissions != snapshot.chat_script_permissions
                 || normalize_supported_thinking_mode(
                     &json!(current.thinking_mode),
                     &integration.descriptor.supported_thinking_modes,
@@ -349,8 +350,61 @@ fn check_child(
         || child.thinking_mode != snapshot.thinking_mode
         || child.agent_settings_by_id != snapshot.agent_settings_by_id
         || child.script_permissions != snapshot.script_permissions
+        || child.chat_script_permissions != snapshot.chat_script_permissions
     {
         return Err(stale());
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn child_fence_rejects_a_changed_chat_script_choice() {
+        let source_id = ChatId::parse_str("1783725900000000").unwrap();
+        let mut snapshot = garcon_chats::store::NewChatRegistryEntry::new(
+            ChatId::parse_str("1783725900000001").unwrap(),
+            "synthetic".into(),
+            "synthetic-model".into(),
+            "/project".into(),
+            garcon_contract::preambles::ChatPreambleSelection {
+                revision: 0,
+                ordered_preamble_ids: vec![],
+            },
+        )
+        .entry;
+        snapshot.lineage = Some(garcon_contract::chat_parentage::ChatLineage {
+            source_chat_id: source_id.clone(),
+            kind: garcon_contract::chat_parentage::ChatLineageKind::Fork,
+            transcript_view_id: "source-view".into(),
+            ordinal: 1,
+        });
+        let expected = ForkSourceExpectation {
+            agent_id: snapshot.agent_id.clone(),
+            agent_ownership_epoch: snapshot.agent_ownership_epoch.clone(),
+            transcript_view_id: "source-view".into(),
+            executor_id: "local".into(),
+            project_path: snapshot.project_path.clone(),
+            permission_mode: snapshot.permission_mode,
+            model: snapshot.model.clone(),
+            api_provider_id: None,
+            model_endpoint_id: None,
+            model_protocol: None,
+            provider_revision: None,
+        };
+        let child = snapshot.clone();
+        let binding = ForkChildBinding::capture(&child);
+        check_child(&binding, &source_id, &snapshot, &expected, &child).unwrap();
+        let mut restricted = child;
+        restricted.chat_script_permissions =
+            garcon_contract::script_permissions::ScriptPermissions::OFF;
+        assert_eq!(
+            check_child(&binding, &source_id, &snapshot, &expected, &restricted)
+                .unwrap_err()
+                .code,
+            ErrorCode::STALE_TRANSCRIPT_VIEW
+        );
+    }
 }

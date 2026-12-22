@@ -11,9 +11,13 @@ export function subscribeScriptPolicyEvents(
 	const unsubscribe = ws.onMessageType('chat-script-permissions-invalidated', (event) => {
 		if (event.chatId === chatId) invalidate();
 	});
+	const unsubscribeSettings = ws.onMessageType('settings-changed', invalidate);
+	const unsubscribeExecutors = ws.onMessageType('executors-changed', invalidate);
 	const unsubscribeConnection = ws.onConnectionChange(onConnection);
 	return () => {
 		unsubscribe();
+		unsubscribeSettings();
+		unsubscribeExecutors();
 		unsubscribeConnection();
 	};
 }

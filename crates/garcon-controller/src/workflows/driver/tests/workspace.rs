@@ -1,4 +1,4 @@
-use garcon_contract::workflows::WorkflowRunOrigin;
+use garcon_contract::{script_permissions::ScriptPermissions, workflows::WorkflowRunOrigin};
 use garcon_stores::workflows::records::PublishRequest;
 
 use super::*;
@@ -52,6 +52,66 @@ workflow(name="Resume", run=run)
         assert_eq!(stops.len(), 1);
         assert_eq!(stops[0].chat_id.as_str(), receipt.chat_id);
         assert_eq!(stops[0].turn_id, receipt.turn_id);
+        harness.close().await;
+    });
+}
+
+#[test]
+fn chat_script_permission_widening_during_resume_fences_dispatch() {
+    on_local(async {
+        let harness = Harness::open().await;
+        harness
+            .workspace
+            .chat_script_permissions
+            .replace(ScriptPermissions::OFF);
+        let (release, held) = oneshot::channel();
+        harness.workspace.resume_hold.replace(Some(held));
+        harness
+            .start(
+                r#"
+async def run(wf, inputs):
+    return await wf.resume_chat("1700000000000001", "Continue the sample.")
+
+workflow(name="Resume", run=run)
+"#,
+                1,
+            )
+            .await;
+        harness.driver.wake(RUN);
+        until("the held resume dispatch", || {
+            harness.workspace.resume_calls.get() == 1
+        })
+        .await;
+        let captured = harness.attempts().await;
+        assert_eq!(
+            captured[0]
+                .resolved_settings
+                .as_ref()
+                .and_then(|settings| settings.script_permissions.as_ref()),
+            Some(&ScriptPermissions::OFF)
+        );
+        harness
+            .workspace
+            .chat_script_permissions
+            .replace(ScriptPermissions::default());
+        release.send(()).expect("the resume dispatch is held");
+        let attempts = harness
+            .until_attempts("the widened policy refusal", |attempts| {
+                attempts
+                    .first()
+                    .is_some_and(|attempt| attempt.status == AttemptStatus::Failed)
+            })
+            .await;
+        assert_eq!(
+            attempts[0]
+                .resolved_settings
+                .as_ref()
+                .and_then(|settings| settings.script_permissions.as_ref()),
+            Some(&ScriptPermissions::OFF)
+        );
+        assert!(harness.workspace.resume_inputs.borrow().is_empty());
+        assert!(harness.workspace.resume_fence.borrow().is_none());
+        assert_eq!(harness.managed.count(), 0);
         harness.close().await;
     });
 }

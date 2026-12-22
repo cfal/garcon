@@ -108,12 +108,14 @@ impl TurnBinding {
 mod tests {
     use super::*;
     use garcon_chats::store::NewChatRegistryEntry;
-    use garcon_contract::preambles::ChatPreambleSelection;
+    use garcon_contract::{
+        preambles::ChatPreambleSelection, script_permissions::ScriptPermissions,
+    };
     use garcon_execution::control_state::ScriptControlCheck;
     use std::rc::Rc;
 
     #[tokio::test]
-    async fn reattaching_the_same_parent_invalidates_approval_and_disclosure() {
+    async fn editable_changes_preserve_admitted_binding_until_parent_reattachment() {
         tokio::task::LocalSet::new()
             .run_until(async {
                 let root = tempfile::tempdir().unwrap();
@@ -162,6 +164,26 @@ mod tests {
                 let pending = queued(capture());
                 assert!(captured.matches(&registry, &store));
                 assert!(pending.is_current());
+                let launch = registry.get_chat(&child).unwrap().script_permissions;
+                for choice in [ScriptPermissions::OFF, ScriptPermissions::default()] {
+                    let revision = registry.script_policy(&child).unwrap().revision;
+                    registry
+                        .set_chat_script_permissions(&child, revision, choice.clone())
+                        .await
+                        .unwrap()
+                        .unwrap();
+                    assert!(captured.matches(&registry, &store));
+                    assert!(pending.is_current());
+                    assert!(!stale_deletion());
+                    assert_eq!(
+                        registry.get_chat(&child).unwrap().chat_script_permissions,
+                        choice
+                    );
+                    assert_eq!(
+                        registry.get_chat(&child).unwrap().script_permissions,
+                        launch
+                    );
+                }
                 registry
                     .set_delegation_parent_phased(&child, None)
                     .await

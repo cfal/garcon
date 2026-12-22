@@ -3,6 +3,7 @@ import { NewChatPinnedPathsController } from '../new-chat-pinned-paths-controlle
 import { NewChatFormState } from '../new-chat-form-state.svelte';
 import { NewChatPromptDraft, NewChatPromptDraftStore } from '../new-chat-prompt-draft';
 import * as chatsApi from '$lib/api/chats';
+import { getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
 import * as preamblesApi from '$lib/api/chat-preambles';
 import * as gitApi from '$lib/api/git';
 import { browseDirectory } from '$lib/api/files';
@@ -23,6 +24,11 @@ vi.mock('$lib/api/files', () => ({
 
 vi.mock('$lib/api/chats', () => ({
 	validateStart: vi.fn(),
+}));
+
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
 }));
 
 vi.mock('$lib/api/chat-preambles', () => ({
@@ -274,6 +280,32 @@ describe('NewChatFormState', () => {
 				return selectableAgentIds;
 			},
 		});
+	});
+
+	it('loads limits through the default interactive policy state', async () => {
+		vi.mocked(getWorkspaceScriptPolicy).mockClear();
+		await formState.loadSettingsAndModels();
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledExactlyOnceWith(expect.any(AbortSignal));
+		formState.dispose();
+	});
+
+	it('omits inherited Script permissions and carries an explicit launch choice', () => {
+		formState.settingsLoaded = true;
+		formState.projectPath = '/workspace/project';
+		formState.validationStatus = 'valid';
+		formState.firstMessage = 'Synthetic Script policy prompt';
+		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
+		formState.scriptPermissions.limitsStatus = 'ready';
+		formState.scriptPermissions.setValue({ mode: 'custom', rules: { read_chat: 'deny' } });
+		formState.scriptPermissions.limitsStatus = 'loading';
+		expect(formState.canSubmit).toBe(false);
+		expect(formState.buildConfig()).toBeNull();
+		formState.scriptPermissions.limitsStatus = 'ready';
+		expect(formState.buildConfig()).toMatchObject({
+			chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
+		});
+		formState.reseed('Next chat');
+		expect(formState.buildConfig()).not.toHaveProperty('chatScriptPermissions');
 	});
 
 	it('normalizes thinking when the next integration does not support the selected mode', () => {

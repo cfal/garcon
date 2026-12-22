@@ -1,4 +1,5 @@
 import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
+import type { ScriptPermissions } from '$shared/script-permissions';
 import type { AgentSettingsEnvelope } from '$shared/agent-integration';
 import type { ApiProtocol } from '$shared/api-providers';
 import type { ChatOrderGroup } from '$shared/chat-list';
@@ -29,6 +30,7 @@ export interface ChatStartupConfig {
 	modelProtocol?: ApiProtocol | null;
 	permissionMode: PermissionMode;
 	thinkingMode: ThinkingMode;
+	chatScriptPermissions?: ScriptPermissions;
 	agentSettings: AgentSettingsEnvelope;
 	firstMessage: string;
 	initialImages?: File[];

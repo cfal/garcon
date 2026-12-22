@@ -61,6 +61,8 @@ export {
   type AskUserQuestionSkippedResponse,
 } from "./ask-user-question-response.js";
 import { optionalOrderedPreambleIds, type PreambleId } from "./preambles.js";
+import { parseScriptPermissions } from "./script-permission-parsing.js";
+import type { ScriptPermissions } from "./script-permissions.js";
 import type { ChatStopOutcome, UserMessagePresentation } from "./chat-types.js";
 import {
   CommandRequestValidationError,
@@ -232,6 +234,7 @@ export interface StartChatCommandRequest {
   modelEndpointId?: string | null;
   modelProtocol?: ApiProtocol | null;
   permissionMode: PermissionMode;
+  chatScriptPermissions?: ScriptPermissions;
   thinkingMode: ThinkingMode;
   agentSettings: AgentSettingsEnvelope;
   command: string;
@@ -606,6 +609,12 @@ export function parseStartChatCommandRequest(
     );
   }
   const origin = clientChatStartOrigin(body.origin);
+  const chatScriptPermissions = body.chatScriptPermissions === undefined
+    ? undefined
+    : parseScriptPermissions(body.chatScriptPermissions);
+  if (body.chatScriptPermissions !== undefined && chatScriptPermissions === null) {
+    throw new CommandRequestValidationError("chatScriptPermissions is invalid");
+  }
   const clientRequestId = requiredCommandCorrelationId(body, "clientRequestId");
   const clientMessageId = requiredCommandCorrelationId(body, "clientMessageId");
   const chatId = requiredChatId(body, "chatId");
@@ -642,6 +651,7 @@ export function parseStartChatCommandRequest(
     modelEndpointId: optionalNullableString(body, "modelEndpointId"),
     modelProtocol: optionalApiProtocol(body.modelProtocol),
     permissionMode: normalizePermissionMode(body.permissionMode),
+    ...(chatScriptPermissions == null ? {} : { chatScriptPermissions }),
     thinkingMode: normalizeThinkingMode(body.thinkingMode),
     agentSettings,
     command,

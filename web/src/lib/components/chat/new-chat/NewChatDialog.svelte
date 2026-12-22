@@ -30,6 +30,7 @@
 				modelProtocol: config.modelProtocol ?? null,
 				permissionMode: config.permissionMode,
 				thinkingMode: config.thinkingMode,
+				chatScriptPermissions: config.chatScriptPermissions,
 				agentSettings: config.agentSettings,
 				firstMessage: config.firstMessage,
 				initialImages: config.initialImages,

@@ -48,6 +48,7 @@ import {
 	savePinnedProjectPathsOptimistically,
 } from '$lib/project-paths/pinned-project-path-settings.js';
 import { normalizeTagSlug } from '$lib/utils/tags.js';
+import { NewChatScriptPermissionsState } from './new-chat-script-permissions-state.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 
 export interface NewChatFormStateOptions {
@@ -56,6 +57,7 @@ export interface NewChatFormStateOptions {
 	remoteSettings: RemoteSettingsStore;
 	get selectableAgentIds(): readonly SessionAgentId[];
 	promptDraft?: NewChatPromptDraft;
+	scriptPermissions?: NewChatScriptPermissionsState | null;
 	onWorktreeSelected?: () => void;
 }
 
@@ -91,6 +93,7 @@ export class NewChatFormState {
 	showTagInput = $state(false);
 
 	readonly preambles: NewChatPreambleSelectionState;
+	readonly scriptPermissions: NewChatScriptPermissionsState;
 
 	#firstMessage = $state('');
 	#contentRevision = 0;
@@ -117,7 +120,13 @@ export class NewChatFormState {
 
 	constructor(options: NewChatFormStateOptions) {
 		this.#options = options;
+		this.scriptPermissions = options.scriptPermissions ?? new NewChatScriptPermissionsState();
 		this.preambles = new NewChatPreambleSelectionState(this);
+	}
+
+	#selectScriptExecutor(executorId: string): void {
+		if (this.#options.scriptPermissions === null) return;
+		this.scriptPermissions.selectExecutor(executorId);
 	}
 
 	get pinnedProjectPaths(): string[] {
@@ -165,6 +174,7 @@ export class NewChatFormState {
 		if (executorId === this.executorId) return;
 		this.#executorModelCandidate ??= this.resolvedModelSelection ?? this.modelSelectionTarget;
 		this.executorId = executorId;
+		this.#selectScriptExecutor(executorId);
 		this.#catalogRefreshCompleted = false;
 		this.#startupSelectionAutomatic = false;
 		this.#pathValidation.clear();
@@ -215,6 +225,7 @@ export class NewChatFormState {
 			!this.modelSelectionError &&
 			!this.executionModeError &&
 			!this.attachmentError &&
+			this.scriptPermissions.canLaunch &&
 			canSubmitNewChat(
 				this.nonblankPath,
 				this.validationStatus,
@@ -294,6 +305,18 @@ export class NewChatFormState {
 			return m.chat_new_chat_errors_execution_modes_unavailable();
 		}
 		return null;
+	}
+
+	get scriptPermissionError(): string | null {
+		if (this.scriptPermissions.value.mode === 'custom' && this.scriptPermissions.limitsChanged) {
+			return this.scriptPermissions.limitsStatus === 'error'
+				? m.chat_new_chat_script_limits_unavailable()
+				: m.chat_new_chat_script_limits_loading();
+		}
+		if (this.scriptPermissions.canLaunch) return null;
+		return this.scriptPermissions.limitsStatus === 'error'
+			? m.chat_new_chat_script_limits_unavailable()
+			: m.chat_new_chat_script_limits_loading();
 	}
 
 	get attachmentError(): string | null {
@@ -606,6 +629,7 @@ export class NewChatFormState {
 	}
 
 	dispose(): void {
+		this.scriptPermissions.dispose();
 		this.worktreePicker.close();
 		this.#pathCompletion.reset();
 		this.#pathValidation.dispose();
@@ -622,6 +646,10 @@ export class NewChatFormState {
 		}
 		if (!this.settingsLoaded) {
 			this.error = m.chat_new_chat_errors_defaults_loading();
+			return null;
+		}
+		if (!this.scriptPermissions.canLaunch) {
+			this.error = this.scriptPermissionError;
 			return null;
 		}
 		if (!this.#selectableAgentIds.includes(this.agentId)) {
@@ -649,6 +677,7 @@ export class NewChatFormState {
 		this.error = null;
 		const selection = this.resolvedModelSelection;
 		if (!selection) return null;
+		const chatScriptPermissions = this.scriptPermissions.launchValue;
 
 		return {
 			agentId: this.agentId,
@@ -660,6 +689,7 @@ export class NewChatFormState {
 			modelProtocol: selection.modelProtocol,
 			permissionMode: this.permissionMode,
 			thinkingMode: this.thinkingMode,
+			...(chatScriptPermissions ? { chatScriptPermissions } : {}),
 			agentSettings: this.agentSettings,
 			firstMessage: this.firstMessage,
 			initialImages: this.attachedImages,
@@ -693,6 +723,7 @@ export class NewChatFormState {
 	}
 
 	reseed(prefill: string, prospectiveChatId?: ChatId): void {
+		this.scriptPermissions.reset();
 		this.#pathCompletion.reset();
 		const retained = this.#options.promptDraft?.seed(prefill, prospectiveChatId);
 		this.#firstMessage = retained?.text ?? prefill;
@@ -712,6 +743,7 @@ export class NewChatFormState {
 
 	async loadSettingsAndModels(): Promise<void> {
 		this.#catalogRefreshCompleted = false;
+		this.#selectScriptExecutor(this.executorId);
 		try {
 			this.#applySettings(await this.#remoteSettings.refreshLatest());
 			this.validateAllModelsAgainstLive();
@@ -729,6 +761,7 @@ export class NewChatFormState {
 			}
 			if (!this.projectPath) this.projectPath = this.projectBasePath;
 		} finally {
+			this.#selectScriptExecutor(this.executorId);
 			this.settingsLoaded = true;
 			void this.#refreshModelsInBackground();
 		}

@@ -280,7 +280,7 @@ function parseGrants(value: unknown): ScriptSessionGrant[] | null {
 export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicySnapshot | null {
 	if (!isRecord(value) || !hasOnly(value, [
 		'chatId', 'transcriptViewId', 'agentOwnershipEpoch', 'policyRevision',
-		'effective', 'approval', 'sessionGrants', 'activities',
+		'chatScriptPermissions', 'ceiling', 'effective', 'approval', 'sessionGrants', 'activities',
 	])) return null;
 	let chatId: string;
 	try {
@@ -291,11 +291,14 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	const { transcriptViewId, agentOwnershipEpoch, policyRevision } = value;
 	if ((transcriptViewId !== null && !nonemptyString(transcriptViewId)) || !nonemptyString(agentOwnershipEpoch) ||
 		!nonemptyString(policyRevision)) return null;
+	const chatScriptPermissions = parseScriptPermissions(value.chatScriptPermissions);
+	const ceiling = parseEffectivePolicy(value.ceiling);
 	const effective = parseEffectivePolicy(value.effective);
 	const approval = value.approval === null ? null : parseApproval(value.approval);
 	const sessionGrants = parseGrants(value.sessionGrants);
 	const activities = parseActivities(value.activities);
-	if (!effective || (value.approval !== null && !approval) || !sessionGrants || !activities) {
+	if (!chatScriptPermissions || !ceiling || !effective || (value.approval !== null && !approval) ||
+		!sessionGrants || !activities) {
 		return null;
 	}
 	if (transcriptViewId === null && (approval || sessionGrants.length > 0 || activities.length > 0)) return null;
@@ -305,6 +308,6 @@ export function parseChatScriptPolicySnapshot(value: unknown): ChatScriptPolicyS
 	if (approval?.toolId !== undefined && waiting.length !== 1) return null;
 	return {
 		chatId, transcriptViewId, agentOwnershipEpoch, policyRevision,
-		effective, approval, sessionGrants, activities,
+		chatScriptPermissions, ceiling, effective, approval, sessionGrants, activities,
 	};
 }

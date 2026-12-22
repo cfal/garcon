@@ -5,8 +5,12 @@
 	import { onDestroy, onMount, untrack } from 'svelte';
 	import type { ComposerAvailabilityNoticePresentation } from '$lib/chat/composer/composer-availability.js';
 	import PromptComposer from './composer/PromptComposer.svelte';
-	import {
-		type ScriptPolicyTarget,
+	import ScriptPolicyScope from '$lib/components/permissions/ScriptPolicyScope.svelte';
+	import { setChatScriptPermissions } from '$lib/api/script-permissions';
+	import type { ScriptPermissions } from '$shared/script-permissions';
+	import type {
+		ScriptPolicySession,
+		ScriptPolicyTarget,
 	} from '$lib/chat/conversation/script-policy-session.svelte.js';
 	import {
 		getScriptPermissionDenialNavigation,
@@ -675,6 +679,71 @@
 			agentOwnershipEpoch: chat.agentOwnershipEpoch,
 		};
 	});
+	let scriptPolicy = $state.raw<ScriptPolicySession | null>(null);
+	const currentScriptPolicy = $derived(
+		scriptPolicy && sameScriptPolicyTarget(scriptPolicyTarget, scriptPolicy.target)
+			? scriptPolicy
+			: null,
+	);
+
+	async function changeScriptPermissions(
+		session: ScriptPolicySession,
+		resetKey: string,
+		value: ScriptPermissions,
+	): Promise<void> {
+		if (
+			currentScriptPolicy !== session ||
+			scriptPermission?.resetKey !== resetKey ||
+			directAdmissionPending ||
+			!session.fresh ||
+			session.writing
+		)
+			return;
+		try {
+			await session.mutate((snapshot, signal) =>
+				setChatScriptPermissions(
+					{
+						chatId: snapshot.chatId,
+						transcriptViewId: snapshot.transcriptViewId,
+						agentOwnershipEpoch: snapshot.agentOwnershipEpoch,
+						policyRevision: snapshot.policyRevision,
+						chatScriptPermissions: value,
+					},
+					signal,
+				),
+			);
+		} catch (error) {
+			if (currentScriptPolicy === session && scriptPermission?.resetKey === resetKey) {
+				notifications.error(
+					error instanceof Error ? error.message : m.script_permissions_policy_unavailable(),
+				);
+			}
+		}
+	}
+
+	const scriptPermission = $derived.by(() => {
+		const session = currentScriptPolicy;
+		if (!session) return;
+		const resetKey = JSON.stringify({
+			...session.target,
+			executorId: sessions.selectedChat?.executorId ?? 'local',
+			policyRevision: session.snapshot?.policyRevision ?? 'loading',
+		});
+		return {
+			value: session.snapshot?.chatScriptPermissions ?? { mode: 'executor' as const },
+			ceiling: session.snapshot?.ceiling,
+			disabled: directAdmissionPending || !session.fresh,
+			busy: session.writing || session.refreshing,
+			error: session.error,
+			resetKey,
+			onRefresh: () => {
+				if (!session.fresh && !session.refreshing) void session.refresh();
+			},
+			limitsLoading: session.refreshing,
+			onRetryLimits: session.error ? () => void session.refresh() : undefined,
+			onChange: (value: ScriptPermissions) => void changeScriptPermissions(session, resetKey, value),
+		};
+	});
 	const scriptRuleScope = $derived.by((): ScriptPermissionRuleScope | undefined => {
 		const target = scriptPolicyTarget;
 		if (!target || !target.transcriptViewId) return undefined;
@@ -718,6 +787,16 @@
 		data-conversation-composer-host={composerAnchorSurfaceId}
 		data-reserve-mobile-toolbar={reserveMobileToolbar}
 	>
+		{#if scriptPolicyTarget}
+			<ScriptPolicyScope
+				target={scriptPolicyTarget}
+				active={isVisible && isPresented}
+				authorityKey={sessions.selectedChat?.executorId ?? 'local'}
+				onSession={(session) => {
+					scriptPolicy = session;
+				}}
+			/>
+		{/if}
 		<PromptComposer
 			{isVisible}
 			{isPresented}
@@ -746,6 +825,7 @@
 					modelValue: agentState.model,
 				})}
 			onPermissionModeChange={(m) => controller.handlePermissionModeChange(m)}
+			{scriptPermission}
 			onThinkingModeChange={(m) => controller.handleThinkingModeChange(m)}
 			onAgentSettingChange={(descriptor, value) =>
 				controller.handleAgentSettingChange(descriptor, value)}

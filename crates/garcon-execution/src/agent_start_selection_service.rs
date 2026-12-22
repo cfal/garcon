@@ -547,7 +547,7 @@ mod tests {
     fn ceiling(allows_reads: bool) -> DelegatedScriptCeiling {
         DelegatedScriptCeiling {
             limits: {
-                let mut rules = ExecutorScriptRules::default();
+                let mut rules = ExecutorScriptRules::read_only();
                 if !allows_reads {
                     rules
                         .rules

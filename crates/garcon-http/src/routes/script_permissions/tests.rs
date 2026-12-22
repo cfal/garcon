@@ -1,6 +1,6 @@
 use http::{Request, header::CONTENT_TYPE};
 use serde_json::{Value, json};
-use std::cell::Cell;
+use std::cell::{Cell, RefCell};
 use url::Url;
 
 use super::*;
@@ -14,6 +14,7 @@ use crate::{
 #[derive(Default)]
 struct Service {
     calls: Cell<u32>,
+    chat_request: RefCell<Option<SetChatScriptPermissionsRequest>>,
 }
 #[async_trait(?Send)]
 impl ScriptPermissionRoutes for Service {
@@ -52,6 +53,26 @@ impl ScriptPermissionRoutes for Service {
         _: &CancellationToken,
     ) -> ExecutorResult<ChatScriptPolicySnapshot> {
         unreachable!()
+    }
+
+    async fn set_chat(
+        &self,
+        request: SetChatScriptPermissionsRequest,
+    ) -> ExecutorResult<ChatScriptPolicySnapshot> {
+        self.calls.set(self.calls.get() + 1);
+        self.chat_request.replace(Some(request.clone()));
+        Ok(ChatScriptPolicySnapshot {
+            chat_id: request.chat_id,
+            transcript_view_id: request.transcript_view_id,
+            agent_ownership_epoch: request.agent_ownership_epoch,
+            policy_revision: request.policy_revision,
+            chat_script_permissions: request.chat_script_permissions,
+            ceiling: Default::default(),
+            effective: Default::default(),
+            approval: None,
+            session_grants: Vec::new(),
+            activities: Vec::new(),
+        })
     }
 
     async fn decide(
@@ -170,12 +191,68 @@ async fn script_policy_shutdown_is_mapped_by_the_http_boundary() {
 }
 
 #[test]
-fn chat_permissions_are_read_only_and_profile_edits_are_absent() {
+fn chat_permissions_support_read_and_guarded_write_without_profiles() {
     let routes = create_script_permission_routes(Rc::new(Service::default()));
     let methods = &routes["/api/v1/chats/script-permissions"];
-    assert_eq!(methods.len(), 1);
+    assert_eq!(methods.len(), 2);
     assert!(methods.contains_key(&Method::GET));
+    assert!(methods.contains_key(&Method::PUT));
     assert!(!routes.contains_key("/api/v1/script-permissions/workspace/profile"));
+}
+
+#[tokio::test]
+async fn chat_write_uses_the_typed_browser_request() {
+    let service = Rc::new(Service::default());
+    let routes = RouteTable::new(create_script_permission_routes(service.clone()));
+    let path = "/api/v1/chats/script-permissions";
+    let request = json!({
+        "chatId": "1700000000000001",
+        "transcriptViewId": "00000000-0000-4000-8000-000000000001",
+        "agentOwnershipEpoch": "synthetic-epoch",
+        "policyRevision": "synthetic-revision",
+        "chatScriptPermissions": {
+            "mode": "custom",
+            "rules": {"schedule": "deny"}
+        }
+    });
+    let (status, body) = dispatch(&routes, path, Method::PUT, request.to_string(), browser()).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(body["chatId"], "1700000000000001");
+    assert_eq!(body["chatScriptPermissions"]["mode"], "custom");
+    assert_eq!(body["ceiling"], json!({}));
+    assert_eq!(body["effective"], json!({}));
+    let saved = service.chat_request.borrow().clone().unwrap();
+    assert_eq!(saved.chat_id.as_str(), "1700000000000001");
+    assert_eq!(
+        saved.transcript_view_id.as_deref(),
+        Some("00000000-0000-4000-8000-000000000001")
+    );
+    assert_eq!(saved.agent_ownership_epoch, "synthetic-epoch");
+    assert_eq!(saved.policy_revision, "synthetic-revision");
+    assert_eq!(
+        saved.chat_script_permissions.mode(),
+        garcon_contract::script_permissions::ScriptPermissionMode::Custom
+    );
+
+    let mut missing_view = request.clone();
+    missing_view
+        .as_object_mut()
+        .unwrap()
+        .remove("transcriptViewId");
+    let (status, _) = dispatch(
+        &routes,
+        path,
+        Method::PUT,
+        missing_view.to_string(),
+        browser(),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    let mut unknown = request;
+    unknown["unexpected"] = json!(true);
+    let (status, _) = dispatch(&routes, path, Method::PUT, unknown.to_string(), browser()).await;
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(service.calls.get(), 1);
 }
 
 #[tokio::test]

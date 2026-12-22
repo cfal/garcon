@@ -1,5 +1,10 @@
 import * as m from '$lib/paraglide/messages.js';
-import type { CliPermissionKey, ScriptPermissionKey } from '$shared/script-permissions';
+import type {
+	CliPermissionKey,
+	CliPreset,
+	ScriptPermissionKey,
+	ScriptPreset,
+} from '$shared/script-permissions';
 export const cliRuleLabels: Record<Exclude<CliPermissionKey, 'workspace_read'>, () => string> = {
 	chat_metadata: m.cli_permissions_rule_chat_metadata,
 	transcripts: m.executor_policy_read_transcripts,
@@ -12,6 +17,15 @@ export const cliRuleLabels: Record<Exclude<CliPermissionKey, 'workspace_read'>, 
 	write_tickets: m.permission_rule_write_tickets,
 	maintenance: m.cli_permissions_rule_maintenance,
 };
+
+export const presetLabels = {
+	off: m.executor_policy_off,
+	'read-only': m.executor_policy_read,
+	standard: m.executor_policy_standard,
+	privileged: m.executor_policy_privileged,
+	admin: m.executor_policy_admin,
+	custom: m.executor_policy_custom,
+} satisfies Record<ScriptPreset | CliPreset | 'custom', () => string>;
 
 export const scriptGroups = [
 	{

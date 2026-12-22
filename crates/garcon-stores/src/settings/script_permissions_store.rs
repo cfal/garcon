@@ -80,7 +80,7 @@ pub(super) fn script_authority_changed(previous: &ProjectSettings, next: &Projec
         (Some(a), Some(b)) => a.local_script != b.local_script,
         (Some(policy), None) | (None, Some(policy)) => {
             policy.local_script
-                != garcon_contract::script_permissions::ExecutorScriptRules::standard()
+                != garcon_contract::script_permissions::ExecutorScriptRules::privileged()
         }
     }
 }

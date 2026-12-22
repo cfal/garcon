@@ -447,6 +447,7 @@ pub(crate) async fn start_chat_surface(
             transcripts: store.clone(),
             ledger: &ledger,
             wiring: &wiring,
+            chat_lock: opened.chat_mutation_lock.clone(),
             clock: clock.clone(),
             activities: script_activities.clone(),
         },

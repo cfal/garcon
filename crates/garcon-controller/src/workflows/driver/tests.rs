@@ -768,6 +768,9 @@ pub(crate) struct FakeWorkspace {
     managed: std::rc::Weak<FakeManaged>,
     missing_chat: Cell<bool>,
     resume_executor: Cell<Option<&'static str>>,
+    chat_script_permissions: RefCell<garcon_contract::script_permissions::ScriptPermissions>,
+    resume_calls: Cell<usize>,
+    resume_hold: RefCell<Option<oneshot::Receiver<()>>>,
     uncertain_start: Cell<bool>,
     uncertain_steer: Cell<bool>,
     resume_inputs: RefCell<Vec<(ManagedTurnKey, String)>>,
@@ -803,6 +806,7 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
                 garcon_js::optional_nullable::OptionalNullable::some(executor.into());
         }
         chat.agent_ownership_epoch = "epoch-a".into();
+        chat.chat_script_permissions = self.chat_script_permissions.borrow().clone();
         Some(chat)
     }
 
@@ -810,6 +814,11 @@ impl WorkspaceWorkflowOperations for FakeWorkspace {
         &self,
         request: super::workspace::ResumeRequest,
     ) -> Result<super::workspace::ResumeAccepted, ManagedDispatchError> {
+        self.resume_calls.set(self.resume_calls.get() + 1);
+        let held = self.resume_hold.borrow_mut().take();
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         let fence = request.fence;
         let dispatch_allowed =
             Rc::new(move || !fence.signal.is_cancelled() && (fence.is_current)());

@@ -253,7 +253,10 @@ impl StartCommands {
             user_message_presentation: None,
             ordered_preamble_ids: Some(preambles),
         };
-        if let Some(record) = self.replay_start(&request, snapshot.as_ref(), None).await? {
+        if let Some(record) = self
+            .replay_start(&request, snapshot.as_ref(), None, None)
+            .await?
+        {
             let replay = self
                 .response(request.chat_id, record, CommandStatus::Duplicate)
                 .await?;
@@ -263,7 +266,7 @@ impl StartCommands {
             });
         }
         let normalized = self
-            .normalize_start(request, deadline, snapshot, None)
+            .normalize_start(request, deadline, snapshot, None, None)
             .await?;
         if was_explicitly_approved && normalized.project_path != normalized.input.project_path {
             return Err(validation(

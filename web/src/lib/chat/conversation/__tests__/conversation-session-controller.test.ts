@@ -43,6 +43,7 @@ import {
 	ConversationSessionController,
 	type SessionControllerDeps,
 } from '../conversation-session-controller.svelte.ts';
+import { trackScriptPolicyWrite } from '../script-policy-write-barrier.js';
 import {
 	ActiveTranscriptState,
 	type ChatLoadMessagesOptions,
@@ -3617,6 +3618,7 @@ describe('ConversationSessionController', () => {
 				},
 				firstMessage: 'start from draft',
 				tags: ['draft'],
+				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
 			}),
 		};
 		deps.composerState.inputText = 'start from draft';
@@ -3647,6 +3649,7 @@ describe('ConversationSessionController', () => {
 				thinkingMode: 'high',
 				command: 'start from draft',
 				tags: ['draft'],
+				chatScriptPermissions: { mode: 'custom', rules: { read_chat: 'deny' } },
 				agentSettings: expect.objectContaining({
 					ownerId: 'codex',
 					values: { reasoningEffort: 'high' },
@@ -6470,6 +6473,268 @@ describe('ConversationSessionController', () => {
 		await controller.submitForChat('chat-1');
 		expect(mockSteerChat).toHaveBeenCalledOnce();
 	});
+
+	it.each(['accepted', 'rejected'] as const)(
+		'settles pending Script policy before a composer send: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Keep this prompt until policy settles';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			mockRunChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'agent-run',
+				clientRequestId: 'request-1',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-05-14T00:00:00.000Z',
+			});
+			const submission = controller.submitForChat('chat-1');
+			await flushPromises();
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Keep this prompt until policy settles');
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Synthetic rejection', 'VALIDATION_FAILED'));
+			expect(await submission).toBe(outcome);
+			expect(mockRunChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+			if (outcome === 'rejected') {
+				expect(deps.composerState.inputText).toBe('Keep this prompt until policy settles');
+			}
+		},
+	);
+
+	it.each(['accepted', 'rejected'] as const)(
+		'keeps a held send editable without a duplicate or stale submission: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Original prompt';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			const submission = controller.submitForChat('chat-1');
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Original prompt');
+			await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+			const attachment = new File(['later attachment'], 'later.txt');
+			deps.composerState.inputText = 'Later draft';
+			deps.composerState.images = [attachment];
+			deps.composerState.contentRevision += 2;
+			expect(mockRunChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			expect(await submission).toBe(outcome === 'accepted' ? 'no-op' : 'rejected');
+			expect(mockRunChat).not.toHaveBeenCalled();
+			expect(deps.composerState.inputText).toBe('Later draft');
+			expect(deps.composerState.images).toEqual([attachment]);
+			expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		},
+	);
+
+	it('does not send a held prompt after source ownership changes', async () => {
+		const { deps } = createDeps(createRunningChat({ agentId: 'codex', model: 'gpt-5.5' }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Original prompt';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitForChat('chat-1');
+		deps.sessions.byId['chat-1'] = {
+			...deps.sessions.byId['chat-1'],
+			agentOwnershipEpoch: 'epoch-new',
+		};
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockRunChat).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('Original prompt');
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+	});
+
+	it('enqueues only once for repeated Enter during a held policy change', async () => {
+		const { deps } = createDeps(createRunningChat({ isProcessing: true }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Queue once';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		mockCreateQueuedInput.mockResolvedValueOnce({
+			success: true,
+			commandType: 'queue-entry-create',
+			clientRequestId: 'request-1',
+			chatId: 'chat-1',
+			status: 'accepted',
+			acceptedAt: '2026-08-04T00:00:00.000Z',
+			entryId: 'entry-1',
+			control: emptyControl(),
+		});
+		const submission = controller.submitForChat('chat-1');
+		expect(deps.composerState.inputText).toBe('Queue once');
+		await expect(controller.submitForChat('chat-1')).resolves.toBe('no-op');
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('accepted');
+		expect(mockCreateQueuedInput).toHaveBeenCalledOnce();
+	});
+
+	it.each([
+		{ policy: 'accepted', edit: false, expected: 'accepted' },
+		{ policy: 'accepted', edit: true, expected: 'no-op' },
+		{ policy: 'rejected', edit: false, expected: 'rejected' },
+	] as const)(
+		'gates steer on policy without losing the visible draft: $policy edit=$edit',
+		async ({ policy, edit, expected }) => {
+			const { deps } = createDeps(
+				createRunningChat({ agentId: 'codex', model: 'gpt-5.5', isProcessing: true }),
+			);
+			const controller = new ConversationSessionController(deps);
+			deps.composerState.inputText = 'Steer once';
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('chat-1', policyWrite.promise);
+			mockSteerChat.mockResolvedValueOnce({
+				success: true,
+				commandType: 'steer',
+				clientRequestId: 'request-1',
+				steerAcknowledgement: 'confirmed',
+				chatId: 'chat-1',
+				turnId: 'turn-1',
+				status: 'accepted',
+				acceptedAt: '2026-08-10T00:00:00.000Z',
+			});
+			const submission = controller.submitComposerWithSteerPreference('chat-1');
+			expect(deps.composerState.inputText).toBe('Steer once');
+			await expect(controller.submitComposerWithSteerPreference('chat-1')).resolves.toBe('no-op');
+			if (edit) {
+				deps.composerState.inputText = 'Later steering draft';
+				deps.composerState.contentRevision += 1;
+			}
+			if (policy === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			await expect(submission).resolves.toBe(expected);
+			expect(mockSteerChat).toHaveBeenCalledTimes(expected === 'accepted' ? 1 : 0);
+			if (expected === 'accepted') expect(deps.composerState.inputText).toBe('');
+			else expect(deps.composerState.inputText).toBe(edit ? 'Later steering draft' : 'Steer once');
+		},
+	);
+
+	it.each([
+		{ command: '/fork continue from here', policy: 'accepted' },
+		{ command: '/fork continue from here', policy: 'rejected' },
+		{ command: '/handoff continue from here', policy: 'accepted' },
+		{ command: '/handoff continue from here', policy: 'rejected' },
+	] as const)('gates source-chat slash commands on policy: $command $policy', async ({ command, policy }) => {
+		const { deps } = createDeps(createRunningChat({ id: '123' }));
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = command;
+		deps.ws.sendMessage = vi.fn(() => true);
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('123', policyWrite.promise);
+		const isFork = command.startsWith('/fork');
+		const response = {
+			success: true as const,
+			commandType: isFork ? ('fork-run' as const) : ('self-handoff' as const),
+			clientRequestId: 'request-1',
+			chatId: '456',
+			turnId: 'turn-1',
+			status: 'accepted' as const,
+			acceptedAt: '2026-03-27T08:00:00.000Z',
+			chat: createServerEntry('456'),
+		};
+		mockForkRunChat.mockResolvedValue(response);
+		mockSelfHandoffRunChat.mockResolvedValue(response);
+		const submission = controller.submitForChat('123');
+		await expect(controller.submitForChat('123')).resolves.toBe('no-op');
+		expect(deps.composerState.inputText).toBe(command);
+		expect(mockForkRunChat).not.toHaveBeenCalled();
+		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+		if (policy === 'accepted') policyWrite.resolve();
+		else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+		await expect(submission).resolves.toBe(policy);
+		expect(mockForkRunChat).toHaveBeenCalledTimes(isFork && policy === 'accepted' ? 1 : 0);
+		expect(mockSelfHandoffRunChat).toHaveBeenCalledTimes(!isFork && policy === 'accepted' ? 1 : 0);
+		if (policy === 'rejected') expect(deps.composerState.inputText).toBe(command);
+	});
+
+	it('cancels a composer handoff when selection changes during a policy hold', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1' }));
+		const other = createRunningChat({ id: 'chat-2' });
+		deps.sessions.byId[other.id] = other;
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = '/handoff continue from A';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitForChat('chat-1');
+		const otherAttachment = new File(['B attachment'], 'b.txt');
+		deps.sessions.selectedChatId = other.id;
+		deps.sessions.selectedChat = other;
+		deps.composerState.inputText = 'B draft';
+		deps.composerState.images = [otherAttachment];
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockSelfHandoffRunChat).not.toHaveBeenCalled();
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('B draft');
+		expect(deps.composerState.images).toEqual([otherAttachment]);
+	});
+
+	it('cancels preferred steer when selection changes during a policy hold', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1', isProcessing: true }));
+		const other = createRunningChat({ id: 'chat-2', isProcessing: true });
+		deps.sessions.byId[other.id] = other;
+		const controller = new ConversationSessionController(deps);
+		deps.composerState.inputText = 'Steer from A';
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		const submission = controller.submitComposerWithSteerPreference('chat-1');
+		deps.sessions.selectedChatId = other.id;
+		deps.sessions.selectedChat = other;
+		deps.composerState.inputText = 'B steering draft';
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('no-op');
+		expect(mockSteerChat).not.toHaveBeenCalled();
+		expect(deps.composerState.clearAfterSubmit).not.toHaveBeenCalled();
+		expect(deps.composerState.inputText).toBe('B steering draft');
+	});
+
+	it('preserves an explicit non-selected target after a held policy write', async () => {
+		const { deps } = createDeps(createRunningChat({ id: 'chat-1' }));
+		deps.sessions.selectedChatId = 'other';
+		const controller = new ConversationSessionController(deps);
+		const policyWrite = deferred<void>();
+		trackScriptPolicyWrite('chat-1', policyWrite.promise);
+		mockRunChat.mockResolvedValueOnce({
+			success: true,
+			commandType: 'agent-run',
+			clientRequestId: 'request-1',
+			chatId: 'chat-1',
+			turnId: 'turn-1',
+			status: 'accepted',
+			acceptedAt: '2026-05-14T00:00:00.000Z',
+		});
+		const submission = controller.submitForChat('chat-1', 'Background prompt');
+		policyWrite.resolve();
+		await expect(submission).resolves.toBe('accepted');
+		expect(mockRunChat).toHaveBeenCalledWith(
+			expect.objectContaining({ chatId: 'chat-1', command: 'Background prompt' }),
+		);
+	});
+
+	it.each(['accepted', 'rejected'] as const)(
+		'waits for a source Script write before a non-selected transcript-menu fork: %s',
+		async (outcome) => {
+			const { deps } = createDeps(createRunningChat({ id: '123' }));
+			deps.sessions.selectedChatId = 'other';
+			const controller = new ConversationSessionController(deps);
+			const policyWrite = deferred<void>();
+			trackScriptPolicyWrite('123', policyWrite.promise);
+			mockForkChat.mockResolvedValueOnce({ success: true, chat: createServerEntry('456') });
+			const fork = controller.forkChat('123');
+			await flushPromises();
+			expect(mockForkChat).not.toHaveBeenCalled();
+			if (outcome === 'accepted') policyWrite.resolve();
+			else policyWrite.reject(new ApiError(400, 'Policy rejected', 'VALIDATION_FAILED'));
+			await fork;
+			expect(mockForkChat).toHaveBeenCalledTimes(outcome === 'accepted' ? 1 : 0);
+		},
+	);
 
 	it('keeps local optimistic messages when a REST history load returns an older snapshot', async () => {
 		const optimistic: OptimisticUserInput = {

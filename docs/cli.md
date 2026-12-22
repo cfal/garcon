@@ -172,10 +172,11 @@ Configure CLI rules for the executor on the controller under **Settings >
 Server > Executors**. Each remote row's **Permissions** link opens its Script
 rules and CLI rules. The built-in default for a new worker is CLI rules Off, and
 **Defaults** in the same settings sets what new executors receive. Read-only allows
-chat metadata, transcripts, ticket reads and schedule reads. Admin allows
-every action. Custom sets each action to Allow or Deny. Choose a scope
-independently for Script and CLI. **This executor only** limits targets, lists
-and searches to the authenticated origin. **Direct access to other executors**
+chat metadata, transcripts, ticket reads and schedule reads. Privileged allows
+every action except Workspace maintenance and turns executor administration
+off. Admin allows every action. Custom sets each action to Allow or Deny.
+Choose a scope independently for Script and CLI. **This executor only** limits
+targets, lists and searches to the authenticated origin. **Direct access to other executors**
 adds known chat or executor IDs on any executor, including Local. **All executors with shared
 search** also covers lists and searches across executors and shared schedules.
 Local uses the controller's private operator CLI and has no remote rules or

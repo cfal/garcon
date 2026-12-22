@@ -87,6 +87,7 @@
 		transcriptViewId?: string;
 		denialContent?: ScriptResultContent;
 		denialPanelChatId?: string;
+		policyConnected?: boolean;
 	}
 
 	let {
@@ -104,6 +105,7 @@
 		transcriptViewId,
 		denialContent,
 		denialPanelChatId = 'chat-1',
+		policyConnected = false,
 	}: ConversationWorkspaceEscapeHostProps = $props();
 
 	untrack(() => {
@@ -224,7 +226,9 @@
 		messages: [],
 		trimOffset: 0,
 		trimConsumedMessages: () => {},
-		isConnected: false,
+		get isConnected() {
+			return policyConnected;
+		},
 		onMessageType: () => () => {},
 		onConnectionChange: () => () => {},
 		registerCursor: (_cursor: DrainCursor) => () => {},
@@ -414,6 +418,10 @@
 	export async function waitForBranchAction(): Promise<void> {
 		await branchAction;
 		await tick();
+	}
+
+	export function moveChatExecutor(executorId: string): void {
+		selectedChat.executorId = executorId;
 	}
 </script>
 

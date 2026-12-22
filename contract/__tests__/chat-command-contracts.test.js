@@ -308,6 +308,44 @@ describe("chat command request parsers", () => {
     });
   });
 
+  it("forwards optional chat Script permissions on start requests", () => {
+    const input = {
+      origin: "interactive",
+      clientRequestId: "request-script-policy",
+      clientMessageId: "message-script-policy",
+      chatId: CHAT_ID,
+      agentId: "claude",
+      projectPath: "/repo",
+      model: "opus",
+      permissionMode: "default",
+      thinkingMode: "none",
+      agentSettings: agentSettings(),
+      command: "hello",
+    };
+    expect(parseStartChatCommandRequest(input)).not.toHaveProperty(
+      "chatScriptPermissions",
+    );
+    for (const chatScriptPermissions of [
+      { mode: "executor" },
+      { mode: "off" },
+      { mode: "custom", rules: { read_chat: "deny" } },
+    ]) {
+      expect(
+        parseStartChatCommandRequest({ ...input, chatScriptPermissions })
+          .chatScriptPermissions,
+      ).toEqual(chatScriptPermissions);
+    }
+    for (const chatScriptPermissions of [
+      null,
+      { mode: "global" },
+      { mode: "custom", rules: { read_chat: "allow", imaginary: "deny" } },
+    ]) {
+      expect(() =>
+        parseStartChatCommandRequest({ ...input, chatScriptPermissions }),
+      ).toThrow("chatScriptPermissions is invalid");
+    }
+  });
+
   it("rejects blank start project paths without normalizing valid paths", () => {
     const input = {
       origin: "cli",

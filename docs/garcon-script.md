@@ -74,8 +74,8 @@ directive.
 ## Authoring and execution
 
 Each executor owns the Script rules for code that originates there. Set them
-from **Settings > Server > Executors**. Local starts with the Standard preset
-and a new remote executor starts with Read-only. For permission-aware
+from **Settings > Server > Executors**. Local starts with the Privileged preset
+and so does a new remote executor. For permission-aware
 examples, follow the
 [overlap preamble setup](garcon-script-overlap.md). Put the opening
 and closing tags on separate lines at the beginning or end of the message.

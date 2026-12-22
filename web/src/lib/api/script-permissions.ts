@@ -3,6 +3,7 @@ import {
 	type DecideScriptApprovalRequest,
 	type ExecutorScriptPolicySnapshot,
 	type RevokeScriptGrantRequest,
+	type SetChatScriptPermissionsRequest,
 	type SetExecutorScriptPermissionsRequest,
 	type SetWorkspaceScriptPermissionsRequest,
 	type WorkspaceScriptPolicySnapshot,
@@ -33,6 +34,12 @@ export async function getChatScriptPolicy(chatId: string, signal: AbortSignal): 
 	return requireSnapshot(await apiGet<unknown>(`${policyUrl}?${new URLSearchParams({ chatId })}`, { signal }));
 }
 
+export async function setChatScriptPermissions(
+	request: SetChatScriptPermissionsRequest,
+	signal: AbortSignal,
+): Promise<ChatScriptPolicySnapshot> {
+	return requireSnapshot(await apiPut<unknown>(policyUrl, request, { signal }));
+}
 
 export async function decideScriptApproval(
 	request: DecideScriptApprovalRequest,

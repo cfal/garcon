@@ -61,8 +61,17 @@ impl ScheduledSendCommands {
             .chats
             .get_chat(&target.chat_id)
             .ok_or_else(stale_workflow_prompt)?;
-        let policy_revision =
-            workflow_prompt_policy(&self.start, &target.executor_id, &chat.script_permissions)?;
+        let authority = self
+            .queue
+            .support
+            .chats
+            .script_policy(&target.chat_id)
+            .ok_or_else(stale_workflow_prompt)?;
+        let policy_revision = workflow_prompt_policy(
+            &self.start,
+            &target.executor_id,
+            &authority.script_permissions,
+        )?;
         let grant = WorkflowPromptGrant {
             run_id: caller.run_id,
             operation_id: caller.operation_id,
@@ -73,7 +82,7 @@ impl ScheduledSendCommands {
             ownership_epoch: target.agent_ownership_epoch.clone(),
             executor_id: target.executor_id.clone(),
             permission_mode: chat.permission_mode,
-            script_permissions: chat.script_permissions,
+            script_permissions: authority.script_permissions,
             policy_revision,
             api_provider_id: chat.api_provider_id.map(NonEmptyTrimmedString::into_string),
         };

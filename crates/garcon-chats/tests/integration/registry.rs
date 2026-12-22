@@ -363,13 +363,24 @@ async fn shutdown_flush_seals_an_idle_registry_before_the_future_is_polled() {
 }
 
 #[tokio::test]
-async fn executor_handoff_resets_launch_restrictions_and_ignores_old_chat_overrides() {
+async fn executor_handoff_preserves_launch_and_chat_restrictions() {
     LocalSet::new()
         .run_until(async {
             let root = directory();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
+            let launch: ScriptPermissions = serde_json::from_value(json!({
+                "mode": "custom",
+                "rules": { "read_chat": "allow" }
+            }))
+            .unwrap();
+            let chat: ScriptPermissions = serde_json::from_value(json!({
+                "mode": "custom",
+                "rules": { "read_chat": "deny" }
+            }))
+            .unwrap();
             let mut entry = fixture(LOCAL);
-            entry.script_permissions = ScriptPermissions::OFF;
+            entry.script_permissions = launch.clone();
+            entry.chat_script_permissions = chat.clone();
             registry
                 .add_chat(NewChatRegistryEntry {
                     id: id(LOCAL),
@@ -379,7 +390,10 @@ async fn executor_handoff_resets_launch_restrictions_and_ignores_old_chat_overri
             registry.flush().await.unwrap();
             let registry = ChatRegistry::open(root.path()).await.unwrap();
             let source = registry.script_policy(LOCAL).unwrap();
-            assert_eq!(source.script_permissions.mode(), ScriptPermissionMode::Off);
+            assert_eq!(source.launch_script_restriction, launch);
+            assert_eq!(source.chat_script_permissions, chat);
+            let effective = launch.intersect(&chat);
+            assert_eq!(source.script_permissions, effective);
             registry
                 .install_agent_ownership(
                     LOCAL,
@@ -389,14 +403,10 @@ async fn executor_handoff_resets_launch_restrictions_and_ignores_old_chat_overri
                 )
                 .await
                 .unwrap();
-            assert_eq!(
-                registry
-                    .script_policy(LOCAL)
-                    .unwrap()
-                    .script_permissions
-                    .mode(),
-                ScriptPermissionMode::Off
-            );
+            let relocated = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(relocated.launch_script_restriction, launch);
+            assert_eq!(relocated.chat_script_permissions, chat);
+            assert_eq!(relocated.script_permissions, effective);
             registry
                 .install_agent_ownership(
                     LOCAL,
@@ -409,17 +419,15 @@ async fn executor_handoff_resets_launch_restrictions_and_ignores_old_chat_overri
             let destination = registry.script_policy(LOCAL).unwrap();
             assert_ne!(destination.revision, source.revision);
             assert_eq!(destination.executor_id, EXECUTOR);
-            assert_eq!(
-                destination.script_permissions.mode(),
-                ScriptPermissionMode::Executor
-            );
+            assert_eq!(destination.launch_script_restriction, launch);
+            assert_eq!(destination.chat_script_permissions, chat);
+            assert_eq!(destination.script_permissions, effective);
             let reopened = ChatRegistry::open(root.path()).await.unwrap();
             let current = reopened.script_policy(LOCAL).unwrap();
             assert_eq!(current.executor_id, EXECUTOR);
-            assert_eq!(
-                current.script_permissions.mode(),
-                ScriptPermissionMode::Executor
-            );
+            assert_eq!(current.launch_script_restriction, launch);
+            assert_eq!(current.chat_script_permissions, chat);
+            assert_eq!(current.script_permissions, effective);
             let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
             raw["scriptPermissions"] = json!({"mode":"off"});
             let normalized =
@@ -434,6 +442,147 @@ async fn executor_handoff_resets_launch_restrictions_and_ignores_old_chat_overri
                     .get("scriptPermissions")
                     .is_none()
             );
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn chat_script_permissions_compare_save_and_fail_closed() {
+    LocalSet::new()
+        .run_until(async {
+            let root = directory();
+            let writer = Rc::new(FaultWriter(Cell::new(Fault::None)));
+            let registry = ChatRegistry::open_with_options(
+                root.path(),
+                ChatRegistryOptions {
+                    writer: writer.clone(),
+                    save_delay: std::time::Duration::from_secs(3600),
+                    ..Default::default()
+                },
+            )
+            .await
+            .unwrap();
+            add(&registry, LOCAL);
+            registry.flush().await.unwrap();
+            let events = Rc::new(RefCell::new(Vec::new()));
+            let sink = events.clone();
+            let _subscription = registry.subscribe(Rc::new(move |event| {
+                sink.borrow_mut().push(event.clone());
+                Ok(())
+            }));
+            let initial = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(initial.revision, 0);
+            assert_eq!(
+                initial.chat_script_permissions.mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(
+                registry
+                    .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::OFF)
+                    .await
+                    .is_err()
+            );
+            assert!(events.borrow().is_empty());
+
+            writer.0.set(Fault::BeforeRename);
+            assert!(
+                registry
+                    .set_chat_script_permissions(LOCAL, 0, ScriptPermissions::OFF)
+                    .await
+                    .is_err()
+            );
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 0);
+            assert!(events.borrow().is_empty());
+
+            let updated = registry
+                .set_chat_script_permissions(LOCAL, 0, ScriptPermissions::OFF)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(updated.changed);
+            assert_eq!(updated.durability, RegistryDurability::Durable);
+            let authority = registry.script_policy(LOCAL).unwrap();
+            assert_eq!(authority.revision, 1);
+            assert_eq!(authority.chat_script_permissions, ScriptPermissions::OFF);
+            assert_eq!(authority.script_permissions, ScriptPermissions::OFF);
+            assert_eq!(
+                authority.launch_script_restriction.mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(matches!(
+                &events.borrow()[..],
+                [RegistryEvent::ChatScriptPermissionsUpdated(chat)] if chat.as_str() == LOCAL
+            ));
+            let stored: Value =
+                from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
+            assert_eq!(
+                stored["sessions"][LOCAL]["chatScriptPermissions"],
+                json!({"mode": "off"})
+            );
+            assert!(
+                stored["sessions"][LOCAL]
+                    .get("launchScriptRestriction")
+                    .is_none()
+            );
+
+            let unchanged = registry
+                .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::OFF)
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(!unchanged.changed);
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 1);
+            assert_eq!(events.borrow().len(), 1);
+
+            let inherited = registry
+                .set_chat_script_permissions(LOCAL, 1, ScriptPermissions::default())
+                .await
+                .unwrap()
+                .unwrap();
+            assert!(inherited.changed);
+            assert_eq!(registry.script_policy(LOCAL).unwrap().revision, 2);
+            assert_eq!(events.borrow().len(), 2);
+            let stored: Value =
+                from_str(&tokio::fs::read_to_string(registry.path()).await.unwrap()).unwrap();
+            assert!(
+                stored["sessions"][LOCAL]
+                    .get("chatScriptPermissions")
+                    .is_none()
+            );
+            let reopened = ChatRegistry::open(root.path()).await.unwrap();
+            assert_eq!(
+                reopened
+                    .script_policy(LOCAL)
+                    .unwrap()
+                    .chat_script_permissions
+                    .mode(),
+                ScriptPermissionMode::Executor
+            );
+            assert!(
+                reopened
+                    .set_chat_script_permissions(REMOTE, 0, ScriptPermissions::OFF)
+                    .await
+                    .unwrap()
+                    .is_none()
+            );
+
+            for malformed in [
+                json!(null),
+                json!({"mode": "invalid"}),
+                json!({"mode": "custom", "rules": {"chat_id": "ask"}}),
+            ] {
+                let mut raw = serde_json::to_value(fixture(LOCAL)).unwrap();
+                raw["chatScriptPermissions"] = malformed;
+                let normalized =
+                    normalize_chat_registry_entry(raw.as_object().unwrap(), LOCAL).unwrap();
+                assert_eq!(normalized.chat_script_permissions, ScriptPermissions::OFF);
+                assert_eq!(
+                    serde_json::to_value(normalized).unwrap()["chatScriptPermissions"],
+                    json!({"mode": "off"})
+                );
+            }
+            reopened.drain().await;
+            registry.drain().await;
         })
         .await;
 }
@@ -2419,7 +2568,7 @@ async fn workflow_save_confirms_only_the_installed_executor_after_an_uncertain_m
             assert_eq!(authority.executor_id, EXECUTOR);
             assert_eq!(
                 authority.script_permissions.mode(),
-                ScriptPermissionMode::Executor
+                ScriptPermissionMode::Off
             );
             assert_eq!(
                 store.get_chat(LOCAL).unwrap().permission_mode,

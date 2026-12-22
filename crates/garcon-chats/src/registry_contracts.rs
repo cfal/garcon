@@ -100,7 +100,8 @@ entry_fields! {
     ModelProtocol => model_protocol: Option<ApiProtocol> = "modelProtocol",
     LastReadAt => last_read_at: OptionalNullable<String> = "lastReadAt",
     PermissionMode => permission_mode: PermissionMode = "permissionMode",
-    ScriptPermissions => script_permissions: ScriptPermissions = "launchScriptRestriction",
+    LaunchScriptRestriction => script_permissions: ScriptPermissions = "launchScriptRestriction",
+    ChatScriptPermissions => chat_script_permissions: ScriptPermissions = "chatScriptPermissions",
     ThinkingMode => thinking_mode: ThinkingMode = "thinkingMode",
     CarryOverSegments => carry_over_segments: Vec<CarryOverSegmentRef> = "carryOverSegments",
     NativeSeedReceipt => native_seed_receipt: Option<NativeSeedReceipt> = "nativeSeedReceipt",
@@ -129,7 +130,8 @@ const LOADED_ORDER: &[EntryField] = {
         ModelProtocol,
         LastReadAt,
         PermissionMode,
-        ScriptPermissions,
+        LaunchScriptRestriction,
+        ChatScriptPermissions,
         ThinkingMode,
         CarryOverSegments,
         NativeSeedReceipt,
@@ -158,7 +160,8 @@ const ADDED_ORDER: &[EntryField] = {
         ModelEndpointId,
         ModelProtocol,
         PermissionMode,
-        ScriptPermissions,
+        LaunchScriptRestriction,
+        ChatScriptPermissions,
         ThinkingMode,
         CarryOverSegments,
         NativeSeedReceipt,
@@ -238,8 +241,10 @@ impl Serialize for StoredEntry {
             if (field == EntryField::Launch && self.entry.script_launch.is_none())
                 || (field == EntryField::ExecutorId && self.entry.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.entry.last_read_at.is_absent())
-                || (field == EntryField::ScriptPermissions
+                || (field == EntryField::LaunchScriptRestriction
                     && self.entry.script_permissions.mode() == ScriptPermissionMode::Executor)
+                || (field == EntryField::ChatScriptPermissions
+                    && self.entry.chat_script_permissions.mode() == ScriptPermissionMode::Executor)
             {
                 continue;
             }
@@ -256,8 +261,10 @@ impl Serialize for ChatRegistryEntry {
             if (field == EntryField::Launch && self.script_launch.is_none())
                 || (field == EntryField::ExecutorId && self.executor_id.is_absent())
                 || (field == EntryField::LastReadAt && self.last_read_at.is_absent())
-                || (field == EntryField::ScriptPermissions
+                || (field == EntryField::LaunchScriptRestriction
                     && self.script_permissions.mode() == ScriptPermissionMode::Executor)
+                || (field == EntryField::ChatScriptPermissions
+                    && self.chat_script_permissions.mode() == ScriptPermissionMode::Executor)
             {
                 continue;
             }

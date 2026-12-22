@@ -444,7 +444,7 @@ mod tests {
     }
 
     #[test]
-    fn continuation_does_not_inherit_source_read_timestamp() {
+    fn continuation_preserves_script_limits_without_source_read_timestamp() {
         let source_chat_id = parse_chat_id(&json!("1000000000000001")).unwrap();
         let mut source = NewChatRegistryEntry::new(
             source_chat_id.clone(),
@@ -458,6 +458,8 @@ mod tests {
         )
         .entry;
         source.last_read_at = OptionalNullable::some("2026-11-28T09:00:00.000Z".into());
+        source.chat_script_permissions =
+            garcon_contract::script_permissions::ScriptPermissions::OFF;
         let continuation = continuation_entry(
             source,
             "target-epoch".into(),
@@ -468,5 +470,13 @@ mod tests {
             },
         );
         assert!(continuation.last_read_at.is_absent());
+        assert_eq!(
+            continuation.chat_script_permissions,
+            garcon_contract::script_permissions::ScriptPermissions::OFF
+        );
+        assert_eq!(
+            continuation.script_permissions,
+            garcon_contract::script_permissions::ScriptPermissions::default()
+        );
     }
 }

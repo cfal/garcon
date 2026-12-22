@@ -5,6 +5,10 @@ import type {
 	ScriptApprovalDecision,
 } from '$shared/script-permissions';
 import * as m from '$lib/paraglide/messages.js';
+import {
+	trackScriptPolicyWrite,
+	waitForScriptPolicyChanges,
+} from './script-policy-write-barrier.js';
 
 export type ScriptPolicyTarget = Pick<
 	ChatScriptPolicySnapshot,
@@ -113,8 +117,13 @@ export class ScriptPolicySession {
 		}
 	}
 
+	waitForSettlement(): Promise<boolean> {
+		return waitForScriptPolicyChanges(this.target.chatId);
+	}
+
 	async mutate(write: WritePolicy, signal?: AbortSignal): Promise<void> {
-		if (!this.#isActive() || this.#write || !this.fresh || !this.snapshot) {
+		const current = this.snapshot;
+		if (!this.#isActive() || this.#write || !this.fresh || !current) {
 			throw new Error(m.script_permissions_policy_unavailable());
 		}
 		const operation = new AbortController();
@@ -124,23 +133,27 @@ export class ScriptPolicySession {
 		this.#write = operation;
 		this.writing = true;
 		this.error = null;
-		let failed = false;
-		try {
-			const snapshot = await write(this.snapshot, abort);
-			abort.throwIfAborted();
-			this.#publish(snapshot);
-		} catch (error) {
-			failed = true;
-			if (!this.#disposed) this.#recordFailure(error);
-			throw error;
-		} finally {
-			if (this.#write === operation) {
-				this.#write = null;
-				this.writing = false;
-				if (failed) this.#refreshPending = true;
-				this.#flushRefresh();
+		const mutation = (async () => {
+			let failed = false;
+			try {
+				const snapshot = await write(current, abort);
+				abort.throwIfAborted();
+				this.#publish(snapshot);
+			} catch (error) {
+				failed = true;
+				if (!this.#disposed) this.#recordFailure(error);
+				throw error;
+			} finally {
+				if (this.#write === operation) {
+					this.#write = null;
+					this.writing = false;
+					if (failed) this.#refreshPending = true;
+					this.#flushRefresh();
+				}
 			}
-		}
+		})();
+		trackScriptPolicyWrite(this.target.chatId, mutation);
+		await mutation;
 	}
 
 	dispose(): void {
@@ -178,7 +191,10 @@ export class ScriptPolicySession {
 			this.snapshot = null;
 			throw new Error(m.script_permissions_target_changed());
 		}
-		if (!this.#isActive() || this.#refreshPending) return;
+		if (!this.#isActive() || this.#refreshPending) {
+			this.fresh = false;
+			return;
+		}
 		this.snapshot = snapshot;
 		this.fresh = true;
 		this.error = null;

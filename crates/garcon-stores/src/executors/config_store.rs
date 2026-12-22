@@ -422,7 +422,7 @@ impl ExecutorConfigStore {
                 script: initial
                     .as_ref()
                     .map(|policy| policy.initial_script.clone())
-                    .unwrap_or_default(),
+                    .unwrap_or_else(ExecutorScriptRules::privileged),
                 script_policy_revision: uuid::Uuid::new_v4().to_string(),
                 explicit_script_policy: initial.is_some(),
                 allow_executor_management: request.allow_executor_management.unwrap_or_default(),
@@ -742,8 +742,11 @@ fn parse_stored_executor(value: &Value) -> Result<RemoteExecutorConfig> {
         || CliPermissions::from_legacy(allow_controller_cli),
         stored_cli_permissions,
     );
-    let script = ExecutorScriptRules::deserialize(&value["script"])
-        .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny));
+    let script = match value.get("script") {
+        Some(raw) => ExecutorScriptRules::deserialize(raw)
+            .unwrap_or_else(|_| ExecutorScriptRules::preset(|_| ScriptPermissionValue::Deny)),
+        None => ExecutorScriptRules::privileged(),
+    };
     let allow_executor_management = value["allowExecutorManagement"].as_bool().unwrap_or(false);
     let allow_unverified_tls = boolean("allowUnverifiedTls")?;
     let stored = value["connection"].as_object().ok_or(invalid)?;
@@ -877,7 +880,7 @@ mod tests {
                     .unwrap();
                 let request = SetExecutorScriptPermissionsRequest {
                     policy_revision: current.script_policy_revision,
-                    script: ExecutorScriptRules::default(),
+                    script: ExecutorScriptRules::read_only(),
                     cli_permissions: CliPermissions::from_defaults(
                         &serde_json::from_value(json!({"rules":{"chat_metadata":"allow"}}))
                             .unwrap(),
@@ -1066,7 +1069,7 @@ mod tests {
                     "revoke" => store.update(affected.id.clone(), json!({"allowControllerCli":false}), None).await.map(|_| ()),
                     "typed-revoke" => store.set_script_policy(affected.id.clone(), SetExecutorScriptPermissionsRequest {
                         policy_revision: store.require(&affected.id).unwrap().script_policy_revision,
-                        script: ExecutorScriptRules::default(),
+                        script: ExecutorScriptRules::read_only(),
                         cli_permissions: CliPermissions::default(),
                         allow_executor_management: false,
                     }).await.map(|_| ()),
@@ -1139,7 +1142,7 @@ mod tests {
                     .create_with_defaults(create("first"), None, Some(saved.clone()))
                     .await
                     .unwrap();
-                saved.initial_script = ExecutorScriptRules::default();
+                saved.initial_script = ExecutorScriptRules::read_only();
                 saved.initial_cli = CliDefaults::default();
                 let next = settings.set_script_policy(saved).await.unwrap();
                 let second = store
@@ -1178,7 +1181,7 @@ mod tests {
                 assert_eq!(unchanged.cli_permissions, second.cli_permissions);
                 assert!(!unchanged.allow_executor_management);
                 assert_ne!(first.cli_permissions, second.cli_permissions);
-                assert_eq!(second.script, ExecutorScriptRules::default());
+                assert_eq!(second.script, ExecutorScriptRules::read_only());
             })
             .await;
     }

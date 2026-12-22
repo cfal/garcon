@@ -17,7 +17,7 @@ Preambles supply reusable instructions; snippets insert editable text. Neither s
 
 The transcript retains user messages, assistant output and typed tool activity. Expand a tool call to inspect its arguments and result. Reasoning visibility and tool grouping are presentation preferences, not changes to what the agent executed.
 
-Use the provider shield for agent tool permissions. The executor's [Script rules](/permissions/#script-rules) decide which assistant requests run, ask first or are refused. Answer permission requests, structured questions and Script approvals inline. Verify the proposed command, directory and scope before approval. Plan-exit choices depend on the agent. A stale or offline request may need a refreshed connection before Garcon can accept a decision.
+Use the provider shield for agent tool permissions. The executor's [Script rules](/permissions/#script-rules) decide which assistant requests run, ask first or are refused. To narrow them for one chat, open **Script permissions** in the composer controls or in **New Chat**. The choice only removes access and stays with the chat. See [Script permissions in a chat](/permissions/#script-permissions-in-a-chat). Answer permission requests, structured questions and Script approvals inline. Verify the proposed command, directory and scope before approval. Plan-exit choices depend on the agent. A stale or offline request may need a refreshed connection before Garcon can accept a decision.
 
 ## Send while work is running
 

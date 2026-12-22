@@ -1,5 +1,8 @@
 use garcon_cases::{CaseError, replay, round_tripped};
-use garcon_contract::{chat_command_contracts::StartChatCommandRequest, strict_json::decode};
+use garcon_contract::{
+    chat_command_contracts::{StartChatBody, StartChatCommandRequest},
+    strict_json::decode,
+};
 use garcon_ledger::contracts::transcript_view_id;
 
 use super::*;
@@ -24,7 +27,7 @@ fn a_missing_settings_envelope_is_absent_from_replay_intent() {
         agent_settings: None,
         ..input
     };
-    let payload = start_payload(&omitted, "local", None, None, None);
+    let payload = start_payload(&omitted, "local", None, None, None, None);
     assert!(
         !payload
             .as_value()
@@ -340,7 +343,7 @@ fn start_acceptance_fingerprints_raw_intent_like_bun() {
             let executor = effective_executor_id(input.executor_id.as_deref());
             let title = requested_start_title(&input)
                 .map_err(|error| CaseError::undeliverable(error.to_string()))?;
-            let payload = start_payload(&input, &executor, title.as_deref(), None, None);
+            let payload = start_payload(&input, &executor, title.as_deref(), None, None, None);
             Ok(json!({ "payload": payload.as_value(), "hash": command_payload_hash(&payload) }))
         },
     );
@@ -443,4 +446,47 @@ fn start_accepts_blank_routing_overrides_and_registers_native_selection() {
     apply_start_routing(&mut entry, &input.routing);
     assert!(entry.entry.api_provider_id.is_none());
     assert!(entry.entry.model_endpoint_id.is_none());
+}
+
+#[test]
+fn browser_chat_script_permissions_bind_the_initial_entry_and_retry_fingerprint() {
+    let (request, permissions) = decode::<StartChatBody>(&json!({
+        "origin": "interactive",
+        "chatId": "1783725900000000",
+        "agentId": "synthetic",
+        "projectPath": "/project",
+        "model": "synthetic-model",
+        "agentSettings": { "ownerId": "synthetic", "schemaVersion": 1, "values": {} },
+        "clientRequestId": "request",
+        "clientMessageId": "message",
+        "command": "synthetic prompt",
+        "chatScriptPermissions": {"mode":"off"}
+    }))
+    .unwrap()
+    .into_browser_parts()
+    .unwrap();
+    let input = ChatStartInput::from(request);
+    let inherited = start_payload(&input, "local", None, None, None, None);
+    let restricted = start_payload(&input, "local", None, None, None, permissions.as_ref());
+    assert_eq!(
+        restricted.as_value()["chatScriptPermissions"],
+        json!({"mode":"off"})
+    );
+    assert_ne!(
+        command_payload_hash(&inherited),
+        command_payload_hash(&restricted)
+    );
+    let mut entry = NewChatRegistryEntry::new(
+        input.chat_id,
+        input.agent_id,
+        input.model,
+        input.project_path,
+        ChatPreambleSelection {
+            revision: 0,
+            ordered_preamble_ids: vec![],
+        },
+    );
+    apply_chat_script_permissions(&mut entry, permissions.as_ref());
+    assert_eq!(entry.entry.chat_script_permissions, ScriptPermissions::OFF);
+    assert_eq!(entry.entry.script_permissions, ScriptPermissions::default());
 }

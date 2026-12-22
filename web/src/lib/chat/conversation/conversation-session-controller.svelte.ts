@@ -64,6 +64,10 @@ import {
 } from './conversation-execution-selection.js';
 import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
+import {
+	pendingScriptPolicyAndSettings,
+	pendingScriptPolicyChanges,
+} from './script-policy-write-barrier.js';
 import { resolveConversationModelSelection } from './conversation-model-selection.js';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
 import {
@@ -82,6 +86,8 @@ interface DirectAdmissionBarrier {
 	settled: Promise<void>;
 	release: () => void;
 }
+
+type ScriptPolicyPreflightOutcome = 'ready' | 'no-op' | 'rejected';
 
 function createDirectAdmissionBarrier(): DirectAdmissionBarrier {
 	let release!: () => void;
@@ -149,7 +155,8 @@ export class ConversationSessionController {
 							loadChatTranscript(this.deps, chatId, { restoreBottom: false }),
 					]);
 				},
-				pendingSettings: (id) => deps.sessions.settingsMutations.pendingFor(id),
+				pendingSettings: (id) =>
+					pendingScriptPolicyAndSettings(id, deps.sessions.settingsMutations.pendingFor(id)),
 				confirmHandoffFork: () => this.#handoffForkConfirmation.ask(),
 			},
 			this.#acceptedInputs,
@@ -463,6 +470,33 @@ export class ConversationSessionController {
 		barrier.release();
 	}
 
+	#scriptPolicyPreflight(
+		chatId: string,
+		draftRevision: number | undefined,
+		agentOwnershipEpoch: string | null,
+	): Promise<ScriptPolicyPreflightOutcome> | null {
+		const pending = pendingScriptPolicyChanges(chatId);
+		if (!pending) return null;
+		const admission = this.#claimDirectAdmission(chatId);
+		if (!admission) return Promise.resolve('no-op');
+		return (async () => {
+			try {
+				if (!(await pending)) return 'rejected';
+				const current = this.deps.sessions.byId[chatId];
+				if (!current || current.agentOwnershipEpoch !== agentOwnershipEpoch) return 'no-op';
+				if (
+					draftRevision !== undefined &&
+					(this.deps.sessions.selectedChatId !== chatId ||
+						this.deps.composerState.draftRevision(chatId) !== draftRevision)
+				)
+					return 'no-op';
+				return 'ready';
+			} finally {
+				this.#releaseDirectAdmission(chatId, admission);
+			}
+		})();
+	}
+
 	#restorePreflightSubmission(
 		chatId: string,
 		text: string,
@@ -597,6 +631,15 @@ export class ConversationSessionController {
 			previousImages,
 			ownsComposer,
 		};
+		const policyPreflight = this.#scriptPolicyPreflight(
+			chatId,
+			ownsComposer ? draft.revision : undefined,
+			selected.agentOwnershipEpoch,
+		);
+		if (policyPreflight) {
+			const outcome = await policyPreflight;
+			if (outcome !== 'ready') return outcome;
+		}
 		const commandAgent = isDraft ? agent : owner;
 		const literalCommand = commandAgent?.executionPolicy === 'literal';
 		const slash =
@@ -792,6 +835,15 @@ export class ConversationSessionController {
 		}
 		if (selected.status !== 'running' || !selected.isProcessing || !text) {
 			return this.submitForChat(chatId);
+		}
+		const policyPreflight = this.#scriptPolicyPreflight(
+			chatId,
+			deps.composerState.draftRevision(chatId),
+			selected.agentOwnershipEpoch,
+		);
+		if (policyPreflight) {
+			const outcome = await policyPreflight;
+			if (outcome !== 'ready') return outcome;
 		}
 		return submitSteerPreferenceRoute(deps, this.#acceptedInputs, {
 			chatId,

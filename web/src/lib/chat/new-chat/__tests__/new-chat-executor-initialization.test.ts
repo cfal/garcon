@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { NewChatFormState } from '../new-chat-form-state.svelte';
+import { NewChatScriptPermissionsState } from '../new-chat-script-permissions-state.svelte';
+import { getExecutorScriptPolicy, getWorkspaceScriptPolicy } from '$lib/api/script-permissions';
 import { localExecutor, remoteExecutor } from '$lib/executors/__tests__/fixtures';
 import type { RemoteSettingsSnapshot } from '$shared/settings';
 import { createExecutorStartupFixture, executorStartupSnapshot } from './executor-startup-fixture';
@@ -7,6 +9,10 @@ import type { NewChatStartupSeed } from '../new-chat-seed';
 
 vi.mock('$lib/api/chats', () => ({ validateStart: vi.fn().mockResolvedValue({ valid: true, isGitRepo: false }) }));
 vi.mock('$lib/api/chat-preambles', () => ({ preambleSelectionPreview: vi.fn() }));
+vi.mock('$lib/api/script-permissions', () => ({
+	getWorkspaceScriptPolicy: vi.fn(() => new Promise(() => {})),
+	getExecutorScriptPolicy: vi.fn(() => new Promise(() => {})),
+}));
 
 describe('new chat executor initialization', () => {
 	const forms: NewChatFormState[] = [];
@@ -20,10 +26,11 @@ describe('new chat executor initialization', () => {
 		vi.restoreAllMocks();
 	});
 
-	function fixture() {
+	function fixture(scriptPermissions?: NewChatScriptPermissionsState) {
 		const deps = createExecutorStartupFixture();
 		const form: NewChatFormState = new NewChatFormState({
 			...deps,
+			scriptPermissions,
 			get selectableAgentIds() {
 				return deps.modelCatalog.forExecutor(form.executorId).getSelectableAgents();
 			},
@@ -31,6 +38,22 @@ describe('new chat executor initialization', () => {
 		forms.push(form);
 		return { ...deps, form };
 	}
+
+	it('does not start policy work for a late settings reply after disposal', async () => {
+		vi.mocked(getWorkspaceScriptPolicy).mockClear();
+		vi.mocked(getExecutorScriptPolicy).mockClear();
+		const permissions = new NewChatScriptPermissionsState();
+		const { form, remoteSettings } = fixture(permissions);
+		const settings = Promise.withResolvers<RemoteSettingsSnapshot>();
+		vi.spyOn(remoteSettings, 'refreshLatest').mockReturnValue(settings.promise);
+		const loading = form.loadSettingsAndModels();
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(1);
+		form.dispose();
+		settings.resolve(executorStartupSnapshot());
+		await loading;
+		expect(getExecutorScriptPolicy).not.toHaveBeenCalled();
+		expect(getWorkspaceScriptPolicy).toHaveBeenCalledTimes(1);
+	});
 
 	it.each([false, true])('restores explicit startup before delayed defaults and catalog discovery (offline: %s)', async offline => {
 		const { form, remoteCatalog, remoteSettings, executors } = fixture();
