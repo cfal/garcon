@@ -323,6 +323,7 @@ impl ClaudeCli {
                 return;
             }
         };
+        self.flush_pending_compaction(session, &turn);
         self.pending_permissions
             .borrow_mut()
             .push(PendingPermission {
@@ -366,6 +367,7 @@ impl ClaudeCli {
                 })
                 .next();
             if let Some(pending) = pending {
+                self.flush_pending_compaction(session, &pending.turn);
                 self.publisher.event(
                     &session.id,
                     &pending.turn,
