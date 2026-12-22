@@ -329,6 +329,12 @@ echo "test result: ok. $passed passed; 0 failed;"
     });
   });
 
+  test('Rust Parity saves a new test build cache when the workspace profiles change', async () => {
+    const { jobs } = await readWorkflow('rust-parity');
+    const cache = jobs['rust-parity'].steps.find(step => step.uses?.startsWith('Swatinem/rust-cache@'));
+    expect(cache.with).toEqual({ key: "${{ hashFiles('Cargo.toml') }}" });
+  });
+
   test('Rust Parity runs workspace tests on the overflow-checked CI profile without differential replay', async () => {
     const parity = await readWorkflow('rust-parity');
     expectParityTestProfiles(parity.jobs);
