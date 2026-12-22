@@ -65,9 +65,10 @@ This document shows which tests protect each [workflow](workflow-engine.md) scen
 | An ordinary sidebar selection focuses an open run or owned chat without swapping | Chromium `workflow-window-placement.test.ts` |
 | Each window keeps one chat or run through restore, merges and tab moves | `layout-schema.test.ts`, `workspace-layout.test.ts` |
 | Reload, browser Back and quick switches on desktop settle on the last selected run or chat | `app-shell-chat-navigation-controller.test.ts`, Chromium `workflow-window-placement.test.ts` |
-| The in-app Back on mobile returns from a run to the same chat and its address | `mobile-run-back.test.ts`, Chromium `workflow-window-placement.test.ts` |
+| On mobile, in-app Back and browser Back and Forward keep the address and visible chat or run in sync without moving desktop tabs | `mobile-run-back.test.ts`, Chromium `workflow-window-placement.test.ts` |
+| Going back and immediately reopening a run on mobile keeps an unsent answer attached to the same pending decision | `mobile-run-cleanup.test.ts`, Chromium `workflow-window-placement.test.ts` |
 | A chat replaced by a run returns with its unsent text | Chromium `workflow-window-placement.test.ts` |
-| A chat replaced by a run returns to its reading position | `WorkspaceRootRunReplacement.test.ts` |
+| Returning to a chat through the sidebar or browser Back restores the visible message, its pixel offset and composer focus on desktop | `WorkspaceRootRunReplacement.test.ts`, Chromium `workflow-window-placement.test.ts` |
 | A replaced run keeps its pane and unsent decision | `workflow-run-displacement.logic.test.ts` |
 
 ## Providers and CI
@@ -76,4 +77,6 @@ This document shows which tests protect each [workflow](workflow-engine.md) scen
 
 ## Limits
 
-Browser Back is tested on desktop only. The return to a reading position is tested in the component tier, which checks the requested row and offset rather than real scrolling. Timers that come due during a live run stay in driver tests, where the clock is controlled. Third-party CLI launchers are out of scope beyond the generic startup failure and retry. Prefer extending the suites above to adding new ones, and import `WORKFLOW_REVIEW_STARTER` in starter tests instead of copying it.
+Mobile navigation tests use Chromium with touch input and a phone-sized viewport. The component tests cover a reopen queued while Back is still in progress. The desktop browser tests use a long text conversation with tool grouping enabled and disabled because that setting also controls whether Garcon retains inactive transcripts. They do not exercise a collapsed tool group as the reading position.
+
+Timers that come due during a live run stay in driver tests, where the clock is controlled. Third-party CLI launchers are out of scope beyond the generic startup failure and retry. Prefer extending the suites above to adding new ones, and import `WORKFLOW_REVIEW_STARTER` in starter tests instead of copying it.

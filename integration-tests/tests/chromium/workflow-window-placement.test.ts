@@ -1,21 +1,27 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
-import type { Locator, Page } from 'playwright';
+import type { BrowserContext, Locator, Page } from 'playwright';
+import type { WorkflowRunDetail } from '../../../contract/workflow-types.js';
 import {
   authenticateChromiumContext,
   withChromiumFixture,
 } from '../../support/chromium-fixture.js';
 import type { IntegrationFixture } from '../../support/integration-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
-import { dismissWorkflowSetup, runSurface } from '../../support/workflow-browser.js';
+import { dismissWorkflowSetup, liveActions, runSurface } from '../../support/workflow-browser.js';
 import {
   launchAgentRun,
   launchInstantRun,
+  launchWorkflow,
+  saveWorkflowSource,
   seedChat,
   sidebarRun,
+  singleFileWorkflowBundle,
+  waitForRunDetail,
 } from '../../support/workflow-runs.js';
 import { canonicalWorkspaceSnapshot } from '../../../web/src/lib/workspace/canonical-layout.js';
 import { serializeWorkspaceLayout } from '../../../web/src/lib/workspace/layout-schema.js';
+import { collectWindowNodes } from '../../../web/src/lib/workspace/window-tree.js';
 import { reduceWorkspaceLayout } from '../../../web/src/lib/workspace/workspace-layout.svelte.js';
 import {
   chatViewSurfaceId,
@@ -260,6 +266,25 @@ async function persistedPrimaries(page: Page): Promise<Record<string, string[]>>
 
 function owningRunTrigger(scope: Locator, runId: string): Locator {
   return scope.locator(`[data-owning-run-trigger][data-owning-run-id="${runId}"]`);
+}
+
+async function sampleReadingPosition(feed: Locator, frames: number) {
+  return feed.evaluate(
+    async (viewport, count) => {
+      const samples: { rowId: string; offset: number }[] = [];
+      for (let frame = 0; frame < count; frame += 1) {
+        await new Promise<void>((resolve) => requestAnimationFrame(() => resolve()));
+        const { top, bottom } = viewport.getBoundingClientRect();
+        const row = [...viewport.querySelectorAll<HTMLElement>('[data-chat-row-id]')]
+          .map((el) => ({ rowId: el.dataset.chatRowId ?? '', rect: el.getBoundingClientRect() }))
+          .filter(({ rect }) => rect.bottom > top && rect.top < bottom)
+          .sort((left, right) => left.rect.top - right.rect.top)[0];
+        samples.push({ rowId: row?.rowId ?? '', offset: row ? row.rect.top - top : 0 });
+      }
+      return samples;
+    },
+    frames,
+  );
 }
 
 for (const swap of [true, false]) {
@@ -583,6 +608,37 @@ test('ordinary sidebar child chat click focuses an open child without swapping w
   );
 }, 180_000);
 
+async function openMobilePage(
+  touchContext: BrowserContext,
+  integration: IntegrationFixture,
+  layout: WorkspaceLayoutSnapshot,
+  chatId: string,
+): Promise<Page> {
+  await authenticateChromiumContext(touchContext, integration);
+  await touchContext.addInitScript(seedLocalSettings, {
+    allowDirectChats: true,
+    swapDraggedOpenChats: true,
+    sidebarHideIdleDelegatedChats: false,
+    collapseDelegatedChatsByDefault: false,
+  });
+  await touchContext.addInitScript(
+    (serialized: string) => {
+      try {
+        if (location.origin !== 'null' && !localStorage.getItem('workspace_layout_v2')) {
+          localStorage.setItem('workspace_layout_v2', serialized);
+        }
+      } catch {}
+    },
+    JSON.stringify(serializeWorkspaceLayout(layout)),
+  );
+  const page = await touchContext.newPage();
+  page.setDefaultTimeout(30_000);
+  page.setDefaultNavigationTimeout(30_000);
+  await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+  await dismissWorkflowSetup(page);
+  return page;
+}
+
 test('mobile Workflow tray and sidebar selections replace on-screen without duplicates or desktop rearrangement', async () => {
   await withChromiumFixture(
     'workflow-mobile-primary-replacement',
@@ -602,29 +658,7 @@ test('mobile Workflow tray and sidebar selections replace on-screen without dupl
       });
       watchBrowserErrors(touchContext);
       try {
-        await authenticateChromiumContext(touchContext, integration);
-        await touchContext.addInitScript(seedLocalSettings, {
-          allowDirectChats: true,
-          swapDraggedOpenChats: true,
-          sidebarHideIdleDelegatedChats: false,
-          collapseDelegatedChatsByDefault: false,
-        });
-        await touchContext.addInitScript(
-          (serialized: string) => {
-            try {
-              if (!localStorage.getItem('workspace_layout_v2')) {
-                localStorage.setItem('workspace_layout_v2', serialized);
-              }
-            } catch {}
-          },
-          JSON.stringify(serializeWorkspaceLayout(desktopLayout)),
-        );
-        const page = await touchContext.newPage();
-        page.setDefaultTimeout(30_000);
-        page.setDefaultNavigationTimeout(30_000);
-
-        await page.goto(`${integration.garcon.baseUrl}/chat/${childChatId}`);
-        await dismissWorkflowSetup(page);
+        const page = await openMobilePage(touchContext, integration, desktopLayout, childChatId);
         await expect(page.locator('.mobile-shell')).toHaveCount(1);
         await expect(chatPanel(childChatId, page)).toHaveCount(1);
         await expect(chatPanel(childChatId, page)).toBeVisible();
@@ -911,3 +945,242 @@ test('rapid run selections and direct chat navigation settle on the latest targe
     },
   );
 }, 180_000);
+
+test('mobile browser history and rapid UI reopen retain an unsent pending decision draft', async () => {
+  await withChromiumFixture(
+    'workflow-mobile-history-draft-reopen',
+    async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }, phase) => {
+      const chatId = await seedChat(integration, 'Synthetic Mobile History Host');
+      const otherChatId = await seedChat(integration, 'Synthetic Mobile History Side');
+      const code = `async def run(wf, inputs):
+    return (await wf.ask("Continue?", name="gate", choices=[{"id": "continue", "fields": {"feedback": "text"}}]))["choice"]
+workflow(name="Synthetic Mobile Decision", run=run)
+`;
+      const source = await saveWorkflowSource(
+        integration.client,
+        singleFileWorkflowBundle(code),
+        'Synthetic Mobile Decision',
+      );
+      const run = await launchWorkflow(integration, source);
+      const pending = await waitForRunDetail(
+        integration,
+        run.runId,
+        (detail) => detail.run.status === 'awaiting-decision' && detail.pending.length === 1,
+      );
+      const operationId = pending.pending[0]!.operationId;
+      const touchContext = await browser.newContext({
+        viewport: { width: 390, height: 844 },
+        isMobile: true,
+        hasTouch: true,
+        serviceWorkers: 'block',
+      });
+      watchBrowserErrors(touchContext);
+      try {
+        const layout = twoChatLayout(chatId, otherChatId, true);
+        const page = await openMobilePage(touchContext, integration, layout, chatId);
+        const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
+        const runView = runSurface(page, workflowRunSurface(run.runId).id);
+        const actions = liveActions(runView, operationId);
+        const feedbackInput = actions.locator('[data-workflow-launch-input="feedback"]');
+        const draftText = 'Synthetic unsent decision draft retained on mobile';
+        const openDrawerRun = async () => {
+          await page.getByRole('button', { name: 'Menu', exact: true }).tap();
+          await drawer.locator(`[data-sidebar-workflow-run="${run.runId}"]`).tap();
+          await expect(drawer).toHaveCount(0);
+        };
+        const expectedWindows = collectWindowNodes(layout.desktopRoot).map((win) => ({
+          id: win.id,
+          active: win.tabs.activeId,
+        }));
+        const expectDesktopPreserved = async () => {
+          await expect(page.locator('[data-workspace-window-id]')).toHaveCount(2);
+          await expect
+            .poll(() =>
+              page
+                .locator('[data-workspace-window-id]')
+                .evaluateAll((sections) =>
+                  sections.map((section) => ({
+                    id: section.getAttribute('data-workspace-window-id') ?? '',
+                    active: section.getAttribute('data-workspace-window-active-surface') ?? '',
+                  })),
+                ),
+            )
+            .toEqual(expectedWindows);
+        };
+        const expectSoleChat = async () => {
+          await expect(chatPanel(chatId, page)).toHaveCount(1);
+          await expect(chatPanel(chatId, page)).toBeVisible();
+          await expect(page.locator('[data-conversation-panel]:visible')).toHaveCount(1);
+          await expect(page.locator('[data-workflow-run-surface]')).toHaveCount(0);
+          await expectChatRoute(page, chatId);
+          await expectDesktopPreserved();
+        };
+        const expectDraftRetained = async () => {
+          await expect(runView).toHaveCount(1);
+          await expect(runView).toBeVisible();
+          await expect(page.locator('[data-workflow-run-surface]')).toHaveCount(1);
+          await expect(page.locator('[data-conversation-panel]')).toHaveCount(0);
+          await expect(actions.getByRole('radio', { name: 'continue', exact: true })).toBeChecked();
+          await expect(feedbackInput).toHaveValue(draftText);
+          await expectRunRoute(page, run.runId);
+          await expectDesktopPreserved();
+        };
+
+        phase('browser Back and Forward move between chat and run without losing the draft');
+        await expectSoleChat();
+        await openDrawerRun();
+        await expect(actions.getByRole('heading', { name: 'Continue?', exact: true })).toBeVisible();
+        await actions.getByRole('radio', { name: 'continue', exact: true }).check();
+        await feedbackInput.fill(draftText);
+        await expectDraftRetained();
+        await page.goBack();
+        await expectSoleChat();
+        await page.goForward();
+        await expectDraftRetained();
+
+        phase('rapid in-app Back and browser Back with immediate UI reopen keep the draft unsent');
+        await page.getByRole('button', { name: 'Back', exact: true }).tap();
+        await openDrawerRun();
+        await expectDraftRetained();
+        await page.goBack({ waitUntil: 'commit' });
+        await openDrawerRun();
+        await expectDraftRetained();
+        const detail = await integration.client.get<WorkflowRunDetail>(
+          `/api/v1/workflows/runs/detail?runId=${encodeURIComponent(run.runId)}`,
+        );
+        expect(detail.run.status).toBe('awaiting-decision');
+        expect(detail.pending.map((entry) => entry.operationId)).toEqual([operationId]);
+
+        phase('in-app Back after final reopen returns to the original chat');
+        await page.getByRole('button', { name: 'Back', exact: true }).tap();
+        await expectSoleChat();
+
+        await page.evaluate(() => window.dispatchEvent(new Event('pagehide')));
+        const persistedRoot = await page.evaluate(() => {
+          const raw = localStorage.getItem('workspace_layout_v2');
+          return raw ? (JSON.parse(raw) as { root?: unknown }).root : null;
+        });
+        expect(persistedRoot).toEqual(serializeWorkspaceLayout(layout).root);
+      } finally {
+        await touchContext.close();
+      }
+      assertNoBrowserErrors();
+    },
+  );
+}, 180_000);
+
+for (const combineToolUseMessages of [true, false]) {
+  test(`desktop chat replaced by a run restores reading position and draft (combine ${combineToolUseMessages})`, async () => {
+    await withChromiumFixture(
+      `workflow-run-restore-reading-${combineToolUseMessages}`,
+      async ({ page, integration, assertNoBrowserErrors }) => {
+        const chatId = integration.newChatId();
+        const prompt = (turn: number) =>
+          Array.from({ length: 60 }, (_, line) =>
+            `Synthetic scroll turn ${turn} paragraph ${line} content.`).join('\n\n');
+        const first = await integration.client.startDirectChat({
+          chatId, content: prompt(0), projectPath: integration.executionDirs.project,
+          agent: integration.directAgents.openAi,
+        });
+        await integration.client.waitForTurnTerminal(chatId, first.turnId);
+        for (const turn of [1, 2]) {
+          const next = await integration.client.runDirectChat({
+            chatId, content: prompt(turn), agent: integration.directAgents.openAi,
+          });
+          await integration.client.waitForTurnTerminal(chatId, next.turnId);
+        }
+        const otherChatId = await seedChat(integration, `Synthetic Side Chat ${combineToolUseMessages}`);
+        const run = await launchInstantRun(integration, `Synthetic Reading Run ${combineToolUseMessages}`);
+        const runSurfaceId = workflowRunSurface(run.runId).id;
+        const sidebar = await openSeededDesktop(
+          page, integration, twoChatLayout(chatId, otherChatId),
+          { swapDraggedOpenChats: true, sidebarHideIdleDelegatedChats: false, combineToolUseMessages },
+          chatId,
+        );
+        const feed = panelInWindow(page, MAIN, chatId).locator('[data-chat-scroll-viewport]');
+        await expect(feed).toHaveAttribute('data-chat-pinned-to-bottom', 'true');
+        const draftBox = page.locator(
+          `[data-conversation-composer-host="${chatViewSurfaceId(MAIN)}"] textarea`,
+        );
+        const draftText = `Unsent draft across run replacement ${combineToolUseMessages}`;
+        await draftBox.fill(draftText);
+        await expect(draftBox).toHaveValue(draftText);
+        await expect(draftBox).toBeFocused();
+
+        await expect(feed).toHaveAttribute('aria-busy', 'false');
+        await expect
+          .poll(() =>
+            feed.evaluate(
+              (el) =>
+                el.scrollHeight - el.clientHeight > 1000 &&
+                Math.abs(el.scrollHeight - el.clientHeight - el.scrollTop) <= 1,
+            ),
+          )
+          .toBe(true);
+        await feed.hover();
+        const wheelDistance = await feed.evaluate(
+          (el) => (el.scrollHeight - el.clientHeight) * 0.5,
+        );
+        await page.mouse.wheel(0, -wheelDistance);
+        await expect(feed).toHaveAttribute('data-chat-pinned-to-bottom', 'false');
+        await expect
+          .poll(() =>
+            feed.evaluate(async (el) => {
+              const before = el.scrollTop;
+              await new Promise<void>((resolve) =>
+                requestAnimationFrame(() => requestAnimationFrame(() => resolve())),
+              );
+              return Math.abs(el.scrollTop - before);
+            }),
+          )
+          .toBe(0);
+        const metrics = await feed.evaluate((el) => ({
+          scrollTop: el.scrollTop, fromEnd: el.scrollHeight - el.clientHeight - el.scrollTop,
+        }));
+        expect(metrics.scrollTop).toBeGreaterThan(500);
+        expect(metrics.fromEnd).toBeGreaterThan(500);
+        const [anchor] = await sampleReadingPosition(feed, 1);
+        if (!anchor?.rowId) throw new Error('Expected a visible transcript row before replacing the chat');
+        expect(Math.abs(anchor.offset)).toBeGreaterThan(20);
+
+        const expectReturned = async () => {
+          await expect(panelInWindow(page, MAIN, chatId)).toBeVisible();
+          await expect(runSurface(page, runSurfaceId)).not.toBeVisible();
+          await expectChatRoute(page, chatId);
+          await expect(feed).toHaveAttribute('data-chat-pinned-to-bottom', 'false');
+          await expect(draftBox).toHaveValue(draftText);
+          await expect(draftBox).toBeFocused();
+          await expect
+            .poll(
+              async () =>
+                (await sampleReadingPosition(feed, 6)).every(
+                  (sample) =>
+                    sample.rowId === anchor.rowId &&
+                    Math.abs(sample.offset - anchor.offset) <= 2,
+                ),
+              {
+                timeout: 15_000,
+                message: `top visible row should stay ${anchor.rowId} within 2px of ${anchor.offset}px across 6 frames`,
+              },
+            )
+            .toBe(true);
+        };
+        const runButton = sidebar.locator(`[data-sidebar-workflow-run="${run.runId}"]`);
+        const openRun = async () => {
+          await runButton.click();
+          await expectRunRoute(page, run.runId);
+          await expect(runSurface(page, runSurfaceId)).toBeVisible();
+          await expect(chatPanel(chatId, page)).toHaveCount(0);
+        };
+        await openRun();
+        await sidebar.locator(`[data-sidebar-virtual-row="${chatId}"] [data-slot="chat-summary-header"]`).click();
+        await expectReturned();
+
+        await openRun();
+        await page.goBack();
+        await expectReturned();
+        assertNoBrowserErrors();
+      },
+    );
+  }, 180_000);
+}
