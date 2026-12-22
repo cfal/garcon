@@ -32,10 +32,10 @@ import {
 import { reduceWorkspaceLayout } from './workspace-layout.svelte.js';
 import {
 	StaleConversationPlacement,
-	type ConversationPlacementSource,
-	isConversationSourcePresented,
+	type ConversationPlacementRequest,
+	conversationPlacementGuard,
+	resolveDisplacedWindowChat,
 } from './workspace-conversation-slot.js';
-import { isDesktopWindowPresented } from './visible-presentations.js';
 
 export interface WorkspaceChatPlacement {
 	surfaceId: ChatViewSurfaceId;
@@ -70,20 +70,19 @@ export function resolveWorkspaceChatSwap(
 	displacedChatId: string;
 } | null {
 	const source = findWorkspaceChatPlacement(snapshot, chatId);
-	if (!source || source.windowId === windowId || !isDesktopWindowPresented(snapshot, windowId))
-		return null;
-	const destinationWindow = windowNodeById(snapshot.desktopRoot, windowId);
-	const surfaceId = chatViewSurfaceId(windowId);
-	const surface = snapshot.surfaces[surfaceId];
-	if (destinationWindow?.tabs.activeId !== surfaceId || surface?.type !== 'chat' || !surface.chatId)
-		return null;
-	return { source, destination: { surfaceId, windowId }, displacedChatId: surface.chatId };
+	if (!source || source.windowId === windowId) return null;
+	const displaced = resolveDisplacedWindowChat(snapshot, windowId);
+	if (!displaced) return null;
+	return {
+		source,
+		destination: { surfaceId: displaced.surfaceId, windowId: displaced.windowId },
+		displacedChatId: displaced.displacedChatId,
+	};
 }
 
-export interface DelegatePlacement extends ConversationPlacementSource {
+export interface DelegatePlacement extends ConversationPlacementRequest {
 	targetChatId: string;
 	swap: boolean;
-	isCurrent(): boolean;
 }
 
 interface WorkspaceChatPlacementServiceDeps {
@@ -193,15 +192,7 @@ export class WorkspaceChatPlacementService {
 
 	async openDelegate(request: DelegatePlacement): Promise<ChatViewSurfaceId | null> {
 		const { targetChatId, sourceChatId, windowId, mobile, swap } = request;
-		const validate = (latest: WorkspaceLayoutSnapshot) => {
-			if (
-				this.deps.isMobile() !== mobile ||
-				!isConversationSourcePresented(latest, request) ||
-				!request.isCurrent()
-			) {
-				throw new StaleConversationPlacement();
-			}
-		};
+		const validate = conversationPlacementGuard(() => this.deps.isMobile(), request);
 		try {
 			if (mobile) {
 				return await this.#show(

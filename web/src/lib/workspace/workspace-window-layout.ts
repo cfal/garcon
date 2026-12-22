@@ -19,7 +19,7 @@ import {
 	windowNodeById,
 } from './window-tree.js';
 import { activateTab, tabsWithOrder } from './workspace-window-tabs.js';
-import { findWindowConversation } from './workspace-conversation-slot.js';
+import { findConversationInTabs } from './workspace-conversation-slot.js';
 
 export function singleTabWindow(
 	windowId: WorkspaceWindowId,
@@ -71,18 +71,18 @@ export function mergeWindow(
 	const source = windowNodeById(snapshot.desktopRoot, sourceWindowId);
 	const destination = windowNodeById(snapshot.desktopRoot, destinationWindowId);
 	if (!source || !destination) throw new Error('Cannot merge missing workspace windows');
-	const sourceChatId = chatViewSurfaceId(sourceWindowId);
 	const destinationChatId = chatViewSurfaceId(destinationWindowId);
-	const sourceChat = snapshot.surfaces[sourceChatId];
-	const sourceChatInView = sourceChat?.type === 'chat' ? sourceChat : null;
-	const destinationConversation = findWindowConversation(snapshot, destinationWindowId);
-	const transferChat = destinationConversation ? null : sourceChatInView;
-	const sourceRunId = source.tabs.order.find((id) => isWorkflowRunSurface(snapshot.surfaces[id]));
-	const droppedRunId = sourceRunId !== undefined && destinationConversation ? sourceRunId : null;
+	const sourceConversation = findConversationInTabs(snapshot, source.tabs.order);
+	const destinationConversation = findConversationInTabs(snapshot, destination.tabs.order);
+	const sourceConversationId = sourceConversation?.id ?? null;
+	const transferChat =
+		!destinationConversation && sourceConversation?.type === 'chat' ? sourceConversation : null;
+	const droppedConversationId =
+		destinationConversation && sourceConversation ? sourceConversation.id : null;
 	const movedIds = source.tabs.order.flatMap((id) => {
-		if (id === droppedRunId) return [];
-		if (id !== sourceChatId) return [id];
-		return transferChat ? [destinationChatId] : [];
+		if (id === droppedConversationId) return [];
+		if (id === sourceConversationId && transferChat) return [destinationChatId];
+		return [id];
 	});
 	const root = removeWindowAndCollapse(snapshot.desktopRoot, sourceWindowId)!;
 	const merged = mapWindows(root, (window) =>
@@ -90,10 +90,8 @@ export function mergeWindow(
 			? { ...window, tabs: tabsWithOrder(window.tabs, [...window.tabs.order, ...movedIds]) }
 			: window,
 	);
-	const next = replaceWindowTree(snapshot, merged, [
-		...(sourceChatInView ? [sourceChatId] : []),
-		...(droppedRunId ? [droppedRunId] : []),
-	]);
+	const removedSurfaceId = droppedConversationId ?? transferChat?.id ?? null;
+	const next = replaceWindowTree(snapshot, merged, removedSurfaceId ? [removedSurfaceId] : []);
 	if (!transferChat) return next;
 	return {
 		...next,

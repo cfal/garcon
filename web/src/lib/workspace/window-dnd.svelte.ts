@@ -61,9 +61,9 @@ export function resolveWorkspaceWindowCenterDropResult(
 			payload.sourceWindowId !== destinationWindowId &&
 			isConversationSurface(snapshot.surfaces[payload.surfaceId]));
 	if (!incomingConversation) return 'add-tab';
-	const slot = findWindowConversation(snapshot, destinationWindowId);
-	if (!slot) return 'add-tab';
-	return slot.surface.type === 'workflow-run' ? 'replace-run' : 'replace-chat';
+	const conversation = findWindowConversation(snapshot, destinationWindowId);
+	if (!conversation) return 'add-tab';
+	return conversation.type === 'workflow-run' ? 'replace-run' : 'replace-chat';
 }
 
 export class WorkspaceWindowDndController {

@@ -131,8 +131,11 @@ function registerSurface(
 	if (!windowNodeById(next.desktopRoot, mutation.windowId)) {
 		throw new Error(`Workspace window does not exist: ${mutation.windowId}`);
 	}
-	if (isWorkflowRunSurface(mutation.surface) && findWindowConversation(next, mutation.windowId)) {
-		return substituteWindowConversation(next, mutation.windowId, mutation.surface);
+	if (isWorkflowRunSurface(mutation.surface)) {
+		const outgoing = findWindowConversation(next, mutation.windowId);
+		if (outgoing) {
+			return substituteWindowConversation(next, mutation.windowId, outgoing.id, mutation.surface);
+		}
 	}
 	return {
 		...next,
@@ -190,7 +193,6 @@ function setWindowChat(
 	windowId: WorkspaceWindowId,
 	chatId: string | null,
 	index = 0,
-	activate = true,
 ): WorkspaceLayoutSnapshot {
 	const workspaceWindow = windowNodeById(snapshot.desktopRoot, windowId);
 	if (!workspaceWindow) throw new Error(`Workspace window does not exist: ${windowId}`);
@@ -204,10 +206,10 @@ function setWindowChat(
 	);
 	if (otherChat) throw new Error(`Workspace window already contains a Chat view: ${windowId}`);
 	const descriptor: ChatViewSurfaceDescriptor = { id: surfaceId, type: 'chat', chatId };
-	const slot = findWindowConversation(snapshot, windowId);
+	const outgoing = findWindowConversation(snapshot, windowId);
 	const next =
-		slot && slot.surface.id !== surfaceId
-			? substituteWindowConversation(snapshot, windowId, descriptor)
+		outgoing && outgoing.id !== surfaceId
+			? substituteWindowConversation(snapshot, windowId, outgoing.id, descriptor)
 			: { ...snapshot, surfaces: { ...snapshot.surfaces, [surfaceId]: descriptor } };
 	return {
 		...next,
@@ -216,7 +218,7 @@ function setWindowChat(
 			const tabs = candidate.tabs.order.includes(surfaceId)
 				? candidate.tabs
 				: insertTab(candidate.tabs, surfaceId, index);
-			return { ...candidate, tabs: activate ? activateTab(tabs, surfaceId) : tabs };
+			return { ...candidate, tabs: activateTab(tabs, surfaceId) };
 		}),
 	};
 }
@@ -425,12 +427,17 @@ function moveTab(
 	}
 	const fullscreenWindowId = fullscreenAfterActivation(next, mutation.destinationWindowId);
 	if (isWorkflowRunSurface(surface)) {
-		const slot = findWindowConversation(next, mutation.destinationWindowId);
-		if (slot) {
+		const outgoing = findWindowConversation(next, mutation.destinationWindowId);
+		if (outgoing) {
 			if (!activate) {
 				return applyMutation(next, { type: 'remove-surface', surfaceId: mutation.surfaceId });
 			}
-			const substituted = substituteWindowConversation(next, mutation.destinationWindowId, surface);
+			const substituted = substituteWindowConversation(
+				next,
+				mutation.destinationWindowId,
+				outgoing.id,
+				surface,
+			);
 			return {
 				...substituted,
 				fullscreenWindowId,

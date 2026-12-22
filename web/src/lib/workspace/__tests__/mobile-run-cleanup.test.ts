@@ -271,6 +271,39 @@ describe('mobile workflow run session cleanup', () => {
 		expect(layout.snapshot.desktopRoot).toEqual(desktopBefore);
 	});
 
+	it('reopens a mobile-only run queued behind Back and still returns to chat on Back', async () => {
+		const { layout, presentation, runPlacement, workflows } = createMobileHarness();
+		const desktopBefore = layout.snapshot.desktopRoot;
+
+		await runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_A.id);
+		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id]);
+		const first = workflows.run('run-a')!;
+		await first.refresh();
+		const decision = { choice: 'changes_requested', fields: { feedback: 'Synthetic' } };
+		first.saveDecisionDraft('op-review-1', decision);
+
+		const backing = presentation.mobileBack();
+		const reopening = runPlacement.openWorkflowSurface(RUN_A, 'window-main');
+		await Promise.all([backing, reopening]);
+
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(RUN_A.id);
+		expect(layout.surface(RUN_A.id)).toEqual(RUN_A);
+		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([RUN_A.id]);
+		expect(layout.snapshot.desktopRoot).toEqual(desktopBefore);
+		const reopened = workflows.run('run-a')!;
+		expect(reopened).not.toBe(first);
+		expect(reopened.decisionDraft('op-review-1')).toEqual(decision);
+
+		await presentation.mobileBack();
+		await tick();
+
+		expect(layout.snapshot.mobileActiveSurfaceId).toBe(CANONICAL_CHAT_SURFACE_ID);
+		expect(layout.snapshot.mobileOnlySurfaceIds).toEqual([]);
+		expect(layout.surface(RUN_A.id)).toBeNull();
+		expect(layout.snapshot.desktopRoot).toEqual(desktopBefore);
+	});
+
 	it('prunes a mobile-only run immediately when switching to a chat with an empty return stack', async () => {
 		const { layout, presentation, openOwningRunMobile, workflows, showChatOnMobile } =
 			createMobileHarness();

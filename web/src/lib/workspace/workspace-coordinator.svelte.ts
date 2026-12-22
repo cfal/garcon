@@ -56,7 +56,7 @@ import {
 	type CloseLease,
 	type SurfaceCloseGuardRequest,
 } from './workspace-surface-lifecycle.js';
-import { finalRunSlotWindow, planConversationClose } from './workspace-conversation-close.js';
+import { planConversationClose } from './workspace-conversation-close.js';
 import {
 	type DelegatePlacement,
 	WorkspaceChatPlacementService,
@@ -388,9 +388,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	}
 
 	isSurfaceCloseBlocked(surfaceId: string): boolean {
-		const slotWindowId = finalRunSlotWindow(this.layout.snapshot, surfaceId);
-		if (slotWindowId === null) return this.#windowDestruction.isSurfaceBlocked(surfaceId);
-		return this.#reservedSurfaceIds.has(surfaceId) || this.#reservedWindowIds.has(slotWindowId);
+		return this.#windowDestruction.isSurfaceBlocked(surfaceId);
 	}
 
 	isWindowCloseBlocked(windowId: WorkspaceWindowId): boolean {

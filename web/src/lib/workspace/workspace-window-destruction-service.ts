@@ -21,6 +21,7 @@ import {
 	type WorkspaceWindowId,
 } from './surface-types.js';
 import { collectWindowNodes, windowIdOfSurface, windowNodeById } from './window-tree.js';
+import { finalRunSlotWindow } from './workspace-conversation-close.js';
 import type { WorkspaceMutationPlan } from './workspace-transition-arbiter.js';
 
 type CloseTarget =
@@ -57,8 +58,15 @@ export class WorkspaceWindowDestructionService {
 	constructor(private readonly deps: WorkspaceWindowDestructionServiceDeps) {}
 
 	isSurfaceBlocked(surfaceId: string): boolean {
-		if (this.#isSurfaceUnavailable(surfaceId)) return true;
 		const snapshot = this.deps.layout.snapshot;
+		const slotWindowId = finalRunSlotWindow(snapshot, surfaceId);
+		if (slotWindowId !== null) {
+			return (
+				this.deps.surfaceReservations.has(surfaceId) ||
+				this.deps.windowReservations.has(slotWindowId)
+			);
+		}
+		if (this.#isSurfaceUnavailable(surfaceId)) return true;
 		if (
 			isConversationSurface(snapshot.surfaces[surfaceId]) &&
 			workspaceConversationCount(snapshot) <= 1
