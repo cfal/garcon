@@ -1,78 +1,23 @@
-use std::{cell::RefCell, future::Future, path::Path, rc::Rc};
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_contract::workflows::workflow_json_digest;
-use garcon_js::clock::ManualClock;
 use garcon_stores::workflows::{
-    WorkflowJournal, WorkflowJournalOptions,
     errors::WorkflowStoreErrorKind,
     limits::MAX_NAME_BYTES,
     records::{
         ArchiveRequest, JournalCommit, PublishRequest, Receipt, RunFilter, RunSource, RunStatus,
         RunSummary, SidebarSnapshot, StartRunRequest, StopRequest,
     },
-    store::WorkflowStoreOptions,
 };
 use serde_json::json;
-use tokio::{runtime::Runtime, task::LocalSet};
 use tokio_util::sync::CancellationToken;
 
-use super::{RUN, agent, bundle, snapshot};
+use super::{Harness, RUN, agent, bundle, snapshot};
 
 const START_MS: i64 = 1_735_776_000_000;
 
-struct RenameHarness {
-    journal: WorkflowJournal,
-    clock: Rc<ManualClock>,
-    local: LocalSet,
-    runtime: Runtime,
-}
-
-impl RenameHarness {
-    fn open(workspace: &Path) -> Self {
-        Self::open_at(workspace, START_MS)
-    }
-
-    fn open_at(workspace: &Path, now_ms: i64) -> Self {
-        Self::with_clock(workspace, Rc::new(ManualClock::new(now_ms)))
-    }
-
-    fn with_clock(workspace: &Path, clock: Rc<ManualClock>) -> Self {
-        let runtime = tokio::runtime::Builder::new_current_thread()
-            .enable_time()
-            .build()
-            .unwrap();
-        let local = LocalSet::new();
-        let (journal, _opened) = local
-            .block_on(
-                &runtime,
-                WorkflowJournal::open(
-                    workspace,
-                    WorkflowJournalOptions {
-                        clock: clock.clone(),
-                        retain_executor_references: None,
-                        retain_provider_references: None,
-                        store: WorkflowStoreOptions::default(),
-                    },
-                ),
-            )
-            .unwrap();
-        Self {
-            journal,
-            clock,
-            local,
-            runtime,
-        }
-    }
-
-    fn block<F: Future>(&self, future: F) -> F::Output {
-        self.local.block_on(&self.runtime, future)
-    }
-
-    fn close(self) {
-        self.block(self.journal.close());
-    }
-
-    fn start(&self, run_id: &str) {
+impl Harness {
+    fn start_draft(&self, run_id: &str) {
         self.start_from(
             run_id,
             RunSource::Draft {
@@ -119,8 +64,8 @@ fn rename_receipt(run_id: &str, operation_id: &str, name: &str) -> Receipt {
 #[test]
 fn rename_updates_read_surfaces_atomically_and_preserves_journal_snapshot_and_activity() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
-    harness.start(RUN);
+    let harness = Harness::open(workspace.path());
+    harness.start_draft(RUN);
     harness
         .block(harness.journal.commit(
             RUN.into(),
@@ -236,8 +181,8 @@ fn rename_updates_read_surfaces_atomically_and_preserves_journal_snapshot_and_ac
 #[test]
 fn rename_persists_across_reopen_and_stale_retries_never_overwrite_newer_titles() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
-    harness.start(RUN);
+    let harness = Harness::open(workspace.path());
+    harness.start_draft(RUN);
     let original_updated_at = harness
         .block(harness.journal.run_summary(RUN.into()))
         .unwrap()
@@ -289,7 +234,7 @@ fn rename_persists_across_reopen_and_stale_retries_never_overwrite_newer_titles(
     assert!(harness.journal.is_available());
     harness.close();
 
-    let reopened = RenameHarness::open_at(workspace.path(), START_MS + 3_600_000);
+    let reopened = Harness::open_at(workspace.path(), START_MS + 3_600_000);
     let reopened_summary = reopened
         .block(reopened.journal.run_summary(RUN.into()))
         .unwrap();
@@ -318,8 +263,8 @@ fn rename_persists_across_reopen_and_stale_retries_never_overwrite_newer_titles(
 #[test]
 fn rename_validates_trimmed_nonempty_and_512_byte_bound_without_partial_commits() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
-    harness.start(RUN);
+    let harness = Harness::open(workspace.path());
+    harness.start_draft(RUN);
     let before = harness
         .block(harness.journal.run_summary(RUN.into()))
         .unwrap();
@@ -379,8 +324,8 @@ fn rename_validates_trimmed_nonempty_and_512_byte_bound_without_partial_commits(
 #[test]
 fn rename_rejects_missing_and_deleted_runs() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
-    harness.start(RUN);
+    let harness = Harness::open(workspace.path());
+    harness.start_draft(RUN);
 
     assert_eq!(
         harness.rename_err(
@@ -391,7 +336,7 @@ fn rename_rejects_missing_and_deleted_runs() {
         WorkflowStoreErrorKind::NotFound
     );
 
-    harness.start("run-delete");
+    harness.start_draft("run-delete");
     harness
         .block(harness.journal.stop(StopRequest {
             receipt: super::receipt("stop-run-delete"),
@@ -435,7 +380,7 @@ fn rename_rejects_missing_and_deleted_runs() {
 #[test]
 fn rename_allows_archived_and_running_published_runs_without_changing_definitions() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
+    let harness = Harness::open(workspace.path());
     harness
         .block(harness.journal.publish(PublishRequest {
             receipt: super::receipt("publish-review"),
@@ -524,10 +469,10 @@ fn rename_allows_archived_and_running_published_runs_without_changing_definition
 #[test]
 fn rename_on_warm_sidebar_preserves_row_order_and_other_runs() {
     let workspace = tempfile::tempdir().unwrap();
-    let harness = RenameHarness::open(workspace.path());
-    harness.start("run-a");
+    let harness = Harness::open(workspace.path());
+    harness.start_draft("run-a");
     harness.clock.advance(1_000);
-    harness.start("run-b");
+    harness.start_draft("run-b");
 
     let before = harness.sidebar();
     assert_eq!(before.runs.len(), 2);

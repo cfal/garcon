@@ -52,6 +52,7 @@ mod workspace;
 struct Harness {
     journal: WorkflowJournal,
     opened: OpenedJournal,
+    clock: Rc<ManualClock>,
     local: LocalSet,
     runtime: Runtime,
 }
@@ -61,22 +62,41 @@ impl Harness {
         Self::try_open(workspace, WorkflowStoreOptions::default(), None).unwrap()
     }
 
+    fn open_at(workspace: &Path, now_ms: i64) -> Self {
+        Self::try_open_at(workspace, WorkflowStoreOptions::default(), None, now_ms).unwrap()
+    }
+
     fn try_open(
         workspace: &Path,
         store: WorkflowStoreOptions,
         retain_executor_references: Option<RetainReferences>,
+    ) -> WorkflowResult<Self> {
+        Self::try_open_at(
+            workspace,
+            store,
+            retain_executor_references,
+            1_735_776_000_000,
+        )
+    }
+
+    fn try_open_at(
+        workspace: &Path,
+        store: WorkflowStoreOptions,
+        retain_executor_references: Option<RetainReferences>,
+        now_ms: i64,
     ) -> WorkflowResult<Self> {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_time()
             .build()
             .unwrap();
         let local = LocalSet::new();
+        let clock = Rc::new(ManualClock::new(now_ms));
         let (journal, opened) = local.block_on(
             &runtime,
             WorkflowJournal::open(
                 workspace,
                 WorkflowJournalOptions {
-                    clock: Rc::new(ManualClock::new(1_735_776_000_000)),
+                    clock: clock.clone(),
                     retain_executor_references,
                     retain_provider_references: None,
                     store,
@@ -86,6 +106,7 @@ impl Harness {
         Ok(Self {
             journal,
             opened,
+            clock,
             local,
             runtime,
         })

@@ -1,7 +1,7 @@
 use std::collections::{BTreeMap, HashSet};
 use std::fmt;
 
-use serde::{Deserialize, Deserializer, Serialize, de::Error};
+use serde::{Deserialize, Deserializer, Serialize, Serializer, de::Error};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 
@@ -1114,45 +1114,32 @@ fn unique_chat_ids(ids: &[ChatId]) -> Result<HashSet<&ChatId>, &'static str> {
     Ok(seen)
 }
 
-#[derive(Debug, Clone, PartialEq, Deserialize)]
-#[serde(try_from = "WorkflowDeleteRunRequestWire")]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkflowDeleteRunRequest {
     pub request_id: String,
     pub run_id: String,
+    #[serde(
+        serialize_with = "serialize_unique_chat_ids",
+        deserialize_with = "deserialize_unique_chat_ids"
+    )]
     pub expected_child_chat_ids: Vec<ChatId>,
 }
 
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct WorkflowDeleteRunRequestWire {
-    request_id: String,
-    run_id: String,
-    expected_child_chat_ids: Vec<ChatId>,
+fn serialize_unique_chat_ids<S: Serializer>(
+    ids: &[ChatId],
+    serializer: S,
+) -> Result<S::Ok, S::Error> {
+    unique_chat_ids(ids).map_err(serde::ser::Error::custom)?;
+    ids.serialize(serializer)
 }
 
-impl TryFrom<WorkflowDeleteRunRequestWire> for WorkflowDeleteRunRequest {
-    type Error = &'static str;
-
-    fn try_from(wire: WorkflowDeleteRunRequestWire) -> Result<Self, Self::Error> {
-        unique_chat_ids(&wire.expected_child_chat_ids)?;
-        Ok(Self {
-            request_id: wire.request_id,
-            run_id: wire.run_id,
-            expected_child_chat_ids: wire.expected_child_chat_ids,
-        })
-    }
-}
-
-impl Serialize for WorkflowDeleteRunRequest {
-    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-        use serde::ser::SerializeStruct;
-        unique_chat_ids(&self.expected_child_chat_ids).map_err(serde::ser::Error::custom)?;
-        let mut wire = serializer.serialize_struct("WorkflowDeleteRunRequest", 3)?;
-        wire.serialize_field("requestId", &self.request_id)?;
-        wire.serialize_field("runId", &self.run_id)?;
-        wire.serialize_field("expectedChildChatIds", &self.expected_child_chat_ids)?;
-        wire.end()
-    }
+fn deserialize_unique_chat_ids<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Vec<ChatId>, D::Error> {
+    let ids = Vec::<ChatId>::deserialize(deserializer)?;
+    unique_chat_ids(&ids).map_err(D::Error::custom)?;
+    Ok(ids)
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
