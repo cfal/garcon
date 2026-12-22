@@ -62,6 +62,7 @@
 	import { ProjectResolutionStore } from '$lib/workspace/project-resolution-store.svelte.js';
 	import type { ProjectTarget } from '$shared/project-resolution';
 	import type { RecallPrompt } from '$lib/chat/composer/prompt-recall';
+	import type { PermissionMode, ThinkingMode } from '$lib/types/chat';
 	import type { InputFormatByModel } from '$shared/input-format';
 	import type { ComposerInputMode } from '$lib/chat/composer/markdown-input.js';
 	import {
@@ -114,6 +115,8 @@
 		onAbort?: () => void;
 		onCommit?: () => void;
 		onChooseProjectFolder?: (chatId: string) => void;
+		onPermissionModeChange?: (mode: PermissionMode) => void;
+		onThinkingModeChange?: (mode: ThinkingMode) => void;
 		onAvailabilityNoticeChange?: (notice: ComposerAvailabilityNoticePresentation | null) => void;
 	}
 
@@ -162,6 +165,8 @@
 		onAbort = () => {},
 		onCommit = () => {},
 		onChooseProjectFolder,
+		onPermissionModeChange = () => {},
+		onThinkingModeChange = () => {},
 		onAvailabilityNoticeChange,
 	}: Props = $props();
 
@@ -585,6 +590,8 @@
 	{directAdmissionPending}
 	{requiresQueuedSubmission}
 	{onChooseProjectFolder}
+	{onPermissionModeChange}
+	{onThinkingModeChange}
 	onAvailabilityNoticeChange={(notice) => {
 		composerNotice = notice;
 		onAvailabilityNoticeChange?.(notice);

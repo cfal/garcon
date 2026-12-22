@@ -122,6 +122,7 @@ vi.mock('$lib/components/chat/transcript/ConversationFeed.svelte', async () => (
 }));
 
 import ConversationPanel from '../ConversationPanel.svelte';
+import { feedActionCapture } from './ConversationPanelFeedStub.svelte';
 
 function chat(): ChatSessionRecord {
 	return {
@@ -321,6 +322,7 @@ describe('ConversationPanel', () => {
 		runtime.queue = null;
 		runtime.summary = null;
 		runtime.questionPanel = null;
+		feedActionCapture.current = null;
 		asyncQuestions.prune(new Set());
 		executors.applySnapshot([localExecutor]);
 		vi.clearAllMocks();
@@ -703,6 +705,66 @@ describe('ConversationPanel', () => {
 		});
 		expect(currentPathButton).toBe(pathButton);
 		await waitFor(() => expect(currentPathButton.disabled).toBe(false));
+	});
+
+	it('blocks captured message mutations during replacement and resumes them with the authoritative agent', async () => {
+		const { panel } = makePanel();
+		const currentChat = chat();
+		const actions = makeActions();
+		sessionBindings.byId = { [currentChat.id]: currentChat };
+		const rendered = render(ConversationPanel, {
+			surfaceId: panel.surfaceId,
+			chat: currentChat,
+			panel,
+			isCommandOwner: true,
+			ownsComposer: true,
+			actions,
+		});
+		const feed = rendered.container.querySelector('[data-conversation-feed-stub]')!;
+		const actionButton = (name: string) => screen.getByRole<HTMLButtonElement>('button', { name });
+		await waitFor(() => {
+			expect(feedActionCapture.current?.onForkChat).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onClearBefore).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onAppendToDraft).toBeTypeOf('function');
+			expect(feedActionCapture.current?.onGenerateTitleFromMessage).toBeTypeOf('function');
+		});
+		const openMenuActions = feedActionCapture.current!;
+
+		sessionBindings.byId = {};
+		await waitFor(() => {
+			expect(actionButton('Fork').disabled).toBe(true);
+			expect(actionButton('Clear before').disabled).toBe(true);
+			expect(actionButton('Append draft').disabled).toBe(true);
+			expect(actionButton('Generate title').disabled).toBe(true);
+		});
+		expect(actionButton('Load earlier').disabled).toBe(false);
+		openMenuActions.onForkChat?.(7);
+		openMenuActions.onClearBefore?.(7);
+		openMenuActions.onAppendToDraft?.('Quoted text');
+		await openMenuActions.onGenerateTitleFromMessage?.('Title text', 7);
+		expect(actions.fork).not.toHaveBeenCalled();
+		expect(actions.clearBefore).not.toHaveBeenCalled();
+		expect(actions.appendToDraft).not.toHaveBeenCalled();
+		expect(actions.generateTitle).not.toHaveBeenCalled();
+
+		const replacementChat = { ...currentChat, agentId: 'codex' as const };
+		sessionBindings.byId = { [currentChat.id]: replacementChat };
+		await waitFor(() => {
+			expect(actionButton('Fork').disabled).toBe(false);
+			expect(actionButton('Clear before').disabled).toBe(false);
+			expect(actionButton('Append draft').disabled).toBe(false);
+			expect(actionButton('Generate title').disabled).toBe(false);
+			expect(feed.getAttribute('data-agent-id')).toBe('codex');
+		});
+		expect(rendered.container.querySelector('[data-conversation-feed-stub]')).toBe(feed);
+		await fireEvent.click(actionButton('Fork'));
+		await fireEvent.click(actionButton('Clear before'));
+		await fireEvent.click(actionButton('Append draft'));
+		await fireEvent.click(actionButton('Generate title'));
+		expect(actions.fork).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 7);
+		expect(actions.clearBefore).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 7);
+		expect(actions.appendToDraft).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 'Quoted text');
+		expect(actions.generateTitle).toHaveBeenCalledWith(panel.surfaceId, currentChat.id, 'Title text', 7);
 	});
 
 	it('scopes the approval feed to the visible chat and current view, not command focus', async () => {

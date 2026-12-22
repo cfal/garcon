@@ -51,6 +51,8 @@
 		isPreparingInitialScroll?: boolean;
 		showAnnouncementTrigger?: boolean;
 		remoteSettingsStore?: RemoteSettingsStore;
+		modelCatalogStore?: ReturnType<typeof createModelCatalogStore>;
+		onForkChat?: (upToSeq?: number) => void;
 		transcriptScenario?:
 			| 'empty'
 			| 'file-links'
@@ -80,6 +82,8 @@
 		isPreparingInitialScroll = false,
 		showAnnouncementTrigger = false,
 		remoteSettingsStore = new RemoteSettingsStore(),
+		modelCatalogStore = createModelCatalogStore(),
+		onForkChat,
 		transcriptScenario = 'empty',
 	}: Props = $props();
 	const initialTranscriptScenario = untrack(() => transcriptScenario);
@@ -265,7 +269,7 @@
 		sidebarRecenterRequestCount += 1;
 	});
 	setAppShell(appShell);
-	setModelCatalog(createModelCatalogStore());
+	setModelCatalog(untrack(() => modelCatalogStore));
 	setChatSessions(untrack(() => sessionsStore));
 	setFileSessions(
 		new FileSessionRegistry({
@@ -293,6 +297,7 @@
 		onPermissionDecision={() => {}}
 		transcript={chatState}
 		agentId="codex"
+		{onForkChat}
 		{onUserScrollIntent}
 	{isPreparingInitialScroll}
 	onLoadEarlier={retryEarlierPage}

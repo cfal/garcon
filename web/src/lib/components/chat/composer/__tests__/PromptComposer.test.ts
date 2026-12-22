@@ -141,6 +141,59 @@ describe('PromptComposer focus', () => {
 		await fireEvent.keyDown(input, { key: 'Enter' });
 		expect(onsubmit).toHaveBeenCalledOnce();
 	});
+	it('disables settings controls while the selected chat is absent from the replaced catalog', async () => {
+		const { rerender } = render(PromptComposerTestHost);
+		const permission = () =>
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Permission mode: Default' });
+		const effort = () =>
+			screen.getByRole<HTMLButtonElement>('button', { name: 'Thinking effort: Default' });
+		const model = () =>
+			document.querySelector<HTMLButtonElement>('[data-slot="model-selector-trigger"]');
+		const input = screen.getByRole<HTMLTextAreaElement>('textbox');
+		await inputAtCaret(input, 'Draft kept across reconnect', 26);
+		await expectComposerFocus(input);
+		expect(permission().disabled).toBe(false);
+		expect(effort().disabled).toBe(false);
+		expect(model()?.disabled).toBe(false);
+
+		await rerender({ currentSelectionMissing: true });
+		expect(permission().disabled).toBe(true);
+		expect(effort().disabled).toBe(true);
+		expect(model()?.disabled).toBe(true);
+		expect(input.disabled).toBe(false);
+		expect(document.activeElement).toBe(input);
+		await inputAtCaret(input, 'Draft kept across reconnect!', 27);
+		await expectComposerFocus(input);
+
+		await rerender({ currentSelectionMissing: false });
+		expect(permission().disabled).toBe(false);
+		expect(effort().disabled).toBe(false);
+		expect(model()?.disabled).toBe(false);
+	});
+	it.each([
+		{ control: 'Permission mode: Default', choice: /Bypass Permissions/ },
+		{ control: 'Thinking effort: Default', choice: /^High/ },
+	])(
+		'locks an open $control menu while the selected chat is absent from the replaced catalog',
+		async ({ control, choice: choiceName }) => {
+			const onChange = vi.fn();
+			const callbacks = { onPermissionModeChange: onChange, onThinkingModeChange: onChange };
+			const { rerender } = render(PromptComposerTestHost, callbacks);
+			await fireEvent.click(screen.getByRole('button', { name: control }));
+			const choice = await screen.findByRole('menuitemradio', { name: choiceName });
+
+			await rerender({ ...callbacks, currentSelectionMissing: true });
+			expect(choice.getAttribute('aria-disabled')).toBe('true');
+			await fireEvent.click(choice);
+			expect(onChange).not.toHaveBeenCalled();
+			expect(screen.getByRole('button', { name: control })).toHaveProperty('disabled', true);
+
+			await rerender({ ...callbacks, currentSelectionMissing: false });
+			await fireEvent.click(choice);
+			expect(onChange).toHaveBeenCalledOnce();
+			expect(screen.queryByRole('button', { name: control })).toBeNull();
+		},
+	);
 	it.each(['Tab', 'Enter'])('completes literal /clear with %s without submitting', async (key) => {
 		const onsubmit = vi.fn();
 		render(PromptComposerTestHost, {

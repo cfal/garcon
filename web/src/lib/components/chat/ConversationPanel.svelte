@@ -86,6 +86,16 @@
 		const agent = modelCatalog.getAgent(authoritativeChat.agentId);
 		return Boolean(agent && agent.executionPolicy !== 'literal');
 	});
+	function authoritativeMutation<Args extends unknown[], Result>(
+		mutation: (...args: Args) => Result,
+	): (...args: Args) => Result | undefined {
+		return (...args) => authoritativeChat ? mutation(...args) : undefined;
+	}
+	const forkChat = authoritativeMutation((ordinal?: number) => actions?.fork(surfaceId, chatId, ordinal));
+	const clearBefore = authoritativeMutation((ordinal: number) => actions?.clearBefore(surfaceId, chatId, ordinal));
+	const appendToDraft = authoritativeMutation((block: string) => actions?.appendToDraft(surfaceId, chatId, block));
+	const generateTitleFromMessage = authoritativeMutation((message: string, ordinal?: number) =>
+		actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve());
 	const appShell = getAppShell();
 	const quickGit = getGitQuickSummary();
 	const quickGitBranches = getGitBranchActions();
@@ -408,7 +418,7 @@
 			<ConversationFeed
 				{chatContext}
 				transcript={panel.transcript}
-				agentId={chat.agentId}
+				agentId={authoritativeChat?.agentId ?? chat.agentId}
 				bind:scrollContainer
 				onscroll={() => panel.scroll.handleScroll()}
 				onUserScrollIntent={(direction) => panel.scroll.noteUserScrollIntent(direction)}
@@ -421,13 +431,10 @@
 				pendingPermissionRequests={pendingPermissions}
 				{scriptPolicyTarget}
 				onRetry={() => actions?.reload(surfaceId, chatId)}
-				onForkChat={(ordinal) => actions?.fork(surfaceId, chatId, ordinal)}
-				onClearBefore={(ordinal) => actions?.clearBefore(surfaceId, chatId, ordinal)}
-				onAppendToDraft={conversationActions
-					? (block) => actions?.appendToDraft(surfaceId, chatId, block)
-					: undefined}
-				onGenerateTitleFromMessage={(message, ordinal) =>
-					actions?.generateTitle(surfaceId, chatId, message, ordinal) ?? Promise.resolve()}
+				onForkChat={authoritativeChat ? forkChat : undefined}
+				onClearBefore={authoritativeChat ? clearBefore : undefined}
+				onAppendToDraft={conversationActions ? appendToDraft : undefined}
+				onGenerateTitleFromMessage={authoritativeChat ? generateTitleFromMessage : undefined}
 				{isPreparingInitialScroll}
 				{isVisible}
 				{announcementsEnabled}
