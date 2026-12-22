@@ -6,12 +6,7 @@ import type {
 } from '$shared/workflow-types';
 import { workflowRunSurface } from '$lib/workspace/surface-types.js';
 import { workflowWorkspaceHarness as harness } from './workflow-workspace-harness.js';
-import {
-	outstanding,
-	pendingDecision,
-	reviewLoopTrace,
-	workflowSidebarRun,
-} from './workflow-fixtures.js';
+import { outstanding, pendingDecision, reviewLoopTrace } from './workflow-fixtures.js';
 
 const decision = { choice: 'changes_requested', fields: { feedback: 'Synthetic' } };
 const approved = { choice: 'approved', fields: {} };
@@ -284,7 +279,7 @@ describe('displaced run sessions', () => {
 
 		workspace.pruneRetainedDecisions(
 			workspace.retainedDecisionRunIds(),
-			ids.map((runId) => workflowSidebarRun(runId, { status: 'awaiting-decision' })),
+			new Map<string, WorkflowRunStatus>(ids.map((runId) => [runId, 'awaiting-decision'])),
 		);
 		expect(workspace.retainedDecisionRunIds()).toEqual(new Set(ids));
 		for (const runId of [ids[0], ids[ids.length - 1]]) {
@@ -305,10 +300,13 @@ describe('displaced run sessions', () => {
 		await placeWithDraft(context, 'run-newer');
 		workspace.reconcileRunSessions(placed());
 
-		workspace.pruneRetainedDecisions(retainedAtFetchStart, [
-			workflowSidebarRun('run-finished', { status: 'completed' }),
-			workflowSidebarRun('run-live'),
-		]);
+		workspace.pruneRetainedDecisions(
+			retainedAtFetchStart,
+			new Map<string, WorkflowRunStatus>([
+				['run-finished', 'completed'],
+				['run-live', 'running'],
+			]),
+		);
 		expect(workspace.retainedDecisionRunIds()).toEqual(new Set(['run-live', 'run-newer']));
 		for (const runId of ['run-deleted', 'run-finished']) {
 			workspace.reconcileRunSessions(placed(runId));

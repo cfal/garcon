@@ -29,6 +29,7 @@ import type { ChatBoardInvalidationHub } from '$lib/chat-board/catalog/chat-boar
 import { chatBoardApi } from '$lib/api/chat-boards.js';
 import { saveText } from '$lib/api/files.js';
 import { effectiveExecutorId } from '$shared/executors';
+import type { WorkflowRunStatus } from '$shared/workflow-types';
 import { TerminalRegistry } from '$lib/terminal/sessions/terminal-registry.svelte.js';
 import { BrowserTabRegistry } from '$lib/browser/tabs/browser-tab-registry.svelte.js';
 import type { PairedConnectionPort } from '$lib/ws/connection.svelte.js';
@@ -580,11 +581,14 @@ export function createWorkspaceServices(deps: WorkspaceRootDependencies): Worksp
 		if (runsAtFetchStart?.generation !== generation) return;
 		const { open: openAtStart, retainedDecisions } = runsAtFetchStart;
 		runsAtFetchStart = null;
-		const runs = deps.chatSessions.workflowRuns;
-		workflows.pruneRetainedDecisions(retainedDecisions, runs);
-		const currentRunIds = new Set(runs.map((run) => run.runId));
+		if (openAtStart.length === 0 && retainedDecisions.size === 0) return;
+		const statuses = new Map<string, WorkflowRunStatus>();
+		for (const run of deps.chatSessions.workflowRuns) {
+			statuses.set(run.runId, run.status);
+		}
+		workflows.pruneRetainedDecisions(retainedDecisions, statuses);
 		for (const runId of openAtStart) {
-			if (!currentRunIds.has(runId)) closeRun(runId);
+			if (!statuses.has(runId)) closeRun(runId);
 		}
 	});
 	const gitViews = new GitViewLauncher(coordinator, singletonSurfaces);

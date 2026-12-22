@@ -35,9 +35,9 @@
 	import { isTerminalRunStatus } from '$lib/workflows/runs/workflow-run-status.js';
 	import { attachProcessingPulse } from '$lib/chat/sessions/processing-pulse';
 	import {
-		sidebarWorkflowAttentionBadges,
-		type SidebarWorkflowAttentionBadge,
-		type SidebarWorkflowAttentionBadgeKey,
+		sidebarWorkflowInlineBadges,
+		type SidebarWorkflowInlineBadge,
+		type SidebarWorkflowInlineBadgeKey,
 	} from './sidebar-workflow-item.js';
 
 	interface SidebarWorkflowRunItemProps {
@@ -111,7 +111,10 @@
 		controls.toggle(row.key);
 	}
 
-	function attentionLabel(key: SidebarWorkflowAttentionBadgeKey, count: number): string {
+	type AttentionLabelKey =
+		SidebarWorkflowInlineBadgeKey | 'approvals' | 'awaitingDecision' | 'running';
+
+	function attentionLabel(key: AttentionLabelKey, count: number): string {
 		switch (key) {
 			case 'approvals':
 				return m.sidebar_workflow_item_attention_approvals({ count });
@@ -132,18 +135,15 @@
 		}
 	}
 
-	function attentionToneClass(key: SidebarWorkflowAttentionBadgeKey, selected: boolean): string {
+	function attentionToneClass(key: SidebarWorkflowInlineBadgeKey, selected: boolean): string {
 		const emphasis = key === 'unread' ? 'font-bold' : '';
 		if (selected) return cn(emphasis, 'text-sidebar-chat-item-selected-foreground/85');
 		switch (key) {
-			case 'approvals':
-			case 'awaitingDecision':
 			case 'unknown':
 			case 'budgetLimited':
 				return cn(emphasis, 'text-status-warning-muted-foreground');
 			case 'failed':
 				return cn(emphasis, 'text-status-error-foreground');
-			case 'running':
 			case 'processing':
 				return cn(emphasis, 'text-status-processing-foreground');
 			case 'unread':
@@ -193,7 +193,7 @@
 	{/if}
 {/snippet}
 
-{#snippet attentionIcon(key: SidebarWorkflowAttentionBadgeKey)}
+{#snippet attentionIcon(key: SidebarWorkflowInlineBadgeKey)}
 	{#if key === 'failed'}
 		<CircleX class="size-3" aria-hidden="true" />
 	{:else if key === 'unknown'}
@@ -207,7 +207,7 @@
 	{/if}
 {/snippet}
 
-{#snippet attentionBadges(badges: SidebarWorkflowAttentionBadge[], selected: boolean)}
+{#snippet attentionBadges(badges: SidebarWorkflowInlineBadge[], selected: boolean)}
 	{#each badges as badge (badge.key)}
 		{@const label = attentionLabel(badge.key, badge.count)}
 		<span
@@ -268,16 +268,11 @@
 		currentTime && isTerminalRunStatus(run.status)
 			? formatRelativeTimestamp(run.updatedAt, currentTime)
 			: null}
-	{@const badges = sidebarWorkflowAttentionBadges(run.attention, {
-		approvals: 'run' in row.sortable.chat ? row.sortable.chat.approvals : 0,
+	{@const inlineBadges = sidebarWorkflowInlineBadges(run.attention, {
 		processing: row.sortable.branch ? 0 : row.processing,
 		unread: row.sortable.branch ? 0 : row.unread,
 	})}
-	{@const inlineBadges = badges.filter(
-		(badge) =>
-			badge.key !== 'approvals' && badge.key !== 'awaitingDecision' && badge.key !== 'running',
-	)}
-	{@const approvalBadge = badges.find((badge) => badge.key === 'approvals')}
+	{@const approvals = 'run' in row.sortable.chat ? row.sortable.chat.approvals : 0}
 	{@const decisionActive = run.attention.awaitingDecision > 0 || run.status === 'awaiting-decision'}
 	{@const statusLabel = runStatusLabel(run.status)}
 	{@const originLabel = runOriginLabel(run.origin.kind)}
@@ -360,23 +355,23 @@
 							title={stamp.tooltip}>{stamp.label}</span
 						>
 					{/if}
-					{#if decisionActive && approvalBadge}
+					{#if decisionActive && approvals > 0}
 						{@render circleAttentionBadge(
 							'awaitingDecision',
 							run.attention.awaitingDecision,
-							run.attention.awaitingDecision + approvalBadge.count,
-							attentionLabel('approvals', approvalBadge.count),
+							run.attention.awaitingDecision + approvals,
+							attentionLabel('approvals', approvals),
 						)}
 						<span
 							class="sr-only"
-							title={attentionLabel('approvals', approvalBadge.count)}
+							title={attentionLabel('approvals', approvals)}
 							data-sidebar-workflow-attention="approvals"
-							>{attentionLabel('approvals', approvalBadge.count)}</span
+							>{attentionLabel('approvals', approvals)}</span
 						>
 					{:else if decisionActive}
 						{@render circleAttentionBadge('awaitingDecision', run.attention.awaitingDecision)}
-					{:else if approvalBadge}
-						{@render circleAttentionBadge('approvals', approvalBadge.count)}
+					{:else if approvals > 0}
+						{@render circleAttentionBadge('approvals', approvals)}
 					{/if}
 					{#if run.status === 'needs-attention'}
 						<span class="inline-flex shrink-0 items-center" title={statusLabel}>
@@ -384,7 +379,7 @@
 							<TriangleAlert class="size-3.5 text-status-warning" aria-hidden="true" />
 						</span>
 					{/if}
-					{#if approvalBadge}
+					{#if approvals > 0}
 						{#if run.attention.running > 0}
 							<span class="sr-only">{attentionLabel('running', run.attention.running)}</span>
 						{:else if run.status === 'running'}

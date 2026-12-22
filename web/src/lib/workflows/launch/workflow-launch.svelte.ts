@@ -209,13 +209,13 @@ export class WorkflowLaunchState {
 	}
 
 	async runPreview(): Promise<void> {
-		if (!this.previewRequest) return;
+		const request = this.previewRequest;
+		if (!request) return;
 		this.error = null;
-		await this.#loadPreview();
+		await this.#loadPreview(request);
 	}
 
-	async #loadPreview(): Promise<void> {
-		const request = this.previewRequest;
+	async #loadPreview(request: WorkflowPreviewRequest | null = this.previewRequest): Promise<void> {
 		if (!request || this.#disposed) return;
 		this.#controller?.abort();
 		const controller = new AbortController();

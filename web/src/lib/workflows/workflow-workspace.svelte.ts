@@ -2,7 +2,7 @@ import { WORKFLOW_SEMANTICS } from '$shared/workflow-types';
 import type {
 	WorkflowBundle,
 	WorkflowDefinition,
-	WorkflowSidebarRun,
+	WorkflowRunStatus,
 } from '$shared/workflow-types';
 import type { EditorPresentationSettings } from '$lib/files/editor/code-editor-controller.svelte.js';
 import {
@@ -421,10 +421,9 @@ export class WorkflowWorkspace {
 
 	pruneRetainedDecisions(
 		retainedAtFetchStart: ReadonlySet<string>,
-		runs: readonly Pick<WorkflowSidebarRun, 'runId' | 'status'>[],
+		statuses: ReadonlyMap<string, WorkflowRunStatus>,
 	): void {
 		if (this.#destroyed || retainedAtFetchStart.size === 0) return;
-		const statuses = new Map(runs.map((run) => [run.runId, run.status]));
 		for (const runId of retainedAtFetchStart) {
 			const status = statuses.get(runId);
 			if (status === undefined || isTerminalRunStatus(status)) this.#retainedDecisions.delete(runId);
