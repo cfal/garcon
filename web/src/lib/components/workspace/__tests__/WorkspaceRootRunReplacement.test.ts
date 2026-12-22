@@ -563,7 +563,7 @@ describe('WorkspaceRoot run replacement reading position', () => {
 	it('warm-restores the parked transcript and reading target for a surviving window without full panel mounts or extra fetches', async () => {
 		const { publish, localSettings } = installContext({ combineToolUseMessages: true });
 		expect(localSettings.activeCombineToolUseMessages).toBe(true);
-		render(WorkspaceRoot, { isMobile: false, chatActions });
+		const { container } = render(WorkspaceRoot, { isMobile: false, chatActions });
 
 		const panels = registry();
 		const surfaceId = chatViewSurfaceId('window-main');
@@ -574,6 +574,8 @@ describe('WorkspaceRoot run replacement reading position', () => {
 			expect(source.transcript.entries).toHaveLength(EXPANDED_MESSAGE_COUNT);
 			expect(source.transcript.isLoadingMessages).toBe(false);
 		});
+		expect(panelMounts).toHaveLength(1);
+		expect(panelMounts[0]?.panel).toBe(source);
 
 		const target = {
 			kind: 'row' as const,
@@ -589,9 +591,13 @@ describe('WorkspaceRoot run replacement reading position', () => {
 
 		expect(panels.panel(surfaceId)).toBeNull();
 		expect(screen.queryByTestId('conversation-panel')).toBeNull();
+		expect(
+			container.querySelector('[data-workspace-surface-id="workflow-run:run-1"]'),
+		).not.toBeNull();
 		expect(panels.hasInactiveWindow('chat-a')).toBe(true);
 		expect(source.transcript.entries).toHaveLength(EXPANDED_MESSAGE_COUNT);
 		expect(panels.transcriptCache.get('chat-a')?.messages.length).toBe(INITIAL_VISIBLE_MESSAGES);
+		expect(panelMounts).toHaveLength(1);
 
 		publish([{ type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' }]);
 		await tick();
@@ -613,6 +619,8 @@ describe('WorkspaceRoot run replacement reading position', () => {
 		);
 		expect(restored.scroll.isPinnedToBottom).toBe(false);
 		expect(chatApiMocks.getCombinedChatMessages.mock.calls.length).toBe(fetchCallsBeforeRun);
+		expect(panelMounts).toHaveLength(2);
+		expect(panelMounts[1]?.panel).toBe(restored);
 	});
 
 	it('restores the reading target from the bounded recent cache when combination is disabled', async () => {

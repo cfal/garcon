@@ -1,14 +1,12 @@
 import { tick } from 'svelte';
 import { SerialQueue } from '$lib/utils/serial-queue.js';
 import type { DrawerComposerSelection } from '$lib/stores/app-shell.svelte.js';
-import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import { conversationRouteKey } from './app-shell-chat-navigation';
 
 interface AppShellChatNavigationControllerOptions {
 	readonly routeChatId: string | undefined;
 	readonly selectedChatId: string | null;
 	readonly isLoadingChats: boolean;
-	readonly currentWindowId: WorkspaceWindowId;
 	readonly focusedChatId: string | null;
 	hasChat(chatId: string): boolean;
 	showChatInCurrentWindow(chatId: string): Promise<unknown>;
@@ -41,7 +39,6 @@ interface BareRouteNavigation {
 
 export class AppShellChatNavigationController {
 	pendingChatTarget = $state<string | null>(null);
-	pendingWindowId = $state<WorkspaceWindowId | null>(null);
 	pendingWorkflowRunTarget = $state<string | null>(null);
 	pendingInternalRouteKey = $state<string | null>(null);
 
@@ -50,7 +47,7 @@ export class AppShellChatNavigationController {
 	#internalRouteToken = 0;
 	#disposed = false;
 	#bareNavigation: BareRouteNavigation | null = null;
-	readonly #routeEchoes = new Set<RouteEcho>();
+	#routeEcho: RouteEcho | null = null;
 	readonly #routeNavigationQueue = new SerialQueue();
 
 	constructor(options: AppShellChatNavigationControllerOptions) {
@@ -190,9 +187,7 @@ export class AppShellChatNavigationController {
 		this.#cancelPendingNavigation();
 	}
 
-	async vacateWorkflowRunRoute(options?: {
-		readonly holdPresentation?: boolean;
-	}): Promise<void> {
+	async vacateWorkflowRunRoute(options?: { readonly holdPresentation?: boolean }): Promise<void> {
 		if (this.#disposed) return;
 		this.#cancelPendingNavigation();
 		const generation = this.#generation;
@@ -217,7 +212,7 @@ export class AppShellChatNavigationController {
 		this.#disposed = true;
 		this.#bareNavigation = null;
 		this.#cancelPendingNavigation();
-		this.#routeEchoes.clear();
+		this.#routeEcho = null;
 	}
 
 	#begin(chatId: string): number {
@@ -225,7 +220,6 @@ export class AppShellChatNavigationController {
 		this.#internalRouteToken += 1;
 		this.pendingInternalRouteKey = null;
 		this.pendingChatTarget = chatId;
-		this.pendingWindowId = this.#options.currentWindowId;
 		this.pendingWorkflowRunTarget = null;
 		return generation;
 	}
@@ -265,48 +259,38 @@ export class AppShellChatNavigationController {
 
 	#clearPendingTarget(): void {
 		this.pendingChatTarget = null;
-		this.pendingWindowId = null;
 		this.pendingWorkflowRunTarget = null;
 	}
 
 	async #queueChatRoute(chatId: string, generation: number): Promise<void> {
 		await this.#routeNavigationQueue.enqueue(async () => {
 			if (!this.#isCurrent(generation) || this.#options.routeChatId === chatId) return;
-			await this.#commitChatRoute(chatId);
+			await this.#commitRoute(conversationRouteKey('chat', chatId), () =>
+				this.#options.navigateToChat(chatId),
+			);
 		});
-	}
-
-	async #commitChatRoute(chatId: string): Promise<void> {
-		await this.#commitRoute(conversationRouteKey('chat', chatId), () =>
-			this.#options.navigateToChat(chatId),
-		);
 	}
 
 	async #commitRoute(key: string, navigate: () => Promise<void>): Promise<void> {
 		const echo: RouteEcho = { key, consumed: false };
-		this.#routeEchoes.add(echo);
+		this.#routeEcho = echo;
 		try {
 			await navigate();
 		} finally {
 			await tick();
-			this.#routeEchoes.delete(echo);
+			if (this.#routeEcho === echo) this.#routeEcho = null;
 		}
 	}
 
 	#hasRouteEcho(key: string): boolean {
-		for (const echo of this.#routeEchoes) {
-			if (echo.key === key) return true;
-		}
-		return false;
+		return this.#routeEcho?.key === key;
 	}
 
 	#consumeRouteEcho(key: string): boolean {
-		for (const echo of this.#routeEchoes) {
-			if (echo.key !== key || echo.consumed) continue;
-			echo.consumed = true;
-			return true;
-		}
-		return false;
+		const echo = this.#routeEcho;
+		if (!echo || echo.key !== key || echo.consumed) return false;
+		echo.consumed = true;
+		return true;
 	}
 
 	async #queueWorkflowRunRoute(

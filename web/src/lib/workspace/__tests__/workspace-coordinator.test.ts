@@ -2668,9 +2668,6 @@ describe('WorkspaceCoordinator', () => {
 				return selectedChatId;
 			},
 			isLoadingChats: false,
-			get currentWindowId() {
-				return coordinator.currentWindowId;
-			},
 			get focusedChatId() {
 				return coordinator.focusedChatId;
 			},

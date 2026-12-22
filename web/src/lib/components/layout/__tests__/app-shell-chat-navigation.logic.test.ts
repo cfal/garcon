@@ -18,10 +18,13 @@ import {
 import { canonicalWorkspaceSnapshot } from '$lib/workspace/canonical-layout.js';
 import {
 	chatViewSurfaceId,
+	portableSingletonDescriptor,
 	workflowRunSurface,
-	type SurfaceDescriptor,
 	type WorkspaceLayoutSnapshot,
 } from '$lib/workspace/surface-types.js';
+import { reduceWorkspaceLayout } from '$lib/workspace/workspace-layout.svelte.js';
+import { planConversationClose } from '$lib/workspace/workspace-conversation-close.js';
+import { windowIdOfSurface, windowNodeById } from '$lib/workspace/window-tree.js';
 import { projectionInput, delegated } from '$lib/sidebar/display/__tests__/sidebar-fixtures';
 
 function chat(
@@ -658,20 +661,28 @@ describe('focusedConversationTarget and reduceFocusedConversationRoute', () => {
 });
 
 describe('removedPresentedRunRoute', () => {
-	const vacantChat = { id: chatViewSurfaceId('window-main'), type: 'chat' as const, chatId: null };
-	const files: SurfaceDescriptor = { id: 'singleton:files', type: 'singleton', kind: 'files' };
+	const vacantChatId = chatViewSurfaceId('window-main');
+	const files = portableSingletonDescriptor('files');
+	const runSurface = workflowRunSurface('run-left');
 	const run: FocusedConversationTarget = { kind: 'run', runId: 'run-left' };
 
+	function presentedRunSnapshot(): WorkspaceLayoutSnapshot {
+		return reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
+			{ type: 'move-tab', surfaceId: files.id, destinationWindowId: 'window-main' },
+			{ type: 'register-surface', surface: runSurface, windowId: 'window-main' },
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: runSurface.id },
+		]);
+	}
+
 	function snapshotAfterRunClose(focused: string): WorkspaceLayoutSnapshot {
-		return {
-			...canonicalWorkspaceSnapshot(),
-			desktopRoot: {
-				type: 'window',
-				id: 'window-main',
-				tabs: { order: [vacantChat.id, files.id], activeId: focused, mru: [focused] },
-			},
-			surfaces: { [vacantChat.id]: vacantChat, [files.id]: files },
-		};
+		const presented = presentedRunSnapshot();
+		const close = planConversationClose(presented, runSurface);
+		if (!close) throw new Error('Expected a close plan for the final run');
+		return reduceWorkspaceLayout(presented, [
+			...close.mutations,
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: focused },
+			{ type: 'set-mobile-presentation', activeId: focused, returnStack: [] },
+		]);
 	}
 
 	function vacate(
@@ -694,7 +705,7 @@ describe('removedPresentedRunRoute', () => {
 
 	it('vacates the route of a previously presented run replaced by an empty Chat view', () => {
 		expect(presented()).toBe('run-left');
-		const closed = snapshotAfterRunClose(vacantChat.id);
+		const closed = snapshotAfterRunClose(vacantChatId);
 		expect(vacate(closed)).toBe('restore-last-chat');
 		expect(vacate(closed, { routeRunId: null, pendingRunId: 'run-left' })).toBe(
 			'restore-last-chat',
@@ -702,18 +713,18 @@ describe('removedPresentedRunRoute', () => {
 	});
 
 	it('keeps a direct run URL that has not presented the run', () => {
-		const closed = snapshotAfterRunClose(vacantChat.id);
+		const closed = snapshotAfterRunClose(vacantChatId);
 		expect(vacate(closed, { presentedRunId: null })).toBeNull();
 		expect(vacate(closed, { presentedRunId: 'run-other' })).toBeNull();
 		expect(vacate(closed, { routeRunId: null })).toBeNull();
 	});
 
 	it('keeps the run URL while the run remains placed', () => {
-		const stillPlaced = workflowRunSurface('run-left');
-		const placed = {
-			...snapshotAfterRunClose(files.id),
-			surfaces: { ...snapshotAfterRunClose(files.id).surfaces, [stillPlaced.id]: stillPlaced },
-		};
+		const placed = reduceWorkspaceLayout(presentedRunSnapshot(), [
+			{ type: 'activate-window-tab', windowId: 'window-main', surfaceId: files.id },
+		]);
+		expect(windowIdOfSurface(placed.desktopRoot, runSurface.id)).toBe('window-main');
+		expect(windowNodeById(placed.desktopRoot, 'window-main')?.tabs.activeId).toBe(files.id);
 		expect(vacate(placed)).toBeNull();
 	});
 
@@ -752,10 +763,10 @@ describe('removedPresentedRunRoute', () => {
 
 	it('follows the mobile presentation', () => {
 		const auxiliary = snapshotAfterRunClose(files.id);
-		const mobileVacant = { ...auxiliary, mobileActiveSurfaceId: vacantChat.id };
+		const mobileVacant = reduceWorkspaceLayout(auxiliary, [
+			{ type: 'set-mobile-presentation', activeId: vacantChatId, returnStack: [] },
+		]);
 		expect(vacate(mobileVacant, { isMobile: true })).toBe('restore-last-chat');
-		expect(vacate({ ...mobileVacant, mobileActiveSurfaceId: files.id }, { isMobile: true })).toBe(
-			'hold-presentation',
-		);
+		expect(vacate(auxiliary, { isMobile: true })).toBe('hold-presentation');
 	});
 });

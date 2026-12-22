@@ -229,9 +229,6 @@
 		get isLoadingChats() {
 			return sessions.isLoadingChats;
 		},
-		get currentWindowId() {
-			return workspace.currentWindowId;
-		},
 		get focusedChatId() {
 			return workspace.focusedChatId;
 		},

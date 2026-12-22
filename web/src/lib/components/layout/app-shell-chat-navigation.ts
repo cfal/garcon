@@ -1,6 +1,7 @@
 import type { SidebarVirtualRow } from '$lib/sidebar/display/sidebar-virtual-chat-list';
 import {
 	workflowRunSurface,
+	type SurfaceDescriptor,
 	type WorkspaceLayoutSnapshot,
 	type WorkspaceWindowId,
 } from '$lib/workspace/surface-types.js';
@@ -47,16 +48,24 @@ function conversationTargetKey(target: FocusedConversationTarget | null): string
 		: conversationRouteKey('run', target.runId);
 }
 
+function activeSurface(input: {
+	snapshot: WorkspaceLayoutSnapshot;
+	currentWindowId: WorkspaceWindowId;
+	isMobile: boolean;
+}): SurfaceDescriptor | undefined {
+	const activeSurfaceId = input.isMobile
+		? input.snapshot.mobileActiveSurfaceId
+		: windowNodeById(input.snapshot.desktopRoot, input.currentWindowId)?.tabs.activeId;
+	return activeSurfaceId ? input.snapshot.surfaces[activeSurfaceId] : undefined;
+}
+
 export function focusedConversationTarget(input: {
 	snapshot: WorkspaceLayoutSnapshot;
 	currentWindowId: WorkspaceWindowId;
 	isMobile: boolean;
 	hasChat(chatId: string): boolean;
 }): FocusedConversationTarget | null {
-	const activeSurfaceId = input.isMobile
-		? input.snapshot.mobileActiveSurfaceId
-		: windowNodeById(input.snapshot.desktopRoot, input.currentWindowId)?.tabs.activeId;
-	const surface = activeSurfaceId ? input.snapshot.surfaces[activeSurfaceId] : undefined;
+	const surface = activeSurface(input);
 	if (surface?.type === 'chat') {
 		return surface.chatId && input.hasChat(surface.chatId)
 			? { kind: 'chat', chatId: surface.chatId }
@@ -89,10 +98,7 @@ export function removedPresentedRunRoute(input: {
 	const runId = input.routeRunId ?? input.pendingRunId;
 	if (runId === null || runId !== input.presentedRunId) return null;
 	if (input.snapshot.surfaces[workflowRunSurface(runId).id]) return null;
-	const activeSurfaceId = input.isMobile
-		? input.snapshot.mobileActiveSurfaceId
-		: windowNodeById(input.snapshot.desktopRoot, input.currentWindowId)?.tabs.activeId;
-	const focused = activeSurfaceId ? input.snapshot.surfaces[activeSurfaceId] : undefined;
+	const focused = activeSurface(input);
 	return focused?.type === 'chat' && focused.chatId === null
 		? 'restore-last-chat'
 		: 'hold-presentation';

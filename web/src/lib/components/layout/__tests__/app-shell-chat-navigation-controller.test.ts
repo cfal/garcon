@@ -1,6 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
 import { tick } from 'svelte';
-import type { WorkspaceWindowId } from '$lib/workspace/surface-types.js';
 import { AppShellChatNavigationController } from '../app-shell-chat-navigation-controller.svelte.js';
 import {
 	reduceFocusedConversationRoute,
@@ -22,7 +21,6 @@ function createHarness() {
 	let routeChatId: string | undefined = 'chat-b';
 	let selectedChatId: string | null = 'chat-b';
 	let isLoadingChats = false;
-	let currentWindowId = 'window-main' as WorkspaceWindowId;
 	let focusedChatId: string | null = 'chat-b';
 	const chats = new Set(['chat-a', 'chat-b', 'chat-c']);
 	const showChat = vi.fn<(chatId: string) => Promise<unknown>>(async (chatId) => {
@@ -43,9 +41,6 @@ function createHarness() {
 		},
 		get isLoadingChats() {
 			return isLoadingChats;
-		},
-		get currentWindowId() {
-			return currentWindowId;
 		},
 		get focusedChatId() {
 			return focusedChatId;
@@ -88,9 +83,6 @@ function createHarness() {
 		setLoadingChats(loading: boolean) {
 			isLoadingChats = loading;
 		},
-		setCurrentWindowId(windowId: WorkspaceWindowId) {
-			currentWindowId = windowId;
-		},
 		setFocusedChatId(chatId: string | null) {
 			focusedChatId = chatId;
 		},
@@ -116,7 +108,6 @@ describe('AppShellChatNavigationController', () => {
 			expect(harness.requestSidebarRecenter).not.toHaveBeenCalled();
 			expect(harness.reportOpenError).not.toHaveBeenCalled();
 			expect(harness.controller.pendingChatTarget).toBeNull();
-			expect(harness.controller.pendingWindowId).toBeNull();
 		},
 	);
 
@@ -215,8 +206,6 @@ describe('AppShellChatNavigationController', () => {
 		harness.showChat.mockImplementationOnce(() => placement.promise);
 
 		const selecting = harness.controller.showChatInCurrentWindow('chat-a', { navigate: true });
-		expect(harness.controller.pendingWindowId).toBe('window-main');
-		harness.setCurrentWindowId('window-existing');
 		harness.setFocusedChatId('chat-a');
 
 		const pendingDecision = reduceFocusedConversationRoute(
@@ -253,11 +242,9 @@ describe('AppShellChatNavigationController', () => {
 		});
 
 		const first = harness.controller.synchronizeFocusedChat('chat-a');
-		expect(harness.controller.pendingWindowId).toBe('window-main');
 		await Promise.resolve();
 		expect(harness.navigateToChat).toHaveBeenCalledOnce();
 
-		harness.setCurrentWindowId('window-other');
 		const second = harness.controller.synchronizeFocusedChat('chat-b');
 		expect(harness.selectedChatId).toBe('chat-b');
 		expect(harness.navigateToChat).toHaveBeenCalledTimes(1);
@@ -521,9 +508,7 @@ describe('AppShellChatNavigationController', () => {
 		const vacating = harness.controller.vacateWorkflowRunRoute();
 		await vi.waitFor(() => expect(harness.navigateToBareRoute).toHaveBeenCalledOnce());
 		expect(harness.controller.hasInternalRouteEcho({ chatId: null, runId: null })).toBe(true);
-		expect(harness.controller.hasInternalRouteEcho({ chatId: undefined, runId: null })).toBe(
-			false,
-		);
+		expect(harness.controller.hasInternalRouteEcho({ chatId: undefined, runId: null })).toBe(false);
 
 		const navigateRun = vi.fn(async () => undefined);
 		const syncingRun = harness.controller.synchronizeFocusedWorkflowRun('run-b', navigateRun);
