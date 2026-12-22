@@ -15,7 +15,6 @@ use crate::{
         sorted_unique_ordinals,
     },
     js_safe_u64::JsSafeU64,
-    permission_review::PermissionConfirmation,
     trimmed_string::NonEmptyTrimmedString,
     ws_requests::AgentCommandImage,
 };
@@ -50,11 +49,6 @@ impl TryFrom<QueueDestinationBody> for QueueDestination {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct QueueEntryCreateBody {
-    #[serde(
-        default,
-        deserialize_with = "crate::command_request_validation::present"
-    )]
-    permission_confirmation: Option<Box<PermissionConfirmation>>,
     #[serde(default)]
     expected_queue_destination: Option<QueueDestinationBody>,
     #[serde(
@@ -86,7 +80,6 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
 
     fn try_from(body: QueueEntryCreateBody) -> Result<Self, ValidationError> {
         let QueueEntryCreateBody {
-            permission_confirmation,
             expected_queue_destination,
             handoff,
             client_request_id,
@@ -105,7 +98,6 @@ impl TryFrom<QueueEntryCreateBody> for QueueEntryCreateCommandRequest {
             return Err(ValidationError::new("content or images are required"));
         }
         Ok(Self {
-            permission_confirmation,
             expected_queue_destination: expected_queue_destination
                 .map(QueueDestination::try_from)
                 .transpose()?,

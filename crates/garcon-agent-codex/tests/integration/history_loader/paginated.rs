@@ -326,6 +326,8 @@ async fn a_lost_paginated_reader_does_not_fence_a_same_thread_fork() {
                         signal: CancellationToken::new(),
                         source,
                         at_user_input: false,
+                        prompted: false,
+                        prompted_tip_meta: None,
                         provider_meta: None,
                     },
                     None,

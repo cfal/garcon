@@ -757,6 +757,42 @@ async fn post_agent_handoff_returns_the_durable_chat_without_a_turn_receipt() {
 }
 
 #[tokio::test]
+async fn post_agent_handoff_applies_target_bypass_mode_without_permission_review() {
+    use garcon_contract::chat_modes::PermissionMode;
+
+    LocalSet::new()
+        .run_until(async {
+            let target = Rc::new(Provider::default());
+            let f = Fixture::open_fixture(
+                false,
+                Rc::new(Provider::default()),
+                Some((&target, "codex")),
+            )
+            .await;
+            let mut handoff = handoff_target();
+            handoff["target"]["permissionMode"] = json!("manualBypass");
+            let body = json!({
+                "chatId":CHAT,"clientRequestId":"bypass-handoff","handoff":handoff,
+            });
+            let (status, _, reply) = f.http("POST", "agent-handoff", body).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["success"], true);
+            assert_eq!(reply["chat"]["agentId"], "codex");
+            assert_eq!(reply.get("permissionReview"), None);
+            let registry = f.controller.chats().registry();
+            let disk = garcon_chats::store::ChatRegistry::open(registry.path().parent().unwrap())
+                .await
+                .unwrap();
+            let chat = disk.get_chat(CHAT).unwrap();
+            assert_eq!(chat.agent_id, "codex");
+            assert_eq!(chat.permission_mode, PermissionMode::ManualBypass);
+            assert_eq!(target.start_count.get(), 0);
+            f.close().await;
+        })
+        .await;
+}
+
+#[tokio::test]
 async fn agent_handoff_refuses_a_target_model_its_endpoint_does_not_expose() {
     LocalSet::new()
         .run_until(async {

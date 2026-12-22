@@ -410,7 +410,6 @@ fn resume_input(
     request_id: String,
 ) -> AgentRunCommandRequest {
     AgentRunCommandRequest {
-        permission_confirmation: None,
         chat_id: target.chat_id.clone(),
         client_message_id: request_id.clone(),
         client_request_id: request_id,

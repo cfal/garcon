@@ -4,7 +4,7 @@ use crate::execution_coordinator::{ChatExecutionCoordinator, Ports, fixture, tur
 use garcon_base::reference_retention::ReferenceLease;
 use garcon_chats::{
     registry_entry_codec::normalize_chat_registry_entry,
-    store::{ChatRegistry, NewChatRegistryEntry},
+    store::{ChatRegistry, ChatRegistryPatch, NewChatRegistryEntry},
 };
 use garcon_contract::{
     api_providers::ApiProtocol,
@@ -13,12 +13,10 @@ use garcon_contract::{
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     executors::AgentExecutionTarget,
-    permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
 };
 use garcon_execution::{
-    command_ledger::command_ledger_key, permission_review::PermissionReviewRequired,
-    session_commands::SessionCommands, turn_terminal_settlement::AgentTurnSettlementOutcome,
-    types::ExecutionOperationResult,
+    command_ledger::command_ledger_key, session_commands::SessionCommands,
+    turn_terminal_settlement::AgentTurnSettlementOutcome, types::ExecutionOperationResult,
 };
 use garcon_interface::{domain_error::as_domain_error, integration::AgentIntegration};
 use garcon_js::clock::ManualClock;
@@ -262,12 +260,6 @@ fn refused(error: &(dyn std::error::Error + 'static), code: ErrorCode, status: u
     assert_eq!((refusal.code, refusal.status), (code, status));
 }
 
-fn challenge<'a>(error: &'a (dyn std::error::Error + 'static)) -> &'a PermissionReviewRequired {
-    error
-        .downcast_ref::<PermissionReviewRequired>()
-        .expect("a permission review challenge")
-}
-
 #[tokio::test]
 async fn browser_run_continuation_is_accepted_while_its_provider_is_unassigned() {
     LocalSet::new()
@@ -299,7 +291,7 @@ async fn browser_run_continuation_is_accepted_while_its_provider_is_unassigned()
 }
 
 #[tokio::test]
-async fn browser_run_widening_permissions_challenges_before_acceptance() {
+async fn browser_run_widening_permissions_is_accepted_on_the_first_request() {
     LocalSet::new()
         .run_until(async {
             for (saved, requested, route) in [
@@ -312,26 +304,25 @@ async fn browser_run_widening_permissions_challenges_before_acceptance() {
                 ),
             ] {
                 let harness = harness(saved, PERMISSION_MODE_VALUES).await;
-                let error = harness
+                let accepted = harness
                     .submit(request(
                         "widening-request",
                         Some((requested, ThinkingMode::None)),
                         route,
                     ))
                     .await
-                    .unwrap_err();
-                let review = &challenge(error.as_ref()).0.confirmation;
-                assert_eq!(review.operation, PermissionOperation::Run);
-                assert_eq!(review.request_id.as_deref(), Some("widening-request"));
-                assert_eq!(review.source.permission_mode, saved);
-                assert_eq!(review.target.permission_mode, requested);
+                    .unwrap();
+                assert_eq!(accepted.accepted.status, CommandStatus::Accepted);
+                assert_eq!(accepted.accepted.turn_id, "turn-command");
+                assert!(!harness.is_unaccepted("widening-request").await);
+                assert!(harness.directory.requires.get() >= 1);
+                harness.finish_turn().await;
+                assert!(harness.ports.dispatched_run_fence.get());
+                assert_eq!(harness.runs(), 1);
                 assert_eq!(
-                    review.target.model_endpoint_id.as_deref(),
-                    Some(route.endpoint)
+                    harness.ports.dispatched_permission_mode.get(),
+                    Some(requested)
                 );
-                assert_eq!(harness.directory.requires.get(), 1);
-                assert!(harness.is_unaccepted("widening-request").await);
-                assert!(harness.ports.effects.borrow().is_empty());
             }
         })
         .await;
@@ -389,97 +380,45 @@ async fn browser_run_switching_to_an_unassigned_provider_is_rejected_before_acce
 }
 
 #[tokio::test]
-async fn browser_run_evidence_for_a_widening_attaches_the_dispatch_fence() {
+async fn browser_widening_run_is_refused_when_the_saved_mode_changes_before_dispatch() {
     LocalSet::new()
         .run_until(async {
             let harness = harness(PermissionMode::Default, PERMISSION_MODE_VALUES).await;
-            let widening = request(
-                "approved-request",
-                Some((PermissionMode::ManualBypass, ThinkingMode::None)),
-                SAVED,
-            );
-            let confirmation =
-                challenge(harness.submit(widening.clone()).await.unwrap_err().as_ref())
-                    .0
-                    .confirmation
-                    .clone();
-            let mut other_request = confirmation.clone();
-            other_request.request_id = Some("other-request".into());
-            let mut other_mode = confirmation.clone();
-            other_mode.target.permission_mode = PermissionMode::BypassPermissions;
-            for stale in [other_request, other_mode] {
-                let error = harness
-                    .submit(AgentRunCommandRequest {
-                        permission_confirmation: Some(Box::new(stale)),
-                        ..widening.clone()
-                    })
-                    .await
-                    .unwrap_err();
-                refused(error.as_ref(), ErrorCode::STALE_CHAT_OWNERSHIP, 409);
-            }
-            assert!(harness.is_unaccepted("approved-request").await);
-            let accepted = harness
-                .submit(AgentRunCommandRequest {
-                    permission_confirmation: Some(Box::new(confirmation)),
-                    ..widening
-                })
-                .await
-                .unwrap();
-            assert_eq!(accepted.accepted.status, CommandStatus::Accepted);
-            harness.finish_turn().await;
-            assert!(harness.ports.dispatched_run_fence.get());
-            assert_eq!(harness.runs(), 1);
-        })
-        .await;
-}
-
-#[tokio::test]
-async fn browser_run_evidence_for_a_continuation_attaches_the_dispatch_fence() {
-    LocalSet::new()
-        .run_until(async {
-            let harness = harness(PermissionMode::Default, PERMISSION_MODE_VALUES).await;
-            let destination = PermissionDestination {
-                agent_id: "test".into(),
-                executor_id: LOCAL.into(),
-                project_path: "/workspace".into(),
-                model: SAVED.model.into(),
-                api_provider_id: Some(SAVED.provider.into()),
-                model_endpoint_id: Some(SAVED.endpoint.into()),
-                model_protocol: Some(ApiProtocol::OpenAiCompatible),
-                provider_revision: harness.endpoints.stored_provider_revision(PROVIDER),
-                permission_mode: PermissionMode::Default,
+            harness.ports.hold_project_check.set(true);
+            let edit = async {
+                harness.ports.checking_project.notified().await;
+                harness
+                    .commands
+                    .support
+                    .chats
+                    .update_chat(
+                        CHAT,
+                        ChatRegistryPatch {
+                            permission_mode: Some(PermissionMode::Plan),
+                            ..Default::default()
+                        },
+                    )
+                    .unwrap();
+                harness.ports.project_checked.notify_one();
             };
-            let evidenced = |request_id: &str| AgentRunCommandRequest {
-                permission_confirmation: Some(Box::new(PermissionConfirmation {
-                    operation: PermissionOperation::Run,
-                    chat_id: CHAT.into(),
-                    request_id: Some(request_id.into()),
-                    agent_ownership_epoch: "owner".into(),
-                    source: destination.clone(),
-                    target: destination.clone(),
-                })),
-                ..request(
-                    request_id,
-                    Some((PermissionMode::Default, ThinkingMode::None)),
-                    SAVED,
+            let (result, ()) = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+                tokio::join!(
+                    harness.submit(request(
+                        "widening-request",
+                        Some((PermissionMode::ManualBypass, ThinkingMode::None)),
+                        SAVED,
+                    )),
+                    edit
                 )
-            };
-            let accepted = harness
-                .submit(evidenced("evidenced-request"))
-                .await
-                .unwrap();
-            assert_eq!(accepted.accepted.status, CommandStatus::Accepted);
-            harness.finish_turn().await;
-            assert!(harness.ports.dispatched_run_fence.get());
-
-            harness.revoke().await;
-            let error = harness
-                .submit(evidenced("evidenced-revoked-request"))
-                .await
-                .unwrap_err();
-            refused(error.as_ref(), ErrorCode::API_PROVIDER_UNAVAILABLE, 409);
-            assert!(harness.is_unaccepted("evidenced-revoked-request").await);
-            assert_eq!(harness.runs(), 1);
+            })
+            .await
+            .unwrap();
+            refused(
+                result.unwrap_err().as_ref(),
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                409,
+            );
+            assert_eq!(harness.runs(), 0);
         })
         .await;
 }

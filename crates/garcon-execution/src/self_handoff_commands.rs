@@ -263,9 +263,9 @@ impl DirectInputPreparation for ContinuationPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         let Some(seed) = &self.seed else {
-            return Ok(());
+            return Ok(Default::default());
         };
         let mut entry = seed.entry.clone();
         let signal = TranscriptReadSignal::new(context.signal);
@@ -333,7 +333,7 @@ impl DirectInputPreparation for ContinuationPreparation {
                 .discard_continuation_ledger(&self.chat, &seed.ledgers)
                 .await;
         }
-        result
+        result.map(|()| Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {

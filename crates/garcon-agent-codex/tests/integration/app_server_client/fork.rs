@@ -100,12 +100,16 @@ async fn paginated_point_forks_through_the_named_turn_or_refuses_an_unsettled_po
                     carry_over_revision: "synthetic".into(), native_seed_receipt: None, settings,
                 },
                 at_user_input: false,
+                prompted: false,
+                prompted_tip_meta: None,
                 provider_meta: at_point.then(|| Opaque::from_value(json!({"entryId":"turn:chosen-turn:item:answer"}))),
             };
             if mode == "fork" && at_point {
                 tokio::fs::write(&source_path, b"invalid metadata\n").await.unwrap();
                 let uncorrelated = AgentNativeForkRequest {
                     at_user_input: true,
+                    prompted: false,
+                    prompted_tip_meta: None,
                     provider_meta: Some(json!({}).into()),
                     ..request.clone()
                 };

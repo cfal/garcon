@@ -411,12 +411,12 @@ impl DirectInputPreparation for HandlerFake {
     async fn prepare(
         &self,
         ctx: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<garcon_execution::types::DirectInputPreparationOutcome> {
         self.record("prepare", Vec::new())?;
         (ctx.assert_admission_active)()?;
         self.now
             .set(self.now.get() + self.spec["preparation"].as_f64().unwrap());
-        Ok(())
+        Ok(Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {

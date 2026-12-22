@@ -221,6 +221,8 @@ async fn fixture(
             settings,
         },
         at_user_input: false,
+        prompted: false,
+        prompted_tip_meta: None,
         provider_meta: Some(json!({"lineNumber":2,"withinSourceOrdinal":0}).into()),
     };
     (evidence, options, request)

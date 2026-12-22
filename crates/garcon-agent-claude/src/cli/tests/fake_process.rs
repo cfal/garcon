@@ -635,6 +635,7 @@ pub(crate) fn start_request(
         execution: execution_request(operation),
         agent_session_id: agent_session_id.into(),
         on_session_activated: None,
+        native_fork: None,
     }
 }
 

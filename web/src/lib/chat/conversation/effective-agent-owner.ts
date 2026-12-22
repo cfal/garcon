@@ -32,7 +32,7 @@ export function queuedTailEntry(control: QueueControl): QueueEntry | undefined {
 	return control?.queue.entries.findLast((entry) => entry.owner);
 }
 
-export function queuePredecessor(
+function queuePredecessor(
 	chat: AgentOwnerLocation,
 	tail: QueueEntry | undefined,
 ): QueueEntryOwner | undefined {

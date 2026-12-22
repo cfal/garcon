@@ -58,6 +58,49 @@ async fn patch_project_path_validates_prepares_the_agent_and_patches_the_registr
 }
 
 #[tokio::test]
+async fn patch_project_path_in_manual_bypass_applies_directly_without_review() {
+    use garcon_chats::store::ChatRegistryPatch;
+    use garcon_contract::chat_modes::PermissionMode;
+
+    with_project(true, async |f, previous, next, input| {
+        let registry = f.controller.chats().registry();
+        registry
+            .update_chat(
+                CHAT,
+                ChatRegistryPatch {
+                    permission_mode: Some(PermissionMode::ManualBypass),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        registry.flush().await.unwrap();
+
+        let mut stale = input.clone();
+        stale["expectedAgentOwnershipEpoch"] = json!("stale-epoch");
+        let (status, _, reply) = f.http("PATCH", "project-path", stale).await;
+        assert_eq!(status, 409, "{reply}");
+        assert_eq!(reply["errorCode"], "STALE_CHAT_OWNERSHIP");
+        assert_eq!(registry.get_chat(CHAT).unwrap().project_path, previous);
+        assert!(f.provider.prepared_project_paths.borrow().is_empty());
+
+        let (status, _, reply) = f.http("PATCH", "project-path", input).await;
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(
+            reply,
+            json!({"success":true,"chatId":CHAT,"projectPath":next,
+                "effectiveProjectKey":next,"previousProjectPath":previous,
+            })
+        );
+        let entry = registry.get_chat(CHAT).unwrap();
+        assert_eq!(entry.project_path, next);
+        assert_eq!(entry.permission_mode, PermissionMode::ManualBypass);
+        assert_eq!(f.provider.prepared_project_paths.borrow().len(), 1);
+    })
+    .await;
+}
+
+#[tokio::test]
 async fn patch_project_path_rejects_unsupported_agents() {
     with_project(false, async |f, previous, _, input| {
         let (status, _, reply) = f.http("PATCH", "project-path", input).await;

@@ -73,13 +73,12 @@ async fn refuses_a_handoff_decided_while_settings_wait_for_the_chat_lock_and_acc
             assert_eq!(fixture.host.saved.borrow().model, "medium");
             fixture.host.pending.set(false);
             assert_eq!(fixture.update("next").await.unwrap().model, "next");
-            assert!(
-                fixture
-                    .host
-                    .effects
-                    .borrow()
-                    .ends_with(&["apply", "save", "committed"])
-            );
+            assert!(fixture.host.effects.borrow().ends_with(&[
+                "apply",
+                "reference",
+                "save",
+                "committed"
+            ]));
         })
         .await;
 }

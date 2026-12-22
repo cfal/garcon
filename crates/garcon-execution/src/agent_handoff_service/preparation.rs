@@ -30,14 +30,16 @@ impl DirectInputPreparation for HandoffPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<crate::types::DirectInputPreparationOutcome> {
         self.service.check_shutdown()?;
         let decision_attempted = Cell::new(false);
         let mut closed_producer = None;
         let result = self
             .prepare_inner(&context, &decision_attempted, &mut closed_producer)
             .await;
-        let Err(error) = result else { return Ok(()) };
+        let Err(error) = result else {
+            return Ok(Default::default());
+        };
         if as_domain_error(error.as_ref())
             .is_some_and(|error| error.code == ErrorCode::OWNERSHIP_TRANSFER_PENDING)
         {
@@ -46,7 +48,10 @@ impl DirectInputPreparation for HandoffPreparation {
         if decision_attempted.get()
             && let Some(intent) = self.pending()
         {
-            return self.complete_pending(intent).await;
+            return self
+                .complete_pending(intent)
+                .await
+                .map(|()| Default::default());
         }
         if let Some(closed) = closed_producer {
             return Err(self.rollback_closed_producer(closed, error).await);
@@ -132,7 +137,10 @@ impl HandoffPreparation {
             {
                 check()?;
             }
-            return self.complete_pending(intent).await;
+            return self
+                .complete_pending(intent)
+                .await
+                .map(|()| Default::default());
         }
         self.require_source()?;
         let chat = input.chat_id.as_str();

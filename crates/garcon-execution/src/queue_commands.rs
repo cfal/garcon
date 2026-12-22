@@ -158,9 +158,7 @@ impl QueueCommands {
         }
         if needs_admission {
             self.assert_queue_selection(&input)?;
-            if self.handoffs.is_none()
-                && (input.handoff.is_some() || input.permission_confirmation.is_some())
-            {
+            if self.handoffs.is_none() && input.handoff.is_some() {
                 return Err(validation(
                     ErrorCode::OPERATION_UNSUPPORTED,
                     "Queued agent switches are unavailable.",

@@ -13,7 +13,6 @@ use garcon_contract::{
     error_codes::ErrorCode,
     execution_defaults::is_permission_mode_supported,
     executors::{LOCAL_EXECUTOR_ID, effective_executor_id},
-    permission_review::{PermissionConfirmation, PermissionDestination, PermissionOperation},
     script_permissions::ScriptTurnProfile,
     trimmed_string::NonEmptyTrimmedString,
 };
@@ -34,14 +33,14 @@ use crate::{
     chat_execution_coordinator::ChatExecutionCoordinator,
     command_support::{CommandSupport, validation},
     control_state::{
-        QueueDirectory, QueueOwnerPlan, QueuePermission, StoredChatExecutionControlState,
+        QueueDirectory, QueueOwnerPlan, QueueSelection, StoredChatExecutionControlState,
         StoredQueueEntry, StoredQueueOwner, next_queued_turn,
     },
     handoff_commands::{
         PromptlessHandoff, QueuedHandoffSuperseded, SelectionRequest, commit_promptless_handoff,
     },
     managed_operation::observer::{ManagedTurnObserver, Watch},
-    permission_review::require_review,
+    selection_snapshot::{SelectionDestination, SelectionSnapshot, validate_mode},
     types::{ChatExecutionCommands, ExecutionOperationResult},
 };
 
@@ -52,7 +51,7 @@ enum WaitingOn {
     },
     Recovery {
         source_epoch: String,
-        pin: Option<Box<QueuePermission>>,
+        pin: Option<Box<QueueSelection>>,
     },
 }
 
@@ -105,7 +104,7 @@ impl QueuedHandoffs {
         &self,
         chat: &str,
         epoch: &str,
-    ) -> Option<PermissionDestination> {
+    ) -> Option<SelectionDestination> {
         let current = self.support.chats.get_chat(chat)?;
         if current.agent_ownership_epoch != epoch {
             return None;
@@ -114,7 +113,7 @@ impl QueuedHandoffs {
             .get(&current.agent_id, current.executor_id.as_deref())?
             .literal_execution
             .as_ref()?;
-        Some(self.handoffs.permission_source(&current, None))
+        Some(self.handoffs.selection_source(&current, None))
     }
 
     pub(crate) fn reconcile_queue_order(
@@ -143,16 +142,14 @@ impl QueuedHandoffs {
                 && let Some(pin) = entry
                     .owner
                     .as_mut()
-                    .and_then(|owner| owner.permission.as_mut())
+                    .and_then(|owner| owner.selection.as_mut())
             {
                 let source = match prior
                     .and_then(|item| item.owner.as_ref())
-                    .and_then(|owner| owner.permission.as_ref())
+                    .and_then(|owner| owner.selection.as_ref())
                 {
-                    Some(predecessor) => Some(predecessor.confirmation.target.clone()),
-                    None if prior.is_none() => {
-                        Some(self.handoffs.permission_source(&current, None))
-                    }
+                    Some(predecessor) => Some(predecessor.snapshot.target.clone()),
+                    None if prior.is_none() => Some(self.handoffs.selection_source(&current, None)),
                     None => None,
                 };
                 if let Some(source) = source {
@@ -174,21 +171,21 @@ impl QueuedHandoffs {
         control: &StoredChatExecutionControlState,
         owner: &StoredQueueOwner,
     ) -> ExecutionOperationResult<()> {
-        let Some(pin) = &owner.permission else {
+        let Some(pin) = &owner.selection else {
             return Ok(());
         };
         let current = self
             .support
             .chats
             .get_chat(chat)
-            .ok_or_else(stale_permission)?;
+            .ok_or_else(stale_selection)?;
         let tail = queued_tail_entry(control).and_then(|entry| entry.owner.as_deref());
-        if current.agent_ownership_epoch != pin.confirmation.agent_ownership_epoch
+        if current.agent_ownership_epoch != pin.snapshot.agent_ownership_epoch
             || tail.is_none() != pin.durable_source
-            || self.handoffs.permission_source(&current, tail) != pin.confirmation.source
-            || self.handoffs.permission_destination(&current, owner)? != pin.confirmation.target
+            || self.handoffs.selection_source(&current, tail) != pin.snapshot.source
+            || self.handoffs.selection_destination(&current, owner)? != pin.snapshot.target
         {
-            return Err(stale_permission());
+            return Err(stale_selection());
         }
         Ok(())
     }
@@ -196,20 +193,20 @@ impl QueuedHandoffs {
     pub(crate) fn needs_dispatch_check(&self, chat: &str, owner: &StoredQueueOwner) -> bool {
         self.support.chats.get_chat(chat).is_some_and(|source| {
             owner_differs_from_chat(owner, &source)
-                || self.dispatch_permission(&source, owner).is_err()
+                || self.dispatch_selection(&source, owner).is_err()
         })
     }
 
-    fn dispatch_permission(
+    fn dispatch_selection(
         &self,
         chat: &ChatRegistryEntry,
         owner: &StoredQueueOwner,
-    ) -> ExecutionOperationResult<Option<Box<PermissionConfirmation>>> {
-        let Some(pin) = &owner.permission else {
+    ) -> ExecutionOperationResult<Option<Box<SelectionSnapshot>>> {
+        let Some(pin) = &owner.selection else {
             return Ok(None);
         };
-        let source = self.handoffs.permission_source(chat, None);
-        let target = self.handoffs.permission_destination(chat, owner)?;
+        let source = self.handoffs.selection_source(chat, None);
+        let target = self.handoffs.selection_destination(chat, owner)?;
         if let Some(integration) = self
             .directory
             .get(&owner.agent_id, owner.executor_id.as_deref())
@@ -218,9 +215,9 @@ impl QueuedHandoffs {
                 &integration.descriptor.supported_permission_modes,
             )
         {
-            return Err(stale_permission());
+            return Err(stale_selection());
         }
-        checked_permission(pin, source, target, &chat.agent_ownership_epoch)
+        checked_selection(pin, source, target, &chat.agent_ownership_epoch)
             .map(|value| Some(Box::new(value)))
     }
 
@@ -253,9 +250,6 @@ impl QueuedHandoffs {
             }));
         }
         let browser = profile == ScriptTurnProfile::Interactive;
-        if input.permission_confirmation.is_some() && (!browser || input.handoff.is_none()) {
-            return Err(stale_permission());
-        }
         let tail = queued_tail_entry(control).and_then(|entry| entry.owner.as_ref());
         let preceding = tail.map(|owner| &**owner);
         let durable = current_owner(&chat);
@@ -298,11 +292,10 @@ impl QueuedHandoffs {
                 },
             )?;
         }
-        let literal_source = !chat.permission_mode.is_bypass()
-            && self
-                .directory
-                .get(&chat.agent_id, chat.executor_id.as_deref())
-                .is_some_and(|integration| integration.literal_execution.is_some());
+        let literal_source = self
+            .directory
+            .get(&chat.agent_id, chat.executor_id.as_deref())
+            .is_some_and(|integration| integration.literal_execution.is_some());
         let mut entry = StoredQueueOwner::from(owner);
         if literal_source
             && tail.is_none_or(|prior| prior.directory == QueueDirectory::LiteralCommand)
@@ -314,33 +307,31 @@ impl QueuedHandoffs {
             };
         }
         if browser {
-            let source = self.handoffs.permission_source(&chat, preceding);
+            let source = self.handoffs.selection_source(&chat, preceding);
             if tail
-                .and_then(|owner| owner.permission.as_ref())
-                .is_some_and(|pin| pin.confirmation.target != source)
+                .and_then(|owner| owner.selection.as_ref())
+                .is_some_and(|pin| pin.snapshot.target != source)
             {
-                return Err(stale_permission());
+                return Err(stale_selection());
             }
-            let confirmation = PermissionConfirmation {
-                operation: PermissionOperation::Queue,
+            let snapshot = SelectionSnapshot {
                 chat_id: input.chat_id.to_string(),
                 request_id: Some(input.client_message_id.clone()),
                 agent_ownership_epoch: chat.agent_ownership_epoch.clone(),
                 source,
-                target: self.handoffs.permission_destination(&chat, &entry)?,
+                target: self.handoffs.selection_destination(&chat, &entry)?,
             };
             if input.handoff.is_some() {
                 let integration = self
                     .directory
                     .require(&entry.agent_id, entry.executor_id.as_deref())?;
-                require_review(
-                    confirmation.clone(),
+                validate_mode(
+                    snapshot.target.permission_mode,
                     &integration.descriptor.supported_permission_modes,
-                    input.permission_confirmation.as_deref(),
                 )?;
             }
-            entry.permission = Some(Box::new(QueuePermission {
-                confirmation,
+            entry.selection = Some(Box::new(QueueSelection {
+                snapshot,
                 durable_source: preceding.is_none(),
                 committed_epoch: Default::default(),
             }));
@@ -353,10 +344,9 @@ impl QueuedHandoffs {
                     StoredQueueOwner::from(durable)
                 };
                 if browser {
-                    let destination = self.handoffs.permission_source(&chat, None);
-                    inherited.permission = Some(Box::new(QueuePermission {
-                        confirmation: PermissionConfirmation {
-                            operation: PermissionOperation::Queue,
+                    let destination = self.handoffs.selection_source(&chat, None);
+                    inherited.selection = Some(Box::new(QueueSelection {
+                        snapshot: SelectionSnapshot {
                             chat_id: input.chat_id.to_string(),
                             request_id: None,
                             agent_ownership_epoch: chat.agent_ownership_epoch.clone(),
@@ -526,7 +516,7 @@ impl QueuedHandoffs {
         if coordinator.shutting_down() {
             return Ok(false);
         }
-        let queue_permission = self.dispatch_permission(source, target)?;
+        let queue_selection = self.dispatch_selection(source, target)?;
         if !owner_differs_from_chat(target, source) {
             return Ok(true);
         }
@@ -553,11 +543,10 @@ impl QueuedHandoffs {
             signal: self.handoffs.shutdown_signal(),
             deadline,
             queue_entry: Some(entry.id.clone()),
-            permission_confirmation: None,
-            queue_permission,
+            queue_selection,
         })
         .await?;
-        if let Some(pin) = &target.permission
+        if let Some(pin) = &target.selection
             && let Some(current) = self.support.chats.get_chat(chat)
         {
             pin.committed_epoch
@@ -581,7 +570,7 @@ impl QueuedHandoffs {
             let pin = pending
                 .cause
                 .as_ref()
-                .and_then(|_| target.permission.clone());
+                .and_then(|_| target.selection.clone());
             self.wait_for_recovery(chat, source_epoch, pin);
             return true;
         }
@@ -591,7 +580,7 @@ impl QueuedHandoffs {
         retryable && self.wait_for_executor(chat, entry, target)
     }
 
-    fn wait_for_recovery(&self, chat: &str, source_epoch: &str, pin: Option<Box<QueuePermission>>) {
+    fn wait_for_recovery(&self, chat: &str, source_epoch: &str, pin: Option<Box<QueueSelection>>) {
         self.waiting.borrow_mut().insert(
             chat.to_owned(),
             WaitingOn::Recovery {
@@ -692,7 +681,7 @@ impl QueuedHandoffs {
         }) = recovered
             && let Some(current) = self.support.chats.get_chat(chat)
         {
-            let destination = self.handoffs.permission_source(&current, None);
+            let destination = self.handoffs.selection_source(&current, None);
             record_recovered_owner(
                 &pin,
                 &source_epoch,
@@ -705,13 +694,13 @@ impl QueuedHandoffs {
 }
 
 fn record_recovered_owner(
-    pin: &QueuePermission,
+    pin: &QueueSelection,
     source_epoch: &str,
-    owner: &PermissionDestination,
+    owner: &SelectionDestination,
     epoch: &str,
 ) {
     if source_epoch != epoch
-        && pin.confirmation.target == *owner
+        && pin.snapshot.target == *owner
         && pin.committed_epoch.borrow().is_none()
     {
         pin.committed_epoch.replace(Some(epoch.to_owned()));
@@ -720,7 +709,7 @@ fn record_recovered_owner(
 
 pub(crate) fn settle_literal_queue(
     control: &mut StoredChatExecutionControlState,
-    previous: &PermissionDestination,
+    previous: &SelectionDestination,
     settled: &str,
     epoch: &str,
 ) {
@@ -728,8 +717,8 @@ pub(crate) fn settle_literal_queue(
         let Some(owner) = entry.owner.as_mut() else {
             continue;
         };
-        if let Some(pin) = owner.permission.as_mut() {
-            settle_literal_permission(pin, previous, settled, epoch, owner.directory);
+        if let Some(pin) = owner.selection.as_mut() {
+            settle_literal_selection(pin, previous, settled, epoch, owner.directory);
         }
         if owner.directory != QueueDirectory::LiteralCommand {
             break;
@@ -737,65 +726,58 @@ pub(crate) fn settle_literal_queue(
     }
 }
 
-fn settle_literal_permission(
-    pin: &mut QueuePermission,
-    previous: &PermissionDestination,
+fn settle_literal_selection(
+    pin: &mut QueueSelection,
+    previous: &SelectionDestination,
     settled: &str,
     epoch: &str,
     directory: QueueDirectory,
 ) {
-    let confirmation = &mut pin.confirmation;
+    let snapshot = &mut pin.snapshot;
     if directory == QueueDirectory::Pinned
-        || confirmation.agent_ownership_epoch != epoch
-        || confirmation.source != *previous
-        || previous.permission_mode.is_bypass()
-        || confirmation.target.permission_mode.is_bypass()
+        || snapshot.agent_ownership_epoch != epoch
+        || snapshot.source != *previous
         || pin.committed_epoch.borrow().is_some()
-        || require_review(
-            confirmation.clone(),
-            &[confirmation.target.permission_mode],
-            None,
-        )
-        .is_err()
     {
         return;
     }
     if directory == QueueDirectory::LiteralCommand {
-        if confirmation.target != *previous {
+        if snapshot.target != *previous {
             return;
         }
-        confirmation.target.project_path = settled.to_owned();
+        snapshot.target.project_path = settled.to_owned();
     }
-    confirmation.source.project_path = settled.to_owned();
+    snapshot.source.project_path = settled.to_owned();
 }
 
-fn stale_permission() -> Box<dyn std::error::Error> {
+fn stale_selection() -> Box<dyn std::error::Error> {
     validation(
         ErrorCode::STALE_CHAT_OWNERSHIP,
-        "Queued permissions or destination changed. Review the queued message before sending again.",
+        "Queued permissions or destination changed. Check the queued message before sending again.",
         409,
-    ).into()
+    )
+    .into()
 }
 
-fn checked_permission(
-    pin: &QueuePermission,
-    source: PermissionDestination,
-    target: PermissionDestination,
+fn checked_selection(
+    pin: &QueueSelection,
+    source: SelectionDestination,
+    target: SelectionDestination,
     epoch: &str,
-) -> ExecutionOperationResult<PermissionConfirmation> {
-    let approved = &pin.confirmation;
+) -> ExecutionOperationResult<SelectionSnapshot> {
+    let approved = &pin.snapshot;
     if approved.target != target {
-        return Err(stale_permission());
+        return Err(stale_selection());
     }
     if let Some(committed) = pin.committed_epoch.borrow().as_deref() {
         if source != target || epoch != committed {
-            return Err(stale_permission());
+            return Err(stale_selection());
         }
         return Ok(approved.clone());
     }
     if source != approved.source || (pin.durable_source && epoch != approved.agent_ownership_epoch)
     {
-        return Err(stale_permission());
+        return Err(stale_selection());
     }
     let mut actual = approved.clone();
     actual.agent_ownership_epoch = epoch.to_owned();
@@ -803,30 +785,20 @@ fn checked_permission(
 }
 
 fn reconcile_predecessor(
-    pin: &mut QueuePermission,
-    source: PermissionDestination,
+    pin: &mut QueueSelection,
+    source: SelectionDestination,
     epoch: &str,
     durable: bool,
 ) {
-    let approved = &pin.confirmation;
-    if source.permission_mode.is_bypass()
-        || approved.source.permission_mode.is_bypass()
-        || approved.target.permission_mode.is_bypass()
-        || pin.committed_epoch.borrow().is_some()
-    {
+    if pin.committed_epoch.borrow().is_some() {
         return;
     }
-    let modes = [approved.target.permission_mode];
-    if require_review(approved.clone(), &modes, None).is_err() {
-        return;
-    }
-    let mut reordered = approved.clone();
-    reordered.source = source;
-    reordered.agent_ownership_epoch = epoch.to_owned();
-    if require_review(reordered.clone(), &modes, None).is_ok() {
-        pin.confirmation = reordered;
-        pin.durable_source = durable;
-    }
+    pin.snapshot = SelectionSnapshot {
+        source,
+        agent_ownership_epoch: epoch.to_owned(),
+        ..pin.snapshot.clone()
+    };
+    pin.durable_source = durable;
 }
 
 pub(crate) fn assert_pinned_target(
@@ -1036,8 +1008,8 @@ mod tests {
 
     use garcon_contract::chat_modes::PermissionMode;
 
-    fn queue_pin(mode: PermissionMode) -> QueuePermission {
-        let source = PermissionDestination {
+    fn queue_pin(mode: PermissionMode) -> QueueSelection {
+        let source = SelectionDestination {
             agent_id: "first".into(),
             executor_id: "local".into(),
             project_path: "/project".into(),
@@ -1048,13 +1020,12 @@ mod tests {
             provider_revision: None,
             permission_mode: PermissionMode::Default,
         };
-        QueuePermission {
-            confirmation: PermissionConfirmation {
-                operation: PermissionOperation::Queue,
+        QueueSelection {
+            snapshot: SelectionSnapshot {
                 chat_id: "1783725900000000".into(),
                 request_id: Some("message".into()),
                 agent_ownership_epoch: "original".into(),
-                target: PermissionDestination {
+                target: SelectionDestination {
                     agent_id: "second".into(),
                     permission_mode: mode,
                     ..source.clone()
@@ -1067,19 +1038,19 @@ mod tests {
     }
 
     #[test]
-    fn queue_review_binds_request_and_predecessor_and_stays_private() {
+    fn queue_selection_binds_its_request_and_predecessor_and_stays_private() {
         let pin = queue_pin(PermissionMode::BypassPermissions);
-        let approved = &pin.confirmation;
-        let modes = [PermissionMode::BypassPermissions];
-        let challenge = require_review(approved.clone(), &modes, None).unwrap_err();
-        assert!(challenge.is::<crate::permission_review::PermissionReviewRequired>());
-        require_review(approved.clone(), &modes, Some(approved)).unwrap();
-        let mut changed = approved.clone();
-        changed.source.provider_revision = Some(4);
-        assert!(require_review(changed, &modes, Some(approved)).is_err());
-        let mut changed = approved.clone();
-        changed.request_id = Some("different".into());
-        assert!(require_review(changed, &modes, Some(approved)).is_err());
+        let snapshot = &pin.snapshot;
+        assert_eq!(snapshot.chat_id, "1783725900000000");
+        assert_eq!(snapshot.request_id.as_deref(), Some("message"));
+        assert_eq!(snapshot.agent_ownership_epoch, "original");
+        assert_eq!(snapshot.source.agent_id, "first");
+        assert_eq!(snapshot.target.agent_id, "second");
+        validate_mode(
+            snapshot.target.permission_mode,
+            &[PermissionMode::BypassPermissions],
+        )
+        .unwrap();
         let request: AgentHandoffRequest = serde_json::from_value(json!({
             "expectedAgentOwnershipEpoch": "original",
             "target": { "agentId": "second", "model": "model", "executorId": "local" }
@@ -1087,190 +1058,199 @@ mod tests {
         .unwrap();
         let expected = serde_json::to_value(&request.target).unwrap();
         let mut stored = StoredQueueOwner::from(request.target);
-        stored.permission = Some(Box::new(pin));
+        stored.selection = Some(Box::new(pin));
         assert_eq!(serde_json::to_value(stored).unwrap(), expected);
     }
 
     #[test]
-    fn approved_switch_follows_the_queued_predecessor_once() {
+    fn pinned_switch_follows_the_queued_predecessor_once() {
         let pin = queue_pin(PermissionMode::ManualBypass);
-        let approved = &pin.confirmation;
+        let approved = &pin.snapshot;
         let target = approved.target.clone();
         let actual =
-            checked_permission(&pin, approved.source.clone(), target.clone(), "next").unwrap();
+            checked_selection(&pin, approved.source.clone(), target.clone(), "next").unwrap();
         assert_eq!(actual.agent_ownership_epoch, "next");
         assert_eq!(actual.source, approved.source);
-        assert!(checked_permission(&pin, target.clone(), target.clone(), "next").is_err());
+        assert!(checked_selection(&pin, target.clone(), target.clone(), "next").is_err());
         pin.committed_epoch.replace(Some("switched".into()));
-        assert!(checked_permission(&pin, target.clone(), target.clone(), "switched").is_ok());
-        assert!(checked_permission(&pin, target.clone(), target, "replaced").is_err());
+        assert!(checked_selection(&pin, target.clone(), target.clone(), "switched").is_ok());
+        assert!(checked_selection(&pin, target.clone(), target, "replaced").is_err());
     }
 
     #[test]
     fn unavailable_source_keeps_its_route_and_cannot_mask_revision_drift() {
         let mut pin = queue_pin(PermissionMode::Default);
         pin.durable_source = true;
-        let source = &mut pin.confirmation.source;
+        let source = &mut pin.snapshot.source;
         source.executor_id = "offline".into();
         source.api_provider_id = Some("removed".into());
         source.model_endpoint_id = Some("previous".into());
         let unavailable = source.clone();
-        let target = pin.confirmation.target.clone();
+        let target = pin.snapshot.target.clone();
         let dispatch =
-            checked_permission(&pin, unavailable.clone(), target.clone(), "original").unwrap();
+            checked_selection(&pin, unavailable.clone(), target.clone(), "original").unwrap();
         assert_eq!(dispatch.source, unavailable);
         assert_eq!(dispatch.target, target);
         let mut changed = unavailable.clone();
         changed.executor_id = "local".into();
-        assert!(checked_permission(&pin, changed, target.clone(), "original").is_err());
-        pin.confirmation.source.provider_revision = Some(7);
-        assert!(checked_permission(&pin, unavailable, target, "original").is_err());
+        assert!(checked_selection(&pin, changed, target.clone(), "original").is_err());
+        pin.snapshot.source.provider_revision = Some(7);
+        assert!(checked_selection(&pin, unavailable, target, "original").is_err());
     }
 
     #[test]
-    fn permission_drift_blocks_dispatch_before_and_after_inheritance() {
+    fn selection_drift_blocks_dispatch_before_and_after_inheritance() {
         let mut pin = queue_pin(PermissionMode::BypassPermissions);
         pin.durable_source = true;
-        let source = pin.confirmation.source.clone();
-        let target = pin.confirmation.target.clone();
-        assert!(checked_permission(&pin, source.clone(), target.clone(), "new").is_err());
+        let source = pin.snapshot.source.clone();
+        let target = pin.snapshot.target.clone();
+        assert!(checked_selection(&pin, source.clone(), target.clone(), "new").is_err());
         let mut predecessor = source.clone();
         predecessor.permission_mode = PermissionMode::Plan;
-        assert!(checked_permission(&pin, predecessor, target.clone(), "original").is_err());
+        assert!(checked_selection(&pin, predecessor, target.clone(), "original").is_err());
         let mut moved = target.clone();
         moved.project_path = "/other".into();
-        assert!(checked_permission(&pin, source, moved, "original").is_err());
-        pin.confirmation.source = target.clone();
+        assert!(checked_selection(&pin, source, moved, "original").is_err());
+        pin.snapshot.source = target.clone();
         pin.durable_source = false;
         let mut changed = target.clone();
         changed.provider_revision = Some(2);
-        assert!(checked_permission(&pin, changed.clone(), changed, "next").is_err());
-        assert!(checked_permission(&pin, target.clone(), target, "next").is_ok());
+        assert!(checked_selection(&pin, changed.clone(), changed, "next").is_err());
+        assert!(checked_selection(&pin, target.clone(), target, "next").is_ok());
     }
 
     #[test]
-    fn reorder_allows_ordinary_switches_but_cannot_reuse_a_review() {
-        let mut pin = queue_pin(PermissionMode::Default);
-        let mut predecessor = pin.confirmation.source.clone();
+    fn reorder_follows_the_new_predecessor_in_every_mode_until_the_switch_is_committed() {
+        let mut predecessor = queue_pin(PermissionMode::Default).snapshot.source;
         predecessor.agent_id = "third".into();
-        let target = pin.confirmation.target.clone();
-        reconcile_predecessor(&mut pin, predecessor.clone(), "next", true);
-        let reordered = checked_permission(&pin, predecessor.clone(), target, "next").unwrap();
-        assert_eq!(reordered.source, predecessor);
         for mode in [
+            PermissionMode::Default,
             PermissionMode::AcceptEdits,
+            PermissionMode::ManualBypass,
             PermissionMode::BypassPermissions,
         ] {
-            pin = queue_pin(mode);
+            let mut pin = queue_pin(mode);
+            let target = pin.snapshot.target.clone();
+            assert!(!pin.durable_source);
             reconcile_predecessor(&mut pin, predecessor.clone(), "next", true);
-            assert!(
-                checked_permission(
-                    &pin,
-                    predecessor.clone(),
-                    pin.confirmation.target.clone(),
-                    "next"
-                )
-                .is_err()
-            );
+            assert!(pin.durable_source);
+            let reordered =
+                checked_selection(&pin, predecessor.clone(), target.clone(), "next").unwrap();
+            assert_eq!(reordered.source, predecessor);
+            assert_eq!(reordered.agent_ownership_epoch, "next");
+            assert_eq!(reordered.target, target);
+            assert_eq!(reordered.request_id.as_deref(), Some("message"));
+            pin.committed_epoch.replace(Some("switched".into()));
+            let committed = pin.snapshot.clone();
+            reconcile_predecessor(&mut pin, target, "later", false);
+            assert_eq!(pin.snapshot, committed);
+            assert!(pin.durable_source);
         }
     }
 
     #[test]
     fn settled_literal_folder_follows_commands_but_preserves_the_switch_target() {
         let mut switch = queue_pin(PermissionMode::Default);
-        let source = switch.confirmation.source.clone();
-        let target = switch.confirmation.target.clone();
+        let source = switch.snapshot.source.clone();
+        let target = switch.snapshot.target.clone();
         let mut command = switch.clone();
-        command.confirmation.target = source.clone();
+        command.snapshot.target = source.clone();
         let mut settled = source.clone();
         settled.project_path = "/project/next".into();
-        settle_literal_permission(
+        settle_literal_selection(
             &mut command,
             &source,
             &settled.project_path,
             "original",
             QueueDirectory::LiteralCommand,
         );
-        settle_literal_permission(
+        settle_literal_selection(
             &mut switch,
             &source,
             &settled.project_path,
             "original",
             QueueDirectory::LiteralPredecessor,
         );
-        assert!(checked_permission(&command, settled.clone(), settled.clone(), "original").is_ok());
-        assert!(checked_permission(&switch, settled.clone(), target, "original").is_ok());
-        assert!(checked_permission(&switch, settled.clone(), settled, "original").is_err());
+        assert!(checked_selection(&command, settled.clone(), settled.clone(), "original").is_ok());
+        assert!(checked_selection(&switch, settled.clone(), target, "original").is_ok());
+        assert!(checked_selection(&switch, settled.clone(), settled, "original").is_err());
     }
 
     #[test]
-    fn literal_settlement_cannot_rewrite_reviewed_or_stale_permissions() {
+    fn literal_commands_follow_the_working_directory_in_every_mode() {
         for mode in [
+            PermissionMode::Default,
+            PermissionMode::AcceptEdits,
             PermissionMode::ManualBypass,
             PermissionMode::BypassPermissions,
-            PermissionMode::AcceptEdits,
         ] {
             let mut pin = queue_pin(mode);
-            let original = pin.confirmation.clone();
-            settle_literal_permission(
+            pin.snapshot.source = pin.snapshot.target.clone();
+            let saved = pin.snapshot.source.clone();
+            settle_literal_selection(
                 &mut pin,
-                &original.source,
+                &saved,
+                "/next",
+                "original",
+                QueueDirectory::LiteralCommand,
+            );
+            let mut moved = saved.clone();
+            moved.project_path = "/next".into();
+            assert_eq!(pin.snapshot.source, moved);
+            assert_eq!(pin.snapshot.target, moved);
+            assert!(checked_selection(&pin, moved.clone(), moved.clone(), "original").is_ok());
+            let mut successor = queue_pin(mode);
+            successor.snapshot.source = successor.snapshot.target.clone();
+            settle_literal_selection(
+                &mut successor,
+                &saved,
                 "/next",
                 "original",
                 QueueDirectory::LiteralPredecessor,
             );
-            assert_eq!(pin.confirmation, original);
+            assert_eq!(successor.snapshot.target, saved);
+            assert_eq!(successor.snapshot.source, moved);
         }
-        let mut pin = queue_pin(PermissionMode::Default);
-        let original = pin.confirmation.clone();
-        settle_literal_permission(
+    }
+
+    #[test]
+    fn literal_settlement_cannot_rewrite_pinned_or_stale_selections() {
+        let mut pin = queue_pin(PermissionMode::ManualBypass);
+        let original = pin.snapshot.clone();
+        settle_literal_selection(
             &mut pin,
             &original.source,
             "/next",
             "replaced",
             QueueDirectory::LiteralPredecessor,
         );
-        settle_literal_permission(
+        settle_literal_selection(
             &mut pin,
             &original.source,
             "/next",
             "original",
             QueueDirectory::Pinned,
         );
-        assert_eq!(pin.confirmation, original);
+        assert_eq!(pin.snapshot, original);
         let mut changed = original.source.clone();
         changed.provider_revision = Some(4);
-        settle_literal_permission(
+        settle_literal_selection(
             &mut pin,
             &changed,
             "/next",
             "original",
             QueueDirectory::LiteralPredecessor,
         );
-        assert_eq!(pin.confirmation, original);
-    }
-
-    #[test]
-    fn literal_commands_cannot_move_bypass_with_the_working_directory() {
-        for mode in [
-            PermissionMode::ManualBypass,
-            PermissionMode::BypassPermissions,
-        ] {
-            let mut pin = queue_pin(mode);
-            pin.confirmation.source = pin.confirmation.target.clone();
-            let original = pin.confirmation.clone();
-            settle_literal_permission(
-                &mut pin,
-                &original.source,
-                "/next",
-                "original",
-                QueueDirectory::LiteralCommand,
-            );
-            assert_eq!(pin.confirmation, original);
-            let mut moved = original.source;
-            moved.project_path = "/next".into();
-            assert!(checked_permission(&pin, moved.clone(), moved, "original").is_err());
-        }
+        assert_eq!(pin.snapshot, original);
+        pin.committed_epoch.replace(Some("switched".into()));
+        settle_literal_selection(
+            &mut pin,
+            &original.source,
+            "/next",
+            "original",
+            QueueDirectory::LiteralPredecessor,
+        );
+        assert_eq!(pin.snapshot, original);
     }
 
     #[test]
@@ -1278,16 +1258,16 @@ mod tests {
         let pin = queue_pin(PermissionMode::BypassPermissions);
         let waiting = pin.clone();
         let other = queue_pin(PermissionMode::BypassPermissions);
-        let target = pin.confirmation.target.clone();
+        let target = pin.snapshot.target.clone();
         let mut changed = target.clone();
         changed.provider_revision = Some(2);
         record_recovered_owner(&waiting, "original", &changed, "next");
         record_recovered_owner(&waiting, "original", &target, "original");
         assert!(pin.committed_epoch.borrow().is_none());
         record_recovered_owner(&waiting, "original", &target, "next");
-        assert!(checked_permission(&pin, target.clone(), target.clone(), "next").is_ok());
-        assert!(checked_permission(&other, target.clone(), target.clone(), "next").is_err());
-        assert!(checked_permission(&pin, target.clone(), target, "later").is_err());
+        assert!(checked_selection(&pin, target.clone(), target.clone(), "next").is_ok());
+        assert!(checked_selection(&other, target.clone(), target.clone(), "next").is_err());
+        assert!(checked_selection(&pin, target.clone(), target, "later").is_err());
     }
 
     #[test]

@@ -220,7 +220,6 @@ async fn retained_delete_returns_session_not_found_before_and_after_waiting_for_
         let mut selecting = Box::pin(handoffs.submit_selection(
             serde_json::from_value(switch.clone()).unwrap(),
             CancellationToken::new(),
-            None,
         ));
         let mut restarting = Box::pin(handoffs.fresh_session(
             serde_json::from_value(fresh.clone()).unwrap(),

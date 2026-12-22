@@ -14,10 +14,6 @@ import type {
   AgentHandoffCommandRequest,
   AgentHandoffRequest,
 } from "./chat-command-contracts.js";
-import {
-  parsePermissionConfirmation,
-  type PermissionConfirmation,
-} from "./permission-review.js";
 import { parseExecutorId } from "./executors.js";
 import {
   CommandRequestValidationError,
@@ -59,20 +55,6 @@ export function parseNativeSessionStatus(value: unknown): NativeSessionStatus {
   };
 }
 
-export function permissionConfirmationFields(body: Record<string, unknown>): {
-  permissionConfirmation?: PermissionConfirmation;
-} {
-  if (body.permissionConfirmation === undefined) return {};
-  const permissionConfirmation = parsePermissionConfirmation(
-    body.permissionConfirmation,
-  );
-  if (!permissionConfirmation)
-    throw new CommandRequestValidationError(
-      "permissionConfirmation is invalid",
-    );
-  return { permissionConfirmation };
-}
-
 export function parseAgentHandoffCommandRequest(
   value: unknown,
 ): AgentHandoffCommandRequest {
@@ -80,7 +62,6 @@ export function parseAgentHandoffCommandRequest(
   const handoff = optionalAgentHandoffRequest(body.handoff);
   if (!handoff) throw new CommandRequestValidationError("handoff is required");
   return {
-    ...permissionConfirmationFields(body),
     chatId: requiredChatId(body, "chatId"),
     clientRequestId: requiredCommandCorrelationId(body, "clientRequestId"),
     handoff,

@@ -21,7 +21,7 @@ use garcon_chats::{
     store::{ChatRegistry, ChatRegistryPatch},
 };
 use garcon_contract::{
-    error_codes::ErrorCode, executors::effective_executor_id,
+    chat_parentage::ChatLineageKind, error_codes::ErrorCode, executors::effective_executor_id,
     transcript_notice_details::TranscriptNoticeDetail, trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_interface::{
@@ -32,7 +32,7 @@ use garcon_interface::{
     },
     integration::AgentIntegration,
     producer::AgentRunFailureDetail,
-    resources::{AgentProducerBinding, ExecutorCallOptions},
+    resources::{AgentProducerBinding, ExecutorCallOptions, assert_agent_resource_scope},
     services::{AgentSteerResult, AgentSteerTarget, AgentSteerTargetRequest},
 };
 use garcon_js::number_to_string;
@@ -150,6 +150,17 @@ impl PendingLaunch<'_> {
     }
 }
 
+pub(crate) fn assert_deferred_fork_binding(
+    options: &RunAgentTurnOptions,
+    binding: &AgentProducerBinding,
+) -> ExecutionOperationResult<()> {
+    if let Some(plan) = &options.native_fork {
+        assert_agent_resource_scope(&binding.scope, &plan.deferred().scope)
+            .map_err(|error| *error)?;
+    }
+    Ok(())
+}
+
 impl RegisteredTurnRunner {
     pub fn new(options: RegisteredTurnRunnerOptions) -> Self {
         let events = BindingEvents {
@@ -260,11 +271,14 @@ impl RegisteredTurnRunner {
             validate_endpoint(&self.options.endpoints, &integration, &selection, options.execution_admission.as_deref(), deadline).await?;
             let prepared = self.transcript().prepare_prompt(chat, prompt, &options, deadline).await?;
             Self::assert_admission(&options)?;
-            let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, submission } = prepared else { return Ok(()); };
+            let PreparedAgentPrompt::Dispatch { prompt, outbound_prompt, attachments, excluded_ordinals, view_id, prompt_start_ordinal, submission } = prepared else { return Ok(()); };
             let submission = with_workflow_input(submission, workflow_input)?;
             launch.require_prepared_view(&view_id)?;
             let (lease, run_id) = self.begin(chat, &entry, &options, TurnCommandType::ChatStart, Some(&view_id))?;
             state.id = Some(run_id.clone());
+            if integration.literal_execution.is_none() && options.native_fork.is_none() {
+                self.freeze_unactivated_fork_before_fresh_start(chat, &entry, &view_id, prompt_start_ordinal)?;
+            }
             drop(pin);
             drop(launch);
             Self::assert_admission(&options)?;
@@ -273,7 +287,7 @@ impl RegisteredTurnRunner {
                 if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::CompactingContext)?; }
                 Ok(())
             };
-            let outcome = if integration.literal_execution.is_some() { CarryOverOutcome::NoHistory } else {
+            let outcome = if integration.literal_execution.is_some() || options.native_fork.is_some() { CarryOverOutcome::NoHistory } else {
                 let excluded_ordinals: Vec<_> = excluded_ordinals.into_iter().collect();
                 self.options.context.create_carried_context(CreateCarriedContextInput {
                     on_compaction_started: on_context.as_ref().map(|_| &on_compaction as _),
@@ -293,7 +307,17 @@ impl RegisteredTurnRunner {
             if let Some(on_context) = &on_context { on_context(ContextPreparationPhase::StartingAgent)?; }
             let call = sending(&options, deadline);
             let context = self.context(chat, &entry, &options, &selection, &run_id, &integration, lease, call.clone(), submission).await?;
-            let request = AgentExecutionStartRequest { context, prompt: outbound_prompt, attachments, carried_context: carryover.context };
+            let request = AgentExecutionStartRequest {
+                context,
+                prompt: outbound_prompt,
+                attachments,
+                carried_context: carryover.context,
+                native_fork: options
+                    .native_fork
+                    .as_ref()
+                    .map(|plan| plan.fork().clone()),
+            };
+            assert_deferred_fork_binding(&options, &request.context.producer_binding)?;
             Self::assert_dispatch_admission(&options)?;
             self.assert_settings_current(chat)?;
             Self::assert_workflow_selection(&options, &integration, &request.context.model)?;
@@ -330,6 +354,15 @@ impl RegisteredTurnRunner {
         agent_session_id: String,
     ) -> ExecutionOperationResult<()> {
         let chat = launch.chat;
+        if options.native_fork.is_some() {
+            return Err(DomainError::new(
+                ErrorCode::STALE_CHAT_OWNERSHIP,
+                "The deferred native fork already has a published session",
+                409,
+                false,
+            )
+            .into());
+        }
         let mut state = DispatchingRun::default();
         let result = async {
             let pin = self.pin_for_launch(&launch).await?;
@@ -433,6 +466,38 @@ impl RegisteredTurnRunner {
         self.finish_dispatch(chat, state, result)
     }
 
+    fn freeze_unactivated_fork_before_fresh_start(
+        &self,
+        chat: &str,
+        entry: &ChatRegistryEntry,
+        view_id: &str,
+        prompt_start_ordinal: Option<u64>,
+    ) -> ExecutionOperationResult<()> {
+        let Some(prompt_start_ordinal) = prompt_start_ordinal else {
+            return Ok(());
+        };
+        if entry
+            .lineage
+            .as_ref()
+            .is_none_or(|lineage| lineage.kind != ChatLineageKind::Fork)
+        {
+            return Ok(());
+        }
+        let view_id = transcript_view_id(view_id)?;
+        let Some(current) = self.options.store.current_view(chat)? else {
+            return Ok(());
+        };
+        if current.content_start_ordinal >= prompt_start_ordinal
+            || self.options.store.current_session(chat)?.is_some()
+        {
+            return Ok(());
+        }
+        self.options
+            .store
+            .advance_content_start(chat, &view_id, prompt_start_ordinal)?;
+        Ok(())
+    }
+
     fn transcript(&self) -> LaunchTranscript<'_> {
         LaunchTranscript {
             chats: &self.options.chats,
@@ -451,6 +516,18 @@ impl RegisteredTurnRunner {
     }
 
     fn assert_admission(options: &RunAgentTurnOptions) -> ExecutionOperationResult<()> {
+        if let Some(plan) = &options.native_fork {
+            if options.command_type != Some(TurnCommandType::ForkRun) {
+                return Err(DomainError::new(
+                    ErrorCode::STALE_CHAT_OWNERSHIP,
+                    "A deferred native fork cannot be used by another turn",
+                    409,
+                    false,
+                )
+                .into());
+            }
+            plan.check_runtime()?;
+        }
         if let Some(guard) = &options.fork_dispatch_fence {
             guard.check()?;
         }

@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { expect, type Locator, type Page } from 'playwright/test';
 import { withChromiumFixture, type ChromiumFixture } from '../../support/chromium-fixture.js';
 import { withTimeout } from '../../support/deferred.js';
-import { setExecutorScriptRules } from '../../support/garcon-script.js';
+import { resultFromModelInput, setExecutorScriptRules } from '../../support/garcon-script.js';
 import { LedgerFixture } from '../../support/ledger-fixture.js';
 import { seedLocalSettings } from '../../support/local-settings-seed.js';
 import { scriptPreset, type ChatScriptPolicySnapshot } from '../../../contract/script-permissions.js';
@@ -106,6 +106,28 @@ test('a live script approval stays in its chat feed and a revoked session grant 
       expect(held.releaseText(`<garcon-script>read_chat("${target}")</garcon-script>`)).toBe(true);
       return turnId;
     };
+    const denyRead = async (turnId: string) => {
+      expect(await client.waitForTurnTerminal(source, turnId)).toMatchObject({ type: 'agent-run-finished' });
+      const transcript = await client.getMessages(source);
+      const script = transcript.messages.findLast(({ message }) => message.type === 'garcon-script-tool-use');
+      if (!script) throw new Error('Expected the pending script request');
+      const followUp = fakeProviders.openAi.holdNext({
+        matchesLastUserText: text => text.startsWith('<garcon-script-result>'),
+      });
+      await deny.click();
+      await expect(request).toHaveCount(0);
+      const received = await withTimeout(followUp.received, 15_000, () => 'Missing denied Script follow-up');
+      expect(resultFromModelInput(received.lastUserText)).toMatchObject({
+        requestViewId: transcript.transcriptViewId, requestOrdinal: script.ordinal,
+        status: 'error', error: { code: 'USER_DENIED' },
+      });
+      const cursor = client.markEvents();
+      expect(followUp.releaseText('Synthetic denial acknowledged.')).toBe(true);
+      const terminal = await client.waitForTurnTerminal(source, undefined, { afterIndex: cursor });
+      expect(terminal.type).toBe('agent-run-finished');
+      expect(terminal.turnId).toBeTruthy();
+      expect(terminal.turnId).not.toBe(turnId);
+    };
     await expect(page.locator('[data-conversation-panel-chat-id]').first()).toBeVisible();
     const turnId = await requestRead('Synthetic approval probe');
 
@@ -119,15 +141,13 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     await expect(request).toBeVisible();
 
     phase('denying only the current request');
-    await deny.click();
-    await expect(request).toHaveCount(0);
+    await denyRead(turnId);
     const failedGroup = feed.getByRole('button', { name: 'Execute garcon-script Script failed', exact: true });
     await expect(failedGroup).toBeVisible();
     await failedGroup.click();
     const outcome = page.locator('[data-garcon-script-result="error"]');
     await expect(outcome).toContainText('USER_DENIED');
     await expect.poll(async () => (await readPolicy()).approval).toBeNull();
-    await client.waitForTurnTerminal(source, turnId);
 
     phase('granting and reusing the exact session approval');
     const grantedTurn = await requestRead('Synthetic session grant');
@@ -184,9 +204,7 @@ test('a live script approval stays in its chat feed and a revoked session grant 
     const next = (await readPolicy()).approval;
     expect(next).toMatchObject({ allowsSession: true, operation: grant.operation });
     expect(next?.approvalId).not.toBe(approval?.approvalId);
-    await deny.click();
-    await expect(request).toHaveCount(0);
-    await client.waitForTurnTerminal(source, retryTurn);
+    await denyRead(retryTurn);
     expect(await countSuccesses()).toBe(2);
     assertNoBrowserErrors();
   }, undefined, { executionBackend: 'local' });

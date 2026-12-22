@@ -22,6 +22,7 @@ mod integration;
 mod interrupt_receipt;
 pub mod model_context;
 mod native_activity;
+mod native_fork;
 pub mod native_path;
 mod permission_response;
 pub mod permission_tool_converter;

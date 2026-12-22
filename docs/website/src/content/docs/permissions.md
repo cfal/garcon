@@ -21,7 +21,7 @@ garcon-cli list permissions --agent codex --json
 
 Use your selected executor's catalog when working remotely. An accepted permission selection is not an OS-level access restriction.
 
-Before a browser agent switch, queued switch, endpoint change, project move or turn submission widens the permission mode or carries either bypass mode to a changed destination, Garcon opens **Review permissions** comparing **Current settings** and **Proposed settings**. Widening includes leaving **Plan Mode**, entering **Accept Edits**, **Manual Bypass** or **Bypass Permissions**, and moving from **Manual Bypass** to **Bypass Permissions**. A changed destination is a new agent, provider or endpoint, protocol, executor or project folder. The review is skipped when you already chose that mode for that exact target. Supported safer modes appear as **Use &lt;mode&gt; instead** alongside **Continue with &lt;agent&gt; using &lt;mode&gt;**.
+Garcon applies a supported mode as soon as you choose it, including **Bypass Permissions**. Changing the model, provider or project folder keeps the chat’s saved mode unless you select another one. If you switch agents while a turn is running, the new mode applies with your next message. The current turn and earlier queued messages keep their settings.
 
 ## Answer requests
 

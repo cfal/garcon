@@ -7,6 +7,7 @@ import type { ConversationQueueController } from './conversation-queue-controlle
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
 import { errorDetail, optimisticUserInput } from './conversation-submission-helpers.js';
 import { settleSubmissionFailure } from './submission-settlement.js';
+import { refreshStaleChatOwnership } from './stale-chat-ownership.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import { steerFailureNotice } from './steer-failure-notice.js';
 import {
@@ -145,6 +146,7 @@ export async function submitQueueRoute(
 				}),
 			refreshControl: () => queue.startControlRefresh(context.chatId),
 			onRejected: (failure) => {
+				refreshStaleChatOwnership(deps.sessions, failure);
 				if (failure instanceof ApiError && failure.errorCode === 'STALE_CHAT_OWNERSHIP') {
 					void queue.startControlRefresh(context.chatId);
 				}
@@ -352,7 +354,10 @@ export async function submitRunRoute(
 				m.chat_notice_failed_send_message({ detail: errorDetail(failure) }),
 			refreshOnAdmissionConflict: true,
 			refreshControl: () => queue.settleControlRefresh(queue.startControlRefresh(context.chatId)),
-			onRejected: (failure) => refreshUnavailableProject(deps, context, failure),
+			onRejected: (failure) => {
+				refreshStaleChatOwnership(deps.sessions, failure);
+				refreshUnavailableProject(deps, context, failure);
+			},
 		});
 	} finally {
 		pendingReply.dispose();

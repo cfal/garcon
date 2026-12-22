@@ -60,7 +60,7 @@ use crate::{
         handle_claude_provider_lifecycle_message,
     },
     cli_version::{ClaudeCliVersionProbe, CliVersion},
-    compaction::{extract_compaction_summary, is_compaction_summary_text, parse_compact_metadata},
+    compaction::{compaction_summary_text, extract_compaction_summary, parse_compact_metadata},
     disk_attachments::{MaterializedClaudeDiskAttachments, materialize_claude_disk_attachments},
     interrupt_receipt::{
         ClaudeInterruptReceiptHandlers, ClaudeInterruptSession, handle_claude_interrupt_receipt,

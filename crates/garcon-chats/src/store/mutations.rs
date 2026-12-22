@@ -10,7 +10,6 @@ use garcon_contract::{
     chat_modes::{PermissionMode, ThinkingMode},
     error_codes::ErrorCode,
     executors::{LOCAL_EXECUTOR_ID, is_executor_id},
-    permission_review::PermissionConfirmation,
     preambles::{ChatPreambleSelection, PendingPreambleBoundary},
     script_permissions::ScriptPermissions,
     transcript_seed::NativeSeedReceipt,
@@ -175,14 +174,11 @@ pub struct ProjectWorkerReplaced;
 
 #[derive(Clone)]
 pub struct ProjectPathConfirmation {
-    pub review: Option<PermissionConfirmation>,
     pub prepared: bool,
     pub ledger: Option<(std::rc::Weak<TranscriptLedgerStore>, LedgerKey)>,
     pub check_worker: PathPublication,
     pub publish: PathPublication,
 }
-
-pub type ProjectSettingsNotification = Rc<dyn Fn(&str) -> Result<(), Box<dyn std::error::Error>>>;
 
 type PathPublication = Rc<dyn Fn(&ChatRegistryEntry) -> Result<(), Box<dyn std::error::Error>>>;
 
@@ -246,7 +242,6 @@ pub enum ProjectMoveRetry {
 pub struct ProjectMoveReceipt {
     source_native: Option<AgentNativeSessionRef>,
     notify_path: bool,
-    notify_settings: Option<ProjectSettingsNotification>,
     published: Rc<std::cell::Cell<bool>>,
     owner: Rc<StoredEntry>,
     event: ChatProjectPathUpdatedPayload,
@@ -278,7 +273,6 @@ impl ProjectMoveReceipt {
 #[derive(Clone, Default)]
 struct Update {
     path_confirmation: Option<ProjectPathConfirmation>,
-    notify_settings: Option<ProjectSettingsNotification>,
     patch: ChatRegistryPatch,
     project_path: Option<String>,
     path_event: Option<ChatProjectPathUpdatedPayload>,
@@ -1203,11 +1197,6 @@ impl ChatRegistry {
                         .is_some_and(|live| path.matches(live))
             };
             path.published.set(true);
-            if let Some(notify) = &path.notify_settings
-                && let Err(error) = notify(id)
-            {
-                self.report_observer_error(RegistryError::Listener(error));
-            }
             if path.notify_path
                 && let Some(error) = self.notify_while(
                     [RegistryEvent::ChatProjectPathUpdated(path.event.clone())],
@@ -1588,19 +1577,7 @@ impl ChatRegistry {
         id: &str,
         update: ChatRegistryProjectPathUpdate,
     ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.update_project_path_and_permission(id, update, None)
-            .await
-    }
-
-    pub async fn update_project_path_and_permission(
-        self: &Rc<Self>,
-        id: &str,
-        update: ChatRegistryProjectPathUpdate,
-        permission_mode: Option<PermissionMode>,
-    ) -> Result<Option<ResolvedChat>, RegistryError> {
-        self.update_project_path_outcome(id, update, permission_mode)
-            .await
-            .result()
+        self.update_project_path_outcome(id, update).await.result()
     }
 
     pub fn publish_project_session(
@@ -1667,7 +1644,6 @@ impl ChatRegistry {
         } else {
             let current = state.snapshot.sessions[id].clone();
             let mut pending = receipt;
-            pending.notify_settings = None;
             pending.owner = current;
             Rc::make_mut(&mut pending.owner).ownership = Rc::new(());
             Rc::make_mut(&mut state.snapshot)
@@ -1688,11 +1664,10 @@ impl ChatRegistry {
         id: &str,
         previous: &str,
         next: &str,
-        review: Option<&PermissionConfirmation>,
     ) -> Option<ProjectMoveRetry> {
         let pending = self.pending_project_move(id)?;
         Some(
-            self.reconcile_project_receipt(id, pending, previous, next, review)
+            self.reconcile_project_receipt(id, pending, previous, next)
                 .await,
         )
     }
@@ -1703,7 +1678,6 @@ impl ChatRegistry {
         pending: ProjectMoveReceipt,
         previous: &str,
         next: &str,
-        review: Option<&PermissionConfirmation>,
     ) -> ProjectMoveRetry {
         let current = || {
             let state = self.state.borrow();
@@ -1723,11 +1697,6 @@ impl ChatRegistry {
         };
         if pending.event.previous_project_path != previous
             || pending.event.project_path != next
-            || pending
-                .confirmation
-                .as_ref()
-                .and_then(|c| c.review.as_ref())
-                != review
             || !current()
         {
             return ProjectMoveRetry::Stale;
@@ -1755,9 +1724,8 @@ impl ChatRegistry {
         self: &Rc<Self>,
         id: &str,
         update: ChatRegistryProjectPathUpdate,
-        permission_mode: Option<PermissionMode>,
     ) -> WriteOutcome {
-        self.update_project_path_with_confirmation(id, update, permission_mode, None)
+        self.update_project_path_with_confirmation(id, update, None)
             .await
     }
 
@@ -1765,26 +1733,7 @@ impl ChatRegistry {
         self: &Rc<Self>,
         id: &str,
         update: ChatRegistryProjectPathUpdate,
-        permission_mode: Option<PermissionMode>,
         path_confirmation: Option<ProjectPathConfirmation>,
-    ) -> WriteOutcome {
-        self.update_project_path_with_notifications(
-            id,
-            update,
-            permission_mode,
-            path_confirmation,
-            None,
-        )
-        .await
-    }
-
-    pub async fn update_project_path_with_notifications(
-        self: &Rc<Self>,
-        id: &str,
-        update: ChatRegistryProjectPathUpdate,
-        permission_mode: Option<PermissionMode>,
-        path_confirmation: Option<ProjectPathConfirmation>,
-        notify_settings: Option<ProjectSettingsNotification>,
     ) -> WriteOutcome {
         if !self.has_chat(id) {
             return WriteOutcome::Missing;
@@ -1795,7 +1744,6 @@ impl ChatRegistry {
             )));
         }
         let patch = ChatRegistryPatch {
-            permission_mode,
             native_session: (!update.native_session.is_absent())
                 .then(|| update.native_session.as_option().cloned()),
             ..Default::default()
@@ -1807,7 +1755,6 @@ impl ChatRegistry {
                 project_path: Some(update.path.project_path.clone()),
                 path_event: Some(update.path),
                 path_confirmation,
-                notify_settings,
                 ..Default::default()
             },
         )
@@ -2105,7 +2052,6 @@ impl ChatRegistry {
                     ProjectMoveReceipt {
                         source_native,
                         notify_path: delayed,
-                        notify_settings: update.notify_settings.take(),
                         published: Rc::default(),
                         owner: target.original.clone(),
                         event: path.clone(),

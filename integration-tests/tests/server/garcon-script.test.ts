@@ -19,7 +19,6 @@ import { saveWorkflowSource, singleFileWorkflowBundle } from '../../support/work
 import { claudeModelInputText, claudeText } from '../../support/fake-claude-model.js';
 import { codexAssistantMessage } from '../../support/fake-codex-model.js';
 import { FakeOpenAiServer } from '../../support/fake-openai-server.js';
-import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { stageEvaluatorHost } from '../../support/rust-test-binary.js';
@@ -451,7 +450,7 @@ test('browser direct, queued and handoff prompts can Ask; private CLI prompts ca
                   },
                 },
               } satisfies Omit<AgentRunCommandRequest, 'transcriptViewId'>;
-              await acceptPermissionReview((permissionConfirmation) => client.runChat({ ...request, permissionConfirmation }));
+              await client.runChat(request);
               break;
             }
             case 'cli': {

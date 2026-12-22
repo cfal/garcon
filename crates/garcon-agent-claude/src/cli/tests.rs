@@ -475,6 +475,7 @@ async fn starts_and_resumes_one_native_process_only_after_execution_admission() 
                                 assert_eq!(proxy.calls(), 1);
                                 activated.set(true);
                             })),
+                            native_fork: None,
                         })
                         .await
                 }
@@ -624,6 +625,7 @@ async fn a_refused_mark_started_sends_no_prompt_and_retires_the_initialized_cli(
                     execution,
                     agent_session_id: id.into(),
                     on_session_activated: None,
+                    native_fork: None,
                 })
                 .await
                 .unwrap_err();
@@ -660,7 +662,8 @@ printf '%s\n' '{"type":"command_lifecycle","state":"started","command_uuid":"str
 printf '%s\n' '{"type":"assistant","uuid":"assistant-1","content":[{"type":"text","text":" "},{"type":"text","text":"visible"},{"type":"tool_use","id":"read-1","name":"Read","input":{"file_path":"synthetic.txt"}}]}'
 printf '%s\n' '{"type":"user","uuid":"user-1","isReplay":true,"message":{"content":[{"type":"text","text":"copied prompt"},{"type":"tool_result","tool_use_id":"read-1","content":"synthetic output"}]},"tool_use_result":{"exitCode":0}}'
 printf '%s\n' '{"type":"system","subtype":"compact_boundary","compact_metadata":{"trigger":"auto","pre_tokens":1000,"post_tokens":250}}'
-printf '%s\n' '{"type":"user","uuid":"summary-1","message":{"content":"This session is being continued from a previous conversation. Summary: synthetic summary"}}'
+printf '%s\n' '{"type":"user","uuid":"summary-1","message":{"content":[{"type":"text","text":"This session is being continued from a previous conversation. Summary: synthetic summary"}]}}'
+printf '%s\n' '{"type":"user","uuid":"summary-replay","isReplay":true,"message":{"content":[{"type":"text","text":"This session is being continued from a previous conversation. Summary: synthetic replay"}]}}'
 printf '%s\n' '{"type":"result","user_message_uuid":"stream-input","result":"visible"}'
 printf '%s\n' '{"type":"system","subtype":"session_state_changed","state":"idle"}'
 read -r close || exit 2

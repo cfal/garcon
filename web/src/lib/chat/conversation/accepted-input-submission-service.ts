@@ -1,4 +1,3 @@
-import type { HandoffPermissionReviews } from './handoff-permission-review.js';
 import {
 	createQueuedInput,
 	forkRunChat,
@@ -70,32 +69,13 @@ export class AcceptedInputSubmissionService {
 	constructor(
 		private readonly transport: AcceptedInputTransport = defaultTransport,
 		private readonly createId: () => string = createClientCommandId,
-		private readonly reviews?: HandoffPermissionReviews,
 	) {}
 
 	start(input: InputFactory<Omit<StartChatParams, 'clientRequestId' | 'clientMessageId'>>) {
 		return this.#messageSubmission(input, (request) => this.transport.start(request));
 	}
 
-	run(
-		input: Omit<AgentRunCommandRequest, 'clientRequestId' | 'clientMessageId'>,
-		intent?: 'planExit',
-	) {
-		const reviews = this.reviews;
-		if (reviews && (input.handoff || intent)) {
-			const request = {
-				...input,
-				clientRequestId: this.createId(),
-				clientMessageId: this.createId(),
-			};
-			return this.#reviewedSubmission(request, () =>
-				reviews.review(
-					request,
-					(next) => submitIdempotentCommand(() => this.transport.run(next)),
-					intent === 'planExit',
-				),
-			);
-		}
+	run(input: Omit<AgentRunCommandRequest, 'clientRequestId' | 'clientMessageId'>) {
 		return this.#messageSubmission(input, (request) => this.transport.run(request));
 	}
 
@@ -120,19 +100,6 @@ export class AcceptedInputSubmissionService {
 	}
 
 	enqueue(input: Omit<QueueEntryCreateCommandRequest, 'clientRequestId' | 'clientMessageId'>) {
-		const reviews = this.reviews;
-		if (reviews && input.handoff) {
-			const request = {
-				...input,
-				clientRequestId: this.createId(),
-				clientMessageId: this.createId(),
-			};
-			return this.#reviewedSubmission(request, () =>
-				reviews.review(request, (next) =>
-					submitIdempotentCommand(() => this.transport.enqueue(next)),
-				),
-			);
-		}
 		return this.#messageSubmission(input, (request) => this.transport.enqueue(request));
 	}
 
@@ -143,18 +110,6 @@ export class AcceptedInputSubmissionService {
 	steerQueuedEntry(input: Omit<QueueEntrySteerCommandRequest, 'clientRequestId'>) {
 		const request = { ...input, clientRequestId: this.createId() };
 		return this.#prepared(request, () => this.transport.steerQueuedEntry(request));
-	}
-
-	#reviewedSubmission<R>(
-		{ chatId, clientRequestId, clientMessageId }: { chatId: string; clientRequestId: string; clientMessageId: string },
-		submit: () => Promise<R>,
-	) {
-		let result: Promise<R> | undefined;
-		return {
-			clientRequestId,
-			clientMessageId,
-			submit: () => (result ??= this.#submitAfterScriptPolicyChanges(chatId, submit)),
-		};
 	}
 
 	#messageSubmission<T extends { chatId: string }, R>(

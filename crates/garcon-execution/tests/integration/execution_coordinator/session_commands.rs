@@ -52,7 +52,7 @@ use super::{
     turn,
 };
 
-mod browser_run_review;
+mod browser_run_dispatch;
 
 pub(super) struct Unused;
 
@@ -557,14 +557,14 @@ impl DirectInputPreparation for ForkPreparation {
     async fn prepare(
         &self,
         context: DirectInputPreparationContext<'_>,
-    ) -> ExecutionOperationResult<()> {
+    ) -> ExecutionOperationResult<garcon_execution::types::DirectInputPreparationOutcome> {
         (context.assert_admission_active)()?;
         for key in &self.keys {
             let mut waiter = std::pin::pin!(self.lock.run_exclusive(key, || async {}, None));
             assert!(futures::poll!(&mut waiter).is_pending());
         }
         self.calls.set(self.calls.get() + 1);
-        Ok(())
+        Ok(Default::default())
     }
 
     async fn compensate(&self) -> ExecutionOperationResult<()> {

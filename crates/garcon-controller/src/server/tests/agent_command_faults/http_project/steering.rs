@@ -769,11 +769,10 @@ async fn project_listener_supersession_only_clears_the_original_session_queue() 
 }
 
 #[tokio::test]
-async fn reviewed_project_retry_requires_original_evidence_for_the_canonical_destination() {
+async fn project_retry_matches_server_recorded_origin_and_canonical_destination() {
     use garcon_base::json_file_store::testing::fail_directory_sync;
     use garcon_chats::store::{ChatMutationDurability, ChatRegistryPatch};
     use garcon_contract::chat_modes::PermissionMode;
-    use garcon_execution::permission_review::PermissionReviewRequired;
 
     with_project(true, async |fixture, previous, next, input| {
         let mut f = ProjectSteering::new(fixture, input);
@@ -786,33 +785,44 @@ async fn reviewed_project_retry_requires_original_evidence_for_the_canonical_des
                     ..Default::default()
                 },
             )
-            .unwrap();
-        let error = f.update().await.unwrap_err();
-        let review = &error
-            .downcast_ref::<PermissionReviewRequired>()
             .unwrap()
-            .0
-            .confirmation;
-        f.input["permissionConfirmation"] = json!(review);
+            .unwrap();
         registry.flush().await.unwrap();
         let fault = fail_directory_sync(registry.path().parent().unwrap());
         f.update().await.unwrap_err();
-        assert_eq!(registry.get_chat(CHAT).unwrap().project_path, next);
-        f.input["permissionConfirmation"]["source"]["projectPath"] = json!(next);
+        let saved = registry.get_chat(CHAT).unwrap();
+        assert_eq!(saved.project_path, next);
+        assert_eq!(saved.permission_mode, PermissionMode::ManualBypass);
+
+        f.input["expectedProjectPath"] = json!(next);
+        let stale = f.update().await.unwrap_err();
+        assert_eq!(
+            stale.downcast_ref::<CommandValidationError>().unwrap().code,
+            ErrorCode::STALE_CHAT_OWNERSHIP
+        );
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            ChatMutationDurability::Unknown
+        );
+
+        f.input["expectedProjectPath"] = json!(previous);
+        f.input["projectPath"] = json!("other-alias");
+        fixture
+            .provider
+            .project_resolutions
+            .borrow_mut()
+            .push_back(previous.into());
+        let stale = f.update().await.unwrap_err();
+        assert_eq!(
+            stale.downcast_ref::<CommandValidationError>().unwrap().code,
+            ErrorCode::STALE_CHAT_OWNERSHIP
+        );
+        assert_eq!(
+            registry.chat_mutation_durability(CHAT),
+            ChatMutationDurability::Unknown
+        );
         drop(fault);
-        for expected in [next, previous] {
-            f.input["expectedProjectPath"] = json!(expected);
-            let stale = f.update().await.unwrap_err();
-            assert_eq!(
-                stale.downcast_ref::<CommandValidationError>().unwrap().code,
-                ErrorCode::STALE_CHAT_OWNERSHIP
-            );
-            assert_eq!(
-                registry.chat_mutation_durability(CHAT),
-                ChatMutationDurability::Unknown
-            );
-        }
-        f.input["permissionConfirmation"] = json!(review);
+
         f.input["projectPath"] = json!("alias");
         fixture
             .provider
@@ -822,6 +832,10 @@ async fn reviewed_project_retry_requires_original_evidence_for_the_canonical_des
         let response = f.update().await.unwrap();
         assert_eq!(response.previous_project_path, previous);
         assert_eq!(response.project_path, next);
+        assert_eq!(
+            registry.get_chat(CHAT).unwrap().permission_mode,
+            PermissionMode::ManualBypass
+        );
         assert_eq!(fixture.provider.prepared_project_paths.borrow().len(), 1);
     })
     .await;

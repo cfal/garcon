@@ -1,5 +1,4 @@
 <script lang="ts">
-	import PermissionReviewDialog from '$lib/components/chat/PermissionReviewDialog.svelte';
 	import { buildPermissionOptions } from '$lib/chat/composer/composer-controls.js';
 
 	import { onDestroy, onMount, untrack } from 'svelte';
@@ -875,12 +874,6 @@
 		progress={reloadDialog.progress}
 		onCancel={() => reloadDialog.cancel()}
 		onConfirm={() => void reloadDialog.confirm(reloadFromNative)}
-	/>
-	<PermissionReviewDialog
-		reviews={controller.permissionReviews}
-		agentLabel={(target) =>
-			rootModelCatalog.forExecutor(target.executorId).getAgentLabel(target.agentId)}
-		executorLabel={(id) => executors.label(id)}
 	/>
 	<ExecutorHandoffDialog handoff={controller.executorHandoff} />
 	<ClearChatDialog

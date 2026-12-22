@@ -212,10 +212,7 @@ impl ClaudeCli {
         if assistant {
             return;
         }
-        let Some(content) = message["message"]["content"]
-            .as_str()
-            .filter(|text| is_compaction_summary_text(text))
-        else {
+        let Some(content) = compaction_summary_text(&message["message"]["content"]) else {
             return;
         };
         let Some(compaction) = turn.pending_compaction.take() else {

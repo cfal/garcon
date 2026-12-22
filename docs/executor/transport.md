@@ -186,6 +186,14 @@ the originating runtime instance in ephemeral context, including fork-run retrie
 Fork-run preparation retains unresolved native cleanup when creation fails after
 target registration; successful discard is not repeated by its rollback.
 Pre-registration cleanup remains best effort.
+
+A fork with a first prompt can carry opaque metadata for the selected
+tip separately from an explicit point. This lets the provider pin the
+tip at launch without changing whole-chat semantics for other providers.
+The primary fork call can return an opaque provider plan. The controller carries it on the target's first start over
+the existing execution lane. No child history exists to import or discard
+at preparation time. Normal launch admission, producer publication and
+disconnect handling apply. A standalone fork cannot use this outcome.
 A replacement primary may clean up only on that same worker instance.
 Oversized producer output retires only its captured binding and
 fails any active run on that binding; subsequent output cannot turn it into a

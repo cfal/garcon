@@ -6,7 +6,7 @@ use std::{
 };
 
 use async_trait::async_trait;
-use futures::TryStreamExt;
+use futures::{TryStreamExt, future::LocalBoxFuture};
 use garcon_base::{
     event_loop::EventLoopSteps,
     log::{Logger, create_logger},
@@ -23,6 +23,7 @@ use garcon_contract::{
     chat_id::ChatId,
     chat_modes::PermissionMode,
     chat_parentage::{ChatLineage, ChatLineageKind},
+    chat_types::ChatMessage,
     error_codes::ErrorCode,
     executors::{ExecutorId, effective_executor_id},
     preambles::ChatPreambleSelection,
@@ -31,7 +32,10 @@ use garcon_contract::{
 };
 use garcon_interface::domain_error::{AssertAuthority, DomainError, as_domain_error};
 use garcon_interface::errors::executor_disconnect::as_agent_integration_error;
-use garcon_interface::{errors::AgentIntegrationErrorCode, producer::AgentEstablishedSession};
+use garcon_interface::{
+    errors::AgentIntegrationErrorCode, producer::AgentEstablishedSession,
+    resources::AgentResourceScope,
+};
 use garcon_js::{Clock, clock::to_iso_string, json::Opaque};
 use garcon_ledger::{
     contracts::{
@@ -55,7 +59,10 @@ use crate::{
     fork_native_history_reader::ForkNativeHistoryInput,
     interactive_read::read_before,
     managed_operation::ManagedForkPermissionPolicy,
-    session_types::{ForkedAgentSessionOutcome, NativeForkCleanup, StartedAgentSession},
+    session_types::{
+        DeferredForkSourceAffinity, DeferredNativeFork, ForkedAgentSessionOutcome,
+        NativeForkCleanup, NativeForkTurnPlan, StartedAgentSession,
+    },
     types::ExecutionOperationResult,
 };
 
@@ -68,6 +75,8 @@ pub struct ForkSessionRequest<'a> {
     pub source_chat_id: &'a ChatId,
     pub target_chat_id: &'a ChatId,
     pub point: Option<ForkSessionPoint<'a>>,
+    pub prompted: bool,
+    pub prompted_tip_meta: Option<Opaque>,
     pub signal: TranscriptReadSignal<'a>,
 }
 
@@ -276,6 +285,14 @@ impl ForkChildBinding {
     }
 }
 
+pub(crate) struct DeferredForkSource {
+    pub(crate) scope: AgentResourceScope,
+    pub(crate) snapshot: DeferredForkSourceAffinity,
+    pub(crate) chat_id: ChatId,
+    pub(crate) ledger_key: LedgerKey,
+    pub(crate) watermark: TranscriptWatermark,
+}
+
 pub struct ForkedChat {
     pub(crate) binding: ForkChildBinding,
     pub source_chat_id: ChatId,
@@ -283,6 +300,7 @@ pub struct ForkedChat {
     pub agent_id: String,
     pub agent_session_id: Option<String>,
     pub native_cleanup: Option<NativeForkCleanup>,
+    pub deferred_native_fork: Option<NativeForkTurnPlan>,
     rollback: ForkRollback,
 }
 
@@ -339,7 +357,7 @@ impl ForkCleanupErrors {
 
 impl ForkChatService {
     pub async fn create(&self, input: ForkChatInput<'_>) -> ExecutionOperationResult<ForkedChat> {
-        self.create_checked(input, None, None, None).await
+        self.create_checked(input, None, None, None, false).await
     }
 
     pub(crate) async fn create_checked(
@@ -348,6 +366,7 @@ impl ForkChatService {
         expected_project_path: Option<&str>,
         approval: Option<&ManagedForkProject>,
         authority: Option<&AssertAuthority>,
+        prompted: bool,
     ) -> ExecutionOperationResult<ForkedChat> {
         if let Some(check) = authority {
             check()?;
@@ -360,6 +379,10 @@ impl ForkChatService {
             up_to_ordinal,
             fidelity,
         } = input;
+        let source_thinking_mode = self
+            .registry
+            .get_chat(source_chat_id)
+            .map_or(source.thinking_mode, |entry| entry.thinking_mode);
         let allow_handoff_fork = fidelity.allows_handoff_fork();
         let required_point = match &fidelity {
             ForkFidelity::RequiredNativePoint {
@@ -404,13 +427,28 @@ impl ForkChatService {
             view_id: watermark.view_id,
             ordinal,
         };
-        let rows = self
+        let (rows, last_active_compaction) = self
             .ledger
             .row_pages_through(source_chat_id, &selected, 1, Some(signal))
-            .try_fold(Vec::new(), |mut rows, page| {
-                rows.extend(page);
-                ready(Ok(rows))
-            })
+            .try_fold(
+                (Vec::new(), None),
+                |(mut rows, mut last_active_compaction), page| {
+                    for row in page {
+                        if row.ordinal >= source_view.content_start_ordinal
+                            && matches!(
+                                &row.data,
+                                LedgerRowData::ProviderRow {
+                                    message: ChatMessage::Compaction(_)
+                                }
+                            )
+                        {
+                            last_active_compaction = Some(row.ordinal);
+                        }
+                        rows.push(row);
+                    }
+                    ready(Ok((rows, last_active_compaction)))
+                },
+            )
             .await?;
         drop(source_pin);
         signal.check()?;
@@ -423,9 +461,9 @@ impl ForkChatService {
             .into());
         }
         let mut steps = EventLoopSteps::new("fork-chat:project-source");
-        let anchor = match up_to_ordinal {
-            None => None,
-            Some(_) => {
+        let anchor = match (up_to_ordinal, prompted) {
+            (None, false) => None,
+            _ => {
                 native_fork_anchor(&rows, source_view.content_start_ordinal, signal, &mut steps)
                     .await?
             }
@@ -446,6 +484,11 @@ impl ForkChatService {
                 return Err(stale_native_point().into());
             }
         }
+        let source_affinity = {
+            let mut snapshot = source.clone();
+            snapshot.thinking_mode = source_thinking_mode;
+            snapshot
+        };
         let locked_project = approval.map(|approval| LockedForkProject {
             approval,
             source_chat_id,
@@ -463,14 +506,23 @@ impl ForkChatService {
             None
         };
         let source = approved_source.as_ref().unwrap_or(source);
+        let prompted = prompted && last_active_compaction.is_none();
         let mut native = None;
         let mut cleanup = None;
+        let mut deferred_native_fork = None;
         if source
             .agent_session_id
             .as_ref()
             .is_some_and(|id| !id.is_empty())
             && (up_to_ordinal.is_none() || anchor.is_some())
         {
+            let prompted_tip_meta = if prompted && up_to_ordinal.is_none() {
+                anchor
+                    .filter(|row| !matches!(row.data, LedgerRowData::UserInput { .. }))
+                    .and_then(|row| row.provider_meta.clone())
+            } else {
+                None
+            };
             let point = up_to_ordinal.map(|ordinal| ForkSessionPoint {
                 ordinal,
                 at_user_input: anchor
@@ -483,6 +535,8 @@ impl ForkChatService {
                 source_chat_id,
                 target_chat_id,
                 point,
+                prompted,
+                prompted_tip_meta,
                 signal,
             };
             if let Some(check) = authority {
@@ -495,6 +549,28 @@ impl ForkChatService {
                 })) => {
                     native = Some(session);
                     cleanup = Some(*owner);
+                }
+                Ok(Some(ForkedAgentSessionOutcome::OnStart { .. })) if !prompted => {
+                    return Err(native_point_refused(
+                        ErrorCode::OPERATION_UNSUPPORTED,
+                        "A deferred native fork requires an initial prompt",
+                    )
+                    .into());
+                }
+                Ok(Some(ForkedAgentSessionOutcome::OnStart { fork, scope })) => {
+                    let plan = self.deferred_fork_plan(
+                        DeferredForkSource {
+                            scope,
+                            snapshot: deferred_fork_source_affinity(&source_affinity),
+                            chat_id: source_chat_id.clone(),
+                            ledger_key: source_key.clone(),
+                            watermark: selected.clone(),
+                        },
+                        up_to_ordinal.is_none(),
+                        fork,
+                    );
+                    plan.check_admission().await?;
+                    deferred_native_fork = Some(plan);
                 }
                 Ok(None) if required_point.is_some() => {
                     signal.check()?;
@@ -525,7 +601,10 @@ impl ForkChatService {
                 }
             }
         }
-        if fidelity == ForkFidelity::RequiredNativeWhole && native.is_none() {
+        if fidelity == ForkFidelity::RequiredNativeWhole
+            && native.is_none()
+            && deferred_native_fork.is_none()
+        {
             signal.check()?;
             return Err(native_point_refused(
                 ErrorCode::OPERATION_UNSUPPORTED,
@@ -620,16 +699,38 @@ impl ForkChatService {
                 &rows
             };
             let target_view_id = self.ledger.new_view_id()?;
+            let split = if deferred_native_fork.is_some() {
+                source_rows.partition_point(|row| row.ordinal < source_view.content_start_ordinal)
+            } else {
+                source_rows.len()
+            };
             let mut frozen_copy = FrozenConversationDrafts::new(target_view_id.clone());
-            for batch in source_rows.chunks(64) {
+            for batch in source_rows[..split].chunks(64) {
                 signal.check()?;
                 for row in batch {
                     frozen_copy.push(row);
                 }
                 steps.next().await;
             }
+            let current_binding_start = frozen_copy.next_ordinal();
+            for batch in source_rows[split..].chunks(64) {
+                signal.check()?;
+                for row in batch {
+                    if deferred_native_fork.is_some() {
+                        frozen_copy.push_native(row);
+                    } else {
+                        frozen_copy.push(row);
+                    }
+                }
+                steps.next().await;
+            }
             let mut drafts = frozen_copy.into_drafts();
             let copied_rows = drafts.len();
+            let content_start_ordinal = if deferred_native_fork.is_some() {
+                current_binding_start
+            } else {
+                copied_rows as u64 + 1
+            };
             if let (Some(native), Some(at)) = (&native, at) {
                 drafts.push(LedgerRowDraft {
                     at,
@@ -648,9 +749,12 @@ impl ForkChatService {
             }
             let input = InitializeViewInput {
                 view_id: Some(target_view_id),
-                content_start_ordinal: copied_rows as u64 + 1,
+                content_start_ordinal,
                 rows: &drafts,
             };
+            if let Some(plan) = &deferred_native_fork {
+                plan.check_admission().await?;
+            }
             signal.check()?;
             if !self.registry.can_register_chat(
                 target_chat_id,
@@ -780,8 +884,79 @@ impl ForkChatService {
             agent_id: source.agent_id.clone(),
             agent_session_id: native.map(|session| session.agent_session_id),
             native_cleanup: cleanup,
+            deferred_native_fork,
             rollback,
         })
+    }
+
+    pub(crate) fn deferred_fork_plan(
+        &self,
+        source: DeferredForkSource,
+        whole: bool,
+        fork: Opaque,
+    ) -> NativeForkTurnPlan {
+        let registry = self.registry.clone();
+        let ledger = self.ledger.clone();
+        let DeferredForkSource {
+            scope,
+            snapshot,
+            chat_id,
+            ledger_key,
+            watermark,
+        } = source;
+        let deferred = DeferredNativeFork {
+            fork,
+            scope,
+            source: snapshot.clone(),
+            source_view_id: watermark.view_id.as_str().into(),
+            source_ordinal: watermark.ordinal,
+            whole,
+        };
+        let admission_probe = {
+            let ledger = ledger.clone();
+            let ledger_key = ledger_key.clone();
+            Rc::new(
+                move || -> LocalBoxFuture<'static, ExecutionOperationResult<()>> {
+                    let ledger = ledger.clone();
+                    let ledger_key = ledger_key.clone();
+                    Box::pin(async move {
+                        if whole && ledger.pin_installed(&ledger_key).is_err() {
+                            drop(ledger.probe_existing_pinned(&ledger_key).await?);
+                        }
+                        Ok(())
+                    })
+                },
+            )
+        };
+        NativeForkTurnPlan::new(
+            deferred,
+            Rc::new(move |phase| {
+                let current = registry
+                    .get_chat(&chat_id)
+                    .filter(|current| match phase {
+                        crate::session_types::ForkValidationPhase::Admission => {
+                            same_fork_execution_affinity(&snapshot, current)
+                        }
+                        crate::session_types::ForkValidationPhase::Dispatch => {
+                            same_fork_runtime_identity(&snapshot, current)
+                        }
+                    })
+                    .ok_or_else(deferred_fork_source_changed)?;
+                drop(current);
+                check_deferred_source_view(&ledger, &chat_id, &ledger_key, &watermark)?;
+                if phase == crate::session_types::ForkValidationPhase::Admission && whole {
+                    let current_watermark = {
+                        let _pin = ledger.pin_installed(&ledger_key)?;
+                        ledger.high_watermark(&chat_id)?
+                    };
+                    if current_watermark != watermark {
+                        return Err(deferred_fork_source_changed().into());
+                    }
+                }
+                Ok(())
+            }),
+        )
+        .with_admission_probe(admission_probe)
     }
 
     async fn register_seeded_fork(
@@ -956,6 +1131,65 @@ async fn rollback_target(
     order?;
     name?;
     ownership.delete(chat).await
+}
+
+fn deferred_fork_source_changed() -> DomainError {
+    DomainError::new(
+        ErrorCode::STALE_TRANSCRIPT_VIEW,
+        "The fork source changed before its first turn started",
+        409,
+        false,
+    )
+}
+
+fn deferred_fork_source_affinity(source: &ChatRegistryEntry) -> DeferredForkSourceAffinity {
+    DeferredForkSourceAffinity::from_chat(source)
+}
+
+fn check_deferred_source_view(
+    ledger: &TranscriptLedgerStore,
+    chat_id: &ChatId,
+    ledger_key: &LedgerKey,
+    watermark: &TranscriptWatermark,
+) -> ExecutionOperationResult<()> {
+    if ledger.capture_chat_key(chat_id)? != *ledger_key {
+        return Err(deferred_fork_source_changed().into());
+    }
+    let view = ledger
+        .existing_current_view(chat_id)?
+        .ok_or_else(deferred_fork_source_changed)?;
+    if view.view_id.as_str() != watermark.view_id.as_str() {
+        return Err(deferred_fork_source_changed().into());
+    }
+    Ok(())
+}
+
+fn same_fork_runtime_identity(
+    snapshot: &DeferredForkSourceAffinity,
+    current: &ChatRegistryEntry,
+) -> bool {
+    snapshot.agent_id == current.agent_id
+        && snapshot.agent_ownership_epoch == current.agent_ownership_epoch
+        && snapshot.executor_id == current.executor_id
+        && snapshot.project_path == current.project_path
+        && snapshot.agent_session_id == current.agent_session_id
+        && snapshot.native_session == current.native_session
+        && snapshot.native_seed_receipt == current.native_seed_receipt
+}
+
+fn same_fork_execution_affinity(
+    snapshot: &DeferredForkSourceAffinity,
+    current: &ChatRegistryEntry,
+) -> bool {
+    same_fork_runtime_identity(snapshot, current)
+        && snapshot.model == current.model
+        && snapshot.api_provider_id.as_deref() == current.api_provider_id.as_deref()
+        && snapshot.model_endpoint_id.as_deref() == current.model_endpoint_id.as_deref()
+        && snapshot.model_protocol == current.model_protocol
+        && snapshot.permission_mode == current.permission_mode
+        && snapshot.thinking_mode == current.thinking_mode
+        && snapshot.script_permissions == current.script_permissions
+        && snapshot.chat_script_permissions == current.chat_script_permissions
 }
 
 fn unavailable(message: &'static str) -> DomainError {

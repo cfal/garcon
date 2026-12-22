@@ -10,14 +10,12 @@ use garcon_contract::{
         normalize_permission_mode, normalize_thinking_mode,
     },
     error_codes::ErrorCode,
-    permission_review::PermissionConfirmation,
     trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::{
-    agent_registry::AgentRegistry,
-    session_commands::SessionCommands,
+    agent_registry::AgentRegistry, session_commands::SessionCommands,
     session_settings_service::AgentSessionSettingsService,
-    session_types::{AgentSessionSettingsPatch, BrowserSettingsReview},
+    session_types::AgentSessionSettingsPatch,
 };
 use garcon_interface::{
     domain_error::DomainError,
@@ -80,10 +78,8 @@ pub fn create_chat_settings_routes(
         })
         .workspace_mutation()
     };
-    let project_settings = settings.clone();
     let project = Route::new(Default::default(), move |request, _, context| {
         let commands = commands.clone();
-        let settings = project_settings.clone();
         let agents = agents.clone();
         let executors = executors.clone();
         async move {
@@ -93,9 +89,7 @@ pub fn create_chat_settings_routes(
                 context.assert_current()?;
                 context
                     .workspace_write(async move {
-                        commands
-                            .update_browser_project_path(input, agents, executors, settings)
-                            .await
+                        commands.update_project_path(input, agents, executors).await
                     })
                     .await
             }
@@ -132,6 +126,7 @@ async fn update(
     signal: CancellationToken,
 ) -> RouteResult {
     let input = SettingsInput::read(body)?;
+    input.validate_recovery_condition(kind)?;
     let chat_id = input.chat_id.as_str();
     if let Err(pending) = settings.assert_no_pending_handoff(chat_id) {
         context.assert_current()?;
@@ -151,10 +146,7 @@ async fn update(
         )
         .into_response();
     };
-    let reviewed_mode = input.permission_mode.is_some() || input.permission_confirmation.is_some();
-    let browser_review = Some(BrowserSettingsReview {
-        confirmation: input.permission_confirmation,
-    });
+    let explicit_mode = input.permission_mode.is_some();
     if let Some(model) = model {
         let provider = input.api_provider_id;
         let endpoint = input.model_endpoint_id;
@@ -164,8 +156,8 @@ async fn update(
             .update_session_settings(
                 chat_id,
                 AgentSessionSettingsPatch {
-                    browser_review,
                     permission_mode: input.permission_mode,
+                    if_settings_recovery_pending: input.if_settings_recovery_pending,
                     model: Some(model.into()),
                     api_provider_id: provider.clone(),
                     model_endpoint_id: endpoint.clone(),
@@ -206,7 +198,7 @@ async fn update(
                 success: true,
                 chat_id,
                 model,
-                permission_mode: reviewed_mode.then_some(updated.permission_mode),
+                permission_mode: explicit_mode.then_some(updated.permission_mode),
                 api_provider_id: provider,
                 model_endpoint_id: endpoint,
                 model_protocol: protocol,
@@ -228,8 +220,8 @@ async fn update(
         }
     };
     let patch = AgentSessionSettingsPatch {
-        browser_review,
         permission_mode: input.permission_mode,
+        if_settings_recovery_pending: input.if_settings_recovery_pending,
         thinking_mode: input.thinking_mode,
         agent_settings_patch,
         ..Default::default()
@@ -244,18 +236,6 @@ async fn update(
                 .update_session_settings(chat_id, patch, epoch, Some(signal))
                 .await?,
         )
-    } else if patch
-        .browser_review
-        .as_ref()
-        .is_some_and(|review| review.confirmation.is_some())
-    {
-        return Err(DomainError::new(
-            ErrorCode::STALE_CHAT_OWNERSHIP,
-            "The reviewed settings change is missing. Refresh before continuing.",
-            409,
-            false,
-        )
-        .into());
     } else {
         None
     };
@@ -290,8 +270,6 @@ type AgentPatchInput = Option<Result<IndexMap<String, Opaque>, ()>>;
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SettingsInput {
-    #[serde(default, deserialize_with = "present_confirmation")]
-    permission_confirmation: Option<Box<PermissionConfirmation>>,
     chat_id: NonEmptyTrimmedString,
     #[serde(default, deserialize_with = "override_value")]
     expected_agent_ownership_epoch: OptionalNullable<String>,
@@ -309,23 +287,14 @@ struct SettingsInput {
     thinking_mode: Option<ThinkingMode>,
     #[serde(default, deserialize_with = "agent_patch")]
     agent_settings_patch: AgentPatchInput,
+    #[serde(default)]
+    if_settings_recovery_pending: bool,
 }
 
 impl SettingsInput {
     fn read(body: &Value) -> Result<Self, DomainError> {
         let mut input = deserialize_request::<Self>(body, ErrorCode::VALIDATION_FAILED.as_str())
-            .map_err(|_| {
-                if body.get("permissionConfirmation").is_some()
-                    && body
-                        .get("chatId")
-                        .and_then(Value::as_str)
-                        .is_some_and(|id| !trim(id).is_empty())
-                {
-                    DomainError::new_validation("Invalid permissionConfirmation")
-                } else {
-                    DomainError::new_validation("chatId is required")
-                }
-            })?;
+            .map_err(|_| DomainError::new_validation("chatId is required"))?;
         if !input.expected_agent_ownership_epoch.is_absent() {
             input.expected_agent_ownership_epoch = OptionalNullable::some(
                 required_string(
@@ -337,12 +306,19 @@ impl SettingsInput {
         }
         Ok(input)
     }
-}
 
-fn present_confirmation<'de, D: Deserializer<'de>>(
-    input: D,
-) -> Result<Option<Box<PermissionConfirmation>>, D::Error> {
-    Box::<PermissionConfirmation>::deserialize(input).map(Some)
+    fn validate_recovery_condition(&self, kind: Patch) -> Result<(), DomainError> {
+        if self.if_settings_recovery_pending
+            && (matches!(kind, Patch::Execution)
+                || self.model.as_deref().map(trim).is_none_or(str::is_empty)
+                || self.permission_mode.is_none())
+        {
+            return Err(DomainError::new_validation(
+                "ifSettingsRecoveryPending requires model and permissionMode on model settings",
+            ));
+        }
+        Ok(())
+    }
 }
 
 fn override_value<'de, D: Deserializer<'de>>(
@@ -406,40 +382,96 @@ mod tests {
     use serde_json::json;
 
     #[test]
-    fn execution_and_model_settings_reject_null_confirmation_but_allow_omission() {
-        for mut body in [
-            json!({"chatId":"chat","permissionMode":"default"}),
+    fn settings_parse_requested_modes_without_permission_confirmation() {
+        for body in [
+            json!({"chatId":"chat","permissionMode":"manualBypass"}),
             json!({"chatId":"chat","model":"model"}),
+            json!({"chatId":"chat","model":"model","permissionMode":"bypassPermissions"}),
         ] {
-            assert!(
-                SettingsInput::read(&body)
-                    .unwrap()
-                    .permission_confirmation
-                    .is_none()
-            );
-            body["permissionConfirmation"] = Value::Null;
-            let error = SettingsInput::read(&body).err().unwrap();
-            assert_eq!(error.status, 400);
-            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
-            assert_eq!(error.message, "Invalid permissionConfirmation");
+            let input = SettingsInput::read(&body).unwrap();
+            let mut with_legacy_field = body.clone();
+            with_legacy_field["permissionConfirmation"] = json!({
+                "target":{"permissionMode":"invalid"}
+            });
+            let legacy = SettingsInput::read(&with_legacy_field).unwrap();
+            assert_eq!(input.chat_id.as_str(), legacy.chat_id.as_str());
+            assert_eq!(input.permission_mode, legacy.permission_mode);
+            assert_eq!(input.model.as_deref(), legacy.model.as_deref());
         }
+        assert_eq!(
+            SettingsInput::read(&json!({"chatId":"chat","permissionMode":"manualBypass"}))
+                .unwrap()
+                .permission_mode,
+            Some(PermissionMode::ManualBypass)
+        );
+        assert_eq!(
+            SettingsInput::read(&json!({"chatId":"chat","model":"model"}))
+                .unwrap()
+                .permission_mode,
+            None
+        );
+        assert_eq!(
+            SettingsInput::read(
+                &json!({"chatId":"chat","model":"model","permissionMode":"bypassPermissions"}),
+            )
+            .unwrap()
+            .permission_mode,
+            Some(PermissionMode::BypassPermissions)
+        );
     }
 
     #[test]
-    fn settings_parse_strict_permission_evidence() {
-        let destination = json!({
-            "agentId":"agent", "executorId":"local", "projectPath":"/project", "model":"model",
-            "apiProviderId":null, "modelEndpointId":null, "modelProtocol":null,
-            "providerRevision":null, "permissionMode":"default"
-        });
-        let mut body = json!({"chatId":"chat", "permissionConfirmation":{
-            "operation":"settings", "requestId":null, "chatId":"chat", "agentOwnershipEpoch":"epoch",
-            "source":destination, "target":destination
-        }});
-        let input = SettingsInput::read(&body).unwrap();
-        assert_eq!(input.permission_confirmation.unwrap().chat_id, "chat");
-        body["permissionConfirmation"]["target"]["permissionMode"] = json!("invalid");
-        assert!(SettingsInput::read(&body).is_err());
+    fn settings_validate_if_settings_recovery_pending_shape() {
+        let omitted = SettingsInput::read(&json!({"chatId":"chat","model":"model"})).unwrap();
+        assert!(!omitted.if_settings_recovery_pending);
+        assert!(omitted.validate_recovery_condition(Patch::Model).is_ok());
+
+        let explicit_false =
+            SettingsInput::read(&json!({"chatId":"chat","ifSettingsRecoveryPending":false}))
+                .unwrap();
+        assert!(!explicit_false.if_settings_recovery_pending);
+        assert!(
+            explicit_false
+                .validate_recovery_condition(Patch::Execution)
+                .is_ok()
+        );
+
+        let valid = SettingsInput::read(&json!({
+            "chatId":"chat","model":"model","permissionMode":"manualBypass",
+            "ifSettingsRecoveryPending":true,
+        }))
+        .unwrap();
+        assert!(valid.if_settings_recovery_pending);
+        assert!(valid.validate_recovery_condition(Patch::Model).is_ok());
+
+        for body in [
+            json!({"chatId":"chat","permissionMode":"manualBypass","ifSettingsRecoveryPending":true}),
+            json!({"chatId":"chat","model":"model","permissionMode":"default","ifSettingsRecoveryPending":true}),
+        ] {
+            let input = SettingsInput::read(&body).unwrap();
+            let error = input
+                .validate_recovery_condition(Patch::Execution)
+                .unwrap_err();
+            assert_eq!(error.status, 400);
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        }
+        for body in [
+            json!({"chatId":"chat","model":"model","ifSettingsRecoveryPending":true}),
+            json!({"chatId":"chat","ifSettingsRecoveryPending":true}),
+            json!({"chatId":"chat","model":"  ","permissionMode":"default","ifSettingsRecoveryPending":true}),
+        ] {
+            let input = SettingsInput::read(&body).unwrap();
+            let error = input.validate_recovery_condition(Patch::Model).unwrap_err();
+            assert_eq!(error.status, 400);
+            assert_eq!(error.code, ErrorCode::VALIDATION_FAILED);
+        }
+        for value in [json!("true"), json!(1), json!(Value::Null)] {
+            let body = json!({
+                "chatId":"chat","model":"model","permissionMode":"default",
+                "ifSettingsRecoveryPending":value,
+            });
+            assert!(SettingsInput::read(&body).is_err());
+        }
     }
 
     #[test]

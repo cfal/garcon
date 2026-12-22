@@ -16,8 +16,9 @@ use garcon_agents_common::{
 };
 use garcon_base::{event_loop::spawn_started, log::AgentLogger};
 use garcon_contract::{
-    chat_modes::ClaudeThinkingMode, provider_proxy::ProviderProxyPolicy,
-    transcript_seed::receipt_for_carried_context,
+    chat_modes::ClaudeThinkingMode,
+    provider_proxy::ProviderProxyPolicy,
+    transcript_seed::{MissingNativeSeedSessionId, NativeSeedReceipt, receipt_for_carried_context},
 };
 use garcon_interface::{
     errors::{AgentIntegrationError, AgentIntegrationErrorCode},
@@ -41,6 +42,7 @@ use crate::{
     config::ClaudeConfig,
     endpoint_runtime::{build_claude_endpoint_runtime, build_claude_host_environment},
     model_context::resolve_claude_model,
+    native_fork::{ClaudeNativeForkPlan, decode_native_fork_plan},
     native_path::{
         ClaudeNativePathOptions, ClaudeNativeSessionRelocation, create_claude_native_path,
         prepare_claude_native_session_relocation,
@@ -103,11 +105,29 @@ impl AgentRuntimeExecution for ClaudeExecution {
             prompt,
             attachments,
             carried_context,
+            native_fork,
         } = request;
         assert_execution_open(context.admission.as_ref())?;
         resolve_claude_model(&context.model)?;
+        let native_fork = native_fork
+            .as_ref()
+            .map(|plan| {
+                decode_native_fork_plan(
+                    plan,
+                    &context.chat_id,
+                    context
+                        .endpoint
+                        .as_ref()
+                        .map(|endpoint| endpoint.endpoint_id.as_str()),
+                    carried_context.is_some(),
+                )
+            })
+            .transpose()?;
         let env_overrides = self.endpoint_environment(&context).await?;
-        let agent_session_id = (self.new_session_id)();
+        let agent_session_id = native_fork
+            .as_ref()
+            .map(|plan| plan.target_session_id.clone())
+            .unwrap_or_else(|| (self.new_session_id)());
         let home_dir = system_home_dir();
         let native_path = create_claude_native_path(
             &context.project_path,
@@ -122,6 +142,11 @@ impl AgentRuntimeExecution for ClaudeExecution {
         )
         .await;
         assert_execution_open(context.admission.as_ref())?;
+        let native_seed_receipt = start_native_seed_receipt(
+            native_fork.as_ref(),
+            carried_context.as_ref(),
+            &agent_session_id,
+        )?;
         let established = AgentEstablishedSession {
             agent_session_id: agent_session_id.clone(),
             native_session: self.native_sessions.encode(PathNativeSessionValue {
@@ -132,11 +157,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
                     .as_ref()
                     .map(|endpoint| endpoint.endpoint_id.clone()),
             }),
-            native_seed_receipt: receipt_for_carried_context(
-                carried_context.as_ref(),
-                &agent_session_id,
-                None,
-            )?,
+            native_seed_receipt,
         };
         let command = match carried_context {
             Some(carried) => carried.prefix + &prompt,
@@ -170,6 +191,7 @@ impl AgentRuntimeExecution for ClaudeExecution {
             execution,
             agent_session_id: agent_session_id.clone(),
             on_session_activated: Some(on_session_activated),
+            native_fork,
         };
         let runtime = self.runtime.clone();
         let logger = self.logger.clone();
@@ -358,6 +380,17 @@ impl AgentProjectPathUpdatePreparation for Relocation {
         self.relocation.rollback().await?;
         Ok(())
     }
+}
+
+fn start_native_seed_receipt(
+    native_fork: Option<&ClaudeNativeForkPlan>,
+    carried_context: Option<&garcon_contract::transcript_seed::CarriedContext>,
+    agent_session_id: &str,
+) -> Result<Option<NativeSeedReceipt>, MissingNativeSeedSessionId> {
+    if let Some(plan) = native_fork {
+        return Ok(plan.native_seed_receipt.clone());
+    }
+    receipt_for_carried_context(carried_context, agent_session_id, None)
 }
 
 fn execution_fields(

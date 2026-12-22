@@ -652,6 +652,7 @@ async fn keeps_unsettled_and_fork_preparation_records_while_trimming_old_termina
         phase: ForkPreparationPhase::Created,
         source_chat_id: "source".into(),
         native_cleanup: garcon_js::OptionalNullable::ABSENT,
+        deferred_native_fork: None,
     };
     ledger
         .update(

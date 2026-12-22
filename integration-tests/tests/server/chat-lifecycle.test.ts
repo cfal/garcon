@@ -560,6 +560,36 @@ describe('chat lifecycle', () => {
       expect(whileHeld.resendCandidates).toEqual([]);
       expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
 
+      const bypassRejectedRequestId = crypto.randomUUID();
+      const bypassRejectedMessageId = crypto.randomUUID();
+      const bypassCursor = fixture.client.markEvents();
+      const bypassRejected = await rejectionOf(fixture.client.runChat({
+        chatId,
+        command: 'admission-rejected-bypass',
+        permissionMode: 'bypassPermissions',
+        clientRequestId: bypassRejectedRequestId,
+        clientMessageId: bypassRejectedMessageId,
+      }));
+      expect(bypassRejected).toBeInstanceOf(GarconApiError);
+      expect(bypassRejected).toMatchObject({
+        status: 409,
+        body: { errorCode: 'SESSION_BUSY' },
+      });
+      await fixture.client.ping();
+      expect(fixture.client.eventsSince(bypassCursor).some((event) =>
+        event.type === 'chat-messages'
+        && (
+          event.clientRequestId === bypassRejectedRequestId
+          || event.messages.some((entry) =>
+            entry.message.type === 'user-message'
+            && entry.message.content === 'admission-rejected-bypass')
+        ))).toBe(false);
+      const afterBypassWhileHeld = await fixture.client.getMessages(chatId);
+      expect(userContents(afterBypassWhileHeld.messages)).toEqual(['admission-first']);
+      expect(afterBypassWhileHeld.resendCandidates).toEqual([]);
+      expect((await fixture.client.getChatSnapshot(chatId)).chat.permissionMode).toBe('default');
+      expect(fixture.fakeProviders.openAi.requests()).toHaveLength(1);
+
       held.releaseEcho();
       expect((await fixture.client.waitForTurnTerminal(chatId, first.turnId)).type)
         .toBe('agent-run-finished');
@@ -575,6 +605,9 @@ describe('chat lifecycle', () => {
         ))).toBe(false);
       const afterTerminalMessages = await fixture.client.getMessages(chatId);
       expect(countUserContent(afterTerminalMessages.messages, 'admission-rejected')).toBe(0);
+      expect(countUserContent(afterTerminalMessages.messages, 'admission-rejected-bypass')).toBe(0);
+      expect(afterTerminal.some((event) =>
+        event.type === 'chat-messages' && event.clientRequestId === bypassRejectedRequestId)).toBe(false);
 
       const later = await fixture.client.runDirectChat({
         chatId,

@@ -1,4 +1,3 @@
-import { HandoffPermissionReviews } from './handoff-permission-review.js';
 import { freshSession, handoffChat } from '$lib/api/chats.js';
 import { literalInputFormat } from '$shared/input-format';
 import type { ChatImage } from '$shared/chat-types';
@@ -14,7 +13,6 @@ import type {
 import type { QueueEntry, QueueEntryOwner } from '$shared/queue-state';
 import {
 	ConversationAgentSwitchService,
-	ReviewedSwitchBusy,
 	type AgentSwitchSelection,
 } from '$lib/chat/conversation/conversation-agent-switch-service.js';
 import {
@@ -109,7 +107,6 @@ export class ConversationSessionController {
 	#observedExecutionProjection: DisplayedExecutionSelection | undefined;
 	readonly #agentTarget: ConversationAgentTarget;
 	readonly #handoffForkConfirmation = new HandoffForkConfirmationState();
-	readonly permissionReviews: HandoffPermissionReviews;
 	readonly executorHandoff: ExecutorHandoffProjectState;
 	readonly recovery: NativeSessionRecovery;
 	readonly clearHistory: ConversationClearController;
@@ -140,12 +137,7 @@ export class ConversationSessionController {
 				catalog.getModelForSelection(selection.agentId, selection.model, selection.modelEndpointId),
 			);
 		});
-		this.permissionReviews = new HandoffPermissionReviews(deps);
-		this.#acceptedInputs = new AcceptedInputSubmissionService(
-			undefined,
-			undefined,
-			this.permissionReviews,
-		);
+		this.#acceptedInputs = new AcceptedInputSubmissionService();
 		const agentTarget = new ConversationAgentTarget(deps);
 		this.#agentTarget = agentTarget;
 		this.#slashCommands = new ConversationSlashCommandService(
@@ -174,21 +166,7 @@ export class ConversationSessionController {
 				this.executorHandoff.ask(chatId, executorId, path, model),
 			commitHandoff: (chatId, handoff) =>
 				this.#commitHandoff(chatId, handoff.expectedAgentOwnershipEpoch, (clientRequestId) =>
-					this.permissionReviews.review({ chatId, clientRequestId, handoff }, async (request) => {
-						try {
-							return await handoffChat(request);
-						} catch (error) {
-							const mode = request.handoff.target.permissionMode;
-							if (
-								mode &&
-								mode !== handoff.target.permissionMode &&
-								error instanceof ApiError &&
-								error.errorCode === 'AGENT_HANDOFF_REQUIRES_IDLE'
-							)
-								throw new ReviewedSwitchBusy(error, mode);
-							throw error;
-						}
-					}),
+					handoffChat({ chatId, clientRequestId, handoff }),
 				),
 			pendingHandoffs: agentTarget.pendingHandoffs,
 			currentPendingHandoff: (chatId) => agentTarget.pending(chatId),
@@ -254,8 +232,6 @@ export class ConversationSessionController {
 				return agentSwitch;
 			},
 			pendingAgentSelection: agentTarget,
-			reviews: this.permissionReviews,
-			catalog: (id) => deps.modelCatalogForExecutor(id),
 		});
 	}
 
@@ -366,7 +342,6 @@ export class ConversationSessionController {
 			this.#reconcileExecutionSelection(chatId);
 			return;
 		}
-		this.permissionReviews.invalidate();
 		this.clearHistory.handleChatSwitch(chatId);
 		if (chatId && !this.deps.sessions.byId[chatId]) return;
 		if (this.#lastChatId) {

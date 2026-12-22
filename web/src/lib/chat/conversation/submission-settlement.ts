@@ -1,4 +1,3 @@
-import { isPermissionReviewCancelled } from './permission-review.svelte.js';
 import { ApiError } from '$lib/api/client.js';
 import { CommandOutcomeUnknownError } from './idempotent-command.js';
 import type { ConversationSubmissionOutcome } from './conversation-submission-outcome.js';
@@ -59,7 +58,6 @@ export async function settleSubmissionFailure(
 		}
 	}
 
-	if (isPermissionReviewCancelled(error)) return 'rejected';
 	deps.chatState.appendLocalNoticeForChat(
 		context.chatId,
 		'error',

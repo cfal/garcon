@@ -1,4 +1,3 @@
-import { isPermissionReviewCancelled } from './permission-review.svelte.js';
 import * as m from '$lib/paraglide/messages.js';
 import type { PermissionMode } from '$lib/types/chat';
 import { isCustomProviderSelectionAvailable } from '$lib/agents/provider-selection.js';
@@ -15,6 +14,7 @@ import {
 } from '$lib/chat/conversation/idempotent-command.js';
 import { errorDetail } from '$lib/chat/conversation/conversation-submission-helpers.js';
 import { isExecutionControlAdmissionConflict } from './execution-control-conflict.js';
+import { refreshStaleChatOwnership } from './stale-chat-ownership.js';
 import type { AcceptedInputSubmissionService } from './accepted-input-submission-service.js';
 import type { ConversationQueueController } from './conversation-queue-controller.svelte.js';
 import type { SessionControllerDeps } from './conversation-session-controller.svelte.js';
@@ -163,21 +163,20 @@ export class ConversationPermissionService {
 				return;
 			}
 
-			const submission = this.options.acceptedInputs.run(
-				{
-					chatId,
-					transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
-					command: buildApprovalMessage(),
-					permissionMode: mode,
-					thinkingMode: selection.thinkingMode,
-					agentSettings: selection.agentSettings,
-					model: selection.model,
-					apiProviderId: selection.apiProviderId,
-					modelEndpointId: selection.modelEndpointId,
-					modelProtocol: selection.modelProtocol,
-				},
-				'planExit',
-			);
+			const submission = this.options.acceptedInputs.run({
+				chatId,
+				transcriptViewId: deps.chatState.getCursorForChat(chatId).transcriptViewId,
+				command: buildApprovalMessage(),
+				permissionMode: mode,
+				thinkingMode: selection.thinkingMode,
+				agentSettings: selection.agentSettings,
+				model: selection.model,
+				apiProviderId: selection.apiProviderId,
+				modelEndpointId: selection.modelEndpointId,
+				modelProtocol: selection.modelProtocol,
+				expectedAgentId: chat.agentId,
+				expectedAgentOwnershipEpoch: chat.agentOwnershipEpoch ?? undefined,
+			});
 			const pendingReply = deps.trackTurnReply(chatId);
 			void submission
 				.submit()
@@ -186,7 +185,7 @@ export class ConversationPermissionService {
 					pendingReply.apply(response);
 				})
 				.catch(async (error) => {
-					if (isPermissionReviewCancelled(error)) return;
+					refreshStaleChatOwnership(deps.sessions, error);
 					if (isExecutionControlAdmissionConflict(error)) {
 						await this.options.queue.settleControlRefresh(
 							this.options.queue.startControlRefresh(chatId),

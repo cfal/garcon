@@ -259,25 +259,83 @@ async fn a_permission_reset_waits_for_native_provider_admission() {
 }
 
 #[tokio::test]
-async fn patch_execution_settings_preserves_manual_bypass_mode() {
+async fn patch_execution_settings_applies_widening_and_plan_exit_without_review() {
+    use garcon_chats::store::ChatRegistryPatch;
+
+    for initial in [PermissionMode::Default, PermissionMode::Plan] {
+        with_native_chat(async |f| {
+            let registry = f.controller.chats().registry();
+            registry
+                .update_chat(
+                    CHAT,
+                    ChatRegistryPatch {
+                        permission_mode: Some(initial),
+                        ..Default::default()
+                    },
+                )
+                .unwrap()
+                .unwrap();
+            registry.flush().await.unwrap();
+            let epoch = registry.get_chat(CHAT).unwrap().agent_ownership_epoch;
+            let input = json!({
+                "chatId":CHAT,"permissionMode":"manualBypass","expectedAgentOwnershipEpoch":epoch,
+            });
+            let (status, _, reply) = f.http("PATCH", "execution-settings", input).await;
+            assert_eq!(status, 200, "{reply}");
+            assert_eq!(reply["permissionMode"], "manualBypass");
+            assert_eq!(reply.get("permissionReview"), None);
+            let entry = registry.get_chat(CHAT).unwrap();
+            assert_eq!(entry.permission_mode, PermissionMode::ManualBypass);
+            let applies = f.provider.configuration_applies.borrow();
+            assert_eq!(applies.len(), 1);
+            assert!(applies[0].permission_mode_explicit);
+            assert_eq!(
+                applies[0].configuration.permission_mode,
+                PermissionMode::ManualBypass
+            );
+        })
+        .await;
+    }
+}
+
+#[tokio::test]
+async fn patch_execution_settings_refuses_stale_epoch_and_unsupported_modes() {
     with_native_chat(async |f| {
-        let mut input = json!({"chatId":CHAT,"permissionMode":"manualBypass"});
-        let (status, _, reply) = f.http("PATCH", "execution-settings", input.clone()).await;
+        let before = f.controller.chats().registry().get_chat(CHAT).unwrap();
+        let (status, _, reply) = f
+            .http(
+                "PATCH",
+                "execution-settings",
+                json!({
+                    "chatId":CHAT, "permissionMode":"manualBypass",
+                    "expectedAgentOwnershipEpoch":"stale-epoch",
+                }),
+            )
+            .await;
         assert_eq!(status, 409, "{reply}");
-        assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");
+        assert_eq!(reply["errorCode"], "STALE_CHAT_OWNERSHIP");
+        assert_eq!(reply.get("permissionReview"), None);
         assert!(f.provider.configuration_applies.borrow().is_empty());
-        input["permissionConfirmation"] = reply["permissionReview"]["confirmation"].clone();
-        let (status, _, reply) = f.http("PATCH", "execution-settings", input).await;
-        assert_eq!(status, 200, "{reply}");
-        assert_eq!(reply["permissionMode"], "manualBypass");
-        let entry = f.controller.chats().registry().get_chat(CHAT).unwrap();
-        assert_eq!(entry.permission_mode, PermissionMode::ManualBypass);
-        let applies = f.provider.configuration_applies.borrow();
-        assert_eq!(applies.len(), 1);
-        assert!(applies[0].permission_mode_explicit);
+
+        let (status, _, reply) = f
+            .http(
+                "PATCH",
+                "execution-settings",
+                json!({"chatId":CHAT, "permissionMode":"bypassPermissions"}),
+            )
+            .await;
+        assert_eq!(status, 422, "{reply}");
+        assert_eq!(reply["errorCode"], "VALIDATION_FAILED");
+        assert_eq!(reply.get("permissionReview"), None);
+        assert!(f.provider.configuration_applies.borrow().is_empty());
         assert_eq!(
-            applies[0].configuration.permission_mode,
-            PermissionMode::ManualBypass
+            f.controller
+                .chats()
+                .registry()
+                .get_chat(CHAT)
+                .unwrap()
+                .permission_mode,
+            before.permission_mode
         );
     })
     .await;
@@ -326,7 +384,7 @@ async fn patch_s_preserves_typed_provider_validation_refusals() {
 }
 
 #[tokio::test]
-async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_permission() {
+async fn patch_model_repairs_a_fenced_session_with_requested_endpoint_and_permission() {
     LocalSet::new()
         .run_until(async {
             let provider = Rc::new(Provider::default());
@@ -343,41 +401,20 @@ async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_per
                 .settings_recovery()
                 .clone();
             recovery.require_permission_refresh(CHAT, &registry, &entry, PermissionMode::Default);
-            let mut request = json!({
+            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+            let request = json!({
                 "chatId":CHAT,
                 "expectedAgentOwnershipEpoch":entry.agent_ownership_epoch,
                 "model":format!("{ENDPOINT}:{ENDPOINT_MODEL}"),
                 "apiProviderId":PROFILE,
                 "modelEndpointId":ENDPOINT,
                 "modelProtocol":"openai-compatible",
+                "permissionMode":"manualBypass",
             });
-            let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
-            assert_eq!(status, 409, "{reply}");
-            assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");
-            let original = &reply["permissionReview"]["confirmation"];
-            assert_eq!(
-                original["source"]["permissionMode"],
-                json!(entry.permission_mode)
-            );
-            assert_eq!(
-                original["target"]["permissionMode"],
-                json!(entry.permission_mode)
-            );
-            assert_eq!(original["target"]["modelEndpointId"], ENDPOINT);
-            assert!(f.provider.configuration_applies.borrow().is_empty());
-            request["permissionMode"] = json!("manualBypass");
-            let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
-            assert_eq!(status, 409, "{reply}");
-            assert_eq!(reply["errorCode"], "PERMISSION_REVIEW_REQUIRED");
-            let confirmation = &reply["permissionReview"]["confirmation"];
-            assert_eq!(confirmation["target"]["permissionMode"], "manualBypass");
-            assert_eq!(confirmation["target"]["modelEndpointId"], ENDPOINT);
-            assert!(f.provider.configuration_applies.borrow().is_empty());
-            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
-            request["permissionConfirmation"] = confirmation.clone();
-            let (status, _, reply) = f.http("PATCH", "model", request.clone()).await;
+            let (status, _, reply) = f.http("PATCH", "model", request).await;
             assert_eq!(status, 200, "{reply}");
             assert_eq!(reply["permissionMode"], "manualBypass");
+            assert_eq!(reply.get("permissionReview"), None);
             let saved = registry.get_chat(CHAT).unwrap();
             assert_eq!(saved.permission_mode, PermissionMode::ManualBypass);
             assert_eq!(saved.model_endpoint_id.as_deref(), Some(ENDPOINT));
@@ -400,26 +437,237 @@ async fn patch_model_repairs_a_fenced_session_with_the_reviewed_endpoint_and_per
                     ENDPOINT
                 );
             }
+
             recovery.require_permission_refresh(CHAT, &registry, &saved, PermissionMode::Default);
-            request.as_object_mut().unwrap().remove("permissionMode");
-            request
-                .as_object_mut()
-                .unwrap()
-                .remove("permissionConfirmation");
-            let (status, _, challenge) = f.http("PATCH", "model", request.clone()).await;
-            assert_eq!(status, 409, "{challenge}");
-            assert_eq!(challenge["errorCode"], "PERMISSION_REVIEW_REQUIRED");
-            request["permissionConfirmation"] =
-                challenge["permissionReview"]["confirmation"].clone();
-            let (status, _, response) = f.http("PATCH", "model", request).await;
+            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+            let (status, _, response) = f
+                .http(
+                    "PATCH",
+                    "execution-settings",
+                    json!({
+                        "chatId":CHAT,
+                        "expectedAgentOwnershipEpoch":saved.agent_ownership_epoch,
+                        "permissionMode":"manualBypass",
+                    }),
+                )
+                .await;
             assert_eq!(status, 200, "{response}");
             assert_eq!(response["permissionMode"], "manualBypass");
+            assert_eq!(response.get("permissionReview"), None);
             assert_eq!(f.provider.configuration_applies.borrow().len(), 2);
             assert!(f.provider.configuration_applies.borrow()[1].permission_mode_explicit);
+            recovery.assert_dispatch_current(CHAT, &registry).unwrap();
+
+            use super::http_runs::request_json_at;
+            const MODEL_B: &str = "replacement-model";
+            let (status, created) = request_json_at(
+                &f.controller,
+                "POST",
+                "/api-providers?executorId=local",
+                &json!({
+                    "templateId":"custom",
+                    "label":"Replacement provider",
+                    "endpoint":{
+                        "protocol":"openai-compatible",
+                        "baseUrl":"https://replacement.example.invalid/v1",
+                        "capabilities":{"chatCompletions":true,"responses":false},
+                        "defaultModel":MODEL_B,
+                        "models":[],
+                        "modelDiscovery":"none",
+                        "apiKey":"synthetic-key",
+                    }
+                }),
+            )
+            .await;
+            assert_eq!(status, 201, "{created}");
+            let provider_b = created["id"].as_str().unwrap().to_owned();
+            let endpoint_b = created["endpoints"][0]["id"].as_str().unwrap().to_owned();
+
+            let unassign_path =
+                format!("/api-provider-assignments?apiProviderId={PROFILE}&executorId=local");
+            let (status, unassigned) =
+                request_json_at(&f.controller, "DELETE", &unassign_path, &Value::Null).await;
+            assert_eq!(status, 200, "{unassigned}");
+
+            let current_a = registry.get_chat(CHAT).unwrap();
+            assert_eq!(current_a.api_provider_id.as_deref(), Some(PROFILE));
+            recovery.require_permission_refresh(
+                CHAT,
+                &registry,
+                &current_a,
+                PermissionMode::Default,
+            );
+            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+
+            let (status, _, mode_only) = f
+                .http(
+                    "PATCH",
+                    "execution-settings",
+                    json!({"chatId":CHAT, "permissionMode":"manualBypass"}),
+                )
+                .await;
+            assert_eq!(status, 409, "{mode_only}");
+            assert_eq!(mode_only["errorCode"], "API_PROVIDER_UNAVAILABLE");
+            assert_eq!(f.provider.configuration_applies.borrow().len(), 2);
+            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+
+            let mut combined = json!({
+                "chatId":CHAT,
+                "expectedAgentOwnershipEpoch":current_a.agent_ownership_epoch,
+                "model":MODEL_B,
+                "apiProviderId":provider_b.as_str(),
+                "modelEndpointId":endpoint_b.as_str(),
+                "modelProtocol":"openai-compatible",
+            });
+            let (status, _, model_only) = f.http("PATCH", "model", combined.clone()).await;
+            assert_eq!(status, 409, "{model_only}");
+            assert_eq!(model_only["errorCode"], "SETTINGS_RECOVERY_REQUIRED");
+            assert_eq!(model_only.get("permissionReview"), None);
+            let still_a = registry.get_chat(CHAT).unwrap();
+            assert_eq!(still_a.api_provider_id.as_deref(), Some(PROFILE));
+            assert_eq!(still_a.model_endpoint_id.as_deref(), Some(ENDPOINT));
+            assert_eq!(still_a.permission_mode, PermissionMode::ManualBypass);
+            assert_eq!(f.provider.configuration_applies.borrow().len(), 2);
+            assert!(recovery.assert_dispatch_current(CHAT, &registry).is_err());
+
+            combined["permissionMode"] = json!("manualBypass");
+            combined["ifSettingsRecoveryPending"] = json!(true);
+            let (status, _, repaired) = f.http("PATCH", "model", combined).await;
+            assert_eq!(status, 200, "{repaired}");
+            assert_eq!(repaired["permissionMode"], "manualBypass");
+            assert_eq!(repaired["apiProviderId"], provider_b.as_str());
+            assert_eq!(repaired["modelEndpointId"], endpoint_b.as_str());
+            assert_eq!(repaired.get("permissionReview"), None);
+            let saved_b = registry.get_chat(CHAT).unwrap();
+            assert_eq!(
+                saved_b.api_provider_id.as_deref(),
+                Some(provider_b.as_str())
+            );
+            assert_eq!(
+                saved_b.model_endpoint_id.as_deref(),
+                Some(endpoint_b.as_str())
+            );
+            assert_eq!(saved_b.model, MODEL_B);
+            assert_eq!(saved_b.permission_mode, PermissionMode::ManualBypass);
+            assert_eq!(
+                saved_b.agent_ownership_epoch,
+                current_a.agent_ownership_epoch
+            );
+            recovery.assert_dispatch_current(CHAT, &registry).unwrap();
+            {
+                let updates = f.provider.configuration_applies.borrow();
+                assert_eq!(updates.len(), 3);
+                assert!(updates[2].permission_mode_explicit);
+                assert_eq!(
+                    updates[2].configuration.permission_mode,
+                    PermissionMode::ManualBypass
+                );
+                let applied_endpoint = updates[2].configuration.endpoint.as_ref().unwrap();
+                assert_eq!(applied_endpoint.api_provider_id, provider_b.as_str());
+                assert_eq!(applied_endpoint.endpoint_id, endpoint_b.as_str());
+            }
+
+            let stale_conditional = json!({
+                "chatId":CHAT,
+                "expectedAgentOwnershipEpoch":saved_b.agent_ownership_epoch,
+                "model":MODEL_B,
+                "apiProviderId":provider_b.as_str(),
+                "modelEndpointId":endpoint_b.as_str(),
+                "modelProtocol":"openai-compatible",
+                "permissionMode":"default",
+                "ifSettingsRecoveryPending":true,
+            });
+            let (status, _, stale_reply) = f.http("PATCH", "model", stale_conditional).await;
+            assert_eq!(status, 409, "{stale_reply}");
+            assert_eq!(stale_reply["errorCode"], "STALE_CHAT_OWNERSHIP");
+            assert_eq!(stale_reply.get("permissionReview"), None);
+
+            let missing_mode = json!({
+                "chatId":CHAT,
+                "model":MODEL_B,
+                "apiProviderId":provider_b.as_str(),
+                "modelEndpointId":endpoint_b.as_str(),
+                "modelProtocol":"openai-compatible",
+                "ifSettingsRecoveryPending":true,
+            });
+            let (status, _, invalid_model) = f.http("PATCH", "model", missing_mode).await;
+            assert_eq!(status, 400, "{invalid_model}");
+            assert_eq!(invalid_model["errorCode"], "VALIDATION_FAILED");
+            let (status, _, invalid_execution) = f
+                .http(
+                    "PATCH",
+                    "execution-settings",
+                    json!({
+                        "chatId":CHAT,
+                        "permissionMode":"default",
+                        "ifSettingsRecoveryPending":true,
+                    }),
+                )
+                .await;
+            assert_eq!(status, 400, "{invalid_execution}");
+            assert_eq!(invalid_execution["errorCode"], "VALIDATION_FAILED");
+
+            let unchanged = registry.get_chat(CHAT).unwrap();
+            assert_eq!(
+                unchanged.api_provider_id.as_deref(),
+                Some(provider_b.as_str())
+            );
+            assert_eq!(
+                unchanged.model_endpoint_id.as_deref(),
+                Some(endpoint_b.as_str())
+            );
+            assert_eq!(unchanged.model, MODEL_B);
+            assert_eq!(unchanged.permission_mode, PermissionMode::ManualBypass);
+            assert_eq!(
+                unchanged.agent_ownership_epoch,
+                current_a.agent_ownership_epoch
+            );
+            assert_eq!(f.provider.configuration_applies.borrow().len(), 3);
             recovery.assert_dispatch_current(CHAT, &registry).unwrap();
             f.close().await;
         })
         .await;
+}
+
+#[tokio::test]
+async fn patch_model_in_manual_bypass_applies_route_directly_and_keeps_mode() {
+    use garcon_chats::store::ChatRegistryPatch;
+
+    LocalSet::new().run_until(async {
+        let provider = Rc::new(Provider::default());
+        provider.endpoint_fixture.set(true);
+        let f = Fixture::open_using(true, provider).await;
+        let registry = f.controller.chats().registry();
+        registry
+            .update_chat(
+                CHAT,
+                ChatRegistryPatch {
+                    permission_mode: Some(PermissionMode::ManualBypass),
+                    ..Default::default()
+                },
+            )
+            .unwrap()
+            .unwrap();
+        registry.flush().await.unwrap();
+        let epoch = registry.get_chat(CHAT).unwrap().agent_ownership_epoch;
+        let selected = format!("{ENDPOINT}:{ENDPOINT_MODEL}");
+        let (status, _, reply) = f.http("PATCH", "model", json!({
+            "chatId":CHAT,"model":selected,"apiProviderId":PROFILE,"modelEndpointId":ENDPOINT,
+            "modelProtocol":"openai-compatible","expectedAgentOwnershipEpoch":epoch,
+        })).await;
+        assert_eq!(status, 200, "{reply}");
+        assert_eq!(reply, json!({
+            "success":true,"chatId":CHAT,"model":selected,
+            "apiProviderId":PROFILE,"modelEndpointId":ENDPOINT,"modelProtocol":"openai-compatible",
+        }));
+        assert!(reply.get("permissionMode").is_none());
+        assert!(reply.get("permissionReview").is_none());
+        let entry = registry.get_chat(CHAT).unwrap();
+        assert_eq!(entry.model, ENDPOINT_MODEL);
+        assert_eq!(entry.model_endpoint_id.as_deref(), Some(ENDPOINT));
+        assert_eq!(entry.permission_mode, PermissionMode::ManualBypass);
+        f.close().await;
+    }).await;
 }
 
 #[tokio::test]

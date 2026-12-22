@@ -1,10 +1,7 @@
 import { describe, expect, test } from 'bun:test';
 import { mkdir, rename, rmdir, symlink } from 'node:fs/promises';
 import { join } from 'node:path';
-import { isRecord } from '../../../contract/json.js';
-import { parsePermissionReview } from '../../../contract/permission-review.js';
-import { GarconApiError } from '../../support/garcon-client.js';
-import type { QueueEntryCreateCommandRequest } from '../../../contract/chat-command-contracts.js';
+import type { PermissionMode } from '../../../contract/chat-modes.js';
 import { effectiveExecutorId } from '../../../contract/executors.js';
 import type { AgentRunFailedMessage, AgentRunFinishedMessage, ChatExecutionControlUpdatedMessage } from '../../../contract/ws-events.js';
 import { expectedCarriedInput } from '../../support/carried-context.js';
@@ -13,26 +10,6 @@ import { rejectionOf } from '../../support/promise-assertions.js';
 import { remoteLaneBackends, type ExecutionBackend } from '../../support/execution-backend.js';
 import { controllerToWorkerDirection } from '../../support/executor-bulk-fixture.js';
 import { tcpLinkProxy } from '../../support/tcp-link-proxy.js';
-
-async function queueReview(
-  client: IntegrationFixture['client'],
-  request: Omit<QueueEntryCreateCommandRequest, 'transcriptViewId'>,
-) {
-  const refusal = await rejectionOf(client.enqueue(request));
-  expect(refusal).toMatchObject({
-    status: 409, body: { success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false },
-  });
-  if (!(refusal instanceof GarconApiError && isRecord(refusal.body))) throw refusal;
-  const review = parsePermissionReview(refusal.body.permissionReview);
-  if (!review) throw new Error('Missing valid queue permission review');
-  expect(review.supportedModes).toContain('manualBypass');
-  expect(review.confirmation).toMatchObject({
-    operation: 'queue', chatId: request.chatId, requestId: request.clientMessageId,
-    agentOwnershipEpoch: request.handoff?.expectedAgentOwnershipEpoch,
-    target: { agentId: request.handoff?.target.agentId, permissionMode: 'manualBypass' },
-  });
-  return review.confirmation;
-}
 
 async function expectControllerLog(fixture: IntegrationFixture, message: string, timeoutMs: number) {
   const found = () => fixture.garcon.logs.some(line => line.includes(message));
@@ -207,7 +184,7 @@ describe('native queued agent handoff', () => {
     });
   });
 
-  test('replays a reviewed queue handoff and rejects stale reviews and composer settings after a reorder', async () => {
+  test('queues a bypass handoff on the first request, replays it, and rejects stale composer destinations after a reorder', async () => {
     await withIntegrationFixture('queued-agent-handoff-stale-settings', async (fixture) => {
       const { client, directAgents, executionDirs, fakeProviders } = fixture;
       const chatId = fixture.newChatId();
@@ -218,7 +195,10 @@ describe('native queued agent handoff', () => {
         });
         await held.received;
         const source = (await client.getChatSnapshot(chatId)).chat;
-        const switchRequest = (agent: typeof directAgents.anthropic, permissionMode: 'default' | 'manualBypass') => {
+        const switchRequest = (
+          agent: Parameters<typeof client.directHandoffRequest>[0]['agent'],
+          permissionMode: PermissionMode,
+        ) => {
           const handoff = client.directHandoffRequest({ agent, expectedAgentOwnershipEpoch: source.agentOwnershipEpoch });
           return {
             chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
@@ -226,25 +206,29 @@ describe('native queued agent handoff', () => {
             handoff: { ...handoff, target: { ...handoff.target, permissionMode } },
           };
         };
-        const request = switchRequest(directAgents.anthropic, 'manualBypass');
-        const confirmation = await queueReview(client, request);
-        expect(confirmation.source).toMatchObject({ agentId: directAgents.openAi.agentId, permissionMode: 'default' });
-        const mismatch = await rejectionOf(client.enqueue({
-          ...request, permissionConfirmation: { ...confirmation, requestId: request.clientRequestId },
-        }));
-        expect(mismatch).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
-        expect(mismatch).not.toHaveProperty('body.permissionReview');
+        const queueRefusals = () => client.exchanges()
+          .filter((exchange) => exchange.method === 'POST' && exchange.path === '/api/v1/chats/queue/entries'
+            && exchange.status !== 202)
+          .map((exchange) => exchange.status);
+
+        expect(await rejectionOf(client.enqueue(switchRequest(directAgents.anthropic, 'plan')))).toMatchObject({
+          status: 422, body: { success: false, errorCode: 'VALIDATION_FAILED' },
+        });
+        expect(queueRefusals()).toEqual([422]);
         expect((await client.getExecutionControl(chatId)).queue.entries).toHaveLength(0);
-        const bypass = await client.enqueue({ ...request, permissionConfirmation: confirmation });
-        expect(bypass.control.queue.entries[0]?.owner?.permissionMode).toBe('manualBypass');
+
+        const request = switchRequest(directAgents.anthropic, 'manualBypass');
+        const bypass = await client.enqueue(request);
+        expect(bypass).toMatchObject({ status: 'accepted' });
+        expect(bypass.control.queue.entries[0]?.owner).toMatchObject({
+          agentId: directAgents.anthropic.agentId, permissionMode: 'manualBypass',
+        });
+        expect(queueRefusals()).toEqual([422]);
         await client.enqueue(switchRequest(directAgents.openAi, 'default'));
         const restricted = await client.enqueue(switchRequest(directAgents.anthropic, 'default'));
         const replay = await client.enqueue(request);
         expect(replay).toMatchObject({ status: 'duplicate', entryId: bypass.entryId, clientRequestId: request.clientRequestId });
         expect((await client.getExecutionControl(chatId)).queue.entries).toEqual(restricted.control.queue.entries);
-        const pending = switchRequest(directAgents.openAi, 'manualBypass');
-        const prior = await queueReview(client, pending);
-        expect(prior.source).toMatchObject({ agentId: directAgents.anthropic.agentId, permissionMode: 'default' });
         const picked = restricted.control.queue.entries.at(-1)?.owner;
         if (!picked?.projectPath) throw new Error('Expected a pinned queue destination');
         const stale = {
@@ -263,9 +247,10 @@ describe('native queued agent handoff', () => {
           expectedSourceRevision: 1, expectedTargetRevision: 1,
         });
         expect(moved.control.queue.entries.at(-1)?.owner).toMatchObject({ ...picked, permissionMode: 'manualBypass' });
-        const changed = await rejectionOf(client.enqueue({ ...pending, permissionConfirmation: prior }));
-        expect(changed).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
-        expect(changed).not.toHaveProperty('body.permissionReview');
+        const pending = switchRequest(directAgents.openAi, 'manualBypass');
+        expect(await rejectionOf(client.enqueue({
+          ...pending, expectedAgentOwnershipEpoch: 'stale-epoch',
+        }))).toMatchObject({ status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' } });
         expect(await rejectionOf(client.enqueue(stale))).toMatchObject({
           status: 409, body: { errorCode: 'STALE_CHAT_OWNERSHIP' },
         });
@@ -280,6 +265,7 @@ describe('native queued agent handoff', () => {
           });
           expect(queued.control.queue.entries.at(-1)?.owner?.permissionMode).toBe('manualBypass');
         }
+        expect(queueRefusals()).toEqual([422, 409, 409]);
       } finally {
         held.releaseText('fixture cleanup');
       }
@@ -305,9 +291,7 @@ describe('native queued agent handoff', () => {
             chatId, clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(), content,
             handoff: { ...handoff, target: { ...handoff.target, permissionMode } },
           };
-          if (permissionMode === 'default') return client.enqueue(request);
-          const permissionConfirmation = await queueReview(client, request);
-          return client.enqueue({ ...request, permissionConfirmation });
+          return client.enqueue(request);
         };
         const firstSwitch = await enqueue('first destination settings', directAgents.anthropic, 'default');
         const intermediate = await enqueue('intermediate destination', directAgents.openAi, 'default');

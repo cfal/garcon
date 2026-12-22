@@ -57,7 +57,6 @@ impl ErrorCode {
     pub const QUEUE_STEER_FINALIZATION_FAILED: ErrorCode =
         ErrorCode("QUEUE_STEER_FINALIZATION_FAILED");
     pub const QUEUE_STEER_RECOVERY_FAILED: ErrorCode = ErrorCode("QUEUE_STEER_RECOVERY_FAILED");
-    pub const PERMISSION_REVIEW_REQUIRED: ErrorCode = ErrorCode("PERMISSION_REVIEW_REQUIRED");
     pub const PERMISSION_NOT_ACTIONABLE: ErrorCode = ErrorCode("PERMISSION_NOT_ACTIONABLE");
     pub const PERMISSION_DECISION_NOT_DELIVERED: ErrorCode =
         ErrorCode("PERMISSION_DECISION_NOT_DELIVERED");
@@ -79,6 +78,7 @@ impl ErrorCode {
         ErrorCode("API_PROVIDER_STORAGE_UNAVAILABLE");
     pub const EXPECTED_AGENT_MISMATCH: ErrorCode = ErrorCode("EXPECTED_AGENT_MISMATCH");
     pub const EXPLICIT_BYPASS_REQUIRED: ErrorCode = ErrorCode("EXPLICIT_BYPASS_REQUIRED");
+    pub const SETTINGS_RECOVERY_REQUIRED: ErrorCode = ErrorCode("SETTINGS_RECOVERY_REQUIRED");
     pub const INCOMPLETE_EXECUTION_CONFIG: ErrorCode = ErrorCode("INCOMPLETE_EXECUTION_CONFIG");
     pub const STALE_CHAT_OWNERSHIP: ErrorCode = ErrorCode("STALE_CHAT_OWNERSHIP");
     pub const OWNERSHIP_TRANSFER_PENDING: ErrorCode = ErrorCode("OWNERSHIP_TRANSFER_PENDING");
@@ -346,7 +346,6 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::STEER_CAPACITY_EXHAUSTED,
     ErrorCode::QUEUE_STEER_FINALIZATION_FAILED,
     ErrorCode::QUEUE_STEER_RECOVERY_FAILED,
-    ErrorCode::PERMISSION_REVIEW_REQUIRED,
     ErrorCode::PERMISSION_NOT_ACTIONABLE,
     ErrorCode::PERMISSION_DECISION_NOT_DELIVERED,
     ErrorCode::PERMISSION_DECISION_OUTCOME_UNKNOWN,
@@ -364,6 +363,7 @@ pub const ERROR_CODES: &[ErrorCode] = &[
     ErrorCode::API_PROVIDER_STORAGE_UNAVAILABLE,
     ErrorCode::EXPECTED_AGENT_MISMATCH,
     ErrorCode::EXPLICIT_BYPASS_REQUIRED,
+    ErrorCode::SETTINGS_RECOVERY_REQUIRED,
     ErrorCode::INCOMPLETE_EXECUTION_CONFIG,
     ErrorCode::STALE_CHAT_OWNERSHIP,
     ErrorCode::OWNERSHIP_TRANSFER_PENDING,
@@ -562,6 +562,26 @@ mod tests {
         assert_eq!(is_error_code(&json!(400)), None);
         assert_eq!(ErrorCode::INTERNAL_ERROR.as_str(), "INTERNAL_ERROR");
         assert_eq!(ErrorCode::INTERNAL_ERROR.to_string(), "INTERNAL_ERROR");
+    }
+
+    #[test]
+    fn settings_recovery_required_is_registered_and_distinct_from_session_busy() {
+        assert_eq!(
+            is_error_code(&json!("SETTINGS_RECOVERY_REQUIRED")),
+            Some(ErrorCode::SETTINGS_RECOVERY_REQUIRED)
+        );
+        assert_eq!(
+            registered_error_code("SETTINGS_RECOVERY_REQUIRED"),
+            Some(ErrorCode::SETTINGS_RECOVERY_REQUIRED)
+        );
+        assert_ne!(
+            ErrorCode::SETTINGS_RECOVERY_REQUIRED.as_str(),
+            ErrorCode::SESSION_BUSY.as_str()
+        );
+        assert_eq!(
+            is_error_code(&json!("SESSION_BUSY")),
+            Some(ErrorCode::SESSION_BUSY)
+        );
     }
 
     #[test]

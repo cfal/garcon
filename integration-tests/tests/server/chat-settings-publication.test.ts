@@ -1,24 +1,16 @@
 import { expect, test } from 'bun:test';
 import { mkdir } from 'node:fs/promises';
 import { join } from 'node:path';
-import type { ApiProviderCatalogEntry, ApiProviderManagement } from '../../../contract/api-providers.js';
 import type {
+  AgentHandoffCommandRequest,
+  AgentHandoffCommandResponse,
   ExecutionSettingsPatchRequest,
   ExecutionSettingsPatchResponse,
   ModelPatchRequest,
   ProjectPathPatchRequest,
   ProjectPathPatchResponse,
 } from '../../../contract/chat-command-contracts.js';
-import type { PermissionMode } from '../../../contract/chat-modes.js';
-import { isRecord } from '../../../contract/json.js';
-import {
-  parsePermissionReview,
-  type PermissionConfirmation,
-  type PermissionOperation,
-  type PermissionReview,
-} from '../../../contract/permission-review.js';
 import type { ChatListRefreshRequestedMessage, ChatProjectPathUpdatedMessage } from '../../../contract/ws-events.js';
-import { GarconApiError } from '../../support/garcon-client.js';
 import { withIntegrationFixture, type IntegrationFixture } from '../../support/integration-fixture.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
 
@@ -37,25 +29,8 @@ async function startIdleChat(fixture: IntegrationFixture, content: string): Prom
   return chatId;
 }
 
-function bypassSettings(chatId: string, permissionConfirmation?: PermissionConfirmation): ExecutionSettingsPatchRequest {
-  return {
-    chatId,
-    permissionMode: 'bypassPermissions',
-    ...(permissionConfirmation ? { permissionConfirmation } : {}),
-  };
-}
-
-async function requiredReview(send: () => Promise<unknown>, operation: PermissionOperation): Promise<PermissionReview> {
-  const refusal = await rejectionOf(send());
-  expect(refusal).toMatchObject({
-    status: 409, body: { success: false, errorCode: 'PERMISSION_REVIEW_REQUIRED', retryable: false },
-  });
-  if (!(refusal instanceof GarconApiError && isRecord(refusal.body))) throw refusal;
-  const review = parsePermissionReview(refusal.body.permissionReview);
-  if (!review || review.confirmation.operation !== operation) {
-    throw new Error(`Missing valid ${operation} permission review`);
-  }
-  return review;
+function bypassSettings(chatId: string): ExecutionSettingsPatchRequest {
+  return { chatId, permissionMode: 'bypassPermissions' };
 }
 
 test('publishes committed model and execution settings to another connected client', async () => {
@@ -83,148 +58,167 @@ test('publishes committed model and execution settings to another connected clie
     };
     const modelPatch = { model: 'integration-second' };
     const modelIndex = observer.markEvents();
-    await client.patch('/api/v1/chats/model', { chatId, ...modelPatch });
+    expect(await client.patch('/api/v1/chats/model', { chatId, ...modelPatch })).toMatchObject({
+      success: true, chatId, model: 'integration-second',
+    });
     await expectPublication('model', modelPatch, modelIndex);
 
+    const before = (await client.getChatSnapshot(chatId)).chat;
+    expect(before).toMatchObject({ model: 'integration-second', permissionMode: 'default' });
     const bypassIndex = observer.markEvents();
-    const review = await requiredReview(
-      () => client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId)), 'settings',
-    );
-    const { confirmation } = review;
-    const { chat: refused } = await observer.getChatSnapshot(chatId);
-    const { providers } = await client.get<ApiProviderManagement>('/api/v1/api-providers');
-    const provider = providers.find((entry) => entry.id === agent.provider.providerId);
-    if (!provider) throw new Error('The bypass review provider is missing');
-    expect(confirmation).toMatchObject({
-      operation: 'settings', chatId, requestId: null, agentOwnershipEpoch: refused.agentOwnershipEpoch,
-      source: {
-        agentId: agent.agentId, executorId: client.executorId, projectPath: refused.projectPath,
-        model: 'integration-second', apiProviderId: agent.provider.providerId,
-        modelEndpointId: agent.provider.endpointId, modelProtocol: 'openai-compatible', permissionMode: 'default',
-      },
-    });
-    expect(confirmation.target).toEqual({ ...confirmation.source, permissionMode: 'bypassPermissions' });
-    expect(confirmation.source.providerRevision).toBe(provider.revision);
-    expect(review.supportedModes).toContain('bypassPermissions');
-    expect(refused).toMatchObject({ permissionMode: 'default' });
-    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, bypassSettings(chatId, confirmation))).toMatchObject({
+    const bypassStart = client.exchanges().length;
+    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, bypassSettings(chatId))).toMatchObject({
       success: true, chatId, permissionMode: 'bypassPermissions',
     });
-    await expectPublication('execution-settings', { permissionMode: 'bypassPermissions' }, bypassIndex);
+    expect(client.exchanges().slice(bypassStart).map((exchange) => [exchange.method, exchange.path, exchange.status]))
+      .toEqual([['PATCH', EXECUTION_SETTINGS_PATH, 200]]);
+    await expectPublication('execution-settings', {
+      model: 'integration-second', permissionMode: 'bypassPermissions', agentOwnershipEpoch: before.agentOwnershipEpoch,
+    }, bypassIndex);
     expect(observer.eventsSince(bypassIndex).filter((event) => event.type === 'chat-list-refresh-requested'
       && event.chatId === chatId && event.reason === 'execution-settings-updated')).toHaveLength(1);
   }, { projectRoots: 'separate' });
 }, 60_000);
 
-test('rejects a stale bypass confirmation after another client changes the project, endpoint or provider revision', async () => {
-  await withIntegrationFixture('chat-settings-stale-confirmation', async (fixture) => {
-    const { client, fakeProviders } = fixture;
-    const chatId = await startIdleChat(fixture, 'Synthetic stale confirmation input');
+test('rejects stale settings, model and project requests after another client changes the target', async () => {
+  await withIntegrationFixture('chat-settings-stale-requests', async (fixture) => {
+    const { client, directAgents, fakeProviders } = fixture;
+    const chatId = await startIdleChat(fixture, 'Synthetic stale settings input');
     const otherTab = await fixture.connectObserver('settings-other-tab');
-    const { agentOwnershipEpoch, projectPath } = (await client.getChatSnapshot(chatId)).chat;
-    const folder = join(projectPath, 'relocated');
+    const before = (await client.getChatSnapshot(chatId)).chat;
+    const folder = join(before.projectPath, 'relocated');
+    const nextFolder = join(before.projectPath, 'next');
     await mkdir(folder);
-    const otherProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
-    const reviewBypass = () => requiredReview(
-      () => client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId)), 'settings',
-    );
-    const expectNoBypass = async (confirmation: PermissionConfirmation, destination: Record<string, unknown>) => {
-      const refusal = await rejectionOf(client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId, confirmation)));
-      expect(refusal).toMatchObject({
-        status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false },
-      });
-      expect(refusal).not.toHaveProperty('body.permissionReview');
-      expect((await otherTab.getChatSnapshot(chatId)).chat).toMatchObject({
-        agentOwnershipEpoch, permissionMode: 'default', ...destination,
-      });
+    await mkdir(nextFolder);
+    const executorId = before.executorId ?? 'local';
+    const handoffRequest = (
+      expectedAgentOwnershipEpoch: string,
+      agent: Parameters<typeof otherTab.directHandoffRequest>[0]['agent'],
+    ): AgentHandoffCommandRequest => ({
+      chatId, clientRequestId: crypto.randomUUID(),
+      handoff: otherTab.directHandoffRequest({
+        agent, executorId: otherTab.executorId, projectPath: folder, expectedAgentOwnershipEpoch,
+      }),
+    });
+
+    expect(await otherTab.updateProjectPath({ chatId, projectPath: folder }))
+      .toMatchObject({ success: true, projectPath: folder });
+    const staleMove: ProjectPathPatchRequest = {
+      chatId, projectPath: nextFolder, expectedExecutorId: executorId,
+      expectedAgentOwnershipEpoch: before.agentOwnershipEpoch, expectedProjectPath: before.projectPath,
     };
+    const staleProject = await rejectionOf(client.patch<ProjectPathPatchResponse>(PROJECT_PATH_ROUTE, staleMove));
+    expect(staleProject).toMatchObject({
+      status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false },
+    });
 
-    const projectReview = await reviewBypass();
-    const moved = { projectPath: (await otherTab.updateProjectPath({ chatId, projectPath: folder })).projectPath };
-    await expectNoBypass(projectReview.confirmation, moved);
+    const switched = await otherTab.post<AgentHandoffCommandResponse>(
+      '/api/v1/chats/agent-handoff', handoffRequest(before.agentOwnershipEpoch, directAgents.anthropic),
+    );
+    const switchedEpoch = switched.chat.agentOwnershipEpoch;
+    expect(switchedEpoch).not.toBe(before.agentOwnershipEpoch);
+    const switchedDestination = {
+      agentOwnershipEpoch: switchedEpoch, agentId: directAgents.anthropic.agentId,
+      projectPath: folder, permissionMode: 'default',
+    };
+    const staleSettings = await rejectionOf(client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, {
+      ...bypassSettings(chatId), expectedAgentOwnershipEpoch: before.agentOwnershipEpoch,
+    } satisfies ExecutionSettingsPatchRequest));
+    expect(staleSettings).toMatchObject({
+      status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false },
+    });
 
-    const endpointReview = await reviewBypass();
-    await otherTab.patch('/api/v1/chats/model', {
+    const otherProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
+    const staleModel: ModelPatchRequest = {
       chatId, model: otherProvider.model, apiProviderId: otherProvider.providerId,
       modelEndpointId: otherProvider.endpointId, modelProtocol: otherProvider.protocol,
-    } satisfies ModelPatchRequest);
-    const rerouted = { ...moved, apiProviderId: otherProvider.providerId, modelEndpointId: otherProvider.endpointId };
-    await expectNoBypass(endpointReview.confirmation, rerouted);
-
-    const revisionReview = await reviewBypass();
-    const { providerRevision: reviewed } = revisionReview.confirmation.source;
-    if (reviewed === null) throw new Error('The settings review omitted the provider revision');
-    const edited = await otherTab.put<ApiProviderCatalogEntry>(`/api/v1/api-providers?id=${otherProvider.providerId}`, {
-      endpoint: { id: otherProvider.endpointId, models: [{ value: otherProvider.model, label: 'Synthetic revised model' }] },
+      expectedAgentOwnershipEpoch: before.agentOwnershipEpoch,
+    };
+    expect(await rejectionOf(client.patch('/api/v1/chats/model', staleModel))).toMatchObject({
+      status: 409, body: { success: false, errorCode: 'STALE_CHAT_OWNERSHIP', retryable: false },
     });
-    expect(edited.revision).toBe(reviewed + 1);
-    await expectNoBypass(revisionReview.confirmation, rerouted);
+    expect((await otherTab.getChatSnapshot(chatId)).chat).toMatchObject(switchedDestination);
 
-    const fresh = await reviewBypass();
-    expect(fresh.confirmation).toMatchObject({
-      operation: 'settings', requestId: null, agentOwnershipEpoch,
-      source: { ...rerouted, providerRevision: edited.revision, permissionMode: 'default' },
-      target: { permissionMode: 'bypassPermissions' },
+    const returned = await otherTab.post<AgentHandoffCommandResponse>(
+      '/api/v1/chats/agent-handoff', handoffRequest(switchedEpoch, directAgents.openAi),
+    );
+    const currentEpoch = returned.chat.agentOwnershipEpoch;
+    expect(currentEpoch).not.toBe(switchedEpoch);
+    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, {
+      ...bypassSettings(chatId), expectedAgentOwnershipEpoch: currentEpoch,
+    } satisfies ExecutionSettingsPatchRequest)).toMatchObject({
+      success: true, chatId, permissionMode: 'bypassPermissions',
     });
-    await client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId, fresh.confirmation));
     expect((await otherTab.getChatSnapshot(chatId)).chat).toMatchObject({
-      agentOwnershipEpoch, ...rerouted, permissionMode: 'bypassPermissions',
+      agentOwnershipEpoch: currentEpoch, projectPath: folder, permissionMode: 'bypassPermissions',
     });
+    expect(client.exchanges().filter((exchange) => exchange.method === 'PATCH'
+      && exchange.path === EXECUTION_SETTINGS_PATH).map((exchange) => exchange.status)).toEqual([409, 200]);
+    expect(client.exchanges().filter((exchange) => exchange.method === 'PATCH'
+      && exchange.path === PROJECT_PATH_ROUTE).map((exchange) => exchange.status)).toEqual([409]);
   }, { projectRoots: 'separate' });
 }, 60_000);
 
-test('moving a bypass chat to another folder offers a supported safer mode and commits the folder and mode together', async () => {
+test('moves a bypass chat to another folder directly with its mode preserved and rejects unsupported modes', async () => {
   await withIntegrationFixture('chat-settings-bypass-project-move', async (fixture) => {
-    const { client } = fixture;
+    const { client, fakeProviders } = fixture;
     const chatId = await startIdleChat(fixture, 'Synthetic bypass move input');
     const observer = await fixture.connectObserver('settings-observer');
-    const { confirmation: bypass } = await requiredReview(
-      () => client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId)), 'settings',
-    );
-    await client.patch(EXECUTION_SETTINGS_PATH, bypassSettings(chatId, bypass));
+    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, bypassSettings(chatId)))
+      .toMatchObject({ success: true, chatId, permissionMode: 'bypassPermissions' });
+
+    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, {
+      chatId, permissionMode: 'plan',
+    } satisfies ExecutionSettingsPatchRequest)).toMatchObject({
+      success: true, chatId, permissionMode: 'plan',
+    });
+
+    const otherProvider = await client.createOpenAiProvider(fakeProviders.openAi.baseUrl);
+    const reroute: ModelPatchRequest = {
+      chatId, model: otherProvider.model, apiProviderId: otherProvider.providerId,
+      modelEndpointId: otherProvider.endpointId, modelProtocol: otherProvider.protocol,
+    };
+    expect(await client.patch('/api/v1/chats/model', reroute)).toMatchObject({ success: true, chatId });
     const before = (await client.getChatSnapshot(chatId)).chat;
-    expect(before).toMatchObject({ permissionMode: 'bypassPermissions' });
-    const folder = join(before.projectPath, 'relocated');
-    await mkdir(folder);
-    const move = (permissionConfirmation?: PermissionConfirmation): ProjectPathPatchRequest => ({
-      chatId, projectPath: folder, expectedExecutorId: before.executorId ?? 'local',
-      expectedAgentOwnershipEpoch: before.agentOwnershipEpoch, expectedProjectPath: before.projectPath,
-      ...(permissionConfirmation ? { permissionConfirmation } : {}),
+    expect(before).toMatchObject({
+      model: otherProvider.model, apiProviderId: otherProvider.providerId,
+      modelEndpointId: otherProvider.endpointId, permissionMode: 'plan',
     });
-    const { confirmation, supportedModes } = await requiredReview(() => client.patch(PROJECT_PATH_ROUTE, move()), 'project');
-    expect(supportedModes).toEqual(['default', 'acceptEdits', 'manualBypass', 'bypassPermissions']);
-    expect(confirmation).toMatchObject({
-      operation: 'project', chatId, requestId: null, agentOwnershipEpoch: before.agentOwnershipEpoch,
-      source: { projectPath: before.projectPath, permissionMode: 'bypassPermissions' },
-    });
-    expect(confirmation.target).toEqual({ ...confirmation.source, projectPath: folder });
-    const safer = (permissionMode: PermissionMode) => move({
-      ...confirmation, target: { ...confirmation.target, permissionMode },
-    });
-    expect(await rejectionOf(client.patch(PROJECT_PATH_ROUTE, safer('plan')))).toMatchObject({
+
+    expect(await rejectionOf(client.runChat({
+      chatId, command: 'Unsupported plan run', permissionMode: 'plan',
+      clientRequestId: crypto.randomUUID(), clientMessageId: crypto.randomUUID(),
+    }))).toMatchObject({
       status: 422, body: { success: false, errorCode: 'VALIDATION_FAILED' },
     });
     expect((await observer.getChatSnapshot(chatId)).chat).toMatchObject({
-      projectPath: before.projectPath, permissionMode: 'bypassPermissions',
+      projectPath: before.projectPath, model: otherProvider.model, permissionMode: 'plan',
     });
+    expect(await client.patch<ExecutionSettingsPatchResponse>(EXECUTION_SETTINGS_PATH, bypassSettings(chatId)))
+      .toMatchObject({ success: true, chatId, permissionMode: 'bypassPermissions' });
+
+    const folder = join(before.projectPath, 'relocated');
+    await mkdir(folder);
+    const move: ProjectPathPatchRequest = {
+      chatId, projectPath: folder, expectedExecutorId: before.executorId ?? 'local',
+      expectedAgentOwnershipEpoch: before.agentOwnershipEpoch, expectedProjectPath: before.projectPath,
+    };
     const afterIndex = observer.markEvents();
-    expect(await client.patch<ProjectPathPatchResponse>(PROJECT_PATH_ROUTE, safer('acceptEdits'))).toMatchObject({
+    const moveStart = client.exchanges().length;
+    expect(await client.patch<ProjectPathPatchResponse>(PROJECT_PATH_ROUTE, move)).toMatchObject({
       success: true, chatId, projectPath: folder, effectiveProjectKey: folder, previousProjectPath: before.projectPath,
     });
-    const relocated = { projectPath: folder, permissionMode: 'acceptEdits' };
+    expect(client.exchanges().slice(moveStart).map((exchange) => [exchange.method, exchange.path, exchange.status]))
+      .toEqual([['PATCH', PROJECT_PATH_ROUTE, 200]]);
     await observer.waitForEvent(
       (event): event is ChatProjectPathUpdatedMessage => event.type === 'chat-project-path-updated'
         && event.chatId === chatId,
       'the relocated folder publication', { afterIndex },
     );
+    const relocated = { projectPath: folder, permissionMode: 'bypassPermissions' };
     expect((await observer.getChatSnapshot(chatId)).chat).toMatchObject({
       ...relocated, agentOwnershipEpoch: before.agentOwnershipEpoch,
     });
-    await observer.waitForEvent(
-      (event): event is ChatListRefreshRequestedMessage => event.type === 'chat-list-refresh-requested'
-        && event.chatId === chatId && event.reason === 'execution-settings-updated',
-      'the lowered permission mode publication', { afterIndex },
-    );
     expect((await observer.listChats()).sessions.find((entry) => entry.id === chatId)).toMatchObject(relocated);
   }, { projectRoots: 'separate' });
 }, 60_000);

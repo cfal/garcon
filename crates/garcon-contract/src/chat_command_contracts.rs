@@ -21,7 +21,6 @@ use crate::{
     chat_modes::{PermissionMode, ThinkingMode},
     chat_transient_feed::ChatTransientControlAction,
     executors::ExecutorId,
-    permission_review::PermissionConfirmation,
     preambles::{PreambleId, parse_preamble_selection_ids},
     user_message_presentation::UserMessagePresentation,
     ws_requests::AgentCommandImage,
@@ -137,8 +136,6 @@ pub enum PermissionFallbackPolicy {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "run_requests::AgentRunBody")]
 pub struct AgentRunCommandRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub client_request_id: String,
     pub client_message_id: String,
     pub chat_id: ChatId,
@@ -210,8 +207,6 @@ pub struct AgentHandoffRequest {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", from = "fork_requests::AgentHandoffBody")]
 pub struct AgentHandoffCommandRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub chat_id: ChatId,
     pub client_request_id: String,
     pub handoff: AgentHandoffRequest,
@@ -277,8 +272,6 @@ pub struct QueueDestination {
     try_from = "queue_entry_requests::QueueEntryCreateBody"
 )]
 pub struct QueueEntryCreateCommandRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_queue_destination: Option<QueueDestination>,
     pub client_request_id: String,
@@ -457,8 +450,6 @@ pub struct CompactCommandRequest {
     try_from = "project_path_request::ProjectPathPatchBody"
 )]
 pub struct ProjectPathPatchRequest {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub permission_confirmation: Option<Box<PermissionConfirmation>>,
     pub chat_id: ChatId,
     pub project_path: String,
     pub expected_executor_id: ExecutorId,
@@ -533,74 +524,82 @@ mod tests {
         garcon_js::json::parse(&serde_json::to_string(value).unwrap()).unwrap()
     }
 
-    fn check_confirmation<T: serde::de::DeserializeOwned + Serialize>(
-        mut input: Value,
-        operation: &str,
-        request_id: Option<&str>,
-    ) {
-        let original = wire(&crate::strict_json::decode::<T>(&input).unwrap());
-        assert!(original.get("permissionConfirmation").is_none());
-        let destination = json!({
-            "agentId":"codex","executorId":"local","projectPath":"/project","model":"fixture",
-            "permissionMode":"default","apiProviderId":null,"modelEndpointId":null,
-            "modelProtocol":null,"providerRevision":null
-        });
-        let mut confirmation = json!({
-            "operation":operation,"chatId":input["chatId"],"requestId":request_id,
-            "agentOwnershipEpoch":"epoch","source":destination,"target":destination
-        });
-        confirmation["target"]["permissionMode"] = json!("manualBypass");
-        input["permissionConfirmation"] = confirmation.clone();
-        let mut expected = original;
-        expected["permissionConfirmation"] = confirmation.clone();
-        assert_eq!(
-            wire(&crate::strict_json::decode::<T>(&input).unwrap()),
-            expected
-        );
-        confirmation["target"]["permissionMode"] = json!("invalid");
-        for invalid in [Value::Null, json!({}), confirmation] {
-            input["permissionConfirmation"] = invalid;
-            assert!(crate::strict_json::decode::<T>(&input).is_err());
-        }
-    }
-
     #[test]
-    fn permission_confirmations_preserve_command_identity_and_handoff_fields() {
+    fn ordinary_requests_apply_requested_targets_modes_and_project_fields() {
         let chat = "1783725900000000";
         let handoff = json!({
-            "target":{"agentId":"codex","model":"fixture","permissionMode":"manualBypass"},
+            "target":{"agentId":"codex","model":"fixture","permissionMode":"bypassPermissions"},
             "expectedAgentOwnershipEpoch":"epoch"
         });
-        check_confirmation::<AgentHandoffCommandRequest>(
-            json!({
-                "chatId":chat,"clientRequestId":"request","handoff":handoff
-            }),
-            "switch",
-            Some("request"),
+        let switch = crate::strict_json::decode::<AgentHandoffCommandRequest>(&json!({
+            "chatId":chat,"clientRequestId":"request","handoff":handoff
+        }))
+        .unwrap();
+        assert_eq!(switch.client_request_id, "request");
+        assert_eq!(
+            switch.handoff.target.permission_mode,
+            Some(PermissionMode::BypassPermissions)
         );
-        check_confirmation::<AgentRunCommandRequest>(
-            json!({
-                "chatId":chat,"clientRequestId":"request","clientMessageId":"message",
-                "transcriptViewId":"view","command":"go","handoff":handoff
-            }),
-            "run",
-            Some("request"),
+        assert_eq!(switch.handoff.expected_agent_ownership_epoch, "epoch");
+        assert_eq!(wire(&switch)["handoff"], handoff);
+
+        let run = crate::strict_json::decode::<AgentRunCommandRequest>(&json!({
+            "chatId":chat,"clientRequestId":"run-request","clientMessageId":"message",
+            "transcriptViewId":"view","command":"go","permissionMode":"bypassPermissions",
+            "model":"fixture-next"
+        }))
+        .unwrap();
+        assert_eq!(run.permission_mode, Some(PermissionMode::BypassPermissions));
+        assert_eq!(run.model.as_deref(), Some("fixture-next"));
+        assert_eq!(run.handoff, None);
+
+        let run_handoff = crate::strict_json::decode::<AgentRunCommandRequest>(&json!({
+            "chatId":chat,"clientRequestId":"run-handoff","clientMessageId":"message-2",
+            "transcriptViewId":"view","command":"go","handoff":handoff
+        }))
+        .unwrap();
+        assert_eq!(wire(&run_handoff)["handoff"], handoff);
+
+        let queue = crate::strict_json::decode::<QueueEntryCreateCommandRequest>(&json!({
+            "chatId":chat,"clientRequestId":"queue-request","clientMessageId":"message-3",
+            "transcriptViewId":"view","content":"later","handoff":handoff,
+            "expectedQueueDestination":{
+                "agentId":"codex","executorId":"local","projectPath":"/next","tailEntryId":null
+            }
+        }))
+        .unwrap();
+        let destination = queue.expected_queue_destination.as_ref().unwrap();
+        assert_eq!(destination.project_path, "/next");
+        assert_eq!(destination.tail_entry_id, None);
+
+        let project = crate::strict_json::decode::<ProjectPathPatchRequest>(&json!({
+            "chatId":chat,"projectPath":"/next","expectedProjectPath":"/old",
+            "expectedExecutorId":"local","expectedAgentOwnershipEpoch":"epoch"
+        }))
+        .unwrap();
+        assert_eq!(project.project_path, "/next");
+        assert_eq!(project.expected_project_path, "/old");
+        assert_eq!(project.expected_executor_id, "local");
+
+        assert_eq!(
+            crate::strict_json::decode::<AgentHandoffCommandRequest>(&wire(&switch)).unwrap(),
+            switch
         );
-        check_confirmation::<QueueEntryCreateCommandRequest>(
-            json!({
-                "chatId":chat,"clientRequestId":"request","clientMessageId":"message",
-                "transcriptViewId":"view","content":"go","handoff":handoff
-            }),
-            "queue",
-            Some("message"),
+        assert_eq!(
+            crate::strict_json::decode::<AgentRunCommandRequest>(&wire(&run)).unwrap(),
+            run
         );
-        check_confirmation::<ProjectPathPatchRequest>(
-            json!({
-                "chatId":chat,"projectPath":"/project","expectedProjectPath":"/old",
-                "expectedExecutorId":"local","expectedAgentOwnershipEpoch":"epoch"
-            }),
-            "project",
-            None,
+        assert_eq!(
+            crate::strict_json::decode::<AgentRunCommandRequest>(&wire(&run_handoff)).unwrap(),
+            run_handoff
+        );
+        assert_eq!(
+            crate::strict_json::decode::<QueueEntryCreateCommandRequest>(&wire(&queue)).unwrap(),
+            queue
+        );
+        assert_eq!(
+            crate::strict_json::decode::<ProjectPathPatchRequest>(&wire(&project)).unwrap(),
+            project
         );
     }
 

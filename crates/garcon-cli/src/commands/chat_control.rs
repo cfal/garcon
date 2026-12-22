@@ -53,7 +53,6 @@ pub(crate) async fn resume_chat_async(
         .into());
     };
     let run = AgentRunCommandRequest {
-        permission_confirmation: None,
         client_request_id: create_id(),
         client_message_id: create_id(),
         chat_id: chat_id.clone(),

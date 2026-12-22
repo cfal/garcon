@@ -19,7 +19,6 @@ use crate::{
         CommandChatId, CommandCorrelationId, NonBlankString, PositiveSafeInteger, Present, absent,
         present, sorted_unique_ordinals,
     },
-    permission_review::PermissionConfirmation,
     request_json::RequestJson,
     tags::normalize_tags,
     trimmed_string::NonEmptyTrimmedString,
@@ -39,11 +38,6 @@ const QUEUED_STEER_PRESENTATION: &str =
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct AgentRunBody {
-    #[serde(
-        default,
-        deserialize_with = "crate::command_request_validation::present"
-    )]
-    permission_confirmation: Option<Box<PermissionConfirmation>>,
     client_request_id: CommandCorrelationId,
     client_message_id: CommandCorrelationId,
     chat_id: CommandChatId,
@@ -135,7 +129,6 @@ impl TryFrom<AgentRunBody> for AgentRunCommandRequest {
         };
         require_command_or_images(&command, body.images.as_deref())?;
         Ok(Self {
-            permission_confirmation: body.permission_confirmation,
             client_request_id: body.client_request_id.into_string(),
             client_message_id: body.client_message_id.into_string(),
             chat_id,

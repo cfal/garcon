@@ -1,7 +1,6 @@
 import { expect, test } from 'bun:test';
 import { join } from 'node:path';
 import { claudeModelInputText, claudeText, claudeToolUse } from '../../support/fake-claude-model.js';
-import { acceptPermissionReview } from '../../support/garcon-client.js';
 import { withIntegrationFixture } from '../../support/integration-fixture.js';
 import { liveClaudeRunRequest, liveClaudeStartRequest } from '../../support/live-claude.js';
 import { rejectionOf } from '../../support/promise-assertions.js';
@@ -37,17 +36,20 @@ test.each(['acceptEdits', 'bypassPermissions'] as const)('resumes the Claude pla
         type: 'permission-request',
         requestedTool: { type: 'exit-plan-mode-tool-use', toolId: 'toolu_plan', plan },
       });
-      const submitApproval = () => {
-        const request = liveClaudeRunRequest({ chatId, command: approval, permissionMode });
-        return acceptPermissionReview((permissionConfirmation) => client.runChat({ ...request, permissionConfirmation }));
-      };
+      const submitApproval = () =>
+        client.runChat(liveClaudeRunRequest({ chatId, command: approval, permissionMode }));
+      const runStatuses = () => client.exchanges()
+        .filter((exchange) => exchange.method === 'POST' && exchange.path === '/api/v1/chats/run')
+        .map((exchange) => exchange.status);
       expect(await rejectionOf(submitApproval())).toMatchObject({ status: 409, body: { errorCode: 'SESSION_BUSY' } });
+      expect(runStatuses()).toEqual([409]);
       const stopAt = client.markEvents();
       await client.stopChat({ chatId, clientRequestId: crypto.randomUUID(), agentId: 'claude' });
       await client.waitForProcessing(chatId, false, { afterIndex: stopAt });
       const resumeAt = client.markEvents();
       const resumed = await submitApproval();
       expect(resumed.status).toBe('accepted');
+      expect(runStatuses()).toEqual([409, 202]);
       expect((await client.waitForTurnTerminal(chatId, resumed.turnId, { afterIndex: resumeAt })).type)
         .toBe('agent-run-finished');
       await client.waitForProcessing(chatId, false, { afterIndex: resumeAt });
