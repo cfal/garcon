@@ -220,9 +220,10 @@ describe('Rust packaging', () => {
       [shippedRustProfile]: { inherits: 'release', lto: 'thin', 'codegen-units': 1, panic: 'unwind' },
       'ci-test': {
         inherits: 'release',
-        'opt-level': 1,
+        'opt-level': 0,
         'debug-assertions': true,
         'overflow-checks': true,
+        package: { '*': { 'opt-level': 1 } },
       },
     });
   });
