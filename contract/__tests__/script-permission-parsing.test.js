@@ -19,7 +19,7 @@ test('presets are complete, Privileged allows every rule and Standard keeps all 
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(29);
+	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(28);
 	expect(Object.values(scriptPreset('privileged')).every((choice) => choice === 'allow')).toBe(true);
 	for (const preset of SCRIPT_PRESETS) {
 		expect(parseScriptRules(scriptPreset(preset))).toEqual(scriptPreset(preset));

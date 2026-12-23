@@ -50,6 +50,37 @@ fn executor_rules_require_complete_supported_choices() {
 }
 
 #[test]
+fn a_saved_change_target_entry_is_ignored_and_other_unknown_rules_fail() {
+    let restriction = json!({"mode":"custom","rules":{"read_chat":"deny","start_chat":"allow"}});
+    let plain: ScriptPermissions = from_value(restriction.clone()).unwrap();
+    for entry in ["allow", "ask", "deny"] {
+        let mut stored = restriction.clone();
+        stored["rules"]["change_target"] = json!(entry);
+        let read: ScriptPermissions = from_value(stored).unwrap();
+        assert_eq!(read, plain);
+        assert_eq!(json!(read), restriction);
+    }
+    let standard = to_value(ExecutorScriptRules::standard()).unwrap();
+    for entry in ["allow", "deny"] {
+        let mut stored = standard.clone();
+        stored["rules"]["change_target"] = json!(entry);
+        assert_eq!(
+            from_value::<ExecutorScriptRules>(stored).unwrap(),
+            ExecutorScriptRules::standard()
+        );
+    }
+    for unknown in [
+        json!({"mode":"custom","rules":{"retired_rule":"allow"}}),
+        json!({"mode":"custom","rules":{"change_target":"allow","retired_rule":"deny"}}),
+    ] {
+        assert!(from_value::<ScriptPermissions>(unknown).is_err());
+    }
+    let mut stored = to_value(ExecutorScriptRules::standard()).unwrap();
+    stored["rules"]["retired_rule"] = json!("deny");
+    assert!(from_value::<ExecutorScriptRules>(stored).is_err());
+}
+
+#[test]
 fn privileged_default_allows_every_rule_on_the_originating_executor() {
     let privileged = ExecutorScriptRules::default();
     assert_eq!(privileged, ExecutorScriptRules::privileged());

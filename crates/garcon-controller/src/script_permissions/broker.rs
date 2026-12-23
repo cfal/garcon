@@ -273,8 +273,7 @@ impl ScriptApprovalBroker {
             }
             ScriptApprovalMode::ExactTarget
                 if policy.origin.legacy
-                    || !operation.rules.contains(&ScriptPermissionKey::StartChat)
-                    || !operation.rules.contains(&ScriptPermissionKey::ChangeTarget) =>
+                    || !operation.rules.contains(&ScriptPermissionKey::StartChat) =>
             {
                 return Err(ScriptPolicyError::PermissionDenied(None));
             }

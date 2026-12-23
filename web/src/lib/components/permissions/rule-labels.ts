@@ -49,7 +49,6 @@ export const scriptGroups = [
 			watch_turns: m.script_permissions_rule_watch_turns,
 			retire_child: m.script_permissions_rule_retire_child,
 			copy_history: m.script_permissions_rule_copy_history,
-			change_target: m.script_permissions_rule_change_target,
 			delete_chat: m.script_permissions_rule_remove,
 		},
 	},

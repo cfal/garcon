@@ -430,6 +430,66 @@ fn kind<T: std::fmt::Debug>(result: WorkflowResult<T>) -> WorkflowStoreErrorKind
 }
 
 #[test]
+fn a_saved_change_target_rule_is_ignored_in_published_run_defaults() {
+    use garcon_contract::script_permissions::ScriptPermissions;
+    use garcon_contract::workflows::WorkflowRunDefaults;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let harness = Harness::open(workspace.path());
+    let restriction: ScriptPermissions =
+        serde_json::from_value(json!({"mode":"custom","rules":{"read_chat":"deny"}})).unwrap();
+    let mut pinned = bundle("x = 1");
+    pinned.bundle.run_defaults = Some(WorkflowRunDefaults {
+        script_permissions: Some(restriction.clone()),
+        ..Default::default()
+    });
+    pinned.digest = pinned.bundle.digest();
+    let published = harness
+        .block(harness.journal.publish(PublishRequest {
+            receipt: receipt("publish"),
+            definition_id: "review".into(),
+            name: "Review".into(),
+            expected_head: None,
+            bundle: pinned,
+        }))
+        .unwrap();
+    harness.close();
+    let db = rusqlite::Connection::open(workspace.path().join(WORKFLOW_DATABASE_FILE)).unwrap();
+    db.execute(
+        "UPDATE workflow_bundles
+         SET bundle_json = json_set(bundle_json, '$.runDefaults.scriptPermissions.rules.change_target', 'deny')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let reopened = Harness::open(workspace.path());
+    let stored = reopened
+        .block(reopened.journal.bundle(published.bundle_digest.clone()))
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        stored
+            .bundle
+            .run_defaults
+            .and_then(|defaults| defaults.script_permissions),
+        Some(restriction)
+    );
+    assert_eq!(stored.digest, published.bundle_digest);
+    assert_eq!(
+        reopened
+            .block(reopened.journal.definitions(None))
+            .unwrap()
+            .items
+            .iter()
+            .map(|definition| definition.bundle_digest.clone())
+            .collect::<Vec<_>>(),
+        [published.bundle_digest]
+    );
+    reopened.close();
+}
+
+#[test]
 fn publishing_is_conditional_receipted_and_content_addressed() {
     let workspace = tempfile::tempdir().unwrap();
     let harness = Harness::open(workspace.path());
