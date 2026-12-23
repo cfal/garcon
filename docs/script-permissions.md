@@ -26,7 +26,10 @@ Script rules existed, and saved rules keep their values. A `change_target` rule
 saved by an earlier version is ignored. After upgrading from such a version,
 publish every workflow again whose run defaults restrict Script. Its schedules
 still point to the old revision: update or recreate them, then preview and
-approve them again. Changing **Defaults** changes what later executors receive.
+approve them again. Garcon refuses unfinished runs of such workflows and
+one-off prompts that a workflow scheduled before the upgrade, so they have to
+be started or scheduled again. Changing **Defaults** changes what later
+executors receive.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,

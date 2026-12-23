@@ -58,6 +58,7 @@ test('launch restrictions reject retired modes and aliases', () => {
 	for (const mode of ['global', 'bypass']) expect(parseScriptPermissions({ mode })).toBeNull();
 	expect(parseScriptPermissions({ mode: 'executor' })).toEqual({ mode: 'executor' });
 	expect(parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'global' } })).toBeNull();
+	expect([parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'deny', change_target: 'allow' } }), parseScriptPermissions({ mode: 'custom', rules: { change_target: null } })]).toEqual([{ mode: 'custom', rules: { read_chat: 'deny' } }, null]);
 });
 
 test('child chat rules separate stopping from deletion and reject retired keys', () => {

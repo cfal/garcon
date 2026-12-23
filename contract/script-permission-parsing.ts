@@ -68,6 +68,7 @@ export function parseScriptDefaults(value: unknown): ScriptDefaults | null {
 	if (!isRecord(value)) return null;
 	const rules: ScriptDefaults = {};
 	for (const [key, choice] of Object.entries(value)) {
+		if (key === 'change_target' && isValue(choice)) continue;
 		if (!isRuleKey(key) || !isValue(choice) ||
 			(choice === 'ask' && !scriptPermissionSupportsAsk(key))) return null;
 		rules[key] = choice;

@@ -558,6 +558,12 @@ Protocol revision 131 raises [script preamble](../garcon-script-preambles.md)
 limits (256 KiB file, 512 KiB selected), step DTOs (1.5 MiB), and interactive
 evaluator memory (64 MiB; emit-only stays 16 MiB), without changing step shapes.
 
+Protocol revision 132 removes the `change_target` key from the
+[Script permission](../script-permissions.md) rule map inside a script step
+request. With the same revision, an old executor and a new controller, or the
+reverse, would compute different digests or drop a requested deny, so
+controller and worker must use matching builds.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds
