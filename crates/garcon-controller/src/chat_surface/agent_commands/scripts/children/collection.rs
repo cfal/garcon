@@ -2,6 +2,7 @@ use super::super::operations::Operations;
 use super::*;
 use futures::future::join_all;
 use garcon_contract::{
+    chat_row_contracts::CHAT_ROW_TITLE_MAX_CODE_POINTS,
     script::{
         SCRIPT_MAX_VALUE_BYTES, ScriptGetTurn, ScriptGetTurnResult, ScriptObject, ScriptReturn,
         ScriptRowStyle, ScriptValue, ScriptWatchTurns, script_fits_encoded,
@@ -10,6 +11,7 @@ use garcon_contract::{
         ScriptPersistStatus, ScriptResultEnvelope, ScriptUpdateKind, script_watch_aggregate_status,
     },
 };
+use std::future::Future;
 
 const COLLECTION_TIMEOUT: Duration = Duration::from_secs(3600);
 const PREVIEW_BYTES: u32 = 480;
@@ -25,29 +27,39 @@ fn unknown(chat_id: ChatId, turn_id: String) -> ScriptGetTurnResult {
     }
 }
 
-fn complete_text(turns: &CommandLedger, result: &mut ScriptGetTurnResult) {
+async fn settled_turn(
+    first: ScriptGetTurn,
+    pending: impl Future<Output = Option<ScriptGetTurnResult>>,
+    page: impl Fn(&ScriptGetTurn) -> Option<ScriptGetTurnResult>,
+) -> ScriptGetTurnResult {
+    let mut result = pending
+        .await
+        .unwrap_or_else(|| unknown(first.chat_id.clone(), first.turn_id.clone()));
     let mut text = result.text.take().unwrap_or_default();
     while result
         .next_offset
         .is_some_and(|_| text.len() < SCRIPT_MAX_VALUE_BYTES)
     {
-        let Some(page) = turns.script_turn_page(&ScriptGetTurn {
-            chat_id: result.chat_id.clone(),
-            turn_id: result.turn_id.clone(),
+        let next = ScriptGetTurn {
             offset: result.next_offset,
             limit_bytes: None,
-        }) else {
+            ..first.clone()
+        };
+        let Some(next) = page(&next).filter(|next| next.status != "unknown" && next.text.is_some())
+        else {
+            result.best_effort = true;
             break;
         };
-        text.push_str(page.text.as_deref().unwrap_or_default());
-        result.next_offset = page.next_offset;
+        text.push_str(next.text.as_deref().unwrap_or_default());
+        result.next_offset = next.next_offset;
     }
     result.text = (!text.is_empty()).then_some(text);
+    result
 }
 
-fn chat_title(operations: &Operations, chat: &ChatId) -> Option<String> {
-    let summary = operations.projector.build_summary(chat).ok()?;
-    Some(summary?.chat.0.title)
+fn watch_title(name: Option<String>) -> Option<String> {
+    name.filter(|name| !garcon_js::trim(name).is_empty())
+        .map(|name| name.chars().take(CHAT_ROW_TITLE_MAX_CODE_POINTS).collect())
 }
 
 #[derive(Clone)]
@@ -152,7 +164,7 @@ fn fitted_texts(id: &str, reference: Option<&str>, members: &[Member]) -> Vec<Op
                 SCRIPT_MAX_VALUE_BYTES,
             )
         };
-        if share == 0 || fits() {
+        if fits() {
             return texts;
         }
         share = if share == usize::MAX {
@@ -168,8 +180,11 @@ fn row_content(members: &[Member], texts: &[Option<String>]) -> String {
         .iter()
         .zip(texts)
         .map(|(member, text)| {
+            let text = text
+                .as_deref()
+                .filter(|text| !garcon_js::trim(text).is_empty());
             let body = match (member.result.status.as_str(), text) {
-                ("completed", Some(text)) => text.clone(),
+                ("completed", Some(text)) => text.to_owned(),
                 ("completed", None) => "The turn completed without text.".into(),
                 (_, Some(text)) => format!("The turn did not complete: {text}"),
                 (_, None) => "The turn did not complete.".into(),
@@ -272,21 +287,22 @@ impl ChildReplies {
             .map(|turn| {
                 let owner = self.clone();
                 let origin = origin.clone();
-                let pending = self.turns.wait_for_script_turn(
-                    ScriptGetTurn {
-                        chat_id: turn.chat_id.clone(),
-                        turn_id: turn.turn_id.clone(),
-                        offset: None,
-                        limit_bytes: Some(PREVIEW_BYTES),
-                    },
-                    &signal,
+                let request = ScriptGetTurn {
+                    chat_id: turn.chat_id,
+                    turn_id: turn.turn_id,
+                    offset: None,
+                    limit_bytes: Some(PREVIEW_BYTES),
+                };
+                let pending = tokio::time::timeout_at(
+                    deadline,
+                    self.turns.wait_for_script_turn(request.clone(), &signal),
                 );
                 async move {
-                    let result = tokio::time::timeout_at(deadline, pending)
-                        .await
-                        .ok()
-                        .flatten()
-                        .unwrap_or_else(|| unknown(turn.chat_id.clone(), turn.turn_id));
+                    let result =
+                        settled_turn(request, async { pending.await.ok().flatten() }, |request| {
+                            owner.turns.script_turn_page(request)
+                        })
+                        .await;
                     owner.wait_for_scripts(&result.chat_id, &origin).await;
                     Member {
                         result,
@@ -317,8 +333,8 @@ impl ChildReplies {
                     results = join_all(waits) => results,
                 };
                 for member in &mut members {
-                    complete_text(&owner.turns, &mut member.result);
-                    member.title = chat_title(&operations, &member.result.chat_id);
+                    member.title =
+                        watch_title(owner.scope.settings.chat_name(&member.result.chat_id));
                 }
                 if archive {
                     for (member, current) in members.iter_mut().zip(&guards) {
@@ -518,10 +534,16 @@ mod tests {
             ("completed", Some("Design answer"), "Design answer"),
             ("completed", None, "The turn completed without text."),
             (
+                "completed",
+                Some(" \n "),
+                "The turn completed without text.",
+            ),
+            (
                 "failed",
                 Some("Synthetic failure"),
                 "The turn did not complete: Synthetic failure",
             ),
+            ("failed", Some("\t"), "The turn did not complete."),
             ("interrupted", None, "The turn did not complete."),
         ] {
             let single = reply(
@@ -570,6 +592,107 @@ mod tests {
                 .collect();
             assert_eq!(row.map(|row| row.content), Some(sections.join("\n\n")));
         }
+    }
+
+    #[test]
+    fn titles_are_clipped_and_leave_room_for_the_texts() {
+        assert_eq!(watch_title(None), None);
+        assert_eq!(watch_title(Some(" \n ".into())), None);
+        let title = watch_title(Some("t".repeat(300))).unwrap();
+        assert_eq!(title.chars().count(), 120);
+        let members: Vec<Member> = (0..16)
+            .map(|index| Member {
+                title: Some(title.clone()),
+                ..member(
+                    &format!("turn-{index}"),
+                    "completed",
+                    Some(&"x".repeat(70_000)),
+                )
+            })
+            .collect();
+        let (content, _, row, _) =
+            reply(None, members, row_style(CliPresentation::Notice))().unwrap();
+        assert!(parse_script_result_control(&content).is_some());
+        let entries = notice(&content)["turns"].as_array().unwrap().clone();
+        for entry in &entries {
+            assert_eq!(entry["title"].as_str().unwrap().chars().count(), 120);
+            assert!(entry["text"].as_str().unwrap().len() > 1000);
+        }
+        assert_eq!(row.map(|row| row.content.matches(&title).count()), Some(16));
+    }
+
+    #[tokio::test]
+    async fn a_turn_is_read_completely_as_soon_as_it_settles() {
+        let first = ScriptGetTurn {
+            chat_id: chat(),
+            turn_id: "early".into(),
+            offset: None,
+            limit_bytes: Some(PREVIEW_BYTES),
+        };
+        let preview = ScriptGetTurnResult {
+            status: "completed".into(),
+            text: Some("x".repeat(480)),
+            next_offset: Some(480),
+            best_effort: false,
+            ..unknown(chat(), "early".into())
+        };
+        let rest = "y".repeat(30_000);
+        let offsets = std::cell::RefCell::new(Vec::new());
+        let settled = settled_turn(
+            first.clone(),
+            std::future::ready(Some(preview.clone())),
+            |request| {
+                offsets.borrow_mut().push(request.offset);
+                Some(ScriptGetTurnResult {
+                    text: Some(rest.clone()),
+                    next_offset: None,
+                    ..preview.clone()
+                })
+            },
+        )
+        .await;
+        assert_eq!(offsets.into_inner(), [Some(480)]);
+        assert_eq!(settled.text, Some(format!("{}{rest}", "x".repeat(480))));
+        assert_eq!(
+            (
+                settled.status.as_str(),
+                settled.next_offset,
+                settled.best_effort
+            ),
+            ("completed", None, false)
+        );
+        for later in [
+            ScriptGetTurnResult {
+                status: "unknown".into(),
+                ..unknown(chat(), "early".into())
+            },
+            ScriptGetTurnResult {
+                status: "completed".into(),
+                ..unknown(chat(), "early".into())
+            },
+        ] {
+            let settled = settled_turn(
+                first.clone(),
+                std::future::ready(Some(preview.clone())),
+                |_| Some(later.clone()),
+            )
+            .await;
+            assert_eq!(settled.text.as_deref().map(str::len), Some(480));
+            assert_eq!(
+                (settled.next_offset, settled.best_effort),
+                (Some(480), true),
+                "{}",
+                later.status
+            );
+        }
+        let missing =
+            settled_turn(first.clone(), std::future::ready(Some(preview)), |_| None).await;
+        assert_eq!(
+            (missing.next_offset, missing.best_effort),
+            (Some(480), true)
+        );
+        let lost = settled_turn(first, std::future::ready(None), |_| None).await;
+        assert_eq!((lost.status.as_str(), lost.best_effort), ("unknown", true));
     }
 
     #[test]

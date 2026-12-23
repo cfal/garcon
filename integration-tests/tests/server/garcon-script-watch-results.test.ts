@@ -17,9 +17,9 @@ type Runner = ReturnType<typeof directScriptRunner>;
 const isWatchNotice = (text: string) => text.startsWith('<garcon-script-result>') && text.includes('"turns":');
 const section = (turn: WatchTurn, text: string) => `## ${turn.title ?? turn.chat_id}\n\n${text}`;
 
-async function launch(fixture: IntegrationFixture, run: Runner, prompt: string) {
+async function launch(fixture: IntegrationFixture, run: Runner, prompt: string, title?: string) {
   const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: prompt });
-  const receipt = await run(`return start_chat(prompt=${JSON.stringify(prompt)})`);
+  const receipt = await run(`return start_chat(prompt=${JSON.stringify(prompt)}${title === undefined ? '' : `, title=${JSON.stringify(title)}`})`);
   expect(receipt.status).toBe('ok');
   const turn = receipt.value as Turn;
   await withTimeout(held.received, 15_000, () => `Missing child request for ${prompt}`);
@@ -60,8 +60,8 @@ test('watch_turns brings complete results in one notice and one styled row befor
     const parent = fixture.newChatId();
     const run = directScriptRunner(fixture, parent, 'watch request');
     const answer = (label: string) => `${label} ${'detail '.repeat(600)}END`;
-    const design = await launch(fixture, run, 'Synthetic design review');
-    const testing = await launch(fixture, run, 'Synthetic test report');
+    const design = await launch(fixture, run, 'Synthetic design request', 'Synthetic design review');
+    const testing = await launch(fixture, run, 'Synthetic test request', 'Synthetic test report');
     const watch = await registerWatch(fixture, parent, run, [design.turn, testing.turn],
       ', ref="batch", archive=True, type="info", title="Children results", collapsible=True');
     expect(design.held.releaseText(answer('Design'))).toBe(true);
@@ -98,9 +98,8 @@ test('results too long for one script result get the same share and continue wit
     for (const child of children) expect(child.held.releaseText(big)).toBe(true);
     const result = await watch.receive();
     const turns = watchTurns(result);
-    expect(turns.map(turn => [turn.chat_id, turn.title])).toEqual([
-      [children[0]!.turn.chat_id, 'Synthetic long alpha'], [children[1]!.turn.chat_id, 'Synthetic long beta'],
-    ]);
+    expect(turns.map(turn => turn.chat_id)).toEqual(children.map(child => child.turn.chat_id));
+    for (const turn of turns) expect(turn).not.toHaveProperty('title');
     const encoded = Buffer.byteLength(JSON.stringify(result.value));
     expect(encoded).toBeLessThanOrEqual(65_536);
     expect(encoded).toBeGreaterThan(40_000);
@@ -125,7 +124,7 @@ test('results too long for one script result get the same share and continue wit
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       presentation: { style: 'error' }, format: 'markdown', title: 'Long results', disclosure: 'expanded',
-      content: turns.map(turn => section(turn, turn.text!)).join('\n\n'),
+      content: turns.map(turn => `## ${turn.chat_id}\n\n${turn.text}`).join('\n\n'),
     });
     expect(updates).toHaveLength(1);
     expect(updates[0]).toMatchObject({ kind: 'watch', status: 'ok', count: 2 });
@@ -150,9 +149,9 @@ test('a failed or stopped child is named as such next to a completed one', async
     expect(failing.held.releaseStreamError('Synthetic stream failure')).toBe(true);
     const turns = watchTurns(await watch.receive());
     expect(turns).toEqual([
-      { ...done.turn, title: 'Synthetic finished review', status: 'completed', text: 'Synthetic complete answer', best_effort: false },
-      { ...failing.turn, title: 'Synthetic failing check', status: 'failed', text: expect.stringContaining('Synthetic stream failure'), best_effort: false },
-      { ...stopped.turn, title: 'Synthetic stopped scan', status: 'interrupted', best_effort: false },
+      { ...done.turn, status: 'completed', text: 'Synthetic complete answer', best_effort: false },
+      { ...failing.turn, status: 'failed', text: expect.stringContaining('Synthetic stream failure'), best_effort: false },
+      { ...stopped.turn, status: 'interrupted', best_effort: false },
     ]);
     const { rows, updates } = await watch.evidence();
     expect(rows).toHaveLength(1);
@@ -180,8 +179,8 @@ test('a watch without style options adds no row, and a deleted child stays witho
     expect(first.held.releaseText('First plain answer')).toBe(true);
     expect(second.held.releaseText('Second plain answer')).toBe(true);
     expect(watchTurns(await plain.receive())).toEqual([
-      { ...first.turn, title: 'Synthetic plain first', status: 'completed', text: 'First plain answer', best_effort: false },
-      { ...second.turn, title: 'Synthetic plain second', status: 'completed', text: 'Second plain answer', best_effort: false },
+      { ...first.turn, status: 'completed', text: 'First plain answer', best_effort: false },
+      { ...second.turn, status: 'completed', text: 'Second plain answer', best_effort: false },
     ]);
     const plainEvidence = await plain.evidence();
     expect(plainEvidence.rows).toEqual([]);
@@ -199,7 +198,7 @@ test('a watch without style options adds no row, and a deleted child stays witho
     const turns = watchTurns(await styled.receive());
     expect(turns).toEqual([
       { ...lost.turn, status: 'unknown', best_effort: true },
-      { ...kept.turn, title: 'Synthetic kept child', status: 'completed', text: 'Kept child answer', best_effort: false },
+      { ...kept.turn, status: 'completed', text: 'Kept child answer', best_effort: false },
     ]);
     const { rows, updates } = await styled.evidence();
     expect(rows).toHaveLength(1);
@@ -209,5 +208,27 @@ test('a watch without style options adds no row, and a deleted child stays witho
     });
     expect(updates).toHaveLength(1);
     expect(updates[0]).toMatchObject({ kind: 'watch', status: 'unknown', code: 'WATCH_RESULT_UNKNOWN', count: 2 });
+  }, { prepareControllerWorkspace });
+}, 90_000);
+
+test('a child without a chat name gets no title from its first message and its chat ID as heading', async () => {
+  await withIntegrationFixture('script-watch-untitled-child', async fixture => {
+    const parent = fixture.newChatId();
+    const run = directScriptRunner(fixture, parent, 'watch request');
+    const child = await launch(fixture, run, 'Synthetic private first message');
+    const sibling = await launch(fixture, run, 'Another private first message');
+    const watch = await registerWatch(fixture, parent, run, [child.turn, sibling.turn], ', type="info", title="Untitled children"');
+    expect(child.held.releaseText('Synthetic untitled answer')).toBe(true);
+    expect(sibling.held.releaseText('Synthetic sibling answer')).toBe(true);
+    const turns = watchTurns(await watch.receive());
+    expect(turns).toEqual([
+      { ...child.turn, status: 'completed', text: 'Synthetic untitled answer', best_effort: false },
+      { ...sibling.turn, status: 'completed', text: 'Synthetic sibling answer', best_effort: false },
+    ]);
+    const evidence = JSON.stringify(await watch.evidence());
+    expect(evidence).not.toContain('Synthetic private first message');
+    expect(evidence).not.toContain('Another private first message');
+    expect((await watch.evidence()).rows[0]?.content).toBe(
+      `## ${child.turn.chat_id}\n\nSynthetic untitled answer\n\n## ${sibling.turn.chat_id}\n\nSynthetic sibling answer`);
   }, { prepareControllerWorkspace });
 }, 90_000);

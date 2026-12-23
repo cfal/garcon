@@ -119,7 +119,8 @@ and a start from the CLI or an executor cannot send it.
 The rules `add_row_other`, `chat_status`, `discover_agents`, `manage_chats`,
 `read_chat_details`, `read_schedules`, `manage_schedules`, `export_chat` and
 `fork_chat` require an interactive turn. An unattended turn denies them even
-when the rule is Allow. `add_row` to the emitting chat works in every turn.
+when the rule is Allow. `add_row` to the emitting chat needs no interactive
+turn: an unattended turn allows it when its rule is Allow.
 
 ### Scope
 

@@ -212,9 +212,11 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   wait. Omit `ref` if unused. An empty string is invalid. The later
   aggregate contains `{watch_id, turns}` plus `ref` only when supplied. Each
   entry follows the `get_turn` shape in request order and adds `title`, the
-  child's chat title. It carries the turn's complete final text. When the
-  texts together exceed one script result (64 KiB), each gets the same share
-  and `next_offset` says where to continue with `get_turn`. Keep the IDs for
+  child's chat name when it has one, clipped to 120 characters. It carries
+  the turn's complete final text. When the texts together exceed one script
+  result (64 KiB), each gets the same share and `next_offset` says where to
+  continue with `get_turn`. A text that could not be read in full is marked
+  `best_effort` and keeps `next_offset`. Keep the IDs for
   recovery if delivery fails or the controller restarts. A watch waits up to
   one hour. After each turn ends, the watch waits up to 30 seconds for the
   child to have no queued or running script before delivering or archiving.
@@ -225,8 +227,8 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   With any of `type`, `color`, `title` or `collapsible`, Garcon also adds
   one Markdown row to the watching chat, styled like `add_row`. The row
   shows the text of the notice. One turn shows its text. Several get one
-  `## <child title>` section each, and a turn that did not complete says so.
-  Without these options there is no row.
+  `## <child title or chat ID>` section each, and a turn that did not
+  complete says so. Without these options there is no row.
   With `archive` enabled (default False), the watch also requires
   `retire_child`. Only the latest settled turn of an idle child qualifies.
   The texts are read before the children are archived. Check each

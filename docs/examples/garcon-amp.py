@@ -1,5 +1,5 @@
 def specialist(batch, role, task):
-    return start_chat(role + ": " + task, ref=batch + "-" + role)
+    return start_chat(role + ": " + task, title=role, ref=batch + "-" + role)
 
 
 def consult(batch, task):

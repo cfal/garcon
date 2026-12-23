@@ -127,7 +127,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     for (role, id, turn) in [("design", CHILD, "a"), ("testing", other, "b")] {
         record(
             &mut script,
-            json!({"kind":"start_chat","prompt":format!("{role}: Assess"),"ref":format!("audit7-{role}")}),
+            json!({"kind":"start_chat","prompt":format!("{role}: Assess"),"title":role,"ref":format!("audit7-{role}")}),
             json!({"kind":"start_chat","chat_id":id,"turn_id":turn}),
         );
     }
