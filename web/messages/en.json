@@ -2323,7 +2323,7 @@
 	"preambles_script_review": "Review changes against the installed script below. Preview again after editing.",
 	"preambles_script_warning": "Review code before saving. Functions can use operations allowed in the chat. Secrets in the source travel with the file.",
 	"preambles_script_group": "Group",
-	"preambles_script_size_limit": "Python source cannot exceed 64 KiB.",
+	"preambles_script_size_limit": "Python source cannot exceed 256 KiB.",
 	"preambles_script_file_error": "Could not read the Python file.",
 	"preambles_title_label": "Title",
 	"preambles_title_one_line": "The title must fit on one line.",

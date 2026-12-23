@@ -178,6 +178,9 @@ impl Operations {
             && permits(DelegatedAuthority::LegacyCommand)
         {
             DelegatedAuthority::LegacyCommand
+        } else if change_target && !origin.legacy && permits(DelegatedAuthority::UnrestrictedParent)
+        {
+            DelegatedAuthority::UnrestrictedParent
         } else if interactive_change && !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
             DelegatedAuthority::ExactTarget
         } else {
@@ -330,9 +333,7 @@ impl Operations {
                 preamble_revision,
             ))
             .map_err(|_| refuse())?,
-            session_scope_digest: if exact_target_approval {
-                None
-            } else {
+            session_scope_digest: if authority.permits_session_grant() {
                 Some(
                     digest(&(
                         "start_chat",
@@ -347,6 +348,8 @@ impl Operations {
                     ))
                     .map_err(|_| refuse())?,
                 )
+            } else {
+                None
             },
             presentation: ScriptApprovalPresentation {
                 summary: "Start a delegated child".into(),

@@ -406,7 +406,7 @@ impl Engine {
 }
 
 fn memory(p: Profile) -> usize {
-    if matches!(p, Profile::Interactive | Profile::EmitOnly) {
+    if matches!(p, Profile::EmitOnly) {
         16 << 20
     } else {
         64 << 20

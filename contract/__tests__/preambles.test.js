@@ -7,6 +7,7 @@ import {
   PREAMBLE_FILE_CONTEXT_SEPARATOR,
   PREAMBLE_MAX_COUNT,
   PREAMBLE_PATH_RULE_MAX_COUNT,
+  PREAMBLE_SCRIPT_MAX_BYTES,
   PREAMBLE_TAG_FILTER_MAX_COUNT,
   PREAMBLE_TAG_MAX_CODE_POINTS,
   PREAMBLE_TITLE_MAX_CODE_POINTS,
@@ -269,6 +270,10 @@ describe('preamble prefix contract', () => {
 });
 
 describe('script preambles', () => {
+  it('keeps the script file limit separate from the catalog file limit', () => {
+    expect(PREAMBLE_SCRIPT_MAX_BYTES).toBe(256 * 1024);
+  });
+
   it('preserves source while keeping catalog IDs canonical and content empty', () => {
     const script = 'preamble(name="Example", groups={"default": {"guidance": "Example"}})\n';
     const entry = preamble(TEST_ID_ONE, { script, content: '' });

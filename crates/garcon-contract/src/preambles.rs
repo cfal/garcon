@@ -786,13 +786,28 @@ mod tests {
         stored["createdAt"] = json!("2026-01-01T00:00:00.000Z");
         stored["updatedAt"] = stored["createdAt"].clone();
         assert_eq!(normalize_preamble(&stored).unwrap().definition, definition);
+        let exact_script = format!(
+            "{source}{}",
+            " ".repeat(crate::script_library::MAX_LIBRARY_BYTES - source.len())
+        );
+        let mut max_input = input.clone();
+        max_input["script"] = json!(exact_script);
+        assert!(normalize_preamble_definition_input(&max_input).is_some());
+        max_input["script"] = json!(format!("{exact_script} "));
+        assert!(normalize_preamble_definition_input(&max_input).is_none());
         for (key, value) in [
             ("content", json!(" ")),
             ("content", json!("@file")),
             ("snippetShortName", json!("example")),
             ("script", Value::Null),
             ("script", json!("print(1)")),
-            ("script", json!(format!("{source}{}", " ".repeat(65536)))),
+            (
+                "script",
+                json!(format!(
+                    "{source}{}",
+                    " ".repeat(crate::script_library::MAX_LIBRARY_BYTES)
+                )),
+            ),
         ] {
             let mut bad = input.clone();
             bad[key] = value.clone();

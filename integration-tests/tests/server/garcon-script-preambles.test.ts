@@ -125,6 +125,38 @@ test('script preambles preview, isolate helpers and restore selected exports and
   });
 }, 90_000);
 
+test('a script preamble larger than 128 KiB runs its function before and after restart', async () => {
+  await scenario('script-library-large', async fixture => {
+    const filler = 'Review the supplied evidence and cite concrete files before making claims. '.repeat(2_600);
+    const largeLibrary = `GUIDE = """${filler}"""
+
+def private_size():
+    return len(GUIDE)
+
+def large_probe(label):
+    return label + ':' + str(private_size())
+
+preamble(name="Large library", groups={
+    "default": {"guidance": "Call large_probe(label) before checks.", "exports": [large_probe]},
+})`;
+    expect(new TextEncoder().encode(largeLibrary).byteLength).toBeGreaterThan(128 * 1024);
+    const id = await save(fixture, 'Large library', largeLibrary);
+    const installed = await fixture.client.get<PreamblesSnapshot>(catalog);
+    const entry = installed.preambles.find(item => item.id === id);
+    expect(entry?.script && new TextEncoder().encode(entry.script).byteLength > 128 * 1024).toBe(true);
+
+    const chatId = fixture.newChatId();
+    const run = scripts(fixture, chatId);
+    const before = await run("return large_probe('audit')", [id]);
+    expect(before.prompt).toContain('large_probe(label)');
+    expect(before.result).toMatchObject({ status: 'ok', value: `audit:${filler.length}` });
+
+    await fixture.restartGarcon();
+    const after = await run("return large_probe('again')");
+    expect(after.result).toMatchObject({ status: 'ok', value: `again:${filler.length}` });
+  });
+}, 90_000);
+
 test('invalid declarations and invalid or missing child roles fail before launch', async () => {
   await scenario('script-library-invalid', async fixture => {
     const { client } = fixture;

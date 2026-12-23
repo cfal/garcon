@@ -214,10 +214,14 @@ it('imports manual-only source, requiring a fresh preview after each change', ()
 
 it('measures the Python source limit in UTF-8 bytes', () => {
 	const form = new PreambleFormState();
+	form.importScript('x'.repeat(256 * 1024), 'example.py');
+	expect(form.contentError).toBeNull();
+	form.script += 'x';
+	expect(form.contentError).toContain('256 KiB');
 	form.importScript('é'.repeat(PREAMBLE_SCRIPT_MAX_BYTES / 2), 'example.py');
 	expect(form.contentError).toBeNull();
 	form.script += 'x';
-	expect(form.contentError).toContain('64 KiB');
+	expect(form.contentError).toContain('256 KiB');
 	form.content = 'Valid Markdown';
 	form.script = undefined;
 	expect(form.contentError).toBeNull();

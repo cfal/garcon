@@ -23,7 +23,7 @@ fn pressure() -> Command {
         input: Box::new(PassInput::Interactive {
             libraries: vec![],
             source: "return 1".into(),
-            args: vec![0; 350_000].into(),
+            args: vec![0; 3_900_000].into(),
             persist: None,
         }),
     }

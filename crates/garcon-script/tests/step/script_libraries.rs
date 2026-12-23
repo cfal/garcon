@@ -285,3 +285,75 @@ fn untrusted_library_paths_cannot_become_diagnostic_names() {
     assert!(!message.contains("sensitive"));
     assert!(!message.contains(".."));
 }
+
+fn realistic_source(entry: &str, seed: i64, target: usize) -> String {
+    let mut out = format!(
+        "def base():\n    return {seed}\ndef {entry}():\n    return base() + len('{entry}')\n"
+    );
+    let mut i = 0;
+    while out.len() + 512 < target {
+        out.push_str(&format!(
+            "\ndef consult{i}(role, request, specs, protocol):\n    saved = persist.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    persist['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_turns(turns, ref=ref)\n    return turns\n"
+        ));
+        i += 1;
+    }
+    out
+}
+
+#[test]
+fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
+    let target = MAX_LIBRARY_BYTES - 128;
+    let source_a = realistic_source("entry_a", 7, target);
+    let source_b = realistic_source("entry_b", 10, target);
+    assert!(source_a.len() <= MAX_LIBRARY_BYTES && source_b.len() <= MAX_LIBRARY_BYTES);
+    let lib_a = ScriptLibrary {
+        id: "realistic-a".into(),
+        group: "default".into(),
+        source: source_a,
+        exports: vec!["entry_a".into()],
+    };
+    let lib_b = ScriptLibrary {
+        id: "realistic-b".into(),
+        group: "default".into(),
+        source: source_b,
+        exports: vec!["entry_b".into()],
+    };
+    assert!(lib_a.source.len() >= 255 << 10 && lib_b.source.len() >= 255 << 10);
+    assert!(lib_a.source.len() + lib_b.source.len() <= MAX_SELECTED_BYTES);
+    let mut script = request("return [entry_a(), entry_b()]", vec![lib_a, lib_b]);
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    script.validate().unwrap();
+    let ScriptStepReply::Done {
+        result: ScriptReturn::Value(value),
+        ..
+    } = evaluate(&script)
+    else {
+        panic!("realistic libraries did not finish");
+    };
+    assert_eq!(
+        serde_json::to_value(&value).unwrap(),
+        json!([7 + "entry_a".len(), 10 + "entry_b".len()])
+    );
+}
+
+#[test]
+fn library_errors_beyond_65536_lines_are_reported_on_that_library_line() {
+    let mut source = "\n".repeat(65_998);
+    source.push_str("def report():\n    1 / 0\ndef host_error():\n    return reply_parent(body=' ')\npreamble(name='Lines', groups={'default': {'exports': [report, host_error]}})\n");
+    assert!(source.len() <= MAX_LIBRARY_BYTES);
+    assert!(source.lines().count() > 65_536);
+    let library = selected(&source, TEAM, "default");
+    assert_eq!(library.source.lines().nth(65_999), Some("    1 / 0"));
+    assert_eq!(
+        library.source.lines().nth(66_001),
+        Some("    return reply_parent(body=' ')")
+    );
+
+    let mut script = request("return report()", vec![library]);
+    location(&script, ScriptErrorCode::Runtime, TEAM, 66_000);
+    script.source = "return host_error()".into();
+    location(&script, ScriptErrorCode::InvalidArgument, TEAM, 66_002);
+}

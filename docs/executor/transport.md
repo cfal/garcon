@@ -531,7 +531,7 @@ separate permission checks. Each pass checks the worker identity again.
 
 `script.step` is a Bulk-only session call, including on managed Local. It
 does not use an integration ID or the private CLI. The request and reply each
-carry a strict version 2 script DTO as bounded JSON text (512 KiB before
+carry a strict version 2 script DTO as bounded JSON text (1.5 MiB before
 outer RPC escaping). The text preserves signed 64-bit integers across the
 executor link's JavaScript-compatible envelope. The worker returns a typed
 call proposal, a terminal result, a batch of staged signal items, or a
@@ -553,6 +553,12 @@ a condensed note the assistant wrote to the user during a turn, through
 producer row batches, history reads, shares, exports and the read CLI
 path. Controller, worker, browser and CLI must agree on it, and a build
 without it cannot read a ledger that contains such a row.
+
+Protocol revision 131 raises the [script preamble](../garcon-script-preambles.md)
+file limit to 256 KiB, the selected preamble code limit to 512 KiB, and the
+bounded script step DTO limit to 1.5 MiB, and gives interactive script evaluation
+the same 64 MiB evaluator memory budget as workflows (emit-only stays at 16 MiB).
+The version 2 step envelope, typed proposals and replies are unchanged.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

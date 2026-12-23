@@ -121,6 +121,22 @@ fn preflight_reports_exact_denial_causes() {
 }
 
 #[test]
+fn preflight_refuses_an_unattended_start_that_asks_for_its_target_change() {
+    use ScriptPermissionKey as Key;
+    use ScriptPermissionValue::{Allow, Ask};
+    let mut fixture = PolicyFixture::new(&[(Key::StartChat, Allow), (Key::ChangeTarget, Ask)]);
+    let rules = [Key::StartChat, Key::ChangeTarget];
+    assert!(preflight_policy(&fixture.broker, &fixture.origin, &rules).is_ok());
+    fixture.origin.profile = ScriptTurnProfile::Unattended;
+    assert_eq!(
+        preflight_policy(&fixture.broker, &fixture.origin, &rules),
+        Err(ScriptPolicyError::PermissionDenied(Some(
+            DenialCause::TurnProfile
+        )))
+    );
+}
+
+#[test]
 fn delete_can_be_requested_when_stop_is_denied() {
     use ScriptPermissionKey as Key;
     use ScriptPermissionValue::{Ask, Deny};
