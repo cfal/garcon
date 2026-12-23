@@ -467,7 +467,23 @@ def send_message(
     *,
     hide_sender: bool = ...,
 ) -> list[MessageReceipt]: ...
-def reply_parent(body: str) -> ParentReply: ...
+@overload
+def reply_parent(
+    body: str,
+    *,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> ParentReply: ...
+@overload
+def reply_parent(
+    body: str,
+    *,
+    color: str,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> ParentReply: ...
 def watch_turns(turns: list[ChatTurn], *, archive: bool = ..., ref: str = ...) -> WatchReceipt: ...
 def get_turn(
     chat_id: str,

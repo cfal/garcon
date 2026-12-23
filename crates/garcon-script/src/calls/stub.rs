@@ -165,6 +165,17 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         Some(vec!["custom"])
     );
     assert_eq!(return_type(add_row[1]), Some("AddedRow"));
+    let reply_parent = &signatures["reply_parent"];
+    assert_eq!(reply_parent.len(), 2);
+    for (reply, row) in reply_parent.iter().zip(add_row) {
+        for option in ["title", "collapsible", "color"] {
+            let annotation = |def| param_annotation(def, option).and_then(name_of);
+            assert_eq!(annotation(reply), annotation(row), "{option}");
+        }
+        let types = |def| param_annotation(def, "type").and_then(literal_strings);
+        assert_eq!(types(reply), types(row));
+    }
+    assert_eq!(return_type(reply_parent[1]), Some("ParentReply"));
     for def in &signatures["tickets.list"] {
         assert_eq!(return_type(def), Some("TicketPage"));
     }

@@ -146,14 +146,16 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         return false;
     }
     match function {
-        ScriptFunction::AddRow => match supplied.get("type").copied().flatten() {
-            Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
-                "custom" => dynamic || supplied.contains_key("color"),
-                "notice" | "info" | "error" => !supplied.contains_key("color"),
-                _ => false,
-            },
-            _ => true,
-        },
+        ScriptFunction::AddRow | ScriptFunction::ReplyParent => {
+            match supplied.get("type").copied().flatten() {
+                Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
+                    "custom" => dynamic || supplied.contains_key("color"),
+                    "notice" | "info" | "error" => !supplied.contains_key("color"),
+                    _ => false,
+                },
+                _ => true,
+            }
+        }
         ScriptFunction::Ticket(TicketAction::Read) => {
             !(supplied.contains_key("before_comment_sequence")
                 && supplied

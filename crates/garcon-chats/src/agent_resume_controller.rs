@@ -10,6 +10,7 @@ use garcon_contract::{
     },
     garcon_command_results::{AgentCommandCorrelation, AgentCommandOutcomeNoticeDetail},
     garcon_resume_agent::GarconResumeAgentCommand,
+    user_message_presentation::UserMessagePresentation,
 };
 use garcon_ledger::contracts::TranscriptViewId;
 use tokio_util::sync::CancellationToken;
@@ -26,6 +27,7 @@ pub struct AgentResumeRequest<'a> {
     pub source_view_id: &'a TranscriptViewId,
     pub chat_id: &'a str,
     pub command: &'a str,
+    pub user_message_presentation: Option<UserMessagePresentation>,
     pub client_request_id: String,
     pub client_message_id: String,
 }
@@ -132,6 +134,7 @@ impl AgentResumeController {
                                         source_view_id: &source.view_id,
                                         chat_id: target,
                                         command: &command.prompt,
+                                        user_message_presentation: None,
                                         client_request_id: new_id(),
                                         client_message_id: new_id(),
                                     },

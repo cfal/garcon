@@ -120,6 +120,7 @@ impl WorkflowChatControls {
                         source_view_id: &view,
                         chat_id: chat,
                         command: &prompt,
+                        user_message_presentation: None,
                         client_request_id: request.clone(),
                         client_message_id: request,
                     };

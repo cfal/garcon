@@ -183,10 +183,11 @@ impl AcceptedInputTranscriptPort for DispatchPorts {
         ) {
             return Err(script_busy().into());
         }
-        self.log
-            .0
-            .borrow_mut()
-            .push(format!("admit {}", message.content));
+        let mut log = self.log.0.borrow_mut();
+        log.push(format!("admit {}", message.content));
+        if let Some(presentation) = &message.presentation {
+            log.push(format!("admitted style {presentation:?}"));
+        }
         Ok(crate::accepted_input_transcript::AcceptedInputTranscriptResult { inserted: true })
     }
     fn admit_queued_input(
@@ -901,6 +902,7 @@ async fn unavailable_or_revoked_script_steers_never_queue_or_register_a_watch() 
                     source_view_id: &view,
                     chat_id: chat,
                     command: "Fixture reply",
+                    user_message_presentation: None,
                     client_request_id: "request".into(),
                     client_message_id: "message".into(),
                 },
@@ -926,6 +928,7 @@ async fn active_script_steer(
     reply: ScriptSteerReply,
     guard: crate::control_state::ScriptControlCheck,
     on_accepted: impl Fn() + 'static,
+    presentation: Option<garcon_contract::user_message_presentation::UserMessagePresentation>,
 ) -> Result<String, ScriptSteerFailure> {
     use garcon_chats::agent_resume_controller::AgentResumeRequest;
     use garcon_ledger::contracts::transcript_view_id;
@@ -962,6 +965,7 @@ async fn active_script_steer(
                 source_view_id: &view,
                 chat_id: &chat,
                 command: "Fixture follow-up",
+                user_message_presentation: presentation,
                 client_request_id: "request".into(),
                 client_message_id: "message".into(),
             },
@@ -991,8 +995,14 @@ async fn script_steer_only_reports_settings_busy_before_admission() {
         ),
     ] {
         let log = Rc::new(DispatchLog::default());
-        let result =
-            active_script_steer(log.clone(), reply, ScriptControlCheck::new(|| true), || {}).await;
+        let result = active_script_steer(
+            log.clone(),
+            reply,
+            ScriptControlCheck::new(|| true),
+            || {},
+            None,
+        )
+        .await;
         assert_eq!(result, Err(expected));
         assert_eq!(
             log.0
@@ -1013,6 +1023,7 @@ async fn script_steer_registers_the_active_turn_and_delivers_once_without_queuei
         ScriptSteerReply::Accepted,
         ScriptControlCheck::new(|| true),
         || {},
+        None,
     )
     .await
     .unwrap();
@@ -1031,6 +1042,45 @@ async fn script_steer_registers_the_active_turn_and_delivers_once_without_queuei
 }
 
 #[tokio::test]
+async fn script_steer_admits_the_report_with_its_presentation() {
+    use crate::control_state::ScriptControlCheck;
+    use garcon_contract::{
+        cli_presentation::CliPresentation, user_message_presentation::UserMessagePresentation,
+    };
+    for (presentation, admitted) in [
+        (
+            UserMessagePresentation::Styled {
+                presentation: CliPresentation::Info,
+                title: Some("Synthetic report".into()),
+                collapsed: true,
+            },
+            "admitted style Styled { presentation: Info, title: Some(\"Synthetic report\"), collapsed: true }",
+        ),
+        (
+            UserMessagePresentation::Collapsed,
+            "admitted style Collapsed",
+        ),
+    ] {
+        let log = Rc::new(DispatchLog::default());
+        let turn = active_script_steer(
+            log.clone(),
+            ScriptSteerReply::Accepted,
+            ScriptControlCheck::new(|| true),
+            || {},
+            Some(presentation),
+        )
+        .await
+        .unwrap();
+        assert_eq!(turn, "active-turn");
+        let events = log.0.borrow();
+        assert_eq!(events.len(), 7, "{events:?}");
+        assert_eq!(events[3], admitted);
+        assert_eq!(events[2], "admit Fixture follow-up");
+        assert_eq!(events[5], "steer Fixture follow-up");
+    }
+}
+
+#[tokio::test]
 async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatch() {
     use crate::control_state::ScriptControlCheck;
     let log = Rc::new(DispatchLog::default());
@@ -1039,9 +1089,13 @@ async fn script_steer_revoked_after_admission_cleans_up_without_provider_dispatc
         let current = current.clone();
         move || current.get()
     });
-    let result = active_script_steer(log.clone(), ScriptSteerReply::Accepted, guard, move || {
-        current.set(false)
-    })
+    let result = active_script_steer(
+        log.clone(),
+        ScriptSteerReply::Accepted,
+        guard,
+        move || current.set(false),
+        None,
+    )
     .await;
     assert_eq!(result, Err(ScriptSteerFailure::Refused));
     assert_eq!(

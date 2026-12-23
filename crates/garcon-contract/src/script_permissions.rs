@@ -83,7 +83,6 @@ impl ScriptPermissionKey {
         matches!(
             self,
             Self::ReadChatDetails
-                | Self::AddRow
                 | Self::AddRowOther
                 | Self::ChatStatus
                 | Self::DiscoverAgents

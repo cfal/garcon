@@ -415,7 +415,10 @@ mod tests {
         assert!(broad.contains("return list_models("));
         assert_eq!(broad.matches("asks for approval first").count(), 3);
         assert!(!broad.contains("fork_chat("));
-        assert!(render(ScriptTurnProfile::Unattended, true).is_none());
+        let unattended = render(ScriptTurnProfile::Unattended, true).unwrap();
+        assert!(unattended.contains("return add_row("));
+        assert!(!unattended.contains("another chat"));
+        assert!(!unattended.contains("list_agents("));
     }
 
     fn render_grants(grants: &[(Key, ScriptPermissionValue)]) -> Option<String> {

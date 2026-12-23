@@ -101,7 +101,7 @@ impl ScriptFunction {
         use TicketAction as Ticket;
         match self {
             Self::ChatId => (&[], &[]),
-            Self::ReplyParent => (&["body"], &[]),
+            Self::ReplyParent => (&["body"], &["title", "collapsible", "type", "color"]),
             Self::RetireChild | Self::StopChat | Self::DeleteChat => (&["chat_id"], &[]),
             Self::GetSchedule => (&["schedule_id"], &[]),
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {

@@ -588,6 +588,7 @@ async fn send_session_grant_covers_only_the_same_message_and_target() {
 fn parent_scope_denies_only_a_resolved_outside_target() {
     let call = ScriptCall::ReplyParent(garcon_contract::script::ScriptReplyParent {
         body: "Synthetic reply".into(),
+        ..Default::default()
     });
     let check = |scope, parent: Option<ChatId>, executor: Option<&str>| {
         Operations::call_in_scope(

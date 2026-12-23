@@ -57,23 +57,30 @@ pub struct ScriptAddRow {
     pub r#ref: Option<String>,
 }
 
+pub(crate) fn script_presentation(
+    r#type: Option<&str>,
+    color: Option<&str>,
+) -> Option<CliPresentation> {
+    match (r#type, color) {
+        (None | Some("notice"), None) => Some(CliPresentation::Notice),
+        (Some("info"), None) => Some(CliPresentation::Info),
+        (Some("error"), None) => Some(CliPresentation::Error),
+        (None | Some("custom"), Some(colors)) => {
+            let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
+            Some(CliPresentation::Custom {
+                custom_style: CliCustomStyle {
+                    light_accent: normalize_cli_hex_color(light)?,
+                    dark_accent: normalize_cli_hex_color(dark)?,
+                },
+            })
+        }
+        _ => None,
+    }
+}
+
 impl ScriptAddRow {
     fn presentation(&self) -> Option<CliPresentation> {
-        match (self.r#type.as_deref(), self.color.as_deref()) {
-            (None | Some("notice"), None) => Some(CliPresentation::Notice),
-            (Some("info"), None) => Some(CliPresentation::Info),
-            (Some("error"), None) => Some(CliPresentation::Error),
-            (None | Some("custom"), Some(colors)) => {
-                let (light, dark) = colors.split_once(',').unwrap_or((colors, colors));
-                Some(CliPresentation::Custom {
-                    custom_style: CliCustomStyle {
-                        light_accent: normalize_cli_hex_color(light)?,
-                        dark_accent: normalize_cli_hex_color(dark)?,
-                    },
-                })
-            }
-            _ => None,
-        }
+        script_presentation(self.r#type.as_deref(), self.color.as_deref())
     }
 
     pub fn is_valid(&self) -> bool {

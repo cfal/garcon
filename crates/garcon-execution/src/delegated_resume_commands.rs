@@ -227,7 +227,7 @@ async fn prepare_message(
         tags_to_add: None,
         permission_fallback_policy: None,
         handoff: None,
-        user_message_presentation: None,
+        user_message_presentation: input.user_message_presentation.clone(),
         question_reply: None,
     })
 }

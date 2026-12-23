@@ -189,12 +189,22 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
 
 ## Child turn results
 
-- `reply_parent(body)` sends a nonblank message to the current parent.
-  Garcon derives both identities.
+- `reply_parent(body, *, type?, color?, title?, collapsible?)` sends a nonblank
+  message to the current parent. Garcon derives both identities.
   Both chats must be unarchived and the child's launch binding must still
   match its parent. Fork lineage alone is insufficient.
   The receipt contains `{turn_id, delivery}` with delivery set to `started`
   or `steered`. Admission alone does not establish completion.
+  Without options the report is a plain message that starts with
+  `Reply from child chat <id>:`. `type`, `color` and `title` take the same
+  values as `add_row` and style the whole message the way the CLI does,
+  with `notice` as the default type. `collapsible=True` alone sends it
+  collapsed without a style.
+
+  ```python
+  return reply_parent("Review complete", type="info", title="Review", collapsible=True)
+  ```
+
 - `watch_turns(turns, *, ref?, archive?)` takes 1–16 distinct direct-child
   turn receipts and returns `{watch_id}`. The receipt confirms registration
   only. Collection runs outside the block. End the turn when independent
