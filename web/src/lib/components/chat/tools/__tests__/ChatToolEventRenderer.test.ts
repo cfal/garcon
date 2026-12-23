@@ -970,7 +970,7 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 	const result = (content: Record<string, unknown>) => ({ content, isError: content.status === 'error' });
 
 	it('renders highlighted source on the Bash card surface under an Exec garcon-script header', async () => {
-		const source = 'return "**not markdown**"';
+		const source = '# Synthetic note\nreturn "**not markdown**"';
 		const { container } = render(ChatToolEventRenderer, {
 			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: source }, 'ordinary'),
 			mode: 'input',
@@ -984,22 +984,23 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 		const code = card?.querySelector('code.code-highlight');
 		await waitFor(
 			() => {
-				expect(code?.querySelector('.cm-code-keyword')).toBeTruthy();
-				expect(code?.querySelector('.cm-code-string')).toBeTruthy();
+				expect(code?.querySelector('.cm-code-comment')?.textContent).toBe('# Synthetic note');
+				expect(code?.querySelector('.cm-code-keyword')?.textContent).toBe('return');
 			},
 			{ timeout: 5_000 },
 		);
 		expect(code?.textContent).toBe(source);
 	});
 
-	it('copies the script source', async () => {
+	it.each([
+		['garcon-script', new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary')],
+		['Exec', new ExecToolUseMessage('', 'exec-copy', 'return 1', 'javascript')],
+	])('copies the %s source and announces success', async (_name, toolMessage) => {
 		const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-		render(ChatToolEventRenderer, {
-			toolMessage: new GarconScriptToolUseMessage('', toolId, { code: 'return 1' }, 'ordinary'),
-			mode: 'input',
-		});
+		render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
 		await fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
-		await waitFor(() => expect(writeText).toHaveBeenCalledWith('return 1'));
+		expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+		expect(writeText).toHaveBeenCalledExactlyOnceWith('return 1');
 		writeText.mockRestore();
 	});
 

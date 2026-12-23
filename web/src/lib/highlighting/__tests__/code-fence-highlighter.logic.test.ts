@@ -144,6 +144,13 @@ describe('highlightCodeFence', () => {
 		expect(segmentText(segments)).toBe(source);
 	});
 
+	it('leaves garcon-script fences unhighlighted', async () => {
+		const source = 'return "synthetic"';
+		await expect(highlightCodeFence(source, 'garcon-script')).resolves.toEqual([
+			{ text: source, className: null },
+		]);
+	});
+
 	it('skips highlighting for very large input', async () => {
 		const source = 'line\n'.repeat(5_001);
 
