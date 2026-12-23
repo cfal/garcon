@@ -27,6 +27,7 @@ pub mod native_path;
 mod permission_response;
 pub mod permission_tool_converter;
 mod process_retirements;
+mod progress_update;
 mod runtime_state;
 mod runtime_types;
 mod session_model;

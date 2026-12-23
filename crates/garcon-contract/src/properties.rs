@@ -50,6 +50,7 @@ macro_rules! event_keys {
 chat_message_types! {
     User => "user-message",
     Assistant => "assistant-message",
+    AssistantProgress => "assistant-progress",
     CommandOutput => "command-output",
     CommandResult => "command-result",
     Thinking => "thinking",

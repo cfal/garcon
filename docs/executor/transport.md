@@ -548,6 +548,12 @@ accepted in script source and selected preamble libraries. The controller
 and executor must agree on keyword argument binding. The version 2 step
 envelope, typed proposals, replies and emit-only calls are unchanged.
 
+Protocol revision 130 carries the `assistant-progress` transcript message,
+a condensed note the assistant wrote to the user during a turn, through
+producer row batches, history reads, shares, exports and the read CLI
+path. Controller, worker, browser and CLI must agree on it, and a build
+without it cannot read a ledger that contains such a row.
+
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior
 answers, never a saved continuation. The step deadline is at most ten seconds

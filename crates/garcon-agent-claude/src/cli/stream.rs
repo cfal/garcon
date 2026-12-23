@@ -215,13 +215,19 @@ impl ClaudeCli {
         let rows = convert_cli_message_to_chat_messages(message, &timestamp);
         if !rows.is_empty() {
             self.flush_pending_compaction(session, &turn);
-            turn.protocol.borrow_mut().add_output_messages(
-                rows.len(),
-                assistant
-                    && rows
-                        .iter()
-                        .any(|row| matches!(row.value, ChatMessage::Assistant(_))),
-            );
+            let assistant_text = assistant
+                && rows
+                    .iter()
+                    .any(|row| matches!(row.value, ChatMessage::Assistant(_)));
+            let progress = rows
+                .iter()
+                .any(|row| matches!(row.value, ChatMessage::AssistantProgress(_)));
+            let mut protocol = turn.protocol.borrow_mut();
+            protocol.add_output_messages(rows.len(), assistant_text);
+            if progress {
+                protocol.note_progress_output();
+            }
+            drop(protocol);
             self.publisher.messages(&session.id, &turn, rows);
         } else if !assistant
             && let Some(content) = compaction_summary_text(&message["message"]["content"])

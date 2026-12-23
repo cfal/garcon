@@ -48,7 +48,9 @@ export type TranscriptAnchorResponse = TranscriptAnchorPage | UnavailableChatHis
 export class TranscriptAnchorRequestError extends Error {}
 
 export function isTranscriptAnchor(message: Pick<ChatMessage, 'type'>): boolean {
-  return message.type === 'user-message' || message.type === 'assistant-message';
+  return message.type === 'user-message'
+    || message.type === 'assistant-message'
+    || message.type === 'assistant-progress';
 }
 
 export function parseTranscriptAnchorRequest(value: unknown): TranscriptAnchorRequest {

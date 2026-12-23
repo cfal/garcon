@@ -115,6 +115,7 @@ fn format_message(message: &ChatMessage, wire: &Value) -> (String, String) {
             (role, body)
         }
         ChatMessage::Assistant(_) => role("Assistant"),
+        ChatMessage::AssistantProgress(_) => role("Assistant Progress"),
         ChatMessage::CommandOutput(_) => role(s(wire, "channel")),
         ChatMessage::CommandResult(_) => role("Command result"),
         ChatMessage::Thinking(_) => role("Assistant Thinking"),
@@ -520,6 +521,29 @@ fn labeled(title: &str, message: &Value, labels: &[(&str, &str)]) -> String {
         }
     }
     lines
+}
+
+#[test]
+fn shares_an_assistant_progress_update_as_marked_assistant_words() {
+    let raw = serde_json::json!({
+        "type": "assistant-progress", "timestamp": "2026-01-01T00:00:00.000Z",
+        "content": "Synthetic progress note",
+    });
+    let parsed = parse_chat_message(&raw).unwrap().unwrap();
+    let wire = json::to_value(&parsed).unwrap();
+    assert_eq!(
+        format_message(&parsed, &wire),
+        (
+            "Assistant Progress".into(),
+            "Synthetic progress note".into()
+        )
+    );
+    let mut output = String::new();
+    append_entry(&mut output, &raw).unwrap();
+    assert_eq!(
+        output,
+        "\n\n[Assistant Progress] 2026-01-01T00:00:00.000Z\nSynthetic progress note"
+    );
 }
 
 #[test]

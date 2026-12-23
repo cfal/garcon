@@ -999,8 +999,11 @@ garcon-cli --runtime controller read 1785337200123456 84 \
 ```
 
 `-B` and `-A` count displayed entries after filtering. By default, `read`
-retains the conversation spine: user and assistant messages, compaction
-summaries, and carryover-quarantine notices. Optional `--include` categories are
+retains the conversation spine: user and assistant messages, assistant
+progress updates, compaction summaries, and carryover-quarantine notices.
+An assistant progress update (`assistant-progress`) is a condensed note the
+assistant wrote to the user during a turn. The provider returned it in
+shortened form, so quote it as neither verbatim output nor a command. Optional `--include` categories are
 repeatable or comma-separated:
 
 - `tool-calls`
@@ -1211,6 +1214,8 @@ Markdown is intended for human and agent reading. XML uses explicit typed elemen
 
 User and assistant messages, compaction summaries, and carryover-quarantine disclosures cannot be excluded. Exclusions apply to top-level entries; excluding tool calls does not remove a requested tool embedded in a retained permission entry.
 
+Assistant progress updates are part of that spine. Markdown lists them under `Assistant progress` and XML uses an `<assistant-progress>` element, so they stay distinguishable from verbatim assistant text. The provider returned them condensed; do not quote them as the assistant's exact words. The same label, `Assistant Progress`, is used in a share's plain-text transcript.
+
 Garcon Script requests are `tool-calls` entries, and script outcomes and child or watch updates are `tool-results` entries. Exports use the redacted projection. A script request keeps its tool identity and kind with source replaced by `{unavailable: 'redacted'}`, and a script outcome omits the originating executor ID. Malformed, mixed or oversized requests appear as rejected placeholders with their frame error code.
 
 Export reads Garcon's authoritative ledger through the running authenticated server. Session-native references and provider-private metadata do not enter the normalized fold. Sharing remains separate: Share publishes a persisted public snapshot, while export reads the current private ledger without changing a share.
@@ -1235,6 +1240,8 @@ garcon-cli --runtime controller handoff 1785337200123456 \
 The context window is the consuming model's token capacity. Garcon limits the artifact to 75% of that capacity using a generic estimate, leaving headroom for instructions and the response. Token usage varies by model.
 
 Every retained source element carries its durable ordinal. Gap markers and the file receipt disclose omitted or abridged entries, transcript view and watermark, estimated usage, byte count, and SHA-256.
+
+Assistant progress updates are retained as `<assistant-progress>` elements. Under a tight budget they rank directly below assistant text and share their priority with read, grep, glob and list calls.
 
 Use a handoff artifact for comprehensive high-level synthesis. Use complete XML export for exact enumeration and quotation.
 

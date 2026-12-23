@@ -258,6 +258,52 @@ async fn remaps_a_retained_parent_that_appears_later_in_physical_file_order() {
 }
 
 #[tokio::test]
+async fn a_fork_cut_at_a_progress_row_reloads_with_a_new_identity_and_the_same_type() {
+    use crate::history_loader::load_claude_chat_messages;
+    use garcon_interface::native_message_source::get_native_message_revision_source;
+
+    let note = json!({"type": "thinking", "thinking": "Synthetic progress note", "signature": "synthetic-signature"});
+    let answer = json!({"type": "text", "text": "Synthetic answer"});
+    let source = Opaque::from_value(json!({
+        "type": "assistant", "uuid": "source-progress", "parentUuid": "source-user", "sessionId": SOURCE,
+        "timestamp": AT, "thinkingDisplay": "updates", "requestId": "req_synthetic",
+        "message": {"id": "msg_synthetic", "role": "assistant", "model": "claude-opus-5-6", "content": [note, answer]},
+    }));
+    let ForkEntryRewrite::Replace(cut) = project_fork_entry(&source, Some(1.0)).unwrap() else {
+        panic!("expected the fork to cut the entry at its progress update");
+    };
+    let prompt = Opaque::from_value(user("source-user", None, "Synthetic prompt", AT));
+    let forked = fork_through(&[prompt, cut], Some(1)).await;
+    assert_eq!(forked.entries.len(), 2);
+    let copied = &forked.entries[1];
+    let new_uuid = copied["uuid"].as_str().unwrap();
+    assert_ne!(new_uuid, "source-progress");
+    assert_eq!(copied["requestId"], "req_synthetic");
+    assert_eq!(copied["thinkingDisplay"], "updates");
+
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("forked.jsonl");
+    let jsonl: String = forked
+        .entries
+        .iter()
+        .map(|entry| format!("{}\n", json::stringify(entry.as_value())))
+        .collect();
+    std::fs::write(&path, jsonl).unwrap();
+    let rows = load_claude_chat_messages(path.to_str(), None, true)
+        .await
+        .unwrap();
+    assert!(matches!(
+        &rows[..],
+        [prompt, note]
+            if matches!(&prompt.value, ChatMessage::User(user) if user.content == "Synthetic prompt")
+                && matches!(&note.value, ChatMessage::AssistantProgress(note) if note.content == "Synthetic progress note")
+    ));
+    let identity = get_native_message_revision_source(&rows[1]).unwrap();
+    assert_eq!(identity.entry_id.as_deref(), Some(new_uuid));
+    assert_eq!(identity.within_source_ordinal, Some(0));
+}
+
+#[tokio::test]
 async fn ignores_remapped_native_user_uuids_without_ignoring_other_message_semantics() {
     use garcon_contract::chat_types::parse_chat_message;
     let message = |content, upstream, client| {

@@ -73,6 +73,7 @@ pub fn transcript_entry_category_for_message(message: &ChatMessage) -> Transcrip
         ChatMessage::ToolUse(_) => Optional(ToolCalls),
         ChatMessage::User(_)
         | ChatMessage::Assistant(_)
+        | ChatMessage::AssistantProgress(_)
         | ChatMessage::CommandOutput(_)
         | ChatMessage::CommandResult(_)
         | ChatMessage::Compaction(_) => Conversation,

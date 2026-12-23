@@ -32,6 +32,10 @@ return add_agent("review", "Review the proposed interface and report risks.")
 </garcon-script>
 ```
 
+The block must be the last thing in the assistant's response, with no tool
+call after it. Some providers condense text written before a tool call, and a
+block inside that text never reaches Garcon.
+
 The child gets the **member** group on launch and inherits the parent's Script
 restriction. To deny child persistence explicitly, add
 `script_permissions={"mode": "custom", "rules": {"persist": "deny"}}`

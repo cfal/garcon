@@ -18,7 +18,8 @@ use crate::{
 use garcon_base::event_loop::EventLoopSteps;
 use garcon_contract::{
     chat_types::{
-        AssistantMessage, ChatMessage, TranscriptNoticeMessage, UserMessage, parse_chat_message,
+        AssistantMessage, AssistantProgressMessage, ChatMessage, TranscriptNoticeMessage,
+        UserMessage, parse_chat_message,
     },
     chat_view::TranscriptMessage,
     garcon_command_results::{
@@ -478,6 +479,52 @@ fn mixed_or_incomplete_scripts_never_dispatch_nested_commands() {
             json!({"unavailable":"rejected","code":code})
         );
     }
+}
+
+#[tokio::test]
+async fn progress_updates_with_garcon_markup_publish_no_command_script_or_signal() {
+    LocalSet::new()
+        .run_until(async {
+            let note = ChatMessage::AssistantProgress(AssistantProgressMessage {
+                timestamp: AT.into(),
+                content: format!(
+                    "<garcon-get-chat-id />\n{STOP}\n<garcon-script>emit_signal('item', 'key', {{}})</garcon-script>\nSynthetic progress note."
+                ),
+            });
+            let row = || AgentProducedRow {
+                message: note.clone(),
+                provider_meta: None,
+            };
+            for managed in [false, true] {
+                let publication = if managed {
+                    crate::garcon_command_publication::canonicalize_managed_producer_rows(vec![
+                        row(),
+                    ])
+                } else {
+                    canonicalize_garcon_producer_rows(vec![row()])
+                }
+                .unwrap();
+                assert!(publication.commands.is_empty());
+                assert!(publication.rejections.is_empty());
+                assert!(!publication.workflow_signal_rejected);
+                assert_eq!(publication.drafts.len(), 1);
+                assert_eq!(
+                    publication.drafts[0].data,
+                    LedgerRowData::ProviderRow {
+                        message: note.clone()
+                    }
+                );
+            }
+            let drafts = import_commands([note.clone()]).await;
+            assert_eq!(drafts.len(), 1);
+            assert_eq!(
+                drafts[0].data,
+                LedgerRowData::ProviderRow {
+                    message: note.clone()
+                }
+            );
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -2,6 +2,7 @@ import { describe, expect, it } from 'bun:test';
 import {
   AgentSwitchMessage,
   AssistantMessage,
+  AssistantProgressMessage,
   BashToolUseMessage,
   CliRowMessage,
   CompactionMessage,
@@ -14,6 +15,7 @@ import {
   TranscriptNoticeMessage,
   UserMessage,
 } from '../chat-types.ts';
+import { parseChatMessage } from '../chat-types.ts';
 import {
   canonicalTranscriptEntryOptionalCategories,
   transcriptEntryCategoryForMessage,
@@ -26,6 +28,8 @@ describe('transcript entry categories', () => {
     expect([
       new UserMessage(TS, 'question'),
       new AssistantMessage(TS, 'answer'),
+      new AssistantProgressMessage(TS, 'progress update'),
+      parseChatMessage({ type: 'assistant-progress', timestamp: TS, content: 'parsed progress' }),
       new CompactionMessage(TS, 'auto', 'summary'),
       new TranscriptNoticeMessage(TS, 'quarantined', {
         type: 'carryover-migration-quarantine',
@@ -34,6 +38,8 @@ describe('transcript entry categories', () => {
       }),
       new TranscriptNoticeMessage(TS, 'not imported', { type: 'history-not-imported' }),
     ].map(transcriptEntryCategoryForMessage)).toEqual([
+      'conversation',
+      'conversation',
       'conversation',
       'conversation',
       'conversation',

@@ -6,6 +6,7 @@ import {
 } from '../chat-message-batch-activity.js';
 import {
 	AssistantMessage,
+	AssistantProgressMessage,
 	ErrorMessage,
 	ThinkingMessage,
 	ToolResultMessage,
@@ -118,5 +119,50 @@ describe('selectLatestActivityTimestampFromBatch', () => {
 
 		expect(selectLatestActivityTimestampFromBatch(messages)).toBe('2024-01-01T00:00:02Z');
 		expect(selectLatestActivityTimestampFromBatch([])).toBeNull();
+	});
+});
+
+describe('selectPreviewFromBatch with assistant-progress', () => {
+	it('treats assistant-progress like assistant text for previews', () => {
+		const messages: ChatMessage[] = [
+			new UserMessage('2024-01-01T00:00:00Z', 'hello'),
+			new AssistantProgressMessage('2024-01-01T00:00:01Z', '  Checking configuration first  \nsecond detail line'),
+		];
+		expect(selectPreviewFromBatch(messages)).toEqual({
+			content: 'Checking configuration first',
+			timestamp: '2024-01-01T00:00:01Z',
+		});
+	});
+
+	it('prefers a later assistant message and skips trailing reasoning or tool rows after progress', () => {
+		const progress = new AssistantProgressMessage('2024-01-01T00:00:01Z', 'progress preview');
+		const afterTools = [
+			new UserMessage('2024-01-01T00:00:00Z', 'hello'),
+			progress,
+			new ThinkingMessage('2024-01-01T00:00:02Z', 'reasoning after progress'),
+			new UnknownToolUseMessage('2024-01-01T00:00:03Z', 't1', 'ls', {}),
+		];
+		expect(selectPreviewFromBatch(afterTools)).toEqual({
+			content: 'progress preview',
+			timestamp: '2024-01-01T00:00:01Z',
+		});
+
+		expect(
+			selectPreviewFromBatch([
+				...afterTools,
+				new AssistantMessage('2024-01-01T00:00:04Z', 'final answer preview'),
+			]),
+		).toEqual({
+			content: 'final answer preview',
+			timestamp: '2024-01-01T00:00:04Z',
+		});
+	});
+
+	it('truncates long progress previews to 200 characters like assistant previews', () => {
+		const long = 'p'.repeat(240);
+		expect(selectPreviewFromBatch([new AssistantProgressMessage('2024-01-01T00:00:01Z', long)])).toEqual({
+			content: 'p'.repeat(200),
+			timestamp: '2024-01-01T00:00:01Z',
+		});
 	});
 });

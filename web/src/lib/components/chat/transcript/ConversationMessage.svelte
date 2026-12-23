@@ -3,6 +3,7 @@
 	import {
 		UserMessage,
 		AssistantMessage,
+		AssistantProgressMessage,
 		ThinkingMessage,
 		isToolUseMessage,
 		ErrorMessage,
@@ -38,6 +39,7 @@
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
 	import { createChatMarkdownNavigation } from './chat-markdown-navigation.js';
 	import MessageContextMenuShell from './MessageContextMenuShell.svelte';
+	import AssistantProgressHint from './AssistantProgressHint.svelte';
 	import PermissionRequestRow from './PermissionRequestRow.svelte';
 	import AsyncQuestionMessage from './AsyncQuestionMessage.svelte';
 	import CompactionRow from './CompactionRow.svelte';
@@ -178,6 +180,8 @@
 			case 'assistant-message':
 			case 'command-output':
 				return 'assistant';
+			case 'assistant-progress':
+				return 'assistant-progress';
 			default:
 				return msg.type;
 		}
@@ -200,6 +204,7 @@
 		userMessagePresentation?.style === 'custom' ? userMessagePresentation.customStyle : null,
 	);
 	const asAssistant = $derived(message instanceof AssistantMessage ? message : null);
+	const asAssistantProgress = $derived(message instanceof AssistantProgressMessage ? message : null);
 	const asCommandOutput = $derived(message.type === 'command-output' ? message : null);
 	const plainResponse = $derived(asCommandOutput?.format === 'plain');
 	const asThinking = $derived(message instanceof ThinkingMessage ? message : null);
@@ -235,7 +240,7 @@
 	const showNonAssistantHeader = $derived(Boolean(asError));
 
 	function getFormattedContent(): string {
-		if (message instanceof AssistantMessage || message instanceof ErrorMessage || message.type === 'command-output') {
+		if (message instanceof AssistantMessage || message instanceof AssistantProgressMessage || message instanceof ErrorMessage || message.type === 'command-output') {
 			return String(message.content || '');
 		}
 		return '';
@@ -516,7 +521,7 @@
 						<CommandStatusRow {message} />
 					{:else if asAssistant?.questions}
 						<AsyncQuestionMessage questions={asAssistant.questions} ordinal={forkUpToSeq} />
-					{:else if asAssistant || asCommandOutput}
+					{:else if asAssistant || asCommandOutput || asAssistantProgress}
 						<MessageContextMenuShell
 							{isVisible}
 							{forkUpToSeq}
@@ -530,6 +535,9 @@
 						>
 							{#snippet children(menuButton)}
 								<div class="group/message relative [@media(hover:hover)_and_(pointer:fine)]:pr-8">
+									{#if asAssistantProgress}
+										<AssistantProgressHint />
+									{/if}
 									<div class="typography-chat-prose px-px text-sm text-foreground">
 										{#if plainResponse}
 											<CodeBlock text={formattedContent} />

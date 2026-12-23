@@ -484,7 +484,7 @@ export function estimateConversationFeedItemSize(
 	if (renderItem.message.type === 'user-message') {
 		return (renderItem.message.presentation?.style ? 144 : 112) + spacing;
 	}
-	if (renderItem.message.type === 'assistant-message') return 180 + spacing;
+	if (renderItem.message.type === 'assistant-message' || renderItem.message.type === 'assistant-progress') return 180 + spacing;
 	if (renderItem.message.type === 'thinking') return 160 + spacing;
 	if (renderItem.message.type === 'cli-row') return 112 + spacing;
 	return 96 + spacing;

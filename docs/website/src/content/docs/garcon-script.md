@@ -18,7 +18,7 @@ return chat_id()
 </garcon-script>
 ```
 
-The assistant must put the block at the beginning or end of its message outside Markdown fences. Pasting the example into the composer yourself does not execute it. Keep legacy commands out of the same message.
+The assistant must put the opening and closing tags on separate lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Pasting the example into the composer yourself does not execute it. Keep legacy commands out of the same response. Condensed progress updates never run commands.
 
 ## Collect two independent reviews
 

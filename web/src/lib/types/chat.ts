@@ -9,6 +9,7 @@ export type {
 	ChatImage,
 	UserMessage,
 	AssistantMessage,
+	AssistantProgressMessage,
 	ThinkingMessage,
 	ToolUseChatMessage,
 	BashToolUseMessage,

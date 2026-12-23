@@ -381,6 +381,7 @@ pub(crate) fn message_timestamp(message: &ChatMessage) -> &str {
     match message {
         User(value) => &value.timestamp,
         Assistant(value) => &value.timestamp,
+        AssistantProgress(value) => &value.timestamp,
         CommandOutput(value) => &value.timestamp,
         CommandResult(value) => &value.timestamp,
         Thinking(value) => &value.timestamp,

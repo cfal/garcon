@@ -1,6 +1,6 @@
 use garcon_base::log::{LogLevel, LogMethod, ScopedLogger, Sink};
 use garcon_cases::{CaseError, replay, unknown};
-use garcon_contract::chat_types::{AssistantMessage, UserMessage};
+use garcon_contract::chat_types::{AssistantMessage, AssistantProgressMessage, UserMessage};
 use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_ledger::contracts::{
     LedgerRow, LedgerUserInputDetail, RunOrigin, TranscriptView, TranscriptViewStatus,
@@ -421,6 +421,65 @@ fn original_attention_tracker_cases_match() {
             Ok(json!(script.sent.take()))
         },
     );
+}
+
+#[tokio::test]
+async fn progress_updates_stay_out_of_notification_excerpts() {
+    LocalSet::new()
+        .run_until(async {
+            for (kind, quoted) in [("assistant", true), ("assistant-progress", false)] {
+                let script = Rc::new(Script {
+                    configured: true,
+                    delivered: true,
+                    sent: RefCell::default(),
+                });
+                let tracker = AttentionTracker::new(Rc::new(Settings::default()), script.clone());
+                let action = |value: serde_json::Value| {
+                    event(&tracker, serde_json::from_value(value).unwrap());
+                };
+                action(json!({"chat":"c1","kind":"input","text":"Synthetic prompt"}));
+                if kind == "assistant-progress" {
+                    let view_id = transcript_view_id("view-1").unwrap();
+                    tracker.transcript_committed(&TranscriptCommitEvent::Rows {
+                        chat_id: "c1".to_owned(),
+                        view_id: view_id.clone(),
+                        rows: vec![LedgerRow {
+                            view_id,
+                            ordinal: 1,
+                            at: AT.to_owned(),
+                            provider_meta: None,
+                            data: LedgerRowData::ProviderRow {
+                                message: ChatMessage::AssistantProgress(AssistantProgressMessage {
+                                    timestamp: AT.to_owned(),
+                                    content: "Synthetic interim text".to_owned(),
+                                }),
+                            },
+                        }],
+                        queued_input: false,
+                    });
+                } else {
+                    action(json!({"chat":"c1","kind":"assistant","text":"Synthetic interim text"}));
+                }
+                action(json!({"chat":"c1","kind":"finished","text":null,"turn":"run-1"}));
+                action(json!({"chat":"c1","kind":"idle"}));
+                tracker.stop();
+                tracker.drain().await;
+                let sent = script.sent.borrow();
+                assert_eq!(sent.len(), 1, "{kind}");
+                assert!(
+                    sent[0].1.contains("Synthetic prompt"),
+                    "{kind}: {}",
+                    sent[0].1
+                );
+                assert_eq!(
+                    sent[0].1.contains("Synthetic interim text"),
+                    quoted,
+                    "{kind}: {}",
+                    sent[0].1
+                );
+            }
+        })
+        .await;
 }
 
 #[test]

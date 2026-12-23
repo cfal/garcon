@@ -3,7 +3,7 @@
 [Script preambles and examples](garcon-script-preambles.md) · [Interactive API reference](garcon-script-reference.md) · [Operator permissions](script-permissions.md) · [Python editor stub](garcon_script.pyi)
 
 When the chat's executor allows a Script operation, a live assistant can ask
-Garcon to perform it. For example, a complete block at the edge of a message
+Garcon to perform it. For example, a complete block at the end of a message
 can return the ID of the chat that emitted it:
 
 ```xml
@@ -78,10 +78,13 @@ from **Settings > Server > Executors**. Local starts with the Privileged preset
 and so does a new remote executor. For permission-aware
 examples, follow the
 [overlap preamble setup](garcon-script-overlap.md). Put the opening
-and closing tags on separate lines at the beginning or end of the message.
-Keep legacy command directives out of that message. Garcon ignores fenced
-examples and assistant messages with structured questions. Multiple blocks
-and mixed commands are rejected.
+and closing tags on separate lines outside Markdown fences.
+The block must be the last thing in the assistant's response, with no tool
+call after it. Some providers condense text written before a tool call, and a
+block inside that text never reaches Garcon. Keep legacy command directives
+out of that message. Garcon ignores fenced examples and assistant messages
+with structured questions. Multiple blocks and mixed commands are rejected.
+Condensed progress updates never run commands.
 
 For editor completion, put the directory containing [garcon_script.pyi](garcon_script.pyi)
 on your Python language server's search path. In a scratch Python file, import
@@ -128,8 +131,11 @@ cards or use interactive session approvals.
 
 Live legacy markup uses the same
 [executor Script rules](script-permissions.md) and approval checks as Python
-scripts, while keeping its legacy result format. Each typed operation maps to
-one rule, so `garcon-get-chat-id` shares the `chat_id` rule with `chat_id()`.
+scripts, while keeping its legacy result format. Legacy commands belong at
+the end of the assistant's response on their own lines outside code fences,
+with no tool calls after them, and never inside condensed progress updates.
+Each typed operation maps to one rule, so `garcon-get-chat-id` shares the
+`chat_id` rule with `chat_id()`.
 A workflow's subscribed producer uses only its signal profile with
 [emit_signal](workflow-engine.md#execution-contract).
 

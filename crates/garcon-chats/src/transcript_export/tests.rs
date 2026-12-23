@@ -2,12 +2,16 @@ use std::path::Path;
 
 use garcon_cases::{CaseError, replay, round_tripped};
 use garcon_contract::{
+    chat_export_contracts::TranscriptExportCategory,
     chat_types::parse_chat_message,
-    transcript_entry_categories::{TranscriptEntryCategory, is_transcript_entry_optional_category},
+    transcript_entry_categories::{
+        TranscriptEntryCategory, is_transcript_entry_optional_category,
+        transcript_entry_category_for_message,
+    },
 };
 use garcon_interface::producer::AgentRunFailureDetail;
 use garcon_ledger::contracts::{RunOrigin, RunOutcome};
-use serde_json::Value;
+use serde_json::{Value, json};
 
 use super::*;
 
@@ -118,6 +122,88 @@ fn markdown_and_xml_renderers_match_recorded_bun_documents() {
                 .map_err(|err| CaseError::undeliverable(err.to_string()))
         });
     }
+}
+
+#[test]
+fn exports_show_progress_updates_as_marked_assistant_words_that_cannot_be_excluded() {
+    let chat: TranscriptExportChatMetadata = serde_json::from_value(json!({
+        "id": "1785337200123456", "title": "Synthetic title", "agentId": "codex", "model": null,
+    }))
+    .unwrap();
+    let messages = [
+        json!({"type": "user-message", "content": "Synthetic prompt"}),
+        json!({"type": "assistant-progress", "content": "Synthetic progress note"}),
+        json!({"type": "assistant-message", "content": "Synthetic answer"}),
+        json!({"type": "thinking", "content": "Synthetic reasoning"}),
+    ];
+    let parsed = |raw: &Value| parse_chat_message(raw).unwrap().unwrap();
+    assert_eq!(
+        transcript_entry_category_for_message(&parsed(&messages[1])),
+        TranscriptEntryCategory::Conversation
+    );
+    let entries = || {
+        messages
+            .iter()
+            .enumerate()
+            .map(|(index, raw)| {
+                let message = parsed(raw);
+                TranscriptExportEntry::Message {
+                    ordinal: index as u64 + 1,
+                    category: transcript_entry_category_for_message(&message),
+                    message: Box::new(message),
+                }
+            })
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(entries().len(), 4);
+    let filtered =
+        filter_transcript_export_entries(entries(), &[TranscriptExportCategory::Reasoning]);
+    assert_eq!(filtered.entries.len(), 3);
+    assert_eq!(
+        serde_json::to_value(&filtered.omitted).unwrap(),
+        json!([{"category": "reasoning", "count": 1}])
+    );
+    let token = CancellationToken::new();
+    let omitted = [];
+    let render = |entries: &[TranscriptExportEntry]| {
+        let document = || Document {
+            chat: &chat,
+            omitted: &omitted,
+            entries,
+        };
+        (
+            markdown::render(
+                document(),
+                &projected_outputs(entries, &token).unwrap(),
+                &token,
+            )
+            .unwrap(),
+            xml::render(document(), &token).unwrap(),
+        )
+    };
+    let (markdown, xml) = render(&filtered.entries);
+    assert_eq!(
+        markdown,
+        concat!(
+            "# Transcript export \u{2014} Synthetic title\n\n",
+            "Chat `1785337200123456` \u{b7} Agent `codex`\n\n",
+            "## [1] User\n\nSynthetic prompt\n\n",
+            "## [2] Assistant progress\n\nSynthetic progress note\n\n",
+            "## [3] Assistant\n\nSynthetic answer\n",
+        )
+    );
+    assert_eq!(
+        xml,
+        concat!(
+            "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<transcript-export version=\"1\">\n",
+            "  <chat id=\"1785337200123456\" title=\"Synthetic title\" agent=\"codex\"/>\n",
+            "  <entries>\n",
+            "    <user ordinal=\"1\">\n      <text>Synthetic prompt</text>\n    </user>\n",
+            "    <assistant-progress ordinal=\"2\">\n      <text>Synthetic progress note</text>\n    </assistant-progress>\n",
+            "    <assistant ordinal=\"3\">\n      <text>Synthetic answer</text>\n    </assistant>\n",
+            "  </entries>\n</transcript-export>\n",
+        )
+    );
 }
 
 #[test]

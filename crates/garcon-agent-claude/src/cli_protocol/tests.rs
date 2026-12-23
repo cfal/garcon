@@ -109,5 +109,6 @@ fn empty_completion_only_reports_retry_diagnostics_from_started_input() {
         "Claude CLI completed the submitted message without producing a response. Last API retry: 529 synthetic overloaded (attempt 2/3)."
     );
 }
+mod progress;
 #[cfg(unix)]
 mod scripted_steering;

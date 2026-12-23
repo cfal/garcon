@@ -6,7 +6,7 @@ import { CollapsibleBodyLayoutHarness } from '../transcript/__tests__/collapsibl
 import * as sharesApi from '$lib/api/shares';
 import type { GetSharedChatResponse } from '$shared/share-types';
 import { ApiError } from '$lib/api/client';
-import { AgentSwitchMessage, BackgroundTaskToolUseMessage, UserMessage, ThinkingMessage, CommandOutputMessage, CommandResultMessage, PermissionExpiredMessage, ScheduleToolUseMessage, ToolResultMessage } from '$shared/chat-types';
+import { AgentSwitchMessage, AssistantMessage, AssistantProgressMessage, BackgroundTaskToolUseMessage, UserMessage, ThinkingMessage, CommandOutputMessage, CommandResultMessage, PermissionExpiredMessage, ScheduleToolUseMessage, ToolResultMessage } from '$shared/chat-types';
 import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 import { AntigravityExitPlanModeToolUseMessage } from '$shared/chat-types';
 
@@ -860,5 +860,57 @@ describe('SharedChatPage', () => {
 		for (const row of container.querySelectorAll('.chat-message')) {
 			expect(row.textContent?.trim()).not.toBe('');
 		}
+	});
+});
+
+describe('SharedChatPage assistant-progress', () => {
+	it('renders the row with Markdown and the plain visible hint even when Show thinking is off', async () => {
+		const settings = createLocalSettingsStore();
+		settings.showThinking = false;
+		const page = response([], 0, 3);
+		page.snapshot.messages = [
+			new ThinkingMessage('2025-01-02T03:05:00.000Z', 'Private reasoning'),
+			new AssistantProgressMessage('2025-01-02T03:05:01.000Z', '**Shared update** with `bun test`'),
+			new AssistantMessage('2025-01-02T03:05:02.000Z', 'Final answer'),
+		];
+		vi.mocked(sharesApi.getSharedChat).mockResolvedValueOnce(page);
+		const { container } = render(SharedChatPageTestHost, { localSettings: settings });
+
+		const note = 'Summarized by the provider, wording may differ';
+		const hintLabel = await screen.findByText(note);
+		expect(hintLabel).toBeTruthy();
+		const row = container.querySelector('[data-slot="shared-assistant-progress"]');
+		expect(row).not.toBeNull();
+		expect(row?.querySelector('strong')?.textContent).toBe('Shared update');
+		expect(row?.querySelector('code')?.textContent).toBe('bun test');
+		expect(screen.getByText('Final answer')).toBeTruthy();
+		expect(row?.textContent).not.toContain('Private reasoning');
+		const thinkingButton = screen.getByRole('button', { name: 'Thinking' });
+		expect(thinkingButton.getAttribute('aria-expanded')).toBe('true');
+
+		const hint = row?.querySelector<HTMLElement>('[data-slot="assistant-progress-hint"]');
+		expect(hint).toBeDefined();
+		expect(hint?.textContent?.trim()).toBe(note);
+		expect(hint?.tagName).toBe('P');
+		expect(hint?.querySelector('svg')).toBeNull();
+		expect(hint?.querySelector('button')).toBeNull();
+		expect(hint?.hasAttribute('title')).toBe(false);
+		expect(hint?.querySelector('.sr-only')).toBeNull();
+		expect(hint?.querySelector('[role="tooltip"]')).toBeNull();
+		expect(row?.querySelectorAll('[title]')).toHaveLength(0);
+		expect(row?.textContent?.match(/Summarized/g)).toHaveLength(1);
+		expect(hint?.className).not.toMatch(/\bborder\b|\bbg-|\bshadow\b|\brounded\b/);
+		expect(row?.querySelector('article')).toBeNull();
+		expect(row?.querySelector('[data-slot="chat-event-card"]')).toBeNull();
+		expect(row?.querySelector('[aria-expanded]')).toBeNull();
+		expect(row?.querySelector('[data-async-questions]')).toBeNull();
+
+		await fireEvent.click(hint!);
+		expect(row?.querySelector('strong')?.textContent).toBe('Shared update');
+
+		settings.showThinking = true;
+		await tick();
+		expect(container.querySelector('[data-slot="shared-assistant-progress"]')).toBe(row);
+		expect(row?.querySelector('strong')?.textContent).toBe('Shared update');
 	});
 });

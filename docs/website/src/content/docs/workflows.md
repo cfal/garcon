@@ -129,7 +129,7 @@ If a launch reply is lost, check the sidebar before starting another. Reopen the
 Garcon starts no workflow from a pull request event. The [pull request view](/pull-requests/) covers browsing. To review each new pull request, compose ordinary workflow steps.
 
 - Start a chat on an executor that is signed in to GitHub, such as one with a shell and `gh`. Prompt it to wait, check again and finish when it finds a new pull request.
-- To report several finds, give that step a signal with `signal=` and `schema=`, and prompt the agent to emit one block per pull request. `wf.each_signal` starts a callback for each, such as a review step. A question with `choices=` can gate what happens next.
+- To report several finds, give that step a signal with `signal=` and `schema=`, and prompt the agent to put one `emit_signal` call per pull request, at most 64 items, into one block at the end of its response with no tool call after it. `wf.each_signal` starts a callback for each reported item once Garcon evaluates that block, such as a review step, rather than while the agent continues between tool calls. For incremental results over time, use separate producer steps. A question with `choices=` can gate what happens next.
 - `wf.sleep_until` pauses the run until a deadline. A Shell step such as `wf.run_shell_blocking("gh pr list", project=project)` is one optional way to run a check, and each poll is one step and one timer.
 
 ## Runs in the sidebar

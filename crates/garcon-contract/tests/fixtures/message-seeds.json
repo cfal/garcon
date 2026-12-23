@@ -6,6 +6,7 @@
     {"timestamp": "2026-01-01T00:00:00.000Z", "commandId": "command-1", "channel": "stdout", "format": "markdown", "content": "Synthetic output", "context": {"executorId": "local", "projectPath": "/workspace/project"}, "offset": 0, "type": "command-output"},
     {"timestamp": "2026-01-01T00:00:00.000Z", "commandId": "command-1", "result": {"outcome": "failed", "exitCode": 3, "signal": null, "capture": "complete", "cwd": {"kind": "reported", "path": "/workspace/project"}}, "type": "command-result", "content": "Exit 3"},
     {"type": "thinking", "timestamp": "2026-01-01T00:00:00.000Z", "content": "Thought"},
+    {"type": "assistant-progress", "timestamp": "2026-01-01T00:00:00.000Z", "content": "Synthetic progress note"},
     {"type": "tool-result", "timestamp": "2026-01-01T00:00:00.000Z", "toolId": "tool-1", "content": {"raw": "<tool>result</tool>", "stdout": "Synthetic result"}},
     {"type": "error", "timestamp": "2026-01-01T00:00:00.000Z", "content": "Synthetic failure"},
     {"type": "transcript-notice", "timestamp": "2026-01-01T00:00:00.000Z", "content": "Publication gap", "detail": {"type": "publication-gap"}, "title": "Synthetic title"},

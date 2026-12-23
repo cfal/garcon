@@ -42,6 +42,7 @@ export function transcriptEntryCategoryForMessage(message: ChatMessage): Transcr
   switch (message.type) {
     case 'user-message':
     case 'assistant-message':
+    case 'assistant-progress':
     case 'command-output':
     case 'command-result':
     case 'compaction':
