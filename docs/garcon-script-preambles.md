@@ -17,8 +17,8 @@ import them and reselect their roles after upgrading.
 1. Review the [Script rules](script-permissions.md) of the executor that will
    run each chat. Check script evaluation on that executor.
 2. Review [garcon-manager.py](examples/garcon-manager.py), including its private
-   functions. In Preambles, choose **Import .py** and use **Preview groups**
-   to inspect the guidance and signatures before saving.
+   functions. In Preambles, choose **Import .py**. Saving checks the script;
+   **Preview groups** optionally shows its guidance and signatures first.
    Keep automatic inclusion off. Choose a project and executor scope that
    covers both the parent and the intended children. Agent and tag filters
    apply to automatic defaults. Manual selection still respects scope.

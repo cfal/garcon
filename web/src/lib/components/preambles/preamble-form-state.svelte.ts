@@ -34,13 +34,11 @@ export class PreambleFormState {
 	snippetShortName = $state('');
 	content = $state('');
 	script = $state<string | undefined>();
-	previewedSource = $state<string | undefined>();
 	readingFile = $state(false);
 	#editingInstalledScript = false;
 
 	importScript(source: string, filename: string): void {
 		this.script = source;
-		this.previewedSource = undefined;
 		if (!this.#editingInstalledScript) this.enabled = false;
 		if (!this.title.trim()) this.title = filename.replace(/\.py$/iu, '');
 	}
@@ -109,7 +107,6 @@ export class PreambleFormState {
 		return (
 			!this.saving &&
 			!this.readingFile &&
-			this.script === this.previewedSource &&
 			!this.titleError &&
 			!this.snippetShortNameError &&
 			!this.contentError &&
@@ -139,7 +136,6 @@ export class PreambleFormState {
 		this.snippetShortName = preamble?.snippetShortName ?? '';
 		this.#editingInstalledScript = preamble?.script !== undefined;
 		this.script = preamble?.script;
-		this.previewedSource = preamble?.script;
 		this.readingFile = false;
 		this.content = preamble?.content ?? '';
 		this.scopeType = preamble?.scope.type ?? 'global';
