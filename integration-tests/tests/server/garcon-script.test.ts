@@ -562,6 +562,54 @@ test('committed assistant script returns its captured chat ID to the next provid
   }
 }, 90_000);
 
+const SCRIPT_RESULTS = /<garcon-script-result>\s*(\{[^\n]*\})\s*<\/garcon-script-result>/gu;
+
+test('a chain of 25 script results reaches the agent and the 26th command is refused with one notice', async () => {
+  const environment = await startScriptedClaudeTestEnvironment();
+  try {
+    await withIntegrationFixture('garcon-script-command-limit', async (fixture) => {
+      const chatId = fixture.newChatId();
+      const resultsIn = (request: Parameters<typeof claudeModelInputText>[0]) =>
+        [...claudeModelInputText(request).matchAll(SCRIPT_RESULTS)].map(match => JSON.parse(match[1]!));
+      let received = 0;
+      let delivered: Array<{ value: unknown }> = [];
+      let cursor = 0;
+      const last = Promise.withResolvers<void>();
+      for (let step = 1; step <= 25; step++) {
+        environment.model.scriptTurn((request) => {
+          if (step > 1) received = resultsIn(request).length;
+          return [claudeText(`<garcon-script>return ${step}</garcon-script>`)];
+        });
+      }
+      environment.model.scriptTurn((request) => {
+        delivered = resultsIn(request);
+        cursor = fixture.client.markEvents();
+        last.resolve();
+        return [claudeText('<garcon-script>return 26</garcon-script>')];
+      });
+      await fixture.client.startChat({
+        ...liveClaudeStartRequest({ chatId, projectPath: fixture.executionDirs.project, command: 'Evaluate the synthetic chain.' }),
+        model: 'haiku',
+      });
+      await withTimeout(last.promise, 60_000, () => `the agent received ${received} of 25 results`);
+      expect((await fixture.client.waitForTurnTerminal(chatId, undefined, { afterIndex: cursor, timeoutMs: 60_000 })).type).toBe('agent-run-finished');
+      expect(delivered.map(result => result.value)).toEqual(Array.from({ length: 25 }, (_, index) => index + 1));
+      expect(environment.model.requests()).toHaveLength(26);
+      const page = await fixture.client.getMessages(chatId);
+      expect(page.messages.map(({ message }) => message).filter(message => message.type === 'transcript-notice' && message.title === 'Agent commands'))
+        .toEqual([expect.objectContaining({
+          title: 'Agent commands',
+          content: 'Garcon did not run this agent command. An agent can run 25 commands before the chat receives a new message.',
+        })]);
+      expect(page.messages.filter(({ message }) => message.type === 'tool-result'
+        && parseGarconScriptResultContent(message.content) !== null)).toHaveLength(25);
+      environment.model.assertSettled();
+    }, { serverEnvironment: environment.serverEnvironment, prepareControllerWorkspace: prepareScriptWorkspace() });
+  } finally {
+    environment.dispose();
+  }
+}, 120_000);
+
 const cases = [
   { name: 'fallthrough', source: 'answer = 1', value: undefined },
   { name: 'bare return', source: 'return', value: undefined },

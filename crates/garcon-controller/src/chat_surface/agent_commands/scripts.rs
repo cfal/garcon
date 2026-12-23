@@ -10,9 +10,9 @@ use garcon_chats::{
     agent_command_usage::{ScriptFollowUpSuppression, ScriptUsage, ScriptUsageKind},
     agent_ownership_journal::AgentOwnershipJournal,
     script_invocations::{
-        ScriptBudget, ScriptDisclosureGuard, ScriptHostOutcome, ScriptHostRequest,
-        ScriptInvocation, ScriptInvocationOrigin, ScriptInvocationPorts, ScriptInvocations,
-        ScriptReplyChain,
+        MAX_COMMANDS_PER_INPUT, ScriptAdmission, ScriptBudget, ScriptDisclosureGuard,
+        ScriptHostOutcome, ScriptHostRequest, ScriptInvocation, ScriptInvocationOrigin,
+        ScriptInvocationPorts, ScriptInvocations, ScriptReplyChain,
     },
     script_state::ScriptStateStore,
     store::{ChatRegistry, RegistryEvent},
@@ -58,6 +58,13 @@ mod preamble;
 use operations::Operations;
 
 const MAX_REPLY_CHAINS: usize = 1024;
+const COMMAND_LIMIT_NOTICE_TITLE: &str = "Agent commands";
+
+fn command_limit_notice() -> String {
+    format!(
+        "Garcon did not run this agent command. An agent can run {MAX_COMMANDS_PER_INPUT} commands before the chat receives a new message."
+    )
+}
 
 fn retains_roles(libraries: &[ScriptLibrary], selection: &[String]) -> bool {
     let mut selected = selection
@@ -322,7 +329,7 @@ struct Ports {
 enum OriginRefusal {
     PolicyDenied {
         cause: DenialCause,
-        producer: Box<garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin>,
+        reply_chain: Rc<ScriptReplyChain>,
     },
     Unavailable,
 }
@@ -346,11 +353,6 @@ fn policy_denial_outcome(
         native_result_input: false,
     }
 }
-
-type AdmittedOrigin = (
-    ScriptInvocationOrigin,
-    garcon_execution::runtime_router::session_lifecycle::ScriptProducerOrigin,
-);
 
 impl Ports {
     fn observe_script(
@@ -404,16 +406,16 @@ impl Ports {
         run: Option<&str>,
         managed: bool,
         legacy: bool,
-    ) -> Result<AdmittedOrigin, OriginRefusal> {
+    ) -> Result<ScriptInvocationOrigin, OriginRefusal> {
         let authority = self.scope.chats.script_policy(chat);
         if let Some(cause) = self.scope.policy_denial(chat) {
             let producer = self
                 .denyable_producer(registry, chat, view, run)
                 .ok_or(OriginRefusal::Unavailable)?;
-            return Err(OriginRefusal::PolicyDenied {
-                cause,
-                producer: Box::new(producer),
-            });
+            let reply_chain = producer
+                .reserve_reply_chain(|| self.chains.acquire(chat))
+                .ok_or(OriginRefusal::Unavailable)?;
+            return Err(OriginRefusal::PolicyDenied { cause, reply_chain });
         }
         let Some(authority) = authority else {
             return Err(OriginRefusal::Unavailable);
@@ -427,6 +429,9 @@ impl Ports {
         else {
             return Err(OriginRefusal::Unavailable);
         };
+        if producer.lifetime.is_cancelled() {
+            return Err(OriginRefusal::Unavailable);
+        }
         let Ok(key) = self.scope.store.capture_chat_key(chat) else {
             return Err(OriginRefusal::Unavailable);
         };
@@ -472,7 +477,28 @@ impl Ports {
                 .ok_or(OriginRefusal::Unavailable)?,
             permissions: authority.script_permissions,
         };
-        Ok((origin, producer))
+        Ok(origin)
+    }
+
+    fn admit_command(&self, chain: &ScriptReplyChain, chat: &str, view: &TranscriptViewId) -> bool {
+        match chain.admit() {
+            ScriptAdmission::Run => true,
+            ScriptAdmission::LimitReached => {
+                let content = command_limit_notice();
+                let _ = self.ledger.append_notice(
+                    chat,
+                    view,
+                    TranscriptNoticeInput {
+                        title: Some(COMMAND_LIMIT_NOTICE_TITLE),
+                        content: &content,
+                        detail: None,
+                        at: None,
+                    },
+                );
+                false
+            }
+            ScriptAdmission::Refused => false,
+        }
     }
 
     fn commit_policy_denials(
@@ -512,10 +538,6 @@ impl Ports {
     ) -> ExecutorResult<()> {
         let origin = &invocation.origin;
         let suppress = |reason| self.operations.usage.suppressed(kind, reason);
-        if !origin.reply_chain.reserve_follow_up() {
-            suppress(ScriptFollowUpSuppression::Limit);
-            return Ok(());
-        }
         let mut guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,
@@ -831,8 +853,12 @@ impl ChatScripts {
                         event.managed,
                         is_legacy,
                     ) {
-                        Ok((mut origin, producer)) => {
-                            if !producer.admit() {
+                        Ok(mut origin) => {
+                            if !ports.admit_command(
+                                &origin.reply_chain,
+                                event.chat_id,
+                                event.view_id,
+                            ) {
                                 break;
                             }
                             let queued = match operation {
@@ -859,9 +885,10 @@ impl ChatScripts {
                                 break;
                             }
                         }
-                        Err(OriginRefusal::PolicyDenied { cause, producer }) => {
+                        Err(OriginRefusal::PolicyDenied { cause, reply_chain }) => {
                             if let CommittedOperation::Script(script) = operation {
-                                if !producer.admit() {
+                                if !ports.admit_command(&reply_chain, event.chat_id, event.view_id)
+                                {
                                     break;
                                 }
                                 if script.source.is_ok() {
@@ -1054,24 +1081,27 @@ mod reply_chain_tests {
         assert!(!retains_roles(&libraries, &[a.into()]));
     }
 
+    fn runs(admission: ScriptAdmission) -> bool {
+        matches!(admission, ScriptAdmission::Run)
+    }
+
     #[test]
     fn sequential_finished_chats_do_not_exhaust_live_chain_capacity() {
         let chains = ReplyChains::default();
         for chat in 0..=MAX_REPLY_CHAINS {
             let chain = chains.acquire(&chat.to_string()).unwrap();
-            assert!(chain.reserve_follow_up());
+            assert!(runs(chain.admit()));
         }
         assert!(chains.acquire("next-chat").is_some());
         assert!(chains.active.borrow().len() <= MAX_REPLY_CHAINS);
     }
 
     #[test]
-    fn pending_child_and_synthetic_turn_keep_the_limit_until_real_input_or_stop() {
+    fn a_turn_started_by_a_result_keeps_the_count_until_real_input_or_stop() {
         let chains = ReplyChains::default();
         let parent = chains.acquire("parent").unwrap();
-        let pending_child = parent.clone();
-        for _ in 0..5 {
-            assert!(parent.reserve_follow_up());
+        for _ in 0..MAX_COMMANDS_PER_INPUT {
+            assert!(runs(parent.admit()));
         }
         let queued = ScriptControlCheck::for_reply(
             ScriptTurnProfile::Unattended,
@@ -1080,19 +1110,22 @@ mod reply_chain_tests {
             || true,
         );
         drop(parent);
+        let started = chains.acquire("parent").unwrap();
+        assert!(
+            matches!(started.admit(), ScriptAdmission::LimitReached),
+            "a turn started by a result must continue the count of its chain"
+        );
+        assert!(matches!(started.admit(), ScriptAdmission::Refused));
         let other_chats: Vec<_> = (1..MAX_REPLY_CHAINS)
             .map(|id| chains.acquire(&id.to_string()).unwrap())
             .collect();
         assert!(chains.acquire("overflow").is_none());
-        let synthetic = chains.acquire("parent").unwrap();
-        assert!(Rc::ptr_eq(&synthetic, &pending_child));
-        assert!(!synthetic.reserve_follow_up());
         chains.note_input("parent");
-        assert!(synthetic.reserve_follow_up());
+        assert!(runs(started.admit()));
         chains.discard("parent");
         assert!(!queued.is_current());
-        assert!(pending_child.lifetime().is_cancelled());
-        assert!(chains.acquire("parent").unwrap().reserve_follow_up());
+        assert!(matches!(started.admit(), ScriptAdmission::Refused));
+        assert!(runs(chains.acquire("parent").unwrap().admit()));
         assert_eq!(other_chats.len(), MAX_REPLY_CHAINS - 1);
     }
 }
