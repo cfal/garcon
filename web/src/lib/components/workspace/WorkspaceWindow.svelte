@@ -18,12 +18,16 @@
 	import { resolveWorkspaceWindowCenterDropResult } from '$lib/workspace/window-dnd.svelte.js';
 	import {
 		isSidebarDragPayload,
-		resolveSidebarConversationDrop,
+		resolveOpenConversationDrop,
 		sidebarDropTarget,
-		type SidebarConversationDrop,
+		type OpenConversationDrop,
+		type SidebarDragPayload,
 	} from '$lib/workspace/workspace-sidebar-drop.js';
 	import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
-	import { WINDOW_DROP_RESULT_INSETS } from '$lib/workspace/window-drop-geometry.js';
+	import {
+		WINDOW_DROP_RESULT_INSETS,
+		type WorkspaceWindowDropZone,
+	} from '$lib/workspace/window-drop-geometry.js';
 	import type { RenderedPortablePresentation } from '$lib/workspace/visible-presentations.js';
 	import type { SurfaceFrameBridge } from '$lib/workspace/surface-frame-context.js';
 	import type { ChatDraftAppend } from '$lib/chat/composer/chat-draft-append.js';
@@ -152,17 +156,21 @@
 		},
 	};
 
-	function sidebarDropLabel(drop: SidebarConversationDrop, target: ConversationContent): string {
+	function sidebarDropRequest(payload: SidebarDragPayload, zone: WorkspaceWindowDropZone) {
+		return {
+			snapshot,
+			target: sidebarDropTarget(payload),
+			windowId: workspaceWindow.id,
+			zone,
+			swapEnabled: localSettings.swapDraggedOpenChats,
+		};
+	}
+
+	function openConversationLabel(drop: OpenConversationDrop, target: ConversationContent): string {
 		if (drop.kind === 'swap') return swapLabels[target.kind][drop.displaced.kind]();
-		if (drop.kind === 'focus') {
-			return target.kind === 'chat'
-				? m.workspace_show_existing_chat()
-				: m.workspace_show_existing_run();
-		}
-		if (drop.kind === 'replace') {
-			return centerDropLabels[drop.conversation === 'run' ? 'replace-run' : 'replace-chat']();
-		}
-		return centerDropLabels['add-tab']();
+		return target.kind === 'chat'
+			? m.workspace_show_existing_chat()
+			: m.workspace_show_existing_run();
 	}
 
 	const dropPreview = $derived.by(() => {
@@ -171,17 +179,9 @@
 
 		const { zone, blockedReason } = target;
 		const payload = dnd.payload;
-		const sidebarTarget = isSidebarDragPayload(payload) ? sidebarDropTarget(payload) : null;
-		const sidebarDrop =
-			sidebarTarget &&
-			resolveSidebarConversationDrop(
-				snapshot,
-				sidebarTarget,
-				workspaceWindow.id,
-				zone,
-				localSettings.swapDraggedOpenChats,
-			);
-		if (zone !== 'center' && (sidebarDrop?.kind === 'split' || !sidebarTarget)) {
+		const request = isSidebarDragPayload(payload) ? sidebarDropRequest(payload, zone) : null;
+		const openDrop = request && resolveOpenConversationDrop(request);
+		if (zone !== 'center' && !openDrop) {
 			return blockedReason
 				? {
 						zone,
@@ -192,8 +192,8 @@
 		}
 
 		const label =
-			sidebarTarget && sidebarDrop
-				? sidebarDropLabel(sidebarDrop, sidebarTarget)
+			request && openDrop
+				? openConversationLabel(openDrop, request.target)
 				: centerDropLabels[
 						resolveWorkspaceWindowCenterDropResult(snapshot, payload, workspaceWindow.id)
 					]();
@@ -209,13 +209,9 @@
 		if (!commit || commit.target.kind !== 'window') return;
 		try {
 			if (isSidebarDragPayload(commit.payload)) {
-				await workspace.sidebarDrop.drop({
-					snapshot,
-					target: sidebarDropTarget(commit.payload),
-					windowId: workspaceWindow.id,
-					zone: commit.target.zone,
-					swapEnabled: localSettings.swapDraggedOpenChats,
-				});
+				await workspace.dropSidebarConversation(
+					sidebarDropRequest(commit.payload, commit.target.zone),
+				);
 			} else if (commit.target.zone === 'center') {
 				await workspace.moveTabToWindow(commit.payload.surfaceId, workspaceWindow.id);
 			} else {

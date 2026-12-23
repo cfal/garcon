@@ -852,7 +852,7 @@ describe('WorkspaceCoordinator', () => {
 		snapshot: WorkspaceLayoutSnapshot,
 		windowId: WorkspaceWindowId,
 	) {
-		return coordinator.sidebarDrop.drop({
+		return coordinator.dropSidebarConversation({
 			snapshot,
 			target: { kind: 'chat', chatId: 'chat-a' },
 			windowId,
@@ -1528,7 +1528,7 @@ describe('WorkspaceCoordinator', () => {
 				const lastFocusedSurfaceId = coordinator.lastFocusedSurfaceId;
 				expect(windowTabs(before, 'window-files').activeId).toBe(run.id);
 
-				const dropping = coordinator.sidebarDrop.drop({
+				const dropping = coordinator.dropSidebarConversation({
 					snapshot: before,
 					target: { kind: 'run', runId: 'run-a' },
 					windowId: 'window-main',

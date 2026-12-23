@@ -65,7 +65,7 @@ import {
 	type OwningRunPlacement,
 	WorkspaceRunPlacementService,
 } from './workspace-run-placement.js';
-import { WorkspaceSidebarDrop } from './workspace-sidebar-drop.js';
+import { dispatchSidebarDrop, type SidebarDropRequest } from './workspace-sidebar-drop.js';
 import {
 	clampWorkspacePartitionRatio,
 	mapWorkspaceSplitAdmissions,
@@ -118,7 +118,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 	readonly #windowDestruction: WorkspaceWindowDestructionService;
 	readonly #chatPlacement: WorkspaceChatPlacementService;
 	readonly #runPlacement: WorkspaceRunPlacementService;
-	readonly sidebarDrop: WorkspaceSidebarDrop;
 	closeGuardRequest = $state<SurfaceCloseGuardRequest | null>(null);
 	#closeGuardResolve: ((confirmed: boolean) => void) | null = null;
 
@@ -198,7 +197,6 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
-		this.sidebarDrop = new WorkspaceSidebarDrop(this.#chatPlacement, this.#runPlacement);
 		this.#fileDialog = new FileDialogCoordinator({
 			layout: deps.arbiter.layout,
 			files: deps.files,
@@ -485,6 +483,10 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		this.#deps.workspaceInteractionGate.cancelBeforeInertTransition();
 		this.#presentation.cancelPendingWindowPointerInteraction();
 		return this.#chatPlacement.tileChats(chatIds, this.#deps.getHostSize);
+	}
+
+	dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
+		return dispatchSidebarDrop(request, this.#chatPlacement, this.#runPlacement);
 	}
 
 	async showChatInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {

@@ -14,7 +14,6 @@ import {
 	chatViewSurfaceId,
 	portableSingletonDescriptor,
 	terminalSurfaceId,
-	workflowRunSurface,
 	type FocusOwner,
 	type PortableSingletonKind,
 	type WorkspaceLayoutMutation,
@@ -37,8 +36,8 @@ import * as m from '$lib/paraglide/messages.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { findWorkspaceChatPlacement } from '$lib/workspace/workspace-chat-placement.js';
 import {
-	WorkspaceSidebarDrop,
-	type SidebarConversationPlacement,
+	dispatchSidebarDrop,
+	type SidebarDropRequest,
 } from '$lib/workspace/workspace-sidebar-drop.js';
 import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';
@@ -222,7 +221,25 @@ function installContext({
 		commit([{ type: 'activate-window-tab', windowId, surfaceId }]);
 	});
 	let chatSurfaceTransferPort: ChatSurfaceTransferPort | null = null;
+	function unexpectedRunDrop(): never {
+		throw new Error('Unexpected workflow run drop');
+	}
 	const workspace = {
+		dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
+			return dispatchSidebarDrop(
+				request,
+				{
+					showInWindow: this.showChatInWindow,
+					swapIntoWindow: this.swapChatIntoWindow,
+					openInNewWindow: this.openChatInNewWindow,
+				},
+				{
+					showInWindow: unexpectedRunDrop,
+					swapIntoWindow: unexpectedRunDrop,
+					openInNewWindow: unexpectedRunDrop,
+				},
+			);
+		},
 		layout,
 		attachmentErrors: {} as Record<string, string>,
 		get currentWindowId() {
@@ -410,24 +427,26 @@ function installContext({
 				const source = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (!source) throw new Error('Expected placed Chat');
 				const destinationSurfaceId = chatViewSurfaceId(windowId);
-				const publications =
-					expectedDisplaced.kind === 'chat'
-						? [
-								chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
-									sourceSurfaceId: source.surfaceId,
-									destinationSurfaceId,
-									chatId,
-								}),
-								chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
-									sourceSurfaceId: destinationSurfaceId,
-									destinationSurfaceId: source.surfaceId,
-									chatId: expectedDisplaced.chatId,
-								}),
-							]
-						: [];
-				for (const publication of publications) publication?.publish();
+				if (expectedDisplaced.kind === 'chat' && chatSurfaceTransferPort) {
+					const moved = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
+						sourceSurfaceId: source.surfaceId,
+						destinationSurfaceId,
+						chatId,
+					});
+					const displaced = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
+						sourceSurfaceId: destinationSurfaceId,
+						destinationSurfaceId: source.surfaceId,
+						chatId: expectedDisplaced.chatId,
+					});
+					moved?.publish();
+					displaced?.publish();
+				}
 				commit([
-					{ type: 'swap-window-conversations', firstWindowId: source.windowId, secondWindowId: windowId },
+					{
+						type: 'swap-window-conversations',
+						firstWindowId: source.windowId,
+						secondWindowId: windowId,
+					},
 				]);
 				await focusSurface(destinationSurfaceId);
 				return destinationSurfaceId;
@@ -436,7 +455,7 @@ function installContext({
 		openChatInNewWindow: vi.fn(
 			async (
 				chatId: string,
-				targetWindowId: WorkspaceWindowId | undefined,
+				targetWindowId: WorkspaceWindowId,
 				edge: WorkspaceWindowEdge,
 			) => {
 				const existing = findWorkspaceChatPlacement(layout.snapshot, chatId);
@@ -448,7 +467,7 @@ function installContext({
 					{
 						type: 'open-chat-in-new-window',
 						chatId,
-						targetWindowId: targetWindowId ?? 'window-main',
+						targetWindowId,
 						edge,
 						newWindowId: 'window-chat-drop',
 						partitionId: 'partition-chat-drop',
@@ -474,60 +493,6 @@ function installContext({
 		mobileBack: vi.fn(async () => undefined),
 		focusChat: vi.fn(async () => undefined),
 	};
-	const runDropPlacement: SidebarConversationPlacement = {
-		showInWindow: vi.fn(async (runId: string, windowId: WorkspaceWindowId) => {
-			const surface = workflowRunSurface(runId);
-			const owner = windowIdOfSurface(layout.snapshot.desktopRoot, surface.id);
-			commit(
-				owner
-					? [{ type: 'activate-window-tab', windowId: owner, surfaceId: surface.id }]
-					: [{ type: 'register-surface', surface, windowId }],
-			);
-			await focusSurface(surface.id);
-			return surface.id;
-		}),
-		swapIntoWindow: vi.fn(async (runId: string, windowId: WorkspaceWindowId) => {
-			const surface = workflowRunSurface(runId);
-			const sourceWindowId = windowIdOfSurface(layout.snapshot.desktopRoot, surface.id);
-			if (!sourceWindowId) throw new Error('Expected placed run');
-			commit([
-				{
-					type: 'swap-window-conversations',
-					firstWindowId: sourceWindowId,
-					secondWindowId: windowId,
-				},
-			]);
-			await focusSurface(surface.id);
-			return surface.id;
-		}),
-		openInNewWindow: vi.fn(
-			async (
-				runId: string,
-				targetWindowId: WorkspaceWindowId | undefined,
-				edge: WorkspaceWindowEdge,
-			) => {
-				commit([
-					{
-						type: 'register-surface-in-new-window',
-						surface: workflowRunSurface(runId),
-						targetWindowId: targetWindowId ?? 'window-main',
-						edge,
-						newWindowId: 'window-run-drop',
-						partitionId: 'partition-run-drop',
-					},
-				]);
-				return 'window-run-drop' as WorkspaceWindowId;
-			},
-		),
-	};
-	const chatDropPlacement: SidebarConversationPlacement = {
-		showInWindow: workspace.showChatInWindow,
-		swapIntoWindow: workspace.swapChatIntoWindow,
-		openInNewWindow: workspace.openChatInNewWindow,
-	};
-	Object.assign(workspace, {
-		sidebarDrop: new WorkspaceSidebarDrop(chatDropPlacement, runDropPlacement),
-	});
 	const terminals = {
 		hasRemoteHosts: false,
 		hosts: [{ id: 'local', label: 'Local', available: true, full: false }],
