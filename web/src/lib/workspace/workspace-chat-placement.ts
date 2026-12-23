@@ -51,12 +51,8 @@ export function findWorkspaceChatPlacement(
 	chatId: string,
 ): WorkspaceChatPlacement | null {
 	const placement = findConversationPlacement(snapshot, { kind: 'chat', chatId });
-	return (
-		placement && {
-			surfaceId: chatViewSurfaceId(placement.windowId),
-			windowId: placement.windowId,
-		}
-	);
+	if (!placement) return null;
+	return { surfaceId: chatViewSurfaceId(placement.windowId), windowId: placement.windowId };
 }
 
 interface ReservationSet<T> {
@@ -207,15 +203,13 @@ export class WorkspaceChatPlacementService {
 			(latest) => {
 				publication = null;
 				validate?.(latest);
-				const swap = this.deps.isMobile()
-					? null
-					: resolveExpectedConversationSwap(
-							latest,
-							{ kind: 'chat', chatId },
-							windowId,
-							expectedDisplaced,
-							(placement) => this.#isAvailable(placement),
-						);
+				const swap = resolveExpectedConversationSwap(
+					latest,
+					{ kind: 'chat', chatId },
+					windowId,
+					this.deps.isMobile() ? null : expectedDisplaced,
+					(placement) => this.#isAvailable(placement),
+				);
 				if (swap) {
 					publication = conversationSwapPublication(swap, this.deps.prepareChatSurfaceTransfer);
 					return {

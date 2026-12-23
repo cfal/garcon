@@ -20,7 +20,7 @@ import {
 } from '../workspace-run-placement';
 import { collectWindowNodes, windowIdOfSurface } from '../window-tree';
 import { WorkspaceSplitBlockedError } from '../workspace-split-blocked-error';
-import { createPlacementHarness } from './placement-test-harness';
+import { createPlacementHarness, type PlacementHarnessOptions } from './placement-test-harness';
 import { allowWorkspaceSplit } from './workspace-geometry-test-fixtures';
 
 const RUN_A = workflowRunSurface('run-a');
@@ -28,6 +28,11 @@ const RUN_B = workflowRunSurface('run-b');
 const GIT = portableSingletonDescriptor('git');
 const MAIN_CHAT = CANONICAL_CHAT_SURFACE_ID;
 const FILES_CHAT = chatViewSurfaceId('window-files');
+
+function runPlacement(options: PlacementHarnessOptions) {
+	const harness = createPlacementHarness(options);
+	return { harness, service: new WorkspaceRunPlacementService(harness.deps) };
+}
 
 function layoutWith(...mutations: WorkspaceLayoutMutation[]): WorkspaceLayoutSnapshot {
 	return reduceWorkspaceLayout(canonicalWorkspaceSnapshot(), [
@@ -246,21 +251,11 @@ describe('stale owning-run requests', () => {
 		{ name: 'the request is no longer current', stale: { isCurrent: () => false } },
 		{
 			name: 'another tab became active in the source window',
-			stale: {
-				inactive: [
-					{ type: 'register-surface' as const, surface: GIT, windowId: 'window-main' as const },
-					{
-						type: 'activate-window-tab' as const,
-						windowId: 'window-main' as const,
-						surfaceId: GIT.id,
-					},
-				],
-			},
+			stale: { inactive: inactiveSource },
 		},
 	])('resolves null without swapping an already placed run when $name', async ({ stale }) => {
 		const initial = reduceWorkspaceLayout(runPlacedInFilesWindow(true), stale.inactive ?? []);
-		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial });
 
 		await expect(
 			service.openOwningRun({
@@ -388,13 +383,12 @@ describe('findWorkspaceRunPlacement', () => {
 });
 
 const CHAT_A = { kind: 'chat', chatId: 'chat-a' } as const;
-const RUN_B_ID = { kind: 'run', runId: 'run-b' } as const;
+const RUN_B_CONTENT = { kind: 'run', runId: 'run-b' } as const;
 
 describe('sidebar run drop in a window', () => {
 	test('replaces the Chat shown in the dropped-on window with an unopened run', async () => {
 		const initial = layoutWith({ type: 'register-surface', surface: GIT, windowId: 'window-main' });
-		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial });
 
 		await expect(service.showInWindow('run-a', 'window-main')).resolves.toBe(RUN_A.id);
 
@@ -409,8 +403,7 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('adds an unopened run to a window without a conversation', async () => {
-		const harness = createPlacementHarness({ initial: layoutWith() });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial: layoutWith() });
 
 		await expect(service.showInWindow('run-a', 'window-files')).resolves.toBe(RUN_A.id);
 
@@ -425,8 +418,7 @@ describe('sidebar run drop in a window', () => {
 	test.each([true, false])(
 		'focuses a run already shown in another window without moving it (run tab active: %s)',
 		async (runActive) => {
-			const harness = createPlacementHarness({ initial: runPlacedInFilesWindow(runActive) });
-			const service = new WorkspaceRunPlacementService(harness.deps);
+			const { harness, service } = runPlacement({ initial: runPlacedInFilesWindow(runActive) });
 
 			await expect(service.showInWindow('run-a', 'window-main')).resolves.toBe(RUN_A.id);
 
@@ -439,8 +431,7 @@ describe('sidebar run drop in a window', () => {
 
 	test('focuses a run dropped back onto the window that already shows it', async () => {
 		const initial = runPlacedInFilesWindow(false);
-		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial });
 
 		await expect(service.swapIntoWindow('run-a', 'window-files', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -450,8 +441,7 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('swaps a run with the Chat active in the dropped-on window', async () => {
-		const harness = createPlacementHarness({ initial: runPlacedInFilesWindow(true) });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial: runPlacedInFilesWindow(true) });
 
 		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -477,16 +467,17 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('swaps two runs without transferring a Chat surface', async () => {
-		const harness = createPlacementHarness({
+		const { harness, service } = runPlacement({
 			initial: layoutWith(
 				{ type: 'register-surface', surface: RUN_B, windowId: 'window-main' },
 				{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
 				{ type: 'activate-window-tab', windowId: 'window-files', surfaceId: RUN_A.id },
 			),
 		});
-		const service = new WorkspaceRunPlacementService(harness.deps);
 
-		await expect(service.swapIntoWindow('run-a', 'window-main', RUN_B_ID)).resolves.toBe(RUN_A.id);
+		await expect(service.swapIntoWindow('run-a', 'window-main', RUN_B_CONTENT)).resolves.toBe(
+			RUN_A.id,
+		);
 
 		expect(windowTabs(harness.snapshot, 'window-main')).toEqual({
 			order: [RUN_A.id],
@@ -505,13 +496,12 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('takes the destination conversation tab position and leaves other tabs in place', async () => {
-		const harness = createPlacementHarness({
+		const { harness, service } = runPlacement({
 			initial: layoutWith(
 				{ type: 'register-surface', surface: GIT, windowId: 'window-main' },
 				{ type: 'register-surface', surface: RUN_A, windowId: 'window-files' },
 			),
 		});
-		const service = new WorkspaceRunPlacementService(harness.deps);
 
 		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -532,10 +522,11 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('focuses the run instead of swapping with a conversation other than the previewed one', async () => {
-		const harness = createPlacementHarness({ initial: runPlacedInFilesWindow(true) });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial: runPlacedInFilesWindow(true) });
 
-		await expect(service.swapIntoWindow('run-a', 'window-main', RUN_B_ID)).resolves.toBe(RUN_A.id);
+		await expect(service.swapIntoWindow('run-a', 'window-main', RUN_B_CONTENT)).resolves.toBe(
+			RUN_A.id,
+		);
 
 		expect(windowTabs(harness.snapshot, 'window-files').activeId).toBe(RUN_A.id);
 		expect(windowTabs(harness.snapshot, 'window-main').order).toEqual([MAIN_CHAT]);
@@ -543,9 +534,8 @@ describe('sidebar run drop in a window', () => {
 	});
 
 	test('swaps into the fullscreen window without leaving fullscreen', async () => {
-		const harness = createPlacementHarness({ initial: runPlacedInFilesWindow(true) });
+		const { harness, service } = runPlacement({ initial: runPlacedInFilesWindow(true) });
 		harness.publish([{ type: 'set-fullscreen-window', windowId: 'window-main' }]);
-		const service = new WorkspaceRunPlacementService(harness.deps);
 
 		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -557,8 +547,7 @@ describe('sidebar run drop in a window', () => {
 		const initial = reduceWorkspaceLayout(runPlacedInFilesWindow(true), [
 			{ type: 'set-fullscreen-window', windowId: 'window-files' },
 		]);
-		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial });
 
 		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -567,39 +556,30 @@ describe('sidebar run drop in a window', () => {
 		expect(harness.transfers).toEqual([]);
 	});
 
-	test('focuses the run without a transfer while the destination window is reserved', async () => {
-		const harness = createPlacementHarness({ initial: runPlacedInFilesWindow(true) });
-		harness.deps.windowReservations.add('window-main');
-		const service = new WorkspaceRunPlacementService(harness.deps);
+	test.each(['window', 'surface'] as const)(
+		'focuses the run without swapping while the destination %s is reserved',
+		async (reserved) => {
+			const initial = runPlacedInFilesWindow(true);
+			const { harness, service } = runPlacement({ initial });
+			if (reserved === 'window') harness.deps.windowReservations.add('window-main');
+			else harness.deps.surfaceReservations.add(MAIN_CHAT);
 
-		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
+			await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
-		expect(windowTabs(harness.snapshot, 'window-main').order).toEqual([MAIN_CHAT]);
-		expect(windowTabs(harness.snapshot, 'window-files').activeId).toBe(RUN_A.id);
-		expect(harness.transfers).toEqual([]);
-	});
-
-	test('does not swap with a conversation whose surface is reserved', async () => {
-		const initial = runPlacedInFilesWindow(true);
-		const harness = createPlacementHarness({ initial });
-		harness.deps.surfaceReservations.add(MAIN_CHAT);
-		const service = new WorkspaceRunPlacementService(harness.deps);
-
-		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
-
-		expect(harness.snapshot.surfaces).toEqual(initial.surfaces);
-		expect(windowTabs(harness.snapshot, 'window-files').activeId).toBe(RUN_A.id);
-		expect(harness.transfers).toEqual([]);
-	});
+			expect(harness.snapshot.surfaces).toEqual(initial.surfaces);
+			expect(windowTabs(harness.snapshot, 'window-main').order).toEqual([MAIN_CHAT]);
+			expect(windowTabs(harness.snapshot, 'window-files').activeId).toBe(RUN_A.id);
+			expect(harness.transfers).toEqual([]);
+		},
+	);
 
 	test.each(['window', 'surface'] as const)(
 		'rejects focusing a run while its %s is reserved',
 		async (reserved) => {
 			const initial = runPlacedInFilesWindow(true);
-			const harness = createPlacementHarness({ initial });
+			const { harness, service } = runPlacement({ initial });
 			if (reserved === 'window') harness.deps.windowReservations.add('window-files');
 			else harness.deps.surfaceReservations.add(RUN_A.id);
-			const service = new WorkspaceRunPlacementService(harness.deps);
 
 			await expect(service.showInWindow('run-a', 'window-main')).rejects.toThrow(
 				'Failed to open view',
@@ -612,8 +592,7 @@ describe('sidebar run drop in a window', () => {
 
 	test('rolls back the displaced Chat transfer when the swap cannot publish', async () => {
 		const initial = runPlacedInFilesWindow(true);
-		const harness = createPlacementHarness({ initial, failPublication: true });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial, failPublication: true });
 		const publication = { publish: vi.fn(), rollback: vi.fn() };
 		harness.deps.prepareChatSurfaceTransfer.mockReturnValue(publication);
 
@@ -626,36 +605,23 @@ describe('sidebar run drop in a window', () => {
 		expect(harness.snapshot).toBe(initial);
 	});
 
-	test('rejects a drop whose window closed instead of opening the run elsewhere', async () => {
-		const initial = layoutWith();
-		const harness = createPlacementHarness({ initial });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+	test.each(['closed', 'reserved'] as const)(
+		'rejects an unopened run dropped on a %s window without retargeting',
+		async (status) => {
+			const initial = layoutWith();
+			const { harness, service } = runPlacement({ initial });
+			const target = status === 'closed' ? 'window-closed' : 'window-files';
+			if (status === 'reserved') harness.deps.windowReservations.add(target);
 
-		await expect(
-			service.showInWindow('run-a', 'window-closed' as WorkspaceWindowId),
-		).rejects.toThrow('Failed to open view');
-
-		expect(harness.snapshot).toBe(initial);
-	});
-
-	test('rejects a reserved drop window for an unopened run', async () => {
-		const initial = layoutWith();
-		const harness = createPlacementHarness({ initial });
-		harness.deps.windowReservations.add('window-files');
-		const service = new WorkspaceRunPlacementService(harness.deps);
-
-		await expect(service.showInWindow('run-a', 'window-files')).rejects.toThrow(
-			'Failed to open view',
-		);
-
-		expect(harness.snapshot).toBe(initial);
-	});
+			await expect(service.showInWindow('run-a', target)).rejects.toThrow('Failed to open view');
+			expect(harness.snapshot).toBe(initial);
+		},
+	);
 
 	test('moves a mobile-only run into the dropped-on window exactly once', async () => {
-		const harness = createPlacementHarness({
+		const { harness, service } = runPlacement({
 			initial: layoutWith({ type: 'register-surface', surface: RUN_A }),
 		});
-		const service = new WorkspaceRunPlacementService(harness.deps);
 
 		await expect(service.showInWindow('run-a', 'window-main')).resolves.toBe(RUN_A.id);
 
@@ -667,8 +633,7 @@ describe('sidebar run drop in a window', () => {
 
 	test('shows the run on the mobile screen without swapping or adding a window', async () => {
 		const initial = runPlacedInFilesWindow(false);
-		const harness = createPlacementHarness({ initial, mobile: true });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial, mobile: true });
 
 		await expect(service.swapIntoWindow('run-a', 'window-main', CHAT_A)).resolves.toBe(RUN_A.id);
 
@@ -681,14 +646,11 @@ describe('sidebar run drop in a window', () => {
 
 describe('sidebar run drop on a window edge', () => {
 	function splitReady(initial: WorkspaceLayoutSnapshot) {
-		const harness = createPlacementHarness({ initial });
-		harness.deps.resolveSplitAdmission = allowWorkspaceSplit;
-		return harness;
+		return runPlacement({ initial, resolveSplitAdmission: allowWorkspaceSplit });
 	}
 
 	test('opens an unopened run in a new window beside the dropped-on window', async () => {
-		const harness = splitReady(layoutWith());
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = splitReady(layoutWith());
 
 		await expect(service.openInNewWindow('run-a', 'window-main', 'bottom')).resolves.toMatch(
 			/^window-/,
@@ -722,8 +684,9 @@ describe('sidebar run drop on a window edge', () => {
 	});
 
 	test('opens a new window for a mobile-only run while keeping its surface identity', async () => {
-		const harness = splitReady(layoutWith({ type: 'register-surface', surface: RUN_A }));
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = splitReady(
+			layoutWith({ type: 'register-surface', surface: RUN_A }),
+		);
 
 		await expect(service.openInNewWindow('run-a', 'window-main', 'right')).resolves.toMatch(
 			/^window-/,
@@ -744,8 +707,7 @@ describe('sidebar run drop on a window edge', () => {
 		const initial = reduceWorkspaceLayout(layoutWith(), [
 			{ type: 'set-fullscreen-window', windowId: 'window-files' },
 		]);
-		const harness = splitReady(initial);
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = splitReady(initial);
 
 		await service.openInNewWindow('run-a', 'window-files', 'left');
 
@@ -754,8 +716,7 @@ describe('sidebar run drop on a window edge', () => {
 
 	test('focuses a run already shown in a window instead of opening another', async () => {
 		const initial = runPlacedInFilesWindow(false);
-		const harness = splitReady(initial);
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = splitReady(initial);
 
 		await expect(service.openInNewWindow('run-a', 'window-main', 'right')).resolves.toBe(
 			'window-files',
@@ -767,9 +728,10 @@ describe('sidebar run drop on a window edge', () => {
 
 	test('reports a blocked split without changing the layout', async () => {
 		const initial = layoutWith();
-		const harness = createPlacementHarness({ initial });
-		harness.deps.resolveSplitAdmission = () => ({ allowed: false, reason: 'too-small' });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({
+			initial,
+			resolveSplitAdmission: () => ({ allowed: false, reason: 'too-small' }),
+		});
 
 		await expect(service.openInNewWindow('run-a', 'window-main', 'left')).rejects.toBeInstanceOf(
 			WorkspaceSplitBlockedError,
@@ -783,10 +745,9 @@ describe('sidebar run drop on a window edge', () => {
 		'rejects an explicit drop on a %s window without retargeting another window',
 		async (state) => {
 			const initial = layoutWith();
-			const harness = splitReady(initial);
-			const target = (state === 'closed' ? 'window-gone' : 'window-files') as WorkspaceWindowId;
+			const { harness, service } = splitReady(initial);
+			const target = state === 'closed' ? 'window-gone' : 'window-files';
 			if (state === 'reserved') harness.deps.windowReservations.add(target);
-			const service = new WorkspaceRunPlacementService(harness.deps);
 
 			await expect(service.openInNewWindow('run-a', target, 'right')).rejects.toThrow(
 				'Failed to open view',
@@ -797,8 +758,7 @@ describe('sidebar run drop on a window edge', () => {
 	);
 
 	test('falls back to the last focused window only when no drop target is given', async () => {
-		const harness = splitReady(layoutWith());
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = splitReady(layoutWith());
 
 		await expect(service.openInNewWindow('run-a')).resolves.toMatch(/^window-/);
 
@@ -807,8 +767,7 @@ describe('sidebar run drop on a window edge', () => {
 
 	test('shows the run on the mobile screen without adding a desktop window', async () => {
 		const initial = layoutWith();
-		const harness = createPlacementHarness({ initial, mobile: true });
-		const service = new WorkspaceRunPlacementService(harness.deps);
+		const { harness, service } = runPlacement({ initial, mobile: true });
 
 		await expect(service.openInNewWindow('run-a', 'window-main', 'right')).resolves.toBe(
 			'window-main',

@@ -13,7 +13,7 @@ import {
 import { collectWindowNodes, mapWindows, windowNodeById } from './window-tree.js';
 import { isDesktopWindowPresented } from './visible-presentations.js';
 import type { ChatSurfaceTransfer } from './chat-surface-transfer.js';
-import { combineWorkspacePublications, type WorkspacePublication } from './workspace-commit.js';
+import type { WorkspacePublication } from './workspace-commit.js';
 
 type ConversationLayout = Pick<WorkspaceLayoutSnapshot, 'desktopRoot' | 'surfaces'>;
 
@@ -131,18 +131,18 @@ export type ConversationContent =
 	| { readonly kind: 'chat'; readonly chatId: string }
 	| { readonly kind: 'run'; readonly runId: string };
 
-export interface PlacedConversation {
+interface PlacedConversation {
 	readonly surfaceId: string;
 	readonly windowId: WorkspaceWindowId;
 	readonly content: ConversationContent;
 }
 
-export interface ConversationSwap {
+interface ConversationSwap {
 	readonly moved: PlacedConversation;
 	readonly displaced: PlacedConversation;
 }
 
-export function conversationContentOf(
+function conversationContentOf(
 	surface: SurfaceDescriptor | null | undefined,
 ): ConversationContent | null {
 	if (surface?.type === 'workflow-run') return { kind: 'run', runId: surface.runId };
@@ -150,7 +150,7 @@ export function conversationContentOf(
 	return { kind: 'chat', chatId: surface.chatId };
 }
 
-export function sameConversation(left: ConversationContent, right: ConversationContent): boolean {
+function sameConversation(left: ConversationContent, right: ConversationContent): boolean {
 	if (left.kind === 'chat') return right.kind === 'chat' && right.chatId === left.chatId;
 	return right.kind === 'run' && right.runId === left.runId;
 }
@@ -169,25 +169,17 @@ export function findConversationPlacement(
 	return null;
 }
 
-export function resolveDisplacedWindowConversation(
-	snapshot: WorkspaceLayoutSnapshot,
-	windowId: WorkspaceWindowId,
-): PlacedConversation | null {
-	if (!isDesktopWindowPresented(snapshot, windowId)) return null;
-	const surfaceId = windowNodeById(snapshot.desktopRoot, windowId)?.tabs.activeId;
-	const content = conversationContentOf(surfaceId ? snapshot.surfaces[surfaceId] : null);
-	if (!surfaceId || !content) return null;
-	return { surfaceId, windowId, content };
-}
-
 export function resolveConversationSwap(
 	snapshot: WorkspaceLayoutSnapshot,
 	moved: PlacedConversation,
 	windowId: WorkspaceWindowId,
 ): ConversationSwap | null {
-	if (moved.windowId === windowId) return null;
-	const displaced = resolveDisplacedWindowConversation(snapshot, windowId);
-	return displaced ? { moved, displaced } : null;
+	if (moved.windowId === windowId || !isDesktopWindowPresented(snapshot, windowId)) return null;
+	const surfaceId = windowNodeById(snapshot.desktopRoot, windowId)?.tabs.activeId;
+	if (!surfaceId) return null;
+	const content = conversationContentOf(snapshot.surfaces[surfaceId]);
+	if (!content) return null;
+	return { moved, displaced: { surfaceId, windowId, content } };
 }
 
 export function resolveExpectedConversationSwap(
@@ -216,22 +208,30 @@ export function conversationSwapMutation(swap: ConversationSwap): WorkspaceLayou
 export function conversationSwapPublication(
 	swap: ConversationSwap,
 	prepareChatSurfaceTransfer: (transfer: ChatSurfaceTransfer) => WorkspacePublication | null,
-): WorkspacePublication {
-	const transferFrom = (from: PlacedConversation, to: WorkspaceWindowId): ChatSurfaceTransfer[] =>
-		from.content.kind === 'chat'
-			? [
-					{
-						sourceSurfaceId: chatViewSurfaceId(from.windowId),
-						destinationSurfaceId: chatViewSurfaceId(to),
-						chatId: from.content.chatId,
-					},
-				]
-			: [];
-	const transfers = [
-		...transferFrom(swap.moved, swap.displaced.windowId),
-		...transferFrom(swap.displaced, swap.moved.windowId),
-	];
-	return combineWorkspacePublications(transfers.map(prepareChatSurfaceTransfer));
+): WorkspacePublication | null {
+	function prepare(from: PlacedConversation, to: WorkspaceWindowId) {
+		if (from.content.kind !== 'chat') return null;
+		return prepareChatSurfaceTransfer({
+			sourceSurfaceId: chatViewSurfaceId(from.windowId),
+			destinationSurfaceId: chatViewSurfaceId(to),
+			chatId: from.content.chatId,
+		});
+	}
+
+	const moved = prepare(swap.moved, swap.displaced.windowId);
+	const displaced = prepare(swap.displaced, swap.moved.windowId);
+	if (!moved) return displaced;
+	if (!displaced) return moved;
+	return {
+		publish() {
+			moved.publish();
+			displaced.publish();
+		},
+		rollback() {
+			moved.rollback();
+			displaced.rollback();
+		},
+	};
 }
 
 export function movableWindowConversation(
