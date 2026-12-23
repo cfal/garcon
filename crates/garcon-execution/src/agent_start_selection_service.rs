@@ -76,12 +76,6 @@ pub enum DelegatedAuthority {
     LegacyCommand,
 }
 
-impl DelegatedAuthority {
-    pub fn permits_session_grant(self) -> bool {
-        matches!(self, Self::Policy | Self::LegacyCommand)
-    }
-}
-
 pub fn legacy_command_target(
     integration: &AgentIntegration,
     route: &ResolvedModelSelection,
@@ -121,7 +115,11 @@ pub fn delegated_script_provider_mode_allowed(
         DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
         DelegatedAuthority::Policy => source.permits(target),
         DelegatedAuthority::UnrestrictedParent => {
-            same_executor && source.permits_unrestricted_parent(target)
+            same_executor
+                && source.descriptor.id != target.descriptor.id
+                && source.mode == PermissionMode::BypassPermissions
+                && direct_api_agent_protocol(&source.descriptor.id).is_none()
+                && source.permits_script(target, true)
         }
         DelegatedAuthority::ExactTarget => source.permits_script(target, true),
     }
@@ -236,24 +234,6 @@ impl<'a> DelegatedModeSelection<'a> {
                 .supported_permission_modes
                 .contains(&target.mode)
             && provider_mode_is_narrower(self.mode, target.mode)
-    }
-
-    fn permits_unrestricted_parent(&self, target: Self) -> bool {
-        self.supported()
-            && target.supported()
-            && self.descriptor.id != target.descriptor.id
-            && self.mode == PermissionMode::BypassPermissions
-            && direct_api_agent_protocol(&self.descriptor.id).is_none()
-            && self.literal.is_none()
-            && target.literal.is_none()
-            && self
-                .descriptor
-                .supported_permission_modes
-                .contains(&self.mode)
-            && target
-                .descriptor
-                .supported_permission_modes
-                .contains(&target.mode)
     }
 
     fn permits(&self, target: Self) -> bool {
@@ -800,177 +780,6 @@ mod tests {
             },
             true
         ));
-    }
-
-    #[test]
-    fn an_unrestricted_parent_needs_a_distinct_tool_running_target_that_advertises_its_mode() {
-        use PermissionMode::*;
-        fn selection<'a>(
-            descriptor: &'a AgentDescriptor,
-            route: &'a ResolvedModelSelection,
-            mode: PermissionMode,
-        ) -> DelegatedModeSelection<'a> {
-            DelegatedModeSelection {
-                descriptor,
-                literal: None,
-                route,
-                mode,
-            }
-        }
-        let parent = descriptor("parent", ApiProtocol::OpenAiCompatible);
-        let child = descriptor("child", ApiProtocol::OpenAiCompatible);
-        let model = ResolvedModelSelection {
-            model: "native".into(),
-            api_provider_id: None,
-            model_endpoint_id: None,
-            model_protocol: None,
-        };
-        let source = |mode| selection(&parent, &model, mode);
-        for mode in [Plan, Default, AcceptEdits, ManualBypass, BypassPermissions] {
-            assert_eq!(
-                source(mode).permits_unrestricted_parent(selection(
-                    &child,
-                    &model,
-                    BypassPermissions
-                )),
-                mode == BypassPermissions,
-                "{mode:?}"
-            );
-            assert!(
-                source(BypassPermissions)
-                    .permits_unrestricted_parent(selection(&child, &model, mode)),
-                "{mode:?}"
-            );
-        }
-        assert!(source(BypassPermissions).permits(DelegatedModeSelection {
-            mode: Default,
-            ..source(BypassPermissions)
-        }));
-        assert!(!source(BypassPermissions).permits_unrestricted_parent(source(BypassPermissions)));
-        let direct = descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible);
-        assert!(
-            !selection(&direct, &model, BypassPermissions).permits_unrestricted_parent(selection(
-                &child,
-                &model,
-                BypassPermissions
-            ))
-        );
-        let literal = AgentLiteralExecution {
-            selection_label: "Synthetic".into(),
-            input_format_by_model: serde_json::json!({}).into(),
-            command_models: vec![model.model.clone()],
-        };
-        assert!(
-            !DelegatedModeSelection {
-                literal: Some(&literal),
-                ..source(BypassPermissions)
-            }
-            .permits_unrestricted_parent(selection(&child, &model, BypassPermissions))
-        );
-        assert!(
-            !source(BypassPermissions).permits_unrestricted_parent(DelegatedModeSelection {
-                literal: Some(&literal),
-                ..selection(&child, &model, BypassPermissions)
-            })
-        );
-        let mut unadvertised = descriptor("unadvertised", ApiProtocol::OpenAiCompatible);
-        unadvertised.supported_permission_modes = vec![Default];
-        assert!(
-            !selection(&unadvertised, &model, BypassPermissions)
-                .permits_unrestricted_parent(selection(&child, &model, BypassPermissions))
-        );
-        assert!(
-            !source(BypassPermissions).permits_unrestricted_parent(selection(
-                &unadvertised,
-                &model,
-                BypassPermissions
-            ))
-        );
-        assert!(
-            source(BypassPermissions).permits_unrestricted_parent(selection(
-                &unadvertised,
-                &model,
-                Default
-            ))
-        );
-    }
-
-    #[test]
-    fn an_unrestricted_parent_and_its_target_need_proven_routes() {
-        use PermissionMode::*;
-        let parent = descriptor("parent", ApiProtocol::OpenAiCompatible);
-        let child = descriptor("child", ApiProtocol::OpenAiCompatible);
-        let native = ResolvedModelSelection {
-            model: "native".into(),
-            api_provider_id: None,
-            model_endpoint_id: None,
-            model_protocol: None,
-        };
-        let routed = ResolvedModelSelection {
-            api_provider_id: Some("synthetic-provider".into()),
-            model_endpoint_id: Some("synthetic-endpoint".into()),
-            model_protocol: Some(ApiProtocol::OpenAiCompatible),
-            ..native.clone()
-        };
-        let unsupported = ResolvedModelSelection {
-            model_protocol: Some(ApiProtocol::AnthropicMessages),
-            ..routed.clone()
-        };
-        for unproven in [
-            ResolvedModelSelection {
-                model: String::new(),
-                ..native.clone()
-            },
-            ResolvedModelSelection {
-                api_provider_id: routed.api_provider_id.clone(),
-                ..native.clone()
-            },
-            unsupported,
-        ] {
-            for (from, to) in [(&unproven, &native), (&native, &unproven)] {
-                assert!(
-                    !DelegatedModeSelection {
-                        descriptor: &parent,
-                        literal: None,
-                        route: from,
-                        mode: BypassPermissions,
-                    }
-                    .permits_unrestricted_parent(DelegatedModeSelection {
-                        descriptor: &child,
-                        literal: None,
-                        route: to,
-                        mode: BypassPermissions,
-                    }),
-                    "{from:?} {to:?}"
-                );
-            }
-        }
-        assert!(
-            DelegatedModeSelection {
-                descriptor: &parent,
-                literal: None,
-                route: &routed,
-                mode: BypassPermissions,
-            }
-            .permits_unrestricted_parent(DelegatedModeSelection {
-                descriptor: &child,
-                literal: None,
-                route: &routed,
-                mode: BypassPermissions,
-            })
-        );
-    }
-
-    #[test]
-    fn only_policy_and_legacy_command_authorities_offer_a_session_grant() {
-        for (authority, permitted) in [
-            (DelegatedAuthority::Policy, true),
-            (DelegatedAuthority::LegacyCommand, true),
-            (DelegatedAuthority::UnrestrictedParent, false),
-            (DelegatedAuthority::ExactTarget, false),
-        ] {
-            assert_eq!(authority.permits_session_grant(), permitted);
-        }
     }
 
     #[test]

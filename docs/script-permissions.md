@@ -165,37 +165,26 @@ interactive and unattended turns. A child that is not Off also needs a
 destination scope equal to or narrower than the origin scope. **Off** is
 always accepted.
 
-For a start that changes the integration, permission modes cannot be compared,
-because they do not mean the same on every integration. Claude Code in
-`default` prompts before each edit, Pi and Codex in `default` run tools
+For a start that changes the integration, permission modes cannot be compared.
+In `default`, Claude Code prompts before each edit, Pi and Codex run tools
 without prompting, and the direct API integrations run no tools at all.
 
-Only a `bypassPermissions` parent follows `change_target`, and only when its
-integration runs tools, the child stays on the parent's executor, both
-integrations advertise their selected modes and neither integration runs
-literal commands. Such a parent already has unrestricted tools on that host,
-so no child can exceed it. The parent's saved permission mode is what counts,
-the same as for a start on its own integration.
+A non-legacy script start therefore follows `change_target` only from a chat
+whose saved mode is `bypassPermissions`. That chat's integration must run
+tools, the child must stay on the parent's executor, both integrations must
+advertise their selected modes, and neither may run literal commands.
+**Allow** then starts the child without an approval, also in unattended turns.
+**Ask** needs **Allow once** for the exact resolved target on every start and
+cannot be saved for the session. Every other rule the start needs still
+applies.
 
-- **Allow** starts the child without an approval, in interactive and in
-  unattended turns.
-- **Ask** needs **Allow once** for the exact resolved target on every start.
-  The approval cannot be saved for the session. An unattended turn is refused.
-- **Deny** is refused.
-
-These three rules apply to non-legacy scripts, and only when every other
-rule the start needs also allows it. `start_chat` or `copy_history` on Ask
-still asks.
-
-Every other parent still needs a fresh approval for each such start, even
-when `change_target` is Allow, because its mode does not bound what a child may
-do on another integration. Choose **Allow once** in a non-legacy interactive
-script. Garcon cannot approve these starts silently or save approval for the
-session, and unattended turns are refused. Both integrations must support
-their selected permission modes, and the child's mode must be no broader than
-the parent's. The built-in direct API integrations can compare Default to
-Default under the ordinary rules, and a legacy `<garcon-start-agent>` command
-cannot change the integration this way.
+Every other parent needs a fresh **Allow once** in a non-legacy interactive
+script for each such start, even when `change_target` is Allow. That approval
+cannot be saved, unattended turns are refused, both integrations must support
+their selected modes, and the child's mode must be no broader than the
+parent's. The built-in direct API integrations can compare Default to Default
+under the ordinary rules. A legacy `<garcon-start-agent>` command cannot
+change the integration this way.
 
 ### Turns
 

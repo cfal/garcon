@@ -5,9 +5,7 @@ use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::Number;
 
-use super::SCRIPT_MAX_DEPTH;
-
-const SCRIPT_MAX_VALUE_DECODE_BYTES: usize = 512 << 10;
+use super::{SCRIPT_MAX_DEPTH, SCRIPT_MAX_VALUE_BYTES};
 
 pub type ScriptObject = BTreeMap<String, ScriptValue>;
 
@@ -23,7 +21,7 @@ pub enum ScriptValue {
 
 impl<'de> Deserialize<'de> for ScriptValue {
     fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
-        let mut remaining = SCRIPT_MAX_VALUE_DECODE_BYTES;
+        let mut remaining = 8 * SCRIPT_MAX_VALUE_BYTES;
         ValueSeed {
             depth: 0,
             remaining: &mut remaining,
@@ -154,8 +152,6 @@ mod tests {
     #[test]
     fn value_decode_budget_is_512_kib_independent_of_step_limit() {
         let budget: usize = 512 << 10;
-        assert_eq!(SCRIPT_MAX_VALUE_DECODE_BYTES, budget);
-        assert!(budget < super::super::SCRIPT_MAX_STEP_BYTES);
         let exact = format!("\"{}\"", "x".repeat(budget - 8));
         assert!(garcon_js::json::from_str::<ScriptValue>(&exact).is_ok());
         let over = format!("\"{}\"", "x".repeat(budget - 7));

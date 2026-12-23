@@ -554,11 +554,9 @@ producer row batches, history reads, shares, exports and the read CLI
 path. Controller, worker, browser and CLI must agree on it, and a build
 without it cannot read a ledger that contains such a row.
 
-Protocol revision 131 raises the [script preamble](../garcon-script-preambles.md)
-file limit to 256 KiB, the selected preamble code limit to 512 KiB, and the
-bounded script step DTO limit to 1.5 MiB, and gives interactive script evaluation
-the same 64 MiB evaluator memory budget as workflows (emit-only stays at 16 MiB).
-The version 2 step envelope, typed proposals and replies are unchanged.
+Protocol revision 131 raises [script preamble](../garcon-script-preambles.md)
+limits (256 KiB file, 512 KiB selected), step DTOs (1.5 MiB), and interactive
+evaluator memory (64 MiB; emit-only stays 16 MiB), without changing step shapes.
 
 One lazily started worker thread per executor runs steps, with at most eight
 queued in addition to the running step. A step uses a fresh isolated process and prior

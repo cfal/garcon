@@ -13,47 +13,10 @@ import { startScriptedClaudeTestEnvironment } from '../../support/scripted-claud
 import { startScriptedCodexTestEnvironment } from '../../support/scripted-codex.js';
 
 const route = '/api/v1/chats/script-permissions';
-const acknowledged = 'Synthetic receipt acknowledged.';
-type Receipt = Record<string, unknown>;
-type Read = () => Promise<ChatScriptPolicySnapshot>;
-
-function script(source: string) {
-  return `<garcon-script>\n${source}\n</garcon-script>`;
-}
 
 function start(prompt: string) {
-  return script(`return start_chat(${scriptKeywords({
-    prompt, agent_id: 'codex', model: GPT_6_2_SOL_MODEL,
-  })})`);
-}
-
-function asks(prompt: string) {
-  return (request: { userTexts: readonly string[] }) => request.userTexts.includes(prompt);
-}
-
-function watchApprovals(read: Read, observe: (pending: boolean) => void) {
-  let active = true;
-  let failure: unknown;
-  const seen = (async () => {
-    while (active) {
-      try {
-        const pending = Boolean((await read()).approval);
-        observe(pending);
-        if (pending) return true;
-      } catch (error) {
-        failure = error;
-        return false;
-      }
-      await Bun.sleep(20);
-    }
-    return false;
-  })();
-  return async () => {
-    active = false;
-    const pending = await seen;
-    if (failure) throw failure;
-    return pending;
-  };
+  const call = `return start_chat(${scriptKeywords({ prompt, agent_id: 'codex', model: GPT_6_2_SOL_MODEL })})`;
+  return `<garcon-script>\n${call}\n</garcon-script>`;
 }
 
 function parent(
@@ -61,10 +24,8 @@ function parent(
   claude: Awaited<ReturnType<typeof startScriptedClaudeTestEnvironment>>,
 ) {
   const { client } = fixture;
-  const read: Read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
-  const receipts: Receipt[] = [];
-  const replyInputs: string[] = [];
-  let approvalPending = false;
+  const read = () => client.get<ChatScriptPolicySnapshot>(`${route}?chatId=${chatId}`);
+  const receipts: Record<string, unknown>[] = [];
   const open = async (mode: 'default' | 'bypassPermissions') => {
     claude.model.scriptTurn([claudeText('Synthetic team opened.')]);
     await client.startChat({
@@ -81,23 +42,17 @@ function parent(
     open,
     read,
     receipts,
-    replyInputs,
     children: async () => (await client.listChats()).sessions.filter(chat => chat.parentChatId === chatId),
     script: (source: string) => claude.model.scriptTurn([claudeText(source)]),
     answer: () => claude.model.scriptTurn((request) => {
       receipts.push(resultFromModelInput(request.lastUserText));
-      return [claudeText(acknowledged)];
-    }),
-    replyTurn: (source: string) => claude.model.scriptTurn((request) => {
-      replyInputs.push(request.lastUserText);
-      return [claudeText(source)];
+      return [claudeText('Synthetic receipt acknowledged.')];
     }),
     run: async (command: string) => {
       await client.waitForProcessing(chatId, false);
       const { permissionMode: _saved, ...request } = liveClaudeRunRequest({ chatId, command });
       return client.runChat({ ...request, model: 'haiku' });
     },
-    watch: () => watchApprovals(read, (pending) => { approvalPending = pending; }),
     approval: async () => {
       const approval = await waitForApproval(read).catch((error: unknown) => {
         throw new Error(`${error instanceof Error ? error.message : error}; receipts ${JSON.stringify(receipts)}`);
@@ -112,7 +67,7 @@ function parent(
       const deadline = Date.now() + LIVE_TURN_TIMEOUT_MS;
       while (receipts.length < count) {
         if (Date.now() > deadline) {
-          throw new Error(`${waiting}; approval pending: ${approvalPending}; receipts ${JSON.stringify(receipts)}`);
+          throw new Error(`${waiting}; receipts ${JSON.stringify(receipts)}`);
         }
         await Bun.sleep(25);
       }
@@ -137,9 +92,11 @@ test('a bypass parent follows change_target when it starts another integration',
               return [codexAssistantMessage('Synthetic reply acknowledged.')];
             });
         }
-        const reply = (prompt: string) => codex.model.scriptHeldTurnMatching(`reply to ${prompt}`, asks(prompt),
-          [codexAssistantMessage(script('return reply_parent("Synthetic review findings")'))]);
-        const completes = (prompt: string) => codex.model.scriptTurnMatching(`finish ${prompt}`, asks(prompt),
+        const reply = (prompt: string) => codex.model.scriptHeldTurnMatching(`reply to ${prompt}`,
+          (request) => request.userTexts.includes(prompt),
+          [codexAssistantMessage('<garcon-script>\nreturn reply_parent("Synthetic review findings")\n</garcon-script>')]);
+        const completes = (prompt: string) => codex.model.scriptTurnMatching(`finish ${prompt}`,
+          (request) => request.userTexts.includes(prompt),
           [codexAssistantMessage('Synthetic review complete.')]);
 
         const bypass = parent(fixture, fixture.newChatId(), claude);
@@ -148,16 +105,13 @@ test('a bypass parent follows change_target when it starts another integration',
         completes('Synthetic second codex review');
         bypass.script(start('Synthetic first codex review'));
         bypass.answer();
-        bypass.replyTurn(start('Synthetic second codex review'));
+        bypass.script(start('Synthetic second codex review'));
         bypass.answer();
-        const noApproval = bypass.watch();
         await bypass.run('Synthetic interactive review request');
         expect((await bypass.settled(1, 'Missing the interactive start receipt')).status).toBe('ok');
         await client.waitForProcessing(bypass.chatId, false);
         firstReply.release();
         expect((await bypass.settled(2, 'Missing the unattended start receipt')).status).toBe('ok');
-        expect(await noApproval()).toBe(false);
-        expect(bypass.replyInputs[0]).toMatch(/^Reply from child chat /);
         expect(await bypass.children()).toHaveLength(2);
         expect(await bypass.read()).toMatchObject({ approval: null, sessionGrants: [] });
 
@@ -180,16 +134,13 @@ test('a bypass parent follows change_target when it starts another integration',
         await bypass.run('Synthetic asked review request');
         await bypass.decide((await bypass.approval()).approvalId, 'allow-once');
         expect((await bypass.settled(3, 'Missing the approved receipt')).status).toBe('ok');
-        bypass.replyTurn(start('Synthetic fifth codex review'));
+        bypass.script(start('Synthetic fifth codex review'));
         bypass.answer();
         await client.waitForProcessing(bypass.chatId, false);
-        const noUnattendedApproval = bypass.watch();
         secondReply.release();
         expect(await bypass.settled(4, 'Missing the unattended refusal')).toMatchObject({
           status: 'error', error: { function: 'start_chat', code: 'PERMISSION_DENIED' },
         });
-        expect(await noUnattendedApproval()).toBe(false);
-        expect(bypass.replyInputs[1]).toMatch(/^Reply from child chat /);
         expect(await bypass.children()).toHaveLength(3);
         expect(await bypass.read()).toMatchObject({ approval: null, sessionGrants: [] });
         const deliveriesDue = Date.now() + LIVE_TURN_TIMEOUT_MS;

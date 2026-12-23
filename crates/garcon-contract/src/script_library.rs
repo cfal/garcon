@@ -12,9 +12,9 @@ mod declaration;
 mod tests;
 
 pub const MAX_LIBRARY_BYTES: usize = 256 << 10;
-pub const MAX_SELECTED_BYTES: usize = 512 << 10;
+pub const MAX_SELECTED_BYTES: usize = 2 * MAX_LIBRARY_BYTES;
 const MAX_GROUPS: usize = 16;
-const MAX_MATERIALIZED_BYTES: usize = 1 << 20;
+const MAX_MATERIALIZED_BYTES: usize = 4 * MAX_LIBRARY_BYTES;
 
 struct GroupBudget(usize);
 

@@ -331,11 +331,19 @@ preamble(name="Example", version="1", description="Roles", groups={
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": minimal})).await;
         assert_eq!(status, StatusCode::OK, "{body}");
         assert_eq!(body, json!({"name":"Example","groups":{"default":{"guidance":"Hello","signatures":[],"exports":[]}}}));
+        let head = "TEXT = '''";
+        let tail = "'''\npreamble(name='Sized', groups={'default': {'guidance': 'Hello'}})\n";
+        let pairs = "\"\n".repeat((MAX_LIBRARY_BYTES - head.len() - tail.len()) / 2);
+        let exact = format!("{head}{pairs}{tail}");
+        let exact = format!("{exact}{}", " ".repeat(MAX_LIBRARY_BYTES - exact.len()));
+        assert_eq!(exact.len(), MAX_LIBRARY_BYTES);
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": exact})).await;
+        assert_eq!(status, StatusCode::OK, "{body}");
+        assert_eq!(body["name"], "Sized");
         for payload in [
             json!({"script": "import os"}),
             json!({"script": minimal, "extra": true}),
             json!({"script": 42}),
-            json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)}),
             json!({}),
         ] {
             let (status, body) = request(&service, Method::POST, PREVIEW, payload).await;
@@ -343,6 +351,9 @@ preamble(name="Example", version="1", description="Roles", groups={
             assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
             assert_eq!(body["success"], false);
         }
+        let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script": "x".repeat(MAX_LIBRARY_BYTES+1)})).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
+        assert_eq!(body["error"], "Preamble exceeds 256 KiB");
         let (status, body) = request(&service, Method::POST, PREVIEW, json!({"script":"x".repeat(PREVIEW_BODY_MAX_BYTES)})).await;
         assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE, "{body}");
         assert_eq!(body["errorCode"], PreambleErrorCode::VALIDATION_FAILED.as_str());
@@ -351,85 +362,4 @@ preamble(name="Example", version="1", description="Roles", groups={
         service.short_names.drain().await;
         service.store.drain().await;
     }).await;
-}
-
-#[tokio::test]
-async fn preview_and_create_accept_a_script_at_the_limit_with_json_escaping() {
-    LocalSet::new()
-        .run_until(async {
-            let root = tempfile::tempdir().unwrap();
-            let invalidations = Rc::new(RefCell::new(Vec::new()));
-            let service = service(root.path(), invalidations.clone()).await;
-
-            let head = "TEXT = '''";
-            let tail = "'''\npreamble(name='Sized', groups={'default': {'guidance': 'Hello'}})\n";
-            let pair = "\"\n";
-            let mut script = String::from(head);
-            while script.len() + pair.len() <= 245_000 {
-                script.push_str(pair);
-            }
-            script.push_str(tail);
-            assert!(script.len() < MAX_LIBRARY_BYTES);
-            script.push_str(&" ".repeat(MAX_LIBRARY_BYTES - script.len()));
-            assert_eq!(script.len(), MAX_LIBRARY_BYTES);
-
-            let preview_payload = json!({"script": script});
-            let preview_wire = serde_json::to_vec(&preview_payload).unwrap();
-            assert!(
-                preview_wire.len() > MAX_LIBRARY_BYTES + 200_000
-                    && preview_wire.len() < PREVIEW_BODY_MAX_BYTES,
-                "{}",
-                preview_wire.len()
-            );
-            let (status, body) = request(&service, Method::POST, PREVIEW, preview_payload).await;
-            assert_eq!(status, StatusCode::OK, "{body}");
-            assert_eq!(body["name"], "Sized");
-
-            let create_payload = json!({
-                "expectedRevision": 0,
-                "preamble": {
-                    "enabled": true,
-                    "title": "Sized",
-                    "content": "",
-                    "script": script,
-                    "scope": {"type": "global"},
-                },
-            });
-            let (status, body) = request(&service, Method::POST, PATH, create_payload).await;
-            assert_eq!(status, StatusCode::CREATED, "{body}");
-            assert_eq!(body["snapshot"]["preambles"][0]["script"], json!(script));
-
-            let over = format!("{script} ");
-            assert_eq!(over.len(), MAX_LIBRARY_BYTES + 1);
-            let (status, body) =
-                request(&service, Method::POST, PREVIEW, json!({"script": over})).await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-            assert_eq!(body["error"], "Preamble exceeds 256 KiB");
-            let (status, body) = request(
-                &service,
-                Method::POST,
-                PATH,
-                json!({
-                    "expectedRevision": 1,
-                    "preamble": {
-                        "enabled": true,
-                        "title": "Over",
-                        "content": "",
-                        "script": over,
-                        "scope": {"type": "global"},
-                    },
-                }),
-            )
-            .await;
-            assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
-            assert_eq!(body["error"], "Preamble is invalid");
-            assert_eq!(
-                body["errorCode"],
-                PreambleErrorCode::VALIDATION_FAILED.as_str()
-            );
-
-            service.short_names.drain().await;
-            service.store.drain().await;
-        })
-        .await;
 }

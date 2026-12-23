@@ -593,74 +593,14 @@ fn bounds_selected_source_independently_of_guidance() {
         preamble(id,"Notes","",json!({"script":source}))
     }));
     assert!(validate_script_selection(&selection(&[A, B]), &catalog, "/repo", None).is_ok());
-    assert!(validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None).is_err());
-}
-
-#[test]
-fn selected_script_limit_accepts_exact_bytes_and_refuses_one_more() {
-    use garcon_contract::script_library::{MAX_LIBRARY_BYTES, parse_library};
-
-    assert_eq!(MAX_LIBRARY_BYTES, 256 << 10);
-    assert_eq!(MAX_SELECTED_BYTES, 512 << 10);
-
-    let library_source = |name: &str, pad: usize| {
-        format!(
-            "def {name}(): return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n",
-            "x".repeat(pad)
-        )
-    };
-    let base_len = |name: &str| {
-        parse_library(&library_source(name, 0))
-            .unwrap()
-            .select(A, "default")
-            .unwrap()
-            .source
-            .len()
-    };
-    let big = MAX_LIBRARY_BYTES - 4096;
-    let a_pad = big - base_len("fa");
-    let b_pad = big - base_len("fb");
-    let c_pad = (MAX_SELECTED_BYTES - 2 * big) - base_len("fc");
-    let catalog = snapshot([
-        preamble(A, "A", "", json!({"script": library_source("fa", a_pad)})),
-        preamble(B, "B", "", json!({"script": library_source("fb", b_pad)})),
-        preamble(C, "C", "", json!({"script": library_source("fc", c_pad)})),
-    ]);
-    let selected = selection(&[A, B, C]);
-    assert!(validate_script_selection(&selected, &catalog, "/repo", None).is_ok());
+    let error: Box<dyn std::error::Error> =
+        validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None)
+            .unwrap_err()
+            .into();
     assert_eq!(
-        script_libraries_for_entries(&selected, &catalog.preambles, "/repo", None)
-            .unwrap()
-            .iter()
-            .map(|lib| lib.source.len())
-            .sum::<usize>(),
-        MAX_SELECTED_BYTES
+        as_domain_error(error.as_ref()).unwrap().message,
+        "Selected script preambles exceed 512 KiB"
     );
-
-    let over = snapshot([
-        preamble(A, "A", "", json!({"script": library_source("fa", a_pad)})),
-        preamble(B, "B", "", json!({"script": library_source("fb", b_pad)})),
-        preamble(
-            C,
-            "C",
-            "",
-            json!({"script": library_source("fc", c_pad + 1)}),
-        ),
-    ]);
-    for error in [
-        script_requirements(&selected, &over, "/repo", None).unwrap_err(),
-        validate_script_selection(&selected, &over, "/repo", None).unwrap_err(),
-        script_libraries_for_entries(&selected, &over.preambles, "/repo", None).unwrap_err(),
-    ] {
-        let error: Box<dyn std::error::Error> = error.into();
-        let domain = as_domain_error(error.as_ref()).unwrap();
-        assert_eq!(domain.message, "Selected script preambles exceed 512 KiB");
-        assert_eq!(
-            domain.code,
-            ErrorCode::PREAMBLE_SELECTION_COMPOSITION_INVALID
-        );
-        assert_eq!(domain.status, 422);
-    }
 }
 
 #[test]

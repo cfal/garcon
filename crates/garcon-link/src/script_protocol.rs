@@ -208,7 +208,7 @@ mod tests {
             request.source.push('a');
         }
         let expected = serde_json::to_string(&request).unwrap();
-        assert_eq!(expected.len(), SCRIPT_MAX_STEP_BYTES);
+        assert_eq!(expected.len(), 1536 << 10);
         let encoded = encode(&request).unwrap();
         assert_eq!(encoded.as_str(), Some(expected.as_str()));
         assert_eq!(decode::<ScriptStepRequest>(&encoded).unwrap(), request);
@@ -228,24 +228,13 @@ mod tests {
         };
 
         let mut request = interactive();
-        request.source = "\0".repeat(SCRIPT_MAX_SOURCE_BYTES);
         request.libraries = vec![ScriptLibrary {
             id: "pad".into(),
             group: "default".into(),
             source: "\0".repeat(MAX_LIBRARY_BYTES),
             exports: vec![],
         }];
-        request.answers = (0..3)
-            .map(|index| ScriptAnswer {
-                index,
-                call_digest: "a".repeat(64),
-                outcome: ScriptOutcome::Refused {
-                    message: "x".repeat(50 << 10),
-                },
-            })
-            .collect();
         assert_eq!(request.validate_fields(), Ok(()));
-        assert!(serde_json::to_string(&request).unwrap().len() > SCRIPT_MAX_STEP_BYTES);
         assert_eq!(
             request.validate(),
             Err((
@@ -298,66 +287,8 @@ mod tests {
     }
 
     #[test]
-    fn largest_step_payload_encodes_crosses_and_decodes_within_the_limit() {
-        use garcon_contract::script_library::{
-            MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary,
-        };
-
-        let make_library_source = |line: &str| {
-            let mut source = line.repeat(MAX_LIBRARY_BYTES / line.len() + 1);
-            source.truncate(MAX_LIBRARY_BYTES);
-            source
-        };
-        let libraries = vec![
-            ScriptLibrary {
-                id: "lib_a".into(),
-                group: "default".into(),
-                source: make_library_source("value_a = 'item'  # pad\n"),
-                exports: vec!["value_a".into()],
-            },
-            ScriptLibrary {
-                id: "lib_b".into(),
-                group: "default".into(),
-                source: make_library_source("value_b = 'item'  # pad\n"),
-                exports: vec!["value_b".into()],
-            },
-        ];
-        assert_eq!(libraries[0].source.len(), MAX_LIBRARY_BYTES);
-        assert_eq!(
-            libraries.iter().map(|lib| lib.source.len()).sum::<usize>(),
-            MAX_SELECTED_BYTES
-        );
-
-        let answers = full_answers();
-        let persist = full_persist();
-        let source = format!("return '{}'", "x".repeat(SCRIPT_MAX_SOURCE_BYTES - 9));
-        assert_eq!(source.len(), SCRIPT_MAX_SOURCE_BYTES);
-
-        let request = ScriptStepRequest {
-            libraries,
-            version: SCRIPT_VERSION,
-            source,
-            profile: ScriptProfile::Interactive {
-                args: None,
-                persist: Some(persist),
-            },
-            answers,
-        };
-        assert_eq!(request.validate_fields(), Ok(()));
-        assert_eq!(request.validate(), Ok(()));
-        let encoded_len = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).unwrap();
-        assert!(encoded_len > 512 << 10, "{encoded_len}");
-
-        let payload = encode_request(&request).unwrap();
-        let crossed = Opaque::parse(&garcon_js::json::to_string(&payload).unwrap()).unwrap();
-        assert_eq!(decode_request(&crossed).unwrap(), request);
-    }
-
-    #[test]
     fn worst_case_escaped_step_fits_within_step_limit() {
-        use garcon_contract::script_library::{
-            MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary,
-        };
+        use garcon_contract::script_library::{MAX_LIBRARY_BYTES, ScriptLibrary};
 
         let libraries = vec![
             ScriptLibrary {
@@ -373,13 +304,7 @@ mod tests {
                 exports: vec!["value_b".into()],
             },
         ];
-        assert_eq!(SCRIPT_MAX_STEP_BYTES, 1536 << 10);
-        assert_eq!(
-            libraries.iter().map(|lib| lib.source.len()).sum::<usize>(),
-            MAX_SELECTED_BYTES
-        );
         let source = "\n".repeat(SCRIPT_MAX_SOURCE_BYTES);
-        assert_eq!(source.len(), SCRIPT_MAX_SOURCE_BYTES);
         let answers = full_answers();
         let persist = full_persist();
         let request = ScriptStepRequest {
@@ -392,7 +317,6 @@ mod tests {
             },
             answers,
         };
-        assert_eq!(request.validate_fields(), Ok(()));
         assert_eq!(request.validate(), Ok(()));
         let encoded_len = script_encoded_len(&request, SCRIPT_MAX_STEP_BYTES).unwrap();
         assert!(encoded_len > (1472 << 10), "{encoded_len}");

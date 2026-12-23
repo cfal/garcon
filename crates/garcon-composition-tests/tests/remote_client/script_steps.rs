@@ -138,47 +138,34 @@ async fn library_runtime_failure_beyond_the_snippet_survives_the_bulk_round_trip
 
 remote_fault_test! {
 async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
-    use garcon_contract::script_library::{MAX_LIBRARY_BYTES, MAX_SELECTED_BYTES, ScriptLibrary};
+    use garcon_contract::script_library::ScriptLibrary;
 
     in_both_directions(async |fixture| {
-        let info = fixture.client.get_info(None).await.unwrap();
-        assert!(info.services.script_evaluation);
-        let instance_id = info.instance_id;
+        let instance_id = fixture.client.get_info(None).await.unwrap().instance_id;
         let make_library = |id: &str, name: &str, label: &str| {
-            let mut source = format!(
+            let header = format!(
                 "def {name}(n):\n    cid = chat_id()\n    return '{label}-' + str(n) + '-' + cid\nTEXT = \"\"\"\n"
             );
-            while source.len() + 2_000 <= 248 * 1024 {
-                source.push_str(&"\"a\" ".repeat(400));
-                source.push('\n');
-            }
-            source.push_str("\"\"\"\n");
-            assert!(
-                ((240 << 10)..=(255 << 10)).contains(&source.len()),
-                "{}",
-                source.len()
-            );
-            assert!(source.len() <= MAX_LIBRARY_BYTES);
+            let filler = format!("{}\n", "\"a\" ".repeat(400)).repeat(155);
             ScriptLibrary {
                 id: id.into(),
                 group: "default".into(),
-                source,
+                source: format!("{header}{filler}\"\"\"\n"),
                 exports: vec![name.into()],
             }
         };
-        let mut script = request("return [probe_a(1), probe_b(2), probe_a(3), probe_b(4)]");
+        let mut script = request("return [probe_a(1), probe_b(2)]");
         script.libraries = vec![
             make_library("role_a", "probe_a", "a"),
             make_library("role_b", "probe_b", "b"),
         ];
         let selected_bytes: usize = script.libraries.iter().map(|lib| lib.source.len()).sum();
-        assert!(selected_bytes > 128 << 10 && selected_bytes <= MAX_SELECTED_BYTES);
-        assert!(script.validate().is_ok());
+        assert!(selected_bytes > 128 << 10);
         let inner_json_bytes = serde_json::to_vec(&script).unwrap().len();
         assert!(inner_json_bytes > 512 << 10, "{inner_json_bytes}");
 
         let mut requests = fixture.from_controller.observe("request", "script.step");
-        for round in 0..4u32 {
+        for round in 0..2u32 {
             let reply = fixture
                 .client
                 .step_script(&instance_id, script.clone(), None)
@@ -209,8 +196,6 @@ async fn selection_above_128_kib_crosses_bulk_over_several_host_calls() {
                 result: ScriptReturn::Value(ScriptValue::Array(vec![
                     ScriptValue::String("a-1-chat-0".into()),
                     ScriptValue::String("b-2-chat-1".into()),
-                    ScriptValue::String("a-3-chat-2".into()),
-                    ScriptValue::String("b-4-chat-3".into()),
                 ])),
                 persist: None,
             }

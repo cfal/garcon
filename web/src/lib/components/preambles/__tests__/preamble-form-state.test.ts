@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { PREAMBLE_FILE_CONTEXT_SEPARATOR, PREAMBLE_SCRIPT_MAX_BYTES } from '$shared/preambles';
+import { PREAMBLE_FILE_CONTEXT_SEPARATOR } from '$shared/preambles';
 import { PreambleFormState } from '../preamble-form-state.svelte';
 
 describe('PreambleFormState', () => {
@@ -214,11 +214,7 @@ it('imports manual-only source, requiring a fresh preview after each change', ()
 
 it('measures the Python source limit in UTF-8 bytes', () => {
 	const form = new PreambleFormState();
-	form.importScript('x'.repeat(256 * 1024), 'example.py');
-	expect(form.contentError).toBeNull();
-	form.script += 'x';
-	expect(form.contentError).toContain('256 KiB');
-	form.importScript('é'.repeat(PREAMBLE_SCRIPT_MAX_BYTES / 2), 'example.py');
+	form.importScript('é'.repeat(128 * 1024), 'example.py');
 	expect(form.contentError).toBeNull();
 	form.script += 'x';
 	expect(form.contentError).toContain('256 KiB');

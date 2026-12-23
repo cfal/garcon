@@ -3,8 +3,9 @@ use std::rc::Rc;
 use garcon_chats::{registry_contracts::ChatRegistryEntry, store::NewChatRegistryEntry};
 use garcon_contract::{
     agent_settings::create_empty_agent_settings,
+    agents::DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID as CHAT_COMPLETIONS,
     chat_id::ChatId,
-    chat_modes::{PermissionMode, ThinkingMode},
+    chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, ThinkingMode},
     executors::AgentExecutionTarget,
     preambles::ChatPreambleSelection,
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
@@ -12,7 +13,9 @@ use garcon_contract::{
 use garcon_execution::agent_start_selection_service::{
     DelegatedAuthority, delegated_script_provider_mode_allowed,
 };
-use garcon_interface::{integration::AgentIntegration, resources::ExecutorResult};
+use garcon_interface::{
+    integration::AgentIntegration, resources::ExecutorResult, services::AgentLiteralExecution,
+};
 use garcon_js::OptionalNullable;
 use garcon_remote_client::directory::{AgentDirectory, ExecutionIntegrationDirectory};
 
@@ -27,8 +30,17 @@ impl Directory {
     fn integration(id: &str) -> Rc<AgentIntegration> {
         let mut integration = Rc::into_inner(fixture_integration(None, None)).unwrap();
         integration.descriptor.id = id.into();
-        integration.descriptor.supported_permission_modes =
-            vec![PermissionMode::Default, PermissionMode::BypassPermissions];
+        integration.descriptor.supported_permission_modes = PERMISSION_MODE_VALUES.to_vec();
+        if id == "literal" {
+            integration.literal_execution = Some(AgentLiteralExecution {
+                selection_label: "Synthetic".into(),
+                input_format_by_model: serde_json::json!({}).into(),
+                command_models: vec![],
+            });
+        }
+        if id == "default_only" {
+            integration.descriptor.supported_permission_modes = vec![PermissionMode::Default];
+        }
         Rc::new(integration)
     }
 }
@@ -55,10 +67,10 @@ impl ExecutionIntegrationDirectory for Directory {
     }
 }
 
-fn parent(executor: Option<&str>, mode: PermissionMode) -> ChatRegistryEntry {
+fn parent(agent_id: &str, executor: Option<&str>, mode: PermissionMode) -> ChatRegistryEntry {
     let mut entry = NewChatRegistryEntry::new(
         ChatId::parse_str(PARENT).unwrap(),
-        "parent".into(),
+        agent_id.into(),
         "native".into(),
         "/synthetic/project".into(),
         ChatPreambleSelection {
@@ -74,7 +86,7 @@ fn parent(executor: Option<&str>, mode: PermissionMode) -> ChatRegistryEntry {
     entry
 }
 
-fn child(mode: PermissionMode) -> ResolvedStartSelection {
+fn target(agent_id: &str, mode: PermissionMode) -> ResolvedStartSelection {
     ResolvedStartSelection {
         model_selection: ResolvedModelSelection {
             model: "native".into(),
@@ -84,38 +96,128 @@ fn child(mode: PermissionMode) -> ResolvedStartSelection {
         },
         permission_mode: mode,
         thinking_mode: ThinkingMode::None,
-        agent_settings: create_empty_agent_settings("child"),
+        agent_settings: create_empty_agent_settings(agent_id),
     }
 }
 
 #[test]
-fn an_unrestricted_parent_is_rechecked_against_the_live_entry_and_its_own_executor() {
-    let directory = AgentDirectory::new(Rc::new(Directory(vec![
-        Directory::integration("parent"),
-        Directory::integration("child"),
-    ])));
-    let allowed = |parent: &ChatRegistryEntry, executor: &str| {
+fn unrestricted_parent_rechecks_executor_routes_modes_and_integration_capabilities() {
+    use PermissionMode::{BypassPermissions, Default};
+    let directory = AgentDirectory::new(Rc::new(Directory(
+        [
+            "parent",
+            "child",
+            CHAT_COMPLETIONS,
+            "literal",
+            "default_only",
+        ]
+        .map(Directory::integration)
+        .to_vec(),
+    )));
+    let allowed = |source: &ChatRegistryEntry,
+                   agent_id: &str,
+                   executor: &str,
+                   selection: &ResolvedStartSelection| {
         delegated_script_provider_mode_allowed(
             &directory,
-            parent,
-            "child",
+            source,
+            agent_id,
             executor,
-            &child(PermissionMode::BypassPermissions),
+            selection,
             DelegatedAuthority::UnrestrictedParent,
         )
     };
-    let local = parent(None, PermissionMode::BypassPermissions);
-    let remote = parent(Some(REMOTE), PermissionMode::BypassPermissions);
-    assert!(allowed(&local, "local"));
-    assert!(allowed(&remote, REMOTE));
-    assert!(!allowed(&local, REMOTE));
-    assert!(!allowed(&remote, "local"));
-    for mode in [
-        PermissionMode::Plan,
-        PermissionMode::Default,
-        PermissionMode::AcceptEdits,
-        PermissionMode::ManualBypass,
-    ] {
-        assert!(!allowed(&parent(None, mode), "local"));
+    let local = parent("parent", None, BypassPermissions);
+    let remote = parent("parent", Some(REMOTE), BypassPermissions);
+    assert!(allowed(
+        &local,
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    assert!(allowed(
+        &remote,
+        "child",
+        REMOTE,
+        &target("child", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &local,
+        "child",
+        REMOTE,
+        &target("child", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &remote,
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    for &from in PERMISSION_MODE_VALUES {
+        for &to in PERMISSION_MODE_VALUES {
+            assert_eq!(
+                allowed(
+                    &parent("parent", None, from),
+                    "child",
+                    "local",
+                    &target("child", to)
+                ),
+                from == BypassPermissions,
+                "{from:?} -> {to:?}"
+            );
+        }
     }
+    assert!(!allowed(
+        &local,
+        "parent",
+        "local",
+        &target("parent", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &parent(CHAT_COMPLETIONS, None, BypassPermissions),
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &parent("literal", None, BypassPermissions),
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &local,
+        "literal",
+        "local",
+        &target("literal", BypassPermissions)
+    ));
+    assert!(!allowed(
+        &local,
+        "default_only",
+        "local",
+        &target("default_only", BypassPermissions)
+    ));
+    assert!(allowed(
+        &local,
+        "default_only",
+        "local",
+        &target("default_only", Default)
+    ));
+    assert!(!allowed(
+        &parent("default_only", None, BypassPermissions),
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    let mut empty_parent_model = local.clone();
+    empty_parent_model.model = String::new();
+    assert!(!allowed(
+        &empty_parent_model,
+        "child",
+        "local",
+        &target("child", BypassPermissions)
+    ));
+    let mut empty_child_model = target("child", BypassPermissions);
+    empty_child_model.model_selection.model = String::new();
+    assert!(!allowed(&local, "child", "local", &empty_child_model));
 }

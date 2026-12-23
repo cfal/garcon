@@ -333,7 +333,11 @@ impl Operations {
                 preamble_revision,
             ))
             .map_err(|_| refuse())?,
-            session_scope_digest: if authority.permits_session_grant() {
+            session_scope_digest: if exact_target_approval
+                || authority == DelegatedAuthority::UnrestrictedParent
+            {
+                None
+            } else {
                 Some(
                     digest(&(
                         "start_chat",
@@ -348,8 +352,6 @@ impl Operations {
                     ))
                     .map_err(|_| refuse())?,
                 )
-            } else {
-                None
             },
             presentation: ScriptApprovalPresentation {
                 summary: "Start a delegated child".into(),
