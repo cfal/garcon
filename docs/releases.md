@@ -72,6 +72,10 @@ musl executor from that run. It compiles
 only the IPC and evaluator test probes. The separate Rust Parity workflow keeps its workspace
 tests and release-profile builds.
 
+GitHub cancels a macOS job that waits about 15 minutes without getting a runner.
+**Rerun Unassigned Jobs** reruns such jobs, up to 10 attempts per run, while the
+commit is still current. It leaves runs with any other failure alone.
+
 The draft contains 15 assets. Both Linux x86-64 downloads are built for
 `glibc` and `musl`. Prefer glibc on glibc hosts. Use musl on Alpine. Both
 variants link statically. Both the full bundle and the standalone executor
