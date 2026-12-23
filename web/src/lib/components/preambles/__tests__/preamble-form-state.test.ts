@@ -195,19 +195,18 @@ describe('PreambleFormState', () => {
 	});
 });
 
-it('imports manual-only source, requiring a fresh preview after each change', () => {
+it('imports manual-only source and builds definitions without a preview', () => {
 	const form = new PreambleFormState();
 	form.content = 'Hidden Markdown';
 	form.snippetShortName = 'example';
 	form.importScript('source\n', 'example.py');
-	expect(form.buildDefinition()).toBeNull();
-	form.previewedSource = form.script;
+	expect(form.canSave).toBe(true);
 	expect(form.buildDefinition()).toEqual({
 		enabled: false, title: 'example', content: '', script: 'source\n',
 		scope: { type: 'global' }, agentIds: [], tagFilter: { mode: 'any', tags: [] },
 	});
 	form.script = 'updated';
-	expect(form.buildDefinition()).toBeNull();
+	expect(form.buildDefinition()).toMatchObject({ script: 'updated' });
 	form.reset(null);
 	expect(form.script).toBeUndefined();
 });
