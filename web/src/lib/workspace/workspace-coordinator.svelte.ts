@@ -65,6 +65,7 @@ import {
 	type OwningRunPlacement,
 	WorkspaceRunPlacementService,
 } from './workspace-run-placement.js';
+import { dispatchSidebarDrop, type SidebarDropRequest } from './workspace-sidebar-drop.js';
 import {
 	clampWorkspacePartitionRatio,
 	mapWorkspaceSplitAdmissions,
@@ -192,6 +193,7 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 				this.#presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
 			prepareChatSurfaceTransfer: (transfer) =>
 				this.#tabMovement.prepareChatSurfaceTransfer(transfer),
+			resolveSplitAdmission: deps.resolveSplitAdmission,
 			returnStackForTransient: (surfaceId) => this.#presentation.returnStackForTransient(surfaceId),
 			present: (surfaceId) => this.#presentation.presentSurface(surfaceId),
 		});
@@ -483,15 +485,15 @@ export class WorkspaceCoordinator implements FilePlacementPort {
 		return this.#chatPlacement.tileChats(chatIds, this.#deps.getHostSize);
 	}
 
+	dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
+		return dispatchSidebarDrop(request, this.#chatPlacement, this.#runPlacement);
+	}
+
 	async showChatInWindow(chatId: string, windowId: WorkspaceWindowId): Promise<ChatViewSurfaceId> {
 		return this.#chatPlacement.showInWindow(chatId, windowId);
 	}
 
 	readonly openDelegate = (request: DelegatePlacement) => this.#chatPlacement.openDelegate(request);
-
-	swapChatIntoWindow(chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) {
-		return this.#chatPlacement.swapIntoWindow(chatId, windowId, expectedChatId);
-	}
 
 	async openChatInNewWindow(
 		chatId: string,
