@@ -13,7 +13,6 @@ const copyToClipboard = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 vi.mock('$lib/utils/clipboard', () => ({ copyToClipboard }));
 
 const TS = '2026-01-01T00:00:00.000Z';
-const SUMMARIZED_NOTE = 'Summarized by the provider, wording may differ';
 
 describe('ConversationMessage assistant-progress', () => {
 	afterEach(() => {
@@ -21,7 +20,7 @@ describe('ConversationMessage assistant-progress', () => {
 		copyToClipboard.mockClear();
 	});
 
-	it('is visible with Show thinking off and renders Markdown through the assistant path with the plain visible hint', () => {
+	it('is visible with Show thinking off and renders Markdown through the assistant path', () => {
 		const localSettings = createLocalSettingsStore();
 		localSettings.showThinking = false;
 		const content =
@@ -65,28 +64,11 @@ describe('ConversationMessage assistant-progress', () => {
 		expect(link?.textContent).toBe('Docs');
 		expect(link?.getAttribute('href')).toBe('https://example.com/docs');
 
-		expect(screen.getByText(SUMMARIZED_NOTE)).toBeTruthy();
-		const hint = row?.querySelector<HTMLElement>('[data-slot="assistant-progress-hint"]');
-		expect(hint).toBeDefined();
-		expect(hint?.tagName).toBe('P');
-		expect(hint?.textContent?.trim()).toBe(SUMMARIZED_NOTE);
-		expect(hint?.querySelector('svg')).toBeNull();
-		expect(hint?.querySelector('button')).toBeNull();
-		expect(hint?.hasAttribute('title')).toBe(false);
-		expect(hint?.querySelector('[title]')).toBeNull();
-		expect(hint?.querySelector('.sr-only')).toBeNull();
-		expect(hint?.querySelector('[role="tooltip"]')).toBeNull();
-		expect(row?.querySelectorAll('[title]')).toHaveLength(0);
-		expect(row?.textContent?.match(/Summarized/g)).toHaveLength(1);
-
-		expect(hint?.className).not.toMatch(/\bborder\b|\bbg-|\bshadow\b|\brounded\b/);
 		expect(row?.querySelector('article')).toBeNull();
 		expect(row?.querySelector('[data-slot="chat-event-card"]')).toBeNull();
 		expect(row?.querySelector('[aria-expanded]')).toBeNull();
 		expect(row?.className).not.toMatch(/\bborder\b|\bshadow\b|\brounded/);
 		expect(screen.queryByRole('button', { name: 'Thinking' })).toBeNull();
-		fireEvent.click(hint!);
-		expect(row?.querySelector('strong')?.textContent).toBe('setup');
 	});
 
 	it('stays distinct from Thinking and Assistant and never hides when Show thinking toggles', async () => {
@@ -103,13 +85,11 @@ describe('ConversationMessage assistant-progress', () => {
 
 		await rerender({ message: progress, showThinking: false });
 		expect(container.querySelector('[data-chat-message-type="assistant-progress"]')).not.toBeNull();
-		expect(screen.getByText(SUMMARIZED_NOTE)).toBeTruthy();
 
 		await rerender({ message: thinking, showThinking: true });
 		const thinkingButton = screen.getByRole('button', { name: 'Thinking' });
 		expect(thinkingButton.getAttribute('aria-expanded')).toBe('true');
 		expect(container.querySelector('[data-slot="chat-event-card"]')).not.toBeNull();
-		expect(screen.queryByText(SUMMARIZED_NOTE)).toBeNull();
 
 		await rerender({ message: progress, showThinking: true });
 		expect(container.querySelector('[data-chat-message-type="assistant-progress"]')).not.toBeNull();
@@ -118,8 +98,6 @@ describe('ConversationMessage assistant-progress', () => {
 		await rerender({ message: assistant, showThinking: true });
 		expect(container.querySelector('[data-chat-message-type="assistant-message"]')).not.toBeNull();
 		expect(container.querySelector('strong')?.textContent).toBe('Same formatted words');
-		expect(screen.queryByText(SUMMARIZED_NOTE)).toBeNull();
-		expect(container.querySelector('[data-slot="assistant-progress-hint"]')).toBeNull();
 	});
 
 	it('offers message actions including copy, context menu and fork at message, without question, script or command controls', async () => {

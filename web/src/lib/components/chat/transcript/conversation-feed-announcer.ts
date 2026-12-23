@@ -334,11 +334,7 @@ export class ConversationFeedAnnouncerState {
 					const prior = priorContent.get(row.id) ?? '';
 					const suffix = prior && next.startsWith(prior) ? next.slice(prior.length) : next;
 					if (!suffix) return [];
-					const chunks: ConversationFeedAnnouncementChunk[] = [{ kind: 'stream', rowId: row.id, source: suffix }];
-					if (row.message instanceof AssistantProgressMessage && !prior) {
-						chunks.unshift({ kind: 'discrete', text: m.chat_message_progress_summarized() });
-					}
-					return chunks;
+					return [{ kind: 'stream', rowId: row.id, source: suffix }];
 				}
 				const content = announcementForAppendedRow(
 					row,
