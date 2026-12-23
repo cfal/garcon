@@ -997,11 +997,14 @@ describe('ChatToolEventRenderer Garcon Script', () => {
 		['Exec', new ExecToolUseMessage('', 'exec-copy', 'return 1', 'javascript')],
 	])('copies the %s source and announces success', async (_name, toolMessage) => {
 		const writeText = vi.spyOn(navigator.clipboard, 'writeText').mockResolvedValue(undefined);
-		render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
-		await fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
-		expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
-		expect(writeText).toHaveBeenCalledExactlyOnceWith('return 1');
-		writeText.mockRestore();
+		try {
+			render(ChatToolEventRenderer, { toolMessage, mode: 'input' });
+			await fireEvent.click(screen.getByRole('button', { name: 'Copy to clipboard' }));
+			expect(await screen.findByRole('button', { name: 'Copied' })).toBeTruthy();
+			expect(writeText).toHaveBeenCalledExactlyOnceWith('return 1');
+		} finally {
+			writeText.mockRestore();
+		}
 	});
 
 	it('separates the outcome from the source and omits the separator without one', () => {
