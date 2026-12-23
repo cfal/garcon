@@ -1,4 +1,3 @@
-import { getChunks, getOriginalDoc } from '@codemirror/merge';
 import { EditorView } from '@codemirror/view';
 import * as client from '$lib/api/client.js';
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/svelte';
@@ -603,10 +602,13 @@ describe('Python preamble editor', () => {
 		expect(screen.queryByLabelText('Snippet short name (optional)')).toBeNull();
 		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
 		const inspect = screen.getByRole('button', { name: 'Preview groups' });
+		const hint = 'Preview the groups before saving.';
 		expect(save.disabled).toBe(true);
+		expect(await screen.findByText(hint)).toBeTruthy();
 		await fireEvent.click(inspect);
 		expect(await screen.findByText('Invalid declaration')).toBeTruthy();
 		expect(save.disabled).toBe(true);
+		expect(screen.getByText(hint)).toBeTruthy();
 		await fireEvent.click(inspect);
 		expect(post).toHaveBeenLastCalledWith('/api/v1/preambles/preview', { script: source }, {
 			signal: expect.any(AbortSignal),
@@ -616,6 +618,7 @@ describe('Python preamble editor', () => {
 		expect(screen.getByText('Assist', { selector: 'pre' })).toBeTruthy();
 		expect(screen.getByText('report(body)', { selector: 'pre' })).toBeTruthy();
 		expect(save.disabled).toBe(false);
+		expect(screen.queryByText(hint)).toBeNull();
 
 		const url = vi.spyOn(URL, 'createObjectURL').mockReturnValue('blob:shared');
 		let filename = '';
@@ -637,24 +640,53 @@ describe('Python preamble editor', () => {
 		});
 	});
 
-	it('diffs a replacement against installed source and keeps its local inclusion and scope', async () => {
-		const original = 'preamble(name="Example", groups={"default": {"guidance": "Hello"}})';
+	it('replaces installed script text in a plain editor and saves after previewing', async () => {
+		const original = [
+			'def old_report(body): return body',
+			'preamble(name="Example", groups={',
+			'    "default": {"guidance": "Old guidance"},',
+			'})',
+			'',
+		].join('\n');
 		const installed = { ...projectPreamble('example', 'Example', ''), script: original };
 		const update = vi.fn().mockResolvedValue({
 			success: true, snapshot: { revision: 2, preambles: [{ ...installed, script: source }] },
 		});
-		vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
+		const post = vi.spyOn(client, 'apiPost').mockResolvedValue(preview);
 		render(PreamblesSectionTestHost, {
 			snapshot: { revision: 1, preambles: [installed] }, deps: { update },
 		});
 		await fireEvent.click(screen.getByRole('button', { name: 'Edit Example' }));
-		const editor = await importSource();
-		expect(getOriginalDoc(editor.state).toString()).toBe(original);
-		expect(getChunks(editor.state)?.chunks.length).toBeGreaterThan(0);
+		const editor = await waitFor(() => {
+			const element = document.querySelector<HTMLElement>('.cm-content');
+			const view = element && EditorView.findFromDOM(element);
+			if (!view || view.state.doc.toString() !== original) {
+				throw new Error('Waiting for installed script');
+			}
+			return view;
+		}, { timeout: 5000 });
 		const save = screen.getByRole('button', { name: 'Save Preamble' }) as HTMLButtonElement;
+		const hint = 'Preview the groups before saving.';
+		expect(save.disabled).toBe(false);
+		expect(screen.queryByText(hint)).toBeNull();
+
+		editor.dispatch({ changes: { from: 0, to: editor.state.doc.length, insert: source } });
+
+		expect(editor.state.doc.toString()).toBe(source);
+		expect(editor.contentDOM.querySelector('.cm-deletedChunk')).toBeNull();
+		expect(editor.contentDOM.textContent).toBe(source.replaceAll('\n', ''));
+		expect(await screen.findByText(hint)).toBeTruthy();
 		expect(save.disabled).toBe(true);
+		expect(update).not.toHaveBeenCalled();
+
 		await fireEvent.click(screen.getByRole('button', { name: 'Preview groups' }));
-		await waitFor(() => expect(save.disabled).toBe(false));
+		expect(post).toHaveBeenLastCalledWith('/api/v1/preambles/preview', { script: source }, {
+			signal: expect.any(AbortSignal),
+		});
+		await waitFor(() => {
+			expect(screen.queryByText(hint)).toBeNull();
+			expect(save.disabled).toBe(false);
+		});
 		await fireEvent.click(save);
 		expect(update).toHaveBeenCalledWith({
 			expectedRevision: 1, id: installed.id,

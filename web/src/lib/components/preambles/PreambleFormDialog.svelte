@@ -393,7 +393,7 @@
 					{#await import('./ScriptPreambleEditor.svelte')}
 						{m.preambles_loading()}
 					{:then module}
-						<module.default {form} original={preamble?.script} />
+						<module.default {form} />
 					{:catch}
 						<p role="alert">{m.preambles_load_error()}</p>
 					{/await}
