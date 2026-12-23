@@ -460,10 +460,24 @@ fn recursion_and_memory_are_bounded() {
         &request("def chain(): return 1 + chain()\nreturn chain()"),
         ScriptErrorCode::Runtime,
     );
+    assert_eq!(
+        step(
+            &request("data = 'x' * (24 << 20)\nreturn len(data)"),
+            &Interrupt::new()
+        ),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(ScriptValue::Number((24i64 << 20).into())),
+            persist: None,
+        }
+    );
     assert_failed(
-        &request("return 'x' * 100000000"),
+        &request("data = 'x' * (72 << 20)\nreturn len(data)"),
         ScriptErrorCode::MemoryLimit,
     );
+    let mut emit_only =
+        request("data = 'x' * (24 << 20)\nemit_signal('found', str(len(data)), {})");
+    emit_only.profile = ScriptProfile::EmitOnly;
+    assert_failed(&emit_only, ScriptErrorCode::MemoryLimit);
 }
 
 #[test]

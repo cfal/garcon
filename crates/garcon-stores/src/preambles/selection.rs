@@ -233,7 +233,7 @@ fn select_scripts(
                 .map_err(invalid_selection)?
         };
         if bytes > MAX_SELECTED_BYTES {
-            return Err(invalid_selection("Selected script preambles exceed 128 KiB").into());
+            return Err(invalid_selection("Selected script preambles exceed 512 KiB").into());
         }
         let role = &library.groups[group];
         for name in &role.exports {

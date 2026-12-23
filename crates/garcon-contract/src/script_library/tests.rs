@@ -315,9 +315,9 @@ fn bounds_shared_guidance_and_function_expansion() {
                 .unwrap_err()
                 .contains("at most")
         );
-        let expanded = source(5, 54000, fields);
+        let expanded = source(5, 220_000, fields);
         assert!(expanded.len() < MAX_LIBRARY_BYTES);
-        assert!(parse_library(&expanded).unwrap_err().contains("256 KiB"));
+        assert!(parse_library(&expanded).unwrap_err().contains("1 MiB"));
     }
 }
 
@@ -493,8 +493,9 @@ fn comprehension_iterables_see_outer_bindings() -> Result<(), String> {
 fn expanded_source_must_fit_the_worker_file_limit() -> Result<(), String> {
     let source = format!(
         "def choose():\n{}preamble(name='Size', groups={{'default': {{'exports': [choose]}}}})",
-        "    value = 'self:default'\n".repeat(1400)
+        "    value = 'self:default'\n".repeat(6000)
     );
+    assert!(source.len() <= MAX_LIBRARY_BYTES);
     let library = parse_library(&source)?;
     assert!(library.select("main", "default").is_err());
     assert!(library.select("small", "default").is_ok());
@@ -502,7 +503,53 @@ fn expanded_source_must_fit_the_worker_file_limit() -> Result<(), String> {
         library
             .select("11111111-1111-4111-8111-111111111111", "default")
             .unwrap_err()
-            .contains("64 KiB")
+            .contains("256 KiB")
+    );
+    Ok(())
+}
+
+#[test]
+fn byte_limits_accept_the_exact_maximum_and_refuse_one_more_byte() -> Result<(), String> {
+    use crate::script::{SCRIPT_VERSION, ScriptErrorCode, ScriptProfile, ScriptStepRequest};
+
+    let base = "preamble(name='Exact', groups={'default': {'guidance': 'g'}})";
+    let exact_file = format!("{base}{}", " ".repeat((256 << 10) - base.len()));
+    parse_library(&exact_file)?;
+    assert_eq!(
+        parse_library(&format!("{exact_file} ")).unwrap_err(),
+        "Preamble exceeds 256 KiB"
+    );
+
+    let request = |total: usize| ScriptStepRequest {
+        version: SCRIPT_VERSION,
+        source: "return 1".into(),
+        profile: ScriptProfile::Interactive {
+            args: None,
+            persist: None,
+        },
+        libraries: vec![
+            ScriptLibrary {
+                id: "a".into(),
+                group: "default".into(),
+                source: "x".repeat(total / 2),
+                exports: vec!["a".into()],
+            },
+            ScriptLibrary {
+                id: "b".into(),
+                group: "default".into(),
+                source: "x".repeat(total - total / 2),
+                exports: vec!["b".into()],
+            },
+        ],
+        answers: vec![],
+    };
+    assert!(request(512 << 10).validate().is_ok());
+    assert_eq!(
+        request((512 << 10) + 1).validate(),
+        Err((
+            ScriptErrorCode::InvalidArgument,
+            "Invalid script preamble selection."
+        ))
     );
     Ok(())
 }
@@ -541,7 +588,7 @@ fn materialized_limit_counts_source_guidance_signatures_and_exports_in_bytes() -
         .collect::<Vec<_>>()
         .join(",");
     let body = "\ndef show(): return 1\n";
-    let bytes = MAX_MATERIALIZED_BYTES / 8 - body.len() - "show()".len() - "show".len();
+    let bytes = (1 << 20) / 8 - body.len() - "show()".len() - "show".len();
     let guidance = format!("é{}", "x".repeat(bytes - 2));
     let source = |extra: &str| {
         format!("TEXT = '{guidance}{extra}'{body}preamble(name='Bounds', groups={{{groups}}})")
@@ -552,7 +599,7 @@ fn materialized_limit_counts_source_guidance_signatures_and_exports_in_bytes() -
         assert_eq!(role.source, body);
         assert_eq!(role.guidance.len(), bytes);
     }
-    assert!(parse_library(&source("x")).unwrap_err().contains("256 KiB"));
+    assert!(parse_library(&source("x")).unwrap_err().contains("1 MiB"));
     Ok(())
 }
 

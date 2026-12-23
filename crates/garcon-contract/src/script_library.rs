@@ -11,10 +11,10 @@ mod declaration;
 #[cfg(test)]
 mod tests;
 
-pub const MAX_LIBRARY_BYTES: usize = 64 << 10;
-pub const MAX_SELECTED_BYTES: usize = 128 << 10;
+pub const MAX_LIBRARY_BYTES: usize = 256 << 10;
+pub const MAX_SELECTED_BYTES: usize = 2 * MAX_LIBRARY_BYTES;
 const MAX_GROUPS: usize = 16;
-const MAX_MATERIALIZED_BYTES: usize = 256 << 10;
+const MAX_MATERIALIZED_BYTES: usize = 4 * MAX_LIBRARY_BYTES;
 
 struct GroupBudget(usize);
 
@@ -23,7 +23,7 @@ impl GroupBudget {
         self.0 = self
             .0
             .checked_sub(bytes)
-            .ok_or("Combined preamble groups exceed 256 KiB")?;
+            .ok_or("Combined preamble groups exceed 1 MiB")?;
         Ok(())
     }
 }
@@ -100,7 +100,7 @@ impl Library {
         let mut append = |part: &str| {
             bytes += part.len();
             if bytes > MAX_LIBRARY_BYTES {
-                return Err("Selected preamble exceeds 64 KiB");
+                return Err("Selected preamble exceeds 256 KiB");
             }
             emit(part);
             Ok(())
@@ -213,7 +213,7 @@ type Symbols<'a> = BTreeMap<&'a str, &'a Stmt>;
 
 pub fn parse_library(source: &str) -> Result<Library, String> {
     if source.len() > MAX_LIBRARY_BYTES {
-        return Err("Preamble exceeds 64 KiB".into());
+        return Err("Preamble exceeds 256 KiB".into());
     }
     if source
         .bytes()

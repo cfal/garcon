@@ -589,11 +589,18 @@ fn rejects_bad_groups_collisions_and_out_of_scope_scripts() {
 fn bounds_selected_source_independently_of_guidance() {
     let catalog=snapshot([A,B,C].map(|id|{
         let name=format!("note_{}",&id[..4]);
-        let source=format!("def {name}():\n    return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n","x".repeat(46000));
+        let source=format!("def {name}():\n    return '{}'\npreamble(name='Notes', groups={{'default': {{'exports': [{name}]}}}})\n","x".repeat(180_000));
         preamble(id,"Notes","",json!({"script":source}))
     }));
     assert!(validate_script_selection(&selection(&[A, B]), &catalog, "/repo", None).is_ok());
-    assert!(validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None).is_err());
+    let error: Box<dyn std::error::Error> =
+        validate_script_selection(&selection(&[A, B, C]), &catalog, "/repo", None)
+            .unwrap_err()
+            .into();
+    assert_eq!(
+        as_domain_error(error.as_ref()).unwrap().message,
+        "Selected script preambles exceed 512 KiB"
+    );
 }
 
 #[test]
@@ -677,7 +684,7 @@ fn strict_selection_reports_the_first_invalid_entry() {
 fn validation_and_pinning_apply_the_same_expanded_source_limit() {
     let source = format!(
         "def choose():\n{}preamble(name='Size', groups={{'default': {{'exports': [choose]}}}})",
-        "    value = 'self:default'\n".repeat(1400)
+        "    value = 'self:default'\n".repeat(6000)
     );
     let catalog = snapshot([preamble(A, "Size", "", json!({"script":source}))]);
     let saved = selection(&[A]);
@@ -689,7 +696,7 @@ fn validation_and_pinning_apply_the_same_expanded_source_limit() {
         let error: Box<dyn std::error::Error> = error.into();
         assert_eq!(
             as_domain_error(error.as_ref()).unwrap().message,
-            "Selected preamble exceeds 64 KiB"
+            "Selected preamble exceeds 256 KiB"
         );
     }
 }

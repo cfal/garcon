@@ -165,14 +165,26 @@ interactive and unattended turns. A child that is not Off also needs a
 destination scope equal to or narrower than the origin scope. **Off** is
 always accepted.
 
-For a start that changes the integration, both Allow and Ask for
-`change_target` require fresh interactive confirmation of the exact resolved
-target on every start. Choose **Allow once** in a non-legacy interactive
-script. Garcon cannot approve these starts silently or save approval for the
-session. Deny and unattended starts are refused. Both integrations must
-support their selected permission modes, and the child's mode must be no
-broader than the parent's. The built-in direct API integrations can compare
-Default to Default under the ordinary rules.
+For a start that changes the integration, permission modes cannot be compared.
+In `default`, Claude Code prompts before each edit, Pi and Codex run tools
+without prompting, and the direct API integrations run no tools at all.
+
+A non-legacy script start therefore follows `change_target` only from a chat
+whose saved mode is `bypassPermissions`. That chat's integration must run
+tools, the child must stay on the parent's executor, both integrations must
+advertise their selected modes, and neither may run literal commands.
+**Allow** then starts the child without an approval, also in unattended turns.
+**Ask** needs **Allow once** for the exact resolved target on every start and
+cannot be saved for the session. Every other rule the start needs still
+applies.
+
+Every other parent needs a fresh **Allow once** in a non-legacy interactive
+script for each such start, even when `change_target` is Allow. That approval
+cannot be saved, unattended turns are refused, both integrations must support
+their selected modes, and the child's mode must be no broader than the
+parent's. The built-in direct API integrations can compare Default to Default
+under the ordinary rules. A legacy `<garcon-start-agent>` command cannot
+change the integration this way.
 
 ### Turns
 

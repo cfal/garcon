@@ -78,7 +78,12 @@ receiving chat. Python strings in function bodies stay literal.
 
 Use up to 16 groups. Start each group ID with a lowercase ASCII letter and
 use only lowercase ASCII letters, digits and underscores, up to 64 characters.
-Keep the file within 64 KiB and the combined selected code within 128 KiB.
+Keep the file within 256 KiB, its expanded groups within 1 MiB combined, and
+the combined selected code within 512 KiB. Selected code is sent again for
+every host call in a block, so keep selections small on slow remote links.
+Interactive evaluation allows 64 MiB of memory. Two selected files made almost
+entirely of dense calls can exceed that budget above roughly 160 KiB each,
+although one such file fits up to 256 KiB.
 Rendered guidance and ordinary script execution budgets also apply.
 
 At file scope use literal assignments, synchronous function definitions and

@@ -285,3 +285,58 @@ fn untrusted_library_paths_cannot_become_diagnostic_names() {
     assert!(!message.contains("sensitive"));
     assert!(!message.contains(".."));
 }
+
+#[test]
+fn two_realistic_libraries_near_the_file_limit_evaluate_and_return_results() {
+    let realistic_library = |id: &str, entry: &str, seed: i64| {
+        let mut source = format!(
+            "def base():\n    return {seed}\ndef {entry}():\n    return base() + len('{entry}')\n"
+        );
+        let mut i = 0;
+        while source.len() + 512 < MAX_LIBRARY_BYTES - 128 {
+            source.push_str(&format!(
+                "\ndef consult{i}(role, request, specs, protocol):\n    saved = persist.get('state', {{}})\n    number = saved.get('count', 0) + 1\n    saved['count'] = number\n    persist['state'] = saved\n    ref = 'amp-' + role + '-' + str(number)\n    turns = []\n    for spec in specs or [role]:\n        turns.append(start_chat(protocol + request, title=role + ' [' + spec + '] #' + str(number), ref=ref + '-' + str(len(turns) + 1)))\n    watch_turns(turns, ref=ref)\n    return turns\n"
+            ));
+            i += 1;
+        }
+        ScriptLibrary {
+            id: id.into(),
+            group: "default".into(),
+            source,
+            exports: vec![entry.into()],
+        }
+    };
+    let mut script = request(
+        "return [entry_a(), entry_b()]",
+        vec![
+            realistic_library("realistic-a", "entry_a", 7),
+            realistic_library("realistic-b", "entry_b", 10),
+        ],
+    );
+    script.profile = ScriptProfile::Interactive {
+        args: None,
+        persist: Some(Default::default()),
+    };
+    script.validate().unwrap();
+    assert_eq!(
+        evaluate(&script),
+        ScriptStepReply::Done {
+            result: ScriptReturn::Value(
+                serde_json::from_value(json!([7 + "entry_a".len(), 10 + "entry_b".len()])).unwrap()
+            ),
+            persist: Some(Default::default()),
+        }
+    );
+}
+
+#[test]
+fn library_errors_beyond_65536_lines_are_reported_on_that_library_line() {
+    let mut source = "\n".repeat(65_998);
+    source.push_str("def report():\n    1 / 0\ndef host_error():\n    return reply_parent(body=' ')\npreamble(name='Lines', groups={'default': {'exports': [report, host_error]}})\n");
+    let library = selected(&source, TEAM, "default");
+
+    let mut script = request("return report()", vec![library]);
+    location(&script, ScriptErrorCode::Runtime, TEAM, 66_000);
+    script.source = "return host_error()".into();
+    location(&script, ScriptErrorCode::InvalidArgument, TEAM, 66_002);
+}

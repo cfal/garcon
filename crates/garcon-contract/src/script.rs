@@ -33,7 +33,10 @@ pub const SCRIPT_MAX_SOURCE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_VALUE_BYTES: usize = 64 << 10;
 pub const SCRIPT_MAX_PREFIX_BYTES: usize = 256 << 10;
 pub const SCRIPT_MAX_EMITTED_BYTES: usize = 256 << 10;
-pub const SCRIPT_MAX_STEP_BYTES: usize = 512 << 10;
+pub const SCRIPT_MAX_STEP_BYTES: usize = 2 * crate::script_library::MAX_SELECTED_BYTES
+    + 2 * SCRIPT_MAX_SOURCE_BYTES
+    + SCRIPT_MAX_PREFIX_BYTES
+    + 2 * SCRIPT_MAX_VALUE_BYTES;
 pub const SCRIPT_MAX_DEPTH: usize = 32;
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

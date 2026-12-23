@@ -5,6 +5,7 @@ mod agent_registry_session;
 mod catalog_services;
 mod command_ledger;
 mod control_state;
+mod delegated_start_authority;
 mod execution_coordinator;
 mod execution_delivery;
 mod execution_helpers;

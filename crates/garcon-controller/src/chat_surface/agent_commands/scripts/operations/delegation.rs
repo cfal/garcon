@@ -178,6 +178,9 @@ impl Operations {
             && permits(DelegatedAuthority::LegacyCommand)
         {
             DelegatedAuthority::LegacyCommand
+        } else if change_target && !origin.legacy && permits(DelegatedAuthority::UnrestrictedParent)
+        {
+            DelegatedAuthority::UnrestrictedParent
         } else if interactive_change && !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
             DelegatedAuthority::ExactTarget
         } else {
@@ -330,7 +333,9 @@ impl Operations {
                 preamble_revision,
             ))
             .map_err(|_| refuse())?,
-            session_scope_digest: if exact_target_approval {
+            session_scope_digest: if exact_target_approval
+                || authority == DelegatedAuthority::UnrestrictedParent
+            {
                 None
             } else {
                 Some(

@@ -4,7 +4,7 @@ import { isAgentId, type AgentId } from './agents.js';
 import { isSnippetShortName } from './snippets.js';
 import { normalizeTagSlug } from './tags.js';
 
-export const PREAMBLE_SCRIPT_MAX_BYTES = 64 * 1024;
+export const PREAMBLE_SCRIPT_MAX_BYTES = 256 * 1024;
 export const PREAMBLE_MAX_COUNT = 100;
 export const PREAMBLE_TITLE_MAX_CODE_POINTS = 120;
 export const PREAMBLE_CONTENT_MAX_LENGTH = 32_000;

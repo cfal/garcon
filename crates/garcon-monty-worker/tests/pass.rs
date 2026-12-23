@@ -1424,10 +1424,17 @@ fn library_source_budgets_are_independent_of_the_snippet() {
             &format!("f{id}"),
         )
     };
-    for libraries in [
-        vec![padded("a", MAX_LIBRARY_BYTES)],
-        vec![padded("a", 50000), padded("b", 50000), padded("c", 50000)],
-    ] {
+    let three = |size| {
+        ["a", "b", "c"]
+            .into_iter()
+            .map(|id| padded(id, size))
+            .collect::<Vec<_>>()
+    };
+    assert!(matches!(
+        with_libraries("pass", three(170_000), None),
+        Event::Finished { .. }
+    ));
+    for libraries in [vec![padded("a", MAX_LIBRARY_BYTES)], three(190_000)] {
         assert!(matches!(
             with_libraries("pass", libraries, None),
             Event::Failed {

@@ -71,6 +71,7 @@ pub fn delegated_provider_mode_allowed(
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum DelegatedAuthority {
     Policy,
+    UnrestrictedParent,
     ExactTarget,
     LegacyCommand,
 }
@@ -106,12 +107,20 @@ pub fn delegated_script_provider_mode_allowed(
         model_endpoint_id: source.model_endpoint_id.as_deref().map(str::to_owned),
         model_protocol: source.model_protocol,
     };
+    let same_executor = effective_executor_id(source.executor_id.as_deref()) == executor_id;
     let source = DelegatedModeSelection::new(&parent, &route, source.permission_mode);
     let target =
         DelegatedModeSelection::new(&child, &target.model_selection, target.permission_mode);
     match authority {
         DelegatedAuthority::LegacyCommand => source.permits_legacy_command(target),
         DelegatedAuthority::Policy => source.permits(target),
+        DelegatedAuthority::UnrestrictedParent => {
+            same_executor
+                && source.descriptor.id != target.descriptor.id
+                && source.mode == PermissionMode::BypassPermissions
+                && direct_api_agent_protocol(&source.descriptor.id).is_none()
+                && source.permits_script(target, true)
+        }
         DelegatedAuthority::ExactTarget => source.permits_script(target, true),
     }
 }
