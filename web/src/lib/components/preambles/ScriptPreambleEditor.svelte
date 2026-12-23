@@ -4,13 +4,12 @@
 	import { defaultKeymap, history, historyKeymap } from '@codemirror/commands';
 	import { python } from '@codemirror/lang-python';
 	import { defaultHighlightStyle, syntaxHighlighting } from '@codemirror/language';
-	import { unifiedMergeView } from '@codemirror/merge';
 	import { previewScriptPreamble } from '$lib/api/preambles.js';
 	import * as m from '$lib/paraglide/messages.js';
 	import type { ScriptPreamblePreview } from '$shared/preambles';
 	import type { PreambleFormState } from './preamble-form-state.svelte.js';
 
-	let { form, original }: { form: PreambleFormState; original?: string } = $props();
+	let { form }: { form: PreambleFormState } = $props();
 	let container: HTMLDivElement;
 	let preview = $state.raw<ScriptPreamblePreview | null>(null);
 	let pending = $state(false);
@@ -26,7 +25,6 @@
 				keymap.of([...defaultKeymap, ...historyKeymap]),
 				EditorView.contentAttributes.of({ 'aria-label': m.preambles_script_python() }),
 				EditorView.theme({ '&': { height: '100%' }, '.cm-scroller': { overflow: 'auto' } }),
-				original === undefined ? [] : unifiedMergeView({ original, mergeControls: false }),
 				EditorView.updateListener.of((update) => {
 					if (!update.docChanged) return;
 					form.script = update.state.doc.toString();
@@ -72,13 +70,13 @@
 </script>
 
 <p class="text-sm">{m.preambles_script_warning()}</p>
-{#if original !== undefined}
-	<p class="text-xs text-muted-foreground">{m.preambles_script_review()}</p>
-{/if}
 <div class="h-72 min-w-0 overflow-hidden rounded-md border text-sm" bind:this={container}></div>
-<div class="flex gap-3 text-sm">
+<div class="flex flex-wrap items-center gap-3 text-sm">
 	<button type="button" class="rounded border px-3 py-2" disabled={pending || !!form.contentError}
 		onclick={() => void inspect()}>{m.preambles_script_preview()}</button>
+	{#if form.script !== form.previewedSource}
+		<span class="text-xs text-muted-foreground">{m.preambles_script_preview_required()}</span>
+	{/if}
 	<button type="button" disabled={!form.script} onclick={download}>{m.preambles_script_export()}</button>
 </div>
 {#if form.contentError}
