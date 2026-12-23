@@ -23,7 +23,7 @@ CLI starts accept repeated `--preamble <uuid>` selections or `--no-preamble`. Om
 
 Existing command preambles support legacy integrations. For new requests, select the optional [Garcon Script](/garcon-script/) guidance. It lists the functions that the executor's Script rules allow.
 
-To share functions, choose **Import .py** in Preambles. Inspect the source, then use **Preview groups** to review each role’s instructions and callable functions. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
+To share functions, choose **Import .py** in Preambles. Inspect the source and save; saving checks the script. **Preview groups** optionally shows each role’s instructions and callable functions first. Select the intended group for each chat. A group grants no permissions. See the [Python preamble guide](https://github.com/cfal/garcon/blob/main/docs/garcon-script-preambles.md).
 
 ## Variables and limits
 
