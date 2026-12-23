@@ -9,7 +9,7 @@ use crate::{
     accepted_input_handler::ExecutionAggregateError,
     agent_start_selection_service::{
         DelegatedAuthority, DelegatedScriptCeiling, delegated_provider_mode_allowed,
-        delegated_script_provider_mode_allowed, delegated_start_requires_change_target,
+        delegated_script_provider_mode_allowed, delegated_start_differs_from_parent,
     },
     command_project_path::StartProjectUnavailableError,
     control_state::ScriptControlCheck,
@@ -328,7 +328,7 @@ impl StartCommands {
         };
         let chat = input.parent_chat_id.to_owned();
         let parent = self.support.chats.get_chat(&chat).ok_or_else(denied)?;
-        if delegated_start_requires_change_target(
+        if delegated_start_differs_from_parent(
             &parent,
             input.agent_id,
             input.executor_id,

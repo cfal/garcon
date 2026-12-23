@@ -22,8 +22,14 @@ defaults for a new remote executor are **Privileged** Script rules and CLI
 **Off**, with every CLI action denied and the scope **This executor only**.
 An upgrade applies the same rules where none were saved. An executor without
 saved Script rules uses **Privileged** as well, including one added before
-Script rules existed, and saved rules keep their values. Changing **Defaults**
-changes what later executors receive.
+Script rules existed, and saved rules keep their values. A `change_target` rule
+saved by an earlier version is ignored. After upgrading from such a version,
+publish every workflow again whose run defaults restrict Script. Its schedules
+still point to the old revision: update or recreate them, then preview and
+approve them again. Garcon refuses unfinished runs of such workflows and
+one-off prompts that a workflow scheduled before the upgrade, so they have to
+be started or scheduled again. Changing **Defaults** changes what later
+executors receive.
 
 The editor has one **Save** button. A preset fills every visible rule, and
 editing a value selects **Custom**. Saved changes apply to the next operation,
@@ -58,7 +64,7 @@ Each rule takes **Allow**, **Ask** or **Deny**. `chat_id`, `persist` and
 | `list_chats`, `search_transcripts`, `read_chat`, `read_chat_details`, `chat_status`, `discover_agents`, `read_schedules` | Deny | Allow | Allow | Allow |
 | `persist`, `add_row`, `reply_parent`, `send_message` | Deny | Deny | Allow | Allow |
 | `start_chat`, `resume_chat`, `stop_chat`, `watch_turns`, `schedule`, `write_tickets` | Deny | Deny | Ask | Allow |
-| `retire_child`, `copy_history`, `change_target`, `delete_chat`, `add_row_other`, `manage_chats`, `manage_schedules`, `export_chat`, `fork_chat` | Deny | Deny | Deny | Allow |
+| `retire_child`, `copy_history`, `delete_chat`, `add_row_other`, `manage_chats`, `manage_schedules`, `export_chat`, `fork_chat` | Deny | Deny | Deny | Allow |
 
 No preset lifts a hard limit. Scope, the turn type, a launch restriction and
 the chat's Script permissions still apply. Selecting a
@@ -96,7 +102,6 @@ and a start from the CLI or an executor cannot send it.
 | Delegation | `watch_turns` | `watch_turns()` and `get_turn` |
 | Delegation | `retire_child` | `retire_child()` and `watch_turns(archive=True)` |
 | Delegation | `copy_history` | `start_chat(copy_history=True)` and `fork_chat()` |
-| Delegation | `change_target` | A start or resume that changes the executor, integration, model or provider route |
 | Delegation | `delete_chat` | `delete_chat()` |
 | Messaging | `send_message` | `send_message()` |
 | Scheduling | `schedule` | Creating a schedule, including the legacy schedule command. Updating and enabling an existing schedule also require `manage_schedules`. |
@@ -159,6 +164,11 @@ cannot add bypass or widen Script authority.
 
 ### Delegation
 
+`start_chat` alone decides whether a chat may start a child, whatever the
+child's agent, model, effort, permission mode, provider or executor. Copying
+the parent's history also needs `copy_history`. `resume_chat` alone decides
+whether a chat may resume a child.
+
 A delegated start intersects the parent's restriction with the requested one.
 A request that would widen the parent's effective rules is refused, comparing
 interactive and unattended turns. A child that is not Off also needs a
@@ -169,17 +179,16 @@ For a start that changes the integration, permission modes cannot be compared.
 In `default`, Claude Code prompts before each edit, Pi and Codex run tools
 without prompting, and the direct API integrations run no tools at all.
 
-A non-legacy script start therefore follows `change_target` only from a chat
-whose saved mode is `bypassPermissions`. That chat's integration must run
-tools, the child must stay on the parent's executor, both integrations must
-advertise their selected modes, and neither may run literal commands.
-**Allow** then starts the child without an approval, also in unattended turns.
-**Ask** needs **Allow once** for the exact resolved target on every start and
-cannot be saved for the session. Every other rule the start needs still
-applies.
+A non-legacy script start that changes the integration follows `start_chat`
+on its own only from a chat whose saved mode is `bypassPermissions`. That
+chat's integration must run tools, the child must stay on the parent's
+executor, both integrations must advertise their selected modes, and neither
+may run literal commands. **Allow** then starts the child without an approval,
+also in unattended turns. **Ask** needs **Allow once** for the exact resolved
+target on every start and cannot be saved for the session.
 
 Every other parent needs a fresh **Allow once** in a non-legacy interactive
-script for each such start, even when `change_target` is Allow. That approval
+script for each such start, even when `start_chat` is Allow. That approval
 cannot be saved, unattended turns are refused, both integrations must support
 their selected modes, and the child's mode must be no broader than the
 parent's. The built-in direct API integrations can compare Default to Default
@@ -370,7 +379,7 @@ run under the workspace write fence.
 - `GET` and `PUT /api/v1/script-permissions/workspace` return and update
   Local's Script rules and the initial rules for new executors. The body is
   `{policyRevision, localScript, initialScript, initialCli}`. Each Script
-  value is `{scope, rules}` with a complete map of the 29 rules. `initialCli`
+  value is `{scope, rules}` with a complete map of the 28 rules. `initialCli`
   is `{rules, scope}`.
 - `GET` and `PUT /api/v1/script-permissions/executors/:executorId` read and
   update one remote executor's Script rules, CLI rules and administration
@@ -389,7 +398,7 @@ run under the workspace write fence.
   and returns the same snapshot. It accepts `{chatId, transcriptViewId,
   agentOwnershipEpoch, policyRevision, chatScriptPermissions}`.
   `chatScriptPermissions` is `{mode: "executor" | "off"}` or `{mode: "custom",
-  rules}` with any of the 29 rule keys. A changed view, owner or revision
+  rules}` with any of the 28 rule keys. A changed view, owner or revision
   returns HTTP 409 `STALE_TRANSCRIPT_VIEW`, `STALE_CHAT_OWNERSHIP` or
   `SCRIPT_POLICY_CHANGED` without writing. A browser start request may carry
   the same value to set it for a new chat.

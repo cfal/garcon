@@ -3945,7 +3945,6 @@
 	"script_permissions_rule_watch_turns": "Watch and read direct child turns",
 	"script_permissions_rule_retire_child": "Retire and archive direct children",
 	"script_permissions_rule_copy_history": "Copy this chat's history",
-	"script_permissions_rule_change_target": "Change executor or provider",
 	"script_permissions_rule_remove": "Delete direct child chat",
 	"script_permissions_rule_send": "Send messages",
 	"script_permissions_rule_list_chats": "List chats",

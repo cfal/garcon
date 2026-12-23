@@ -125,7 +125,7 @@ pub fn delegated_script_provider_mode_allowed(
     }
 }
 
-pub fn delegated_start_requires_change_target(
+pub(crate) fn delegated_start_differs_from_parent(
     source: &ChatRegistryEntry,
     agent_id: &str,
     executor_id: &str,
@@ -247,7 +247,7 @@ impl<'a> DelegatedModeSelection<'a> {
     }
 }
 
-pub fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
+pub(crate) fn provider_mode_is_narrower(source: PermissionMode, target: PermissionMode) -> bool {
     let rank = |mode| match mode {
         PermissionMode::Plan => 0,
         PermissionMode::Default => 1,
@@ -593,7 +593,7 @@ mod tests {
     }
 
     #[test]
-    fn comparable_same_agent_provider_switch_still_requires_change_target() {
+    fn comparable_same_agent_provider_switch_still_differs_from_parent() {
         use PermissionMode::*;
 
         let agent = descriptor(CHAT_COMPLETIONS, ApiProtocol::OpenAiCompatible);
@@ -655,14 +655,14 @@ mod tests {
             thinking_mode: ThinkingMode::None,
             agent_settings: garcon_contract::agent_settings::create_empty_agent_settings(&agent.id),
         };
-        assert!(!delegated_start_requires_change_target(
+        assert!(!delegated_start_differs_from_parent(
             &parent,
             &agent.id,
             LOCAL_EXECUTOR_ID,
             &selection
         ));
         selection.model_selection = next;
-        assert!(delegated_start_requires_change_target(
+        assert!(delegated_start_differs_from_parent(
             &parent,
             &agent.id,
             LOCAL_EXECUTOR_ID,

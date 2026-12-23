@@ -993,6 +993,71 @@ fn prospective_project_is_pinned_when_first_selected_for_dispatch() {
 }
 
 #[test]
+fn a_saved_change_target_rule_is_ignored_in_attempt_settings() {
+    use garcon_contract::script_permissions::ScriptPermissions;
+
+    let workspace = tempfile::tempdir().unwrap();
+    let h = Harness::open(workspace.path());
+    h.start(2);
+    let op = agent(0, "write");
+    h.commit(vec![op.clone()]);
+    let ClaimOutcome::Claimed { attempt } = h.claim(&op.id, "a") else {
+        panic!("claim")
+    };
+    h.block(h.journal.confirm_link(ConfirmLinkRequest {
+        run_id: RUN.into(),
+        operation_id: op.id.clone(),
+        attempt: attempt.number,
+        chat_id: "chat-a".into(),
+    }))
+    .unwrap();
+    let restriction: ScriptPermissions =
+        serde_json::from_value(json!({"mode":"custom","rules":{"read_chat":"deny"}})).unwrap();
+    let settings = WorkflowSettings {
+        executor_id: Some("remote-a".into()),
+        script_permissions: Some(restriction.clone()),
+        ..Default::default()
+    };
+    h.block(
+        h.journal
+            .save_launch_settings(attempt, settings.clone(), "/project".into()),
+    )
+    .unwrap();
+    h.close();
+    let journal = workspace
+        .path()
+        .join("workflow-runs")
+        .join(RUN)
+        .join("journal.sqlite");
+    let db = rusqlite::Connection::open(journal).unwrap();
+    db.execute(
+        "UPDATE workflow_attempts
+         SET settings_json = json_set(settings_json, '$.scriptPermissions.rules.change_target', 'deny')",
+        [],
+    )
+    .unwrap();
+    drop(db);
+
+    let h = Harness::open(workspace.path());
+    assert_eq!(
+        h.block(h.journal.owned_settings(RUN.into(), "chat-a".into()))
+            .unwrap(),
+        Some(settings)
+    );
+    let attempts = h.block(h.journal.attempts(RUN.into(), None)).unwrap().items;
+    assert_eq!(
+        attempts
+            .iter()
+            .filter_map(|attempt| attempt.resolved_settings.as_ref())
+            .map(|settings| settings.script_permissions.clone())
+            .collect::<Vec<_>>(),
+        [Some(restriction)]
+    );
+    assert!(h.block(h.journal.run(RUN.into())).unwrap().is_some());
+    h.close();
+}
+
+#[test]
 fn selection_limit_rejects_new_binding_without_accepting_the_decision() {
     use garcon_contract::workflows::WorkflowProjectSpec;
     use garcon_stores::workflows::{limits::MAX_SELECTIONS, records::SelectionBinding};

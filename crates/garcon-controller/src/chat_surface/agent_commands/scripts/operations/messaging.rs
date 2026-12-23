@@ -14,7 +14,6 @@ use garcon_contract::{
     start_selection::ResolvedModelSelection,
 };
 use garcon_execution::{
-    agent_start_selection_service::provider_mode_is_narrower,
     chat_execution_coordinator::ScriptSteerFailure,
     control_state::{ScriptControlCheck, StoredChatExecutionControlState, has_pending_turn_input},
 };
@@ -267,7 +266,7 @@ impl Operations {
                 )
             }
         };
-        let mut rules = vec![request.call.function().permission()];
+        let rules = vec![request.call.function().permission()];
         let source = self.preflight(request, &rules)?;
         let sender = &source.chat_id;
         let (chat, command, summary) = match resume {
@@ -301,26 +300,8 @@ impl Operations {
             });
             refuse()
         })?;
-        if mode == DeliveryMode::Resume {
-            let entry = self.scope.chats.get_chat(&chat).ok_or_else(refuse)?;
-            if effective_executor_id(entry.executor_id.as_deref()) != source.executor_id {
-                rules.push(ScriptPermissionKey::ChangeTarget);
-                self.preflight(request, &rules)?;
-            }
-        }
         let from = capture_target(&self.scope, sender).ok_or_else(refuse)?;
         let to = capture_target(&self.scope, &chat).ok_or_else(refuse)?;
-        if mode != DeliveryMode::Parent
-            && !rules.contains(&ScriptPermissionKey::ChangeTarget)
-            && (from.executor_id != to.executor_id
-                || from.agent_id != to.agent_id
-                || from.project != to.project
-                || from.route != to.route
-                || !provider_mode_is_narrower(from.permission_mode, to.permission_mode))
-        {
-            rules.push(ScriptPermissionKey::ChangeTarget);
-            self.preflight(request, &rules)?;
-        }
         if !supports_delivery(&self.directory, &to, &request.invocation.origin) {
             return Err(refuse());
         }

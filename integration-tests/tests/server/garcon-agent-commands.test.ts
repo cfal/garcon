@@ -71,7 +71,7 @@ async function waitForNamedProviderTerminal(
 describe('assistant start and schedule commands', () => {
   test('applies live executor rules to scheduling without changing Get chat ID', async () => {
     await withIntegrationFixture('command-live-rules', async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
       const { client, directAgents, executionDirs, fakeProviders } = fixture;
       const scheduleTag = '<garcon-schedule in="10m" />';
       const chatIdTag = '<garcon-get-chat-id />';
@@ -132,14 +132,14 @@ describe('assistant start and schedule commands', () => {
     });
   }, 45_000);
 
-  test('gates legacy provider-model delegation through ChangeTarget', async () => {
+  test('gates legacy provider-model delegation through start_chat', async () => {
     const alternate = FakeOpenAiServer.start();
     try {
       await withIntegrationFixture('legacy-provider-model-change-target', async (fixture) => {
         const { client, directAgents, fakeProviders, executionDirs } = fixture;
         const agent = directAgents.openAi;
         const target = await client.createOpenAiProvider(alternate.baseUrl);
-        await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'ask' });
+        await setExecutorScriptRules(fixture, { start_chat: 'ask' });
 
         const parent = fixture.newChatId();
         const prompt = 'Evaluate synthetic legacy provider-model delegation.';
@@ -153,13 +153,12 @@ describe('assistant start and schedule commands', () => {
         await client.waitForEvent(
           (event): event is ChatScriptPermissionsInvalidatedMessage =>
             event.type === 'chat-script-permissions-invalidated' && event.chatId === parent,
-          'legacy provider-model ChangeTarget approval', { afterIndex: cursor },
+          'legacy provider-model start_chat approval', { afterIndex: cursor },
         );
         const chatPath = '/api/v1/chats/script-permissions';
         const { approval, effective } = await client.get<ChatScriptPolicySnapshot>(`${chatPath}?chatId=${parent}`);
-        if (!approval) throw new Error('Missing ChangeTarget approval for the legacy provider-model route');
-        expect(effective.start_chat.value).toBe('allow');
-        expect(effective.change_target.value).toBe('ask');
+        if (!approval) throw new Error('Missing start_chat approval for the legacy provider-model route');
+        expect(effective.start_chat.value).toBe('ask');
         expect(approval.operation.summary).toBe('Start a delegated child');
         expect(approval.operation.details).toEqual(expect.arrayContaining([
           `${agent.agentId} on ${client.executorId}`, `${target.model} / default`, childPrompt,
@@ -195,7 +194,7 @@ describe('assistant start and schedule commands', () => {
 
   test.each(['inherited', 'model-only', 'provider-model', 'native-only'])('resolves delegated %s selection through the server and persistence', async (selection) => {
     await withIntegrationFixture(`agent-command-selection-${selection}`, async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', chat_id: 'allow' });
       const original = fixture.directAgents.openAi;
       const provider = await fixture.client.post<ApiProviderCatalogEntry>(`/api/v1/api-providers?executorId=${fixture.client.executorId}`, {
         templateId: 'custom', label: 'Synthetic Selection', endpoint: {
@@ -267,7 +266,7 @@ describe('assistant start and schedule commands', () => {
 
   test.each([['false', false], ['true', true]] as const)('resolves provider display names before child admission (ambiguous: %s)', async (_label, ambiguous) => {
     await withIntegrationFixture(`agent-command-provider-name-${ambiguous}`, async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', chat_id: 'allow' });
       const agent = fixture.directAgents.openAi;
       if (ambiguous) await fixture.client.createOpenAiProvider(fixture.fakeProviders.openAi.baseUrl);
       const providerName = (await fixture.client.listAgentCatalog()).apiProviders
@@ -321,7 +320,7 @@ describe('assistant start and schedule commands', () => {
 
   test('does not dispatch schedules from malformed or nested assistant markup', async () => {
     await withIntegrationFixture('agent-command-nested-schedules', async fixture => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
       const { client, directAgents, executionDirs, fakeProviders } = fixture;
       const requests = (chatId: string) => probeTranscriptLedger(transcriptLedgerPath(fixture.dirs.workspace, chatId))
         .flatMap(({ kind, value }) => kind === 'notice' && isRecord(value.detail)
@@ -466,7 +465,7 @@ describe('assistant start and schedule commands', () => {
   }, 120_000);
   test.each([['false', false], ['true', true]] as const)('creates one independent child with persisted parentage and schedules wrapped input in the source chat (held acknowledgment: %s)', async (_label, holdAcknowledgment) => {
     await withIntegrationFixture(`agent-command-creation-${holdAcknowledgment}`, async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', manage_schedules: 'deny', chat_id: 'allow' });
       const agent = fixture.directAgents.openAi;
       const source = fixture.newChatId();
       const prompt = 'Start a synthetic child and schedule a follow-up.';
@@ -551,7 +550,7 @@ describe('assistant start and schedule commands', () => {
 
   test('starts without preambles even when enabled defaults would block a slash command', async () => {
     await withIntegrationFixture('agent-command-no-preambles', async (fixture) => {
-      await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow', schedule: 'allow', chat_id: 'allow' });
+      await setExecutorScriptRules(fixture, { start_chat: 'allow', schedule: 'allow', chat_id: 'allow' });
       const agent = fixture.directAgents.openAi;
       const source = fixture.newChatId();
       const held = fixture.fakeProviders.openAi.holdNext({ lastUserText: 'Request a child.' });

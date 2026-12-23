@@ -157,8 +157,9 @@ Model items contain `model, label, provider_id?, endpoint_id?`.
   starts a direct child with inherited settings by default. A single-line
   title can contain up to 120 Unicode code points. Start and resume prompts
   accept up to 48 KiB of UTF-8 text. Supply `model`
-  when selecting an agent or provider. Target changes require `change_target`.
-  Check the [cross-provider approval rules](script-permissions.md#delegation)
+  when selecting an agent or provider. The `start_chat` rule alone decides
+  whether a child may use another agent, model, effort, permission mode,
+  provider or executor. Check the [delegation rules](script-permissions.md#delegation)
   before selecting a different integration.
   Supply ordered [preamble IDs and groups](garcon-script-preambles.md#select-and-share-roles)
   in `preambles` (default `[]`) for the first input.

@@ -123,11 +123,11 @@ async function waitForFinishedAfterAnswer(fixture: IntegrationFixture, answer: C
 }
 
 describe('scripted provider agent commands', () => {
-  test('Pi rejects a native-to-direct legacy start even with change_target allowed', async () => {
+  test('Pi rejects a native-to-direct legacy start even with start_chat allowed', async () => {
     const environment = startScriptedPiTestEnvironment();
     try {
       await withIntegrationFixture('pi-native-to-direct', async fixture => {
-        await setExecutorScriptRules(fixture, { start_chat: 'allow', change_target: 'allow' });
+        await setExecutorScriptRules(fixture, { start_chat: 'allow' });
         const source = fixture.newChatId();
         const target = fixture.directAgents.openAiResponses;
         const command = `<garcon-start-agent ref="blocked" agent="${target.agentId}" provider="${target.provider.providerId}" model="${target.provider.model}">Synthetic blocked child.</garcon-start-agent>`;
@@ -254,7 +254,7 @@ export default function (pi) {
       const resumed = Promise.withResolvers<void>();
       try {
         await withIntegrationFixture(`${agent}-scripted-child-results`, async (fixture) => {
-          await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', schedule: 'allow', change_target: 'allow' });
+          await setExecutorScriptRules(fixture, { start_chat: 'allow', resume_chat: 'allow', copy_history: 'allow', schedule: 'allow' });
           await setExecutorScriptRules(fixture, { write_tickets: 'deny', read_tickets: 'deny' });
           gates.push(join(fixture.executionDirs.project, 'release-start-command'),
             join(fixture.executionDirs.project, 'release-resume-command'));
@@ -383,7 +383,7 @@ export default function (pi) {
         try {
           await withIntegrationFixture(`${agent}-scripted-agent-commands`, async (fixture) => {
             await setExecutorScriptRules(fixture, createsChild
-              ? { start_chat: 'allow', change_target: 'allow' }
+              ? { start_chat: 'allow' }
               : { schedule: 'allow', manage_schedules: 'deny' });
             const source = fixture.newChatId();
             if (holdCommandTurn) {

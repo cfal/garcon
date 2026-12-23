@@ -235,7 +235,7 @@ test('watch_turns steers one child result into the originating Codex turn after 
     }, {
       serverEnvironment: environment.serverEnvironment,
       prepareWorkspace: environment.prepareWorkspace,
-      prepareControllerWorkspace: prepareScriptWorkspace({ change_target: 'ask' }),
+      prepareControllerWorkspace: prepareScriptWorkspace(),
     });
   } finally {
     await environment.dispose();
