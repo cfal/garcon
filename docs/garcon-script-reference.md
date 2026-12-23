@@ -203,6 +203,8 @@ Stop and delete accept only the child ID and return only `{chat_id}`.
   plus `ref` only when supplied. Each entry follows the `get_turn` shape in
   request order with up to 480 bytes of text. Keep the IDs for recovery if
   delivery fails or the controller restarts. A watch waits up to one hour.
+  After each turn ends, the watch waits up to 30 seconds for the child to
+  have no queued or running script before delivering or archiving.
   Only the still-active, eligible originating run is steered once with the
   rendered aggregate. Otherwise, or after definitive non-delivery, Garcon
   queues one guarded follow-up. An uncertain submission is not retried
