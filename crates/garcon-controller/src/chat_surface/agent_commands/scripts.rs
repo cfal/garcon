@@ -784,6 +784,7 @@ impl ChatScripts {
             execution.runtime.coordinator.clone(),
             execution.runtime.command_ledger.clone(),
             terminals,
+            activities.clone(),
             usage.clone(),
         ));
         let ports = Rc::new(Ports {

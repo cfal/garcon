@@ -18,6 +18,9 @@
   <a href="#why-garcon">Why Garcon</a>
 </p>
 
+> [!WARNING]
+> **Garcon is under heavy development.** Updates can change or break features, settings and saved data. Back up `~/.garcon` before you update, and update the controller and all connected machines together.
+
 <p align="center">
   <a href="screenshots/readme-workspace.png">
     <img src="screenshots/readme-devices.png" alt="Tablet showing two active chats alongside Git Compare and Usage, with a release review on the phone" width="100%" />
