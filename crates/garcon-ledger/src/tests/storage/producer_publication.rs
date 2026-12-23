@@ -486,7 +486,7 @@ async fn progress_updates_with_garcon_markup_publish_no_command_script_or_signal
     LocalSet::new()
         .run_until(async {
             let note = ChatMessage::AssistantProgress(AssistantProgressMessage {
-                timestamp: AT.into(),
+                timestamp: LATER.into(),
                 content: format!(
                     "<garcon-get-chat-id />\n{STOP}\n<garcon-script>emit_signal('item', 'key', {{}})</garcon-script>\nSynthetic progress note."
                 ),
@@ -523,6 +523,7 @@ async fn progress_updates_with_garcon_markup_publish_no_command_script_or_signal
                     message: note.clone()
                 }
             );
+            assert_eq!(drafts[0].at, LATER);
         })
         .await;
 }

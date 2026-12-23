@@ -5,6 +5,7 @@ use crate::{
     contracts::{
         is_conversational_ledger_row, is_presentation_only_provider_row, transcript_view_id,
     },
+    garcon_command_publication::message_timestamp,
     projection::{
         FrozenConversationDrafts, PreviewEdges, frozen_conversation_drafts,
         message_for_conversation_row, preview_messages,
@@ -211,6 +212,7 @@ fn assistant_progress_round_trips_as_a_conversational_provider_row() {
     assert!(!is_presentation_only_provider_row(&row));
     assert_eq!(message_for_conversation_row(&row), Some(message.clone()));
     assert!(is_transcript_anchor(&message));
+    assert_eq!(message_timestamp(&message), "t");
 
     let encoded = encode_ledger_draft(&LedgerRowDraft {
         at: "t".into(),
