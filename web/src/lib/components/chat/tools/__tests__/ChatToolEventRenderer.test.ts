@@ -842,6 +842,7 @@ describe('ChatToolEventRenderer', () => {
 
 		const codeElement = container.querySelector('code.code-highlight');
 		expect(codeElement?.textContent).toBe(code);
+		expect(codeElement?.closest('article')?.classList.contains('bg-chat-bash-row')).toBe(true);
 		expect(container.querySelector('#tool-body-tool-input-exec-1')).toBeNull();
 		expect(codeElement?.classList.contains('whitespace-pre-wrap')).toBe(true);
 		expect(codeElement?.classList.contains('break-all')).toBe(true);

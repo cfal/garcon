@@ -64,9 +64,9 @@
 
 <div class="group my-0.5">
 	{#if isTerminal}
-		<ChatEventCard variant="default" compact>
+		<ChatEventCard variant="bash" compact>
 			{#snippet body()}
-				<div class="mb-0.5 flex items-center gap-1.5 min-w-0">
+				<div class="mb-1.5 flex items-center gap-1.5 min-w-0">
 					<span class="text-[11px] font-medium text-muted-foreground tracking-wide"
 						>{label || toolName}</span
 					>
@@ -75,7 +75,7 @@
 					{/if}
 				</div>
 				<code
-					class="typography-chat-code code-highlight block text-xs text-foreground font-mono {wrapText
+					class="typography-chat-code code-highlight block text-xs leading-[1.25] text-foreground font-mono {wrapText
 						? 'whitespace-pre-wrap break-all'
 						: 'truncate'}"
 				>
