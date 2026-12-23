@@ -195,8 +195,10 @@ fn safe_string(value: Option<&Value>) -> Option<String> {
 
 fn content_field(kind: &str) -> Option<&'static str> {
     match kind {
-        "user-message" | "assistant-message" | "command-output" | "command-result" | "thinking"
-        | "error" | "transcript-notice" | "cli-row" => Some("content"),
+        "user-message" | "assistant-message" | "assistant-progress" | "command-output"
+        | "command-result" | "thinking" | "error" | "transcript-notice" | "cli-row" => {
+            Some("content")
+        }
         "compaction" => Some("summary"),
         _ => None,
     }

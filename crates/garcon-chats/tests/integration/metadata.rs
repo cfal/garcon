@@ -26,7 +26,9 @@ use garcon_contract::{
     chat_activity::{ChatActivityStatus, ChatRunOutcome},
     chat_id::{ChatId, parse_chat_id},
     chat_list::ChatOrderGroup,
-    chat_types::{AssistantMessage, ChatMessage, ChatProcessingPhase, UserMessage},
+    chat_types::{
+        AssistantMessage, AssistantProgressMessage, ChatMessage, ChatProcessingPhase, UserMessage,
+    },
 };
 use garcon_js::{OptionalNullable, clock::ManualClock, date_parse::date_parse, json::Opaque};
 use garcon_ledger::{
@@ -82,6 +84,13 @@ fn assistant(content: &str, timestamp: &str) -> ChatMessage {
         timestamp: timestamp.into(),
         content: content.into(),
         questions: None,
+    })
+}
+
+fn progress(content: &str, timestamp: &str) -> ChatMessage {
+    ChatMessage::AssistantProgress(AssistantProgressMessage {
+        timestamp: timestamp.into(),
+        content: content.into(),
     })
 }
 
@@ -1231,6 +1240,38 @@ impl MetadataWriter for FileFault {
         }
         Ok(())
     }
+}
+
+#[tokio::test]
+async fn a_live_assistant_progress_update_becomes_the_preview_like_assistant_text() {
+    LocalSet::new()
+        .run_until(async {
+            let directory = workspace();
+            let registry = registry(directory.path()).await;
+            let index = MetadataIndex::open(
+                registry,
+                Rc::new(Transcript::default()),
+                MetadataIndexOptions::default(),
+            )
+            .await;
+            let chat = id(LOCAL);
+            index
+                .update_from_appended_messages(&chat, &view(LOCAL), &[user("initial", EARLY)], None)
+                .unwrap();
+            index
+                .update_from_appended_messages(
+                    &chat,
+                    &view(LOCAL),
+                    &[progress("Synthetic progress note", LATE)],
+                    None,
+                )
+                .unwrap();
+            let metadata = index.get_chat_metadata(&chat).unwrap();
+            assert_eq!(metadata.first_message, "initial");
+            assert_eq!(metadata.last_message, "Synthetic progress note");
+            assert_eq!(metadata.last_activity.as_deref(), Some(LATE));
+        })
+        .await;
 }
 
 #[tokio::test]

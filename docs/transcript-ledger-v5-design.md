@@ -106,6 +106,35 @@ the retained session row remains in the binding until replacement. Repeated Clea
 consolidates evidence once; native Reload reconstructs ordinary pairs and drops
 the retained field, preventing double-counting.
 
+Assistant progress amendment: a provider-neutral `assistant-progress`
+provider row (`AssistantProgressMessage`, wire fields `timestamp` and
+Markdown `content`) holds a note the assistant wrote to the user during a
+turn and that the provider returned in condensed form. The Claude
+integration classifies a thinking block as one when, on the same stream
+frame or native row, the thinking display is `updates`, the request ID
+starts with `req_`, the model name starts with `claude-`, and the
+signature and text are nonblank. One function serves both paths, and
+both use the same row identity, so Reload, import and forks reproduce
+the live rows. Every other thinking block stays a thinking row: routed
+providers are unchanged, and so are Amazon Bedrock and gateways that drop
+the request ID. A gateway that rewrites requests to ask for thinking
+summaries can make those summaries appear as progress updates. The row
+is conversation. It has the `conversation` transcript category, which
+`read_chat` returns by default and export cannot exclude; search indexes
+it and preview selects it like assistant text; it counts as a
+combined-history anchor; and the frozen projection, carried context and
+handoff artifacts carry it as an `<assistant-progress>` element ranked
+directly below assistant text. Shares and exports render it as the
+assistant's words under its own label and tag. Because it is condensed,
+it is never a source of Garcon commands, scripts, signals or questions,
+never a turn's final answer and never a child's result, and notification
+excerpts do not quote it. A Claude turn whose only response since the
+last result was progress updates completes normally instead of failing
+as completed without a response, and its empty result string is no final
+response. Every other turn keeps an empty result string as a final
+response with empty text, as before. The executor protocol revision also
+changes because rendered messages cross the link.
+
 Status: revision 42 integrated design. Supersedes
 `AGENT_OWNED_TRANSCRIPT_PROJECTION_DESIGN.md`
 (V4, SHA-256 `12e6efbcbd30419c0b4580d8159f60e2b1948d8dd790857a070dee5b3f6873cf`),
@@ -3206,7 +3235,10 @@ relevant-entry definition under the 10.2 obligation.
   consent. Probe: last conversation entry timestamp (creation-stamped,
   satisfying the obligation), excluding file-history snapshots, queue
   operations, and summary bookkeeping. Importer excludes carryover seed
-  context by seed receipt.
+  context by seed receipt. A thinking block that meets the assistant
+  progress rule above becomes an `assistant-progress` row on the live
+  path and on import alike; the fork copier keeps the row's request ID,
+  so a cut entry classifies like the original.
 - **Codex**: the live app-server stream is the display truth and does
   not match the rollout row-for-row; the rollout is resume state and the
   reload source for the current binding. Item ids dedupe redelivery at

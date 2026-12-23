@@ -505,7 +505,7 @@ If a start loses its reply, reopen the same saved revision, enter the same input
 Garcon starts no workflow from a pull request event, and no step, trigger or setting is specific to pull requests. The read-only [pull request view](pull-requests.md) covers browsing. For automation, compose the generic primitives.
 
 - **An agent step can do the watching.** Start an ordinary chat on an executor that is signed in to GitHub, such as one with a shell and `gh`, and prompt it to wait, check again and finish once it finds a new pull request. `await wf.start_chat_blocking(prompt, ...)` returns that agent's final response as the step result.
-- **A signal reports each find.** Give the call `signal="pull_request"` and a literal `schema=`, and prompt the agent to send one `emit_signal` block per pull request it finds. `await wf.each_signal(prompt, signal=..., schema=..., callback=...)` starts one callback per item while the agent is still running. A callback can start a review chat, and `wf.ask` with `choices=` can gate what happens next.
+- **A signal reports finds in one block.** Give the call `signal="pull_request"` and a literal `schema=`, and prompt the agent to put one `emit_signal` call per pull request, at most 64 items, into one block at the end of its response with no tool call after it. `await wf.each_signal(prompt, signal=..., schema=..., callback=...)` starts one callback per reported item once Garcon evaluates that block, after the producing response has ended rather than while the agent continues between tool calls. For incremental results over time, run separate producer steps. A callback can start a review chat, and `wf.ask` with `choices=` can gate what happens next.
 - **Python can pace the checks.** `await wf.sleep_until(instant)` suspends the run until a deadline, and the next step runs after it. A Shell call such as `wf.run_shell_blocking("gh pr list", project=project)` is one optional way to check. Each poll is one operation and one timer, so keep the number of polls bounded.
 
 ```python
@@ -516,7 +516,7 @@ async def review(branch, item):
 
 async def run(wf, inputs):
     return await wf.each_signal(
-        "Wait, check for new pull requests, and emit one signal for each.",
+        "Check for new pull requests, then report each find with emit_signal in one block at the end.",
         name="watch",
         signal="pull_request",
         schema={"number": "number", "title": "text"},
@@ -572,7 +572,7 @@ async def run(wf, inputs):
 workflow(name="Check findings", run=run)
 ```
 
-The subscribed assistant sends one complete block at a message edge outside Markdown fences. Only `emit_signal` is available. There is no ordinary script state or approval path.
+The subscribed assistant puts one complete block at the end of its response, on its own lines outside Markdown fences, with no tool call after it. One block holds one `emit_signal` call per item, up to 64 items. Only `emit_signal` is available. There is no ordinary script state or approval path. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Losing a signal block this way can leave the workflow waiting. For incremental results over multiple responses, use separate producer steps instead of several blocks in one response. Condensed progress updates never run commands.
 
 ```xml
 <garcon-script>

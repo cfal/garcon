@@ -7,7 +7,7 @@ Use [Garcon Script](/garcon-script/) for new assistant requests. Existing integr
 
 ## Placement and controls
 
-Ask the assistant to emit one complete `<garcon-script>` block at a message edge, outside Markdown fences. Keep legacy requests in separate messages. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). **Get chat ID** covers `chat_id()` and `garcon-get-chat-id`, so either form gets the same decision. Check those rules before troubleshooting an older preamble.
+Ask the assistant to emit one complete `<garcon-script>` block on its own lines outside Markdown fences. The block must be the last thing in the assistant's response, with no tool call after it. Some providers condense text written before a tool call, and a block inside that text never reaches Garcon. Keep legacy requests in separate messages, also at the end of the assistant's response with no tool calls after them. Condensed progress updates never run commands. Legacy commands and Script operations share the executor's [Script rules](/permissions/#script-rules). **Get chat ID** covers `chat_id()` and `garcon-get-chat-id`, so either form gets the same decision. Check those rules before troubleshooting an older preamble.
 
 ## Identity and messages
 

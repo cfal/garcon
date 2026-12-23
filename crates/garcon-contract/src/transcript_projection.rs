@@ -8,6 +8,7 @@ const PRIORITY_LADDER: &[&[&str]] = &[
     &["user-message"],
     &["assistant-message", "command-output", "command-result"],
     &[
+        "assistant-progress",
         "read-tool-use",
         "grep-tool-use",
         "glob-tool-use",
@@ -239,6 +240,24 @@ mod tests {
             result.truncated,
             result.admission_cost.0,
         )
+    }
+
+    #[test]
+    fn assistant_progress_shares_the_read_tools_rung_without_shifting_the_ladder() {
+        assert_eq!(PRIORITY_LADDER.len(), 5);
+        assert_eq!(projection_priority_level("assistant-progress"), 2);
+        assert_eq!(
+            projection_priority_level("assistant-progress"),
+            projection_priority_level("read-tool-use")
+        );
+        assert!(
+            projection_priority_level("assistant-message")
+                < projection_priority_level("assistant-progress")
+        );
+        assert!(
+            projection_priority_level("assistant-progress")
+                < projection_priority_level("edit-tool-use")
+        );
     }
 
     #[test]

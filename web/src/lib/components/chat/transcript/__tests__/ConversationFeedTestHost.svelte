@@ -13,7 +13,7 @@
 	import type { ConversationViewportPort } from '$lib/chat/transcript/conversation-viewport-port.js';
 	import { FileSessionRegistry } from '$lib/files/sessions/file-session-registry.svelte.js';
 	import { createAppShellStore } from '$lib/stores/app-shell.svelte.js';
-	import { createLocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
+	import { createLocalSettingsStore, type LocalSettingsStore } from '$lib/stores/local-settings.svelte.js';
 	import { RemoteSettingsStore } from '$lib/stores/remote-settings.svelte.js';
 	import type { ConversationMessageChatContext } from '$lib/chat/transcript/conversation-message-context.js';
 	import type { PendingPermissionRequest } from '$lib/types/chat';
@@ -52,6 +52,7 @@
 		showAnnouncementTrigger?: boolean;
 		remoteSettingsStore?: RemoteSettingsStore;
 		modelCatalogStore?: ReturnType<typeof createModelCatalogStore>;
+		localSettings?: LocalSettingsStore;
 		onForkChat?: (upToSeq?: number) => void;
 		transcriptScenario?:
 			| 'empty'
@@ -83,6 +84,7 @@
 		showAnnouncementTrigger = false,
 		remoteSettingsStore = new RemoteSettingsStore(),
 		modelCatalogStore = createModelCatalogStore(),
+		localSettings: suppliedLocalSettings,
 		onForkChat,
 		transcriptScenario = 'empty',
 	}: Props = $props();
@@ -256,9 +258,9 @@
 	}
 	setNotifications(createNotificationsStore());
 	setAgentState(new AgentState());
-	const localSettings = createLocalSettingsStore();
+	const localSettings = untrack(() => suppliedLocalSettings ?? createLocalSettingsStore());
 	localSettings.chatMaxWidth = 'medium';
-	localSettings.showThinking = true;
+	localSettings.showThinking = untrack(() => suppliedLocalSettings?.showThinking ?? true);
 	localSettings.hiddenToolTypes = [];
 	setLocalSettings(localSettings);
 	setRemoteSettings(untrack(() => remoteSettingsStore));

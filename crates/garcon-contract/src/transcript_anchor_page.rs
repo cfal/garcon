@@ -110,5 +110,8 @@ impl TranscriptAnchorRequest {
 pub struct TranscriptAnchorRequestError(&'static str);
 
 pub fn is_transcript_anchor(message: &ChatMessage) -> bool {
-    matches!(message, ChatMessage::User(_) | ChatMessage::Assistant(_))
+    matches!(
+        message,
+        ChatMessage::User(_) | ChatMessage::Assistant(_) | ChatMessage::AssistantProgress(_)
+    )
 }

@@ -31,6 +31,9 @@ pub fn project_search_message(message: &ChatMessage) -> Option<SearchMessageRowI
     let (role, timestamp, cap): (_, &str, _) = match message {
         ChatMessage::User(value) => (Role::User, &value.timestamp, MAX_BODY_CHARS),
         ChatMessage::Assistant(value) => (Role::Assistant, &value.timestamp, MAX_BODY_CHARS),
+        ChatMessage::AssistantProgress(value) => {
+            (Role::Assistant, &value.timestamp, MAX_BODY_CHARS)
+        }
         ChatMessage::Thinking(value) => (Role::Assistant, &value.timestamp, MAX_BODY_CHARS),
         ChatMessage::CommandOutput(value) => {
             let role = match value.channel {
@@ -59,6 +62,7 @@ pub fn project_search_message(message: &ChatMessage) -> Option<SearchMessageRowI
     let raw = match message {
         ChatMessage::User(value) => budget.join([value.content.as_str()]),
         ChatMessage::Assistant(value) => budget.join([value.content.as_str()]),
+        ChatMessage::AssistantProgress(value) => budget.join([value.content.as_str()]),
         ChatMessage::CommandOutput(value) => budget.join([value.content.as_str()]),
         ChatMessage::Thinking(value) => budget.join([value.content.as_str()]),
         ChatMessage::CommandResult(value) if !is_clean_command_success(&value.result) => {
@@ -417,7 +421,7 @@ fn tool_text(message: &ToolUseChatMessage, budget: &mut ExtractionBudget) -> Str
 mod tests {
     use super::*;
     use garcon_contract::{
-        chat_types::{GarconScriptUpdateMessage, ToolResultMessage},
+        chat_types::{AssistantProgressMessage, GarconScriptUpdateMessage, ToolResultMessage},
         script_frame::{ScriptKind, ScriptSource},
     };
 
@@ -478,6 +482,31 @@ mod tests {
             None,
         ));
         assert!(project_search_message(&malformed).is_none());
+    }
+
+    #[test]
+    fn indexes_assistant_progress_like_assistant_text() {
+        let timestamp = "2026-11-28T09:00:00.000Z";
+        let progress =
+            project_search_message(&ChatMessage::AssistantProgress(AssistantProgressMessage {
+                timestamp: timestamp.into(),
+                content: "  Synthetic   progress\nnote  ".into(),
+            }))
+            .unwrap();
+        assert_eq!(
+            (
+                progress.role,
+                progress.timestamp.as_deref(),
+                progress.body.as_str()
+            ),
+            (Role::Assistant, Some(timestamp), "Synthetic progress note")
+        );
+        let blank =
+            project_search_message(&ChatMessage::AssistantProgress(AssistantProgressMessage {
+                timestamp: timestamp.into(),
+                content: " \n ".into(),
+            }));
+        assert!(blank.is_none());
     }
 
     #[test]

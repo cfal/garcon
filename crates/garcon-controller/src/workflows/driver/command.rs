@@ -138,7 +138,7 @@ fn agent_command(
         let fields = serde_json::to_string(schema)?;
         prompt.push_str(&format!(r#"
 
-For this turn, use only emit_signal("{signal}", key, data) in a Python <garcon-script> block. Use one block per message on its own lines. Give each item a unique string key and a dictionary matching this schema {fields}."#));
+For this turn, use only emit_signal("{signal}", key, data) in a Python <garcon-script> block. Put one emit_signal call per item, at most 64 items, into one block at the end of your response (tags on their own lines, outside Markdown fences, no tool call after it). Text before a tool call may be condensed, losing the block. Give each item a unique string key and a dictionary matching this schema {fields}."#));
     }
     append_workflow_input(&mut prompt, data);
     Ok(prompt)
@@ -278,7 +278,7 @@ mod tests {
             command,
             r#"Draft a synthetic note.
 
-For this turn, use only emit_signal("finding", key, data) in a Python <garcon-script> block. Use one block per message on its own lines. Give each item a unique string key and a dictionary matching this schema {"claim":"text","verified":"boolean"}.
+For this turn, use only emit_signal("finding", key, data) in a Python <garcon-script> block. Put one emit_signal call per item, at most 64 items, into one block at the end of your response (tags on their own lines, outside Markdown fences, no tool call after it). Text before a tool call may be condensed, losing the block. Give each item a unique string key and a dictionary matching this schema {"claim":"text","verified":"boolean"}.
 
 Workflow input (JSON):
 {"topic":"sample"}"#

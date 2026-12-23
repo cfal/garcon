@@ -1,6 +1,9 @@
+use garcon_contract::chat_types::parse_chat_message;
 use garcon_contract::chat_view::TranscriptReadPurpose;
 use garcon_contract::strict_json::{self, StrictJsonError};
-use garcon_contract::transcript_anchor_page::{TranscriptAnchorDirection, TranscriptAnchorRequest};
+use garcon_contract::transcript_anchor_page::{
+    TranscriptAnchorDirection, TranscriptAnchorRequest, is_transcript_anchor,
+};
 use serde_json::{Value, json};
 
 const VIEW: &str = "synthetic-view";
@@ -216,6 +219,24 @@ fn keeps_the_recorded_request_outcomes() {
         parse_request(&unbudgeted).unwrap_err().path(),
         Some("anchorsRemaining")
     );
+}
+
+#[test]
+fn counts_user_assistant_and_assistant_progress_messages_as_anchors() {
+    for (kind, anchor) in [
+        ("user-message", true),
+        ("assistant-message", true),
+        ("assistant-progress", true),
+        ("thinking", false),
+        ("bash-tool-use", false),
+    ] {
+        let raw = json!({
+            "type": kind, "timestamp": "t", "content": "text", "toolId": "tool-1",
+            "command": "true",
+        });
+        let message = parse_chat_message(&raw).unwrap();
+        assert_eq!(is_transcript_anchor(&message.unwrap()), anchor, "{kind}");
+    }
 }
 
 #[test]

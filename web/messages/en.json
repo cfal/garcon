@@ -424,6 +424,8 @@
 	"chat_message_send_to_new_session": "Send to new session",
 	"chat_message_generate_title_from_message": "Generate title from message",
 	"chat_message_thinking": "Thinking",
+	"chat_message_progress_summarized": "Summarized",
+	"chat_message_progress_summary_note": "Summarized by the provider, wording may differ",
 	"chat_messages_load_earlier": "Load more",
 	"chat_messages_region": "Chat messages",
 	"chat_messages_no_messages": "No messages yet",

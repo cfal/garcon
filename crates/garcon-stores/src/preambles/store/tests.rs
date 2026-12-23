@@ -68,7 +68,7 @@ fn reads_the_expected_bundled_definitions() {
     use sha2::{Digest, Sha256};
     assert_eq!(
         format!("{:x}", Sha256::digest(include_bytes!("../bundled.json"))),
-        "f58fdcdabd1c63b5396f82910ed0986b5c239945ce96f9180240afe3a1e54c3a"
+        "f99979a7d8dab67c6453028e9307b983d6d1510dc53d894414f3d4d1ba562369"
     );
 }
 

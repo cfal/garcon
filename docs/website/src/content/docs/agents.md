@@ -29,6 +29,8 @@ Use Claude Code 2.1.238 or newer. `CLAUDE_BINARY` overrides executable discovery
 
 Context-window suffixes such as `[200k]` depend on the configured Claude version and model. Use the live catalog rather than inventing a suffix. See [Providers and models](/providers/#claude-context-windows).
 
+On current Claude models, a progress update arrives as a thinking block. Garcon treats one as a progress update only when all five conditions hold on the same response: the thinking display is `updates`, the request ID starts with `req_`, the model name starts with `claude-`, and the block has a nonblank signature and nonblank text. Reasoning from other providers stays reasoning unless a gateway imitates all five conditions. Amazon Bedrock and gateways that drop the request ID are unchanged: their thinking blocks stay reasoning. A gateway that rewrites requests to ask for thinking summaries can make those summaries appear as progress updates.
+
 ## Codex
 
 Use Codex 0.179.0 or newer. Connect Codex in Providers on the intended executor. `GARCON_CODEX_CLI` overrides the native executable. Custom providers require a Responses-compatible endpoint. Discover reasoning and permission values from the catalog; not every model accepts every effort level.

@@ -1,5 +1,5 @@
 use garcon_contract::{
-    chat_types::{AssistantMessage, ChatMessage, ThinkingMessage},
+    chat_types::{AssistantMessage, AssistantProgressMessage, ChatMessage, ThinkingMessage},
     tool_result_message::ToolResultMessage,
 };
 use garcon_interface::{
@@ -17,7 +17,9 @@ use serde::Serialize;
 use serde_json::Value;
 
 use crate::{
-    tool_result_converter::claude_tool_result_content, tool_use_converter::convert_claude_tool_use,
+    progress_update::{is_progress_update, thinking_text},
+    tool_result_converter::claude_tool_result_content,
+    tool_use_converter::convert_claude_tool_use,
 };
 
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -165,7 +167,8 @@ pub struct ClaudeTurnState {
     phase: ClaudeTurnPhase,
     input_started: bool,
     output_message_count: usize,
-    assistant_content_seen: bool,
+    response_output_seen: bool,
+    progress_since_last_result: bool,
     assistant_content_version: usize,
     last_result_assistant_content_version: usize,
     accepted_result_count: usize,
@@ -185,7 +188,8 @@ impl ClaudeTurnState {
             phase: ClaudeTurnPhase::Submitted,
             input_started: false,
             output_message_count: 0,
-            assistant_content_seen: false,
+            response_output_seen: false,
+            progress_since_last_result: false,
             assistant_content_version: 0,
             last_result_assistant_content_version: 0,
             accepted_result_count: 0,
@@ -289,12 +293,17 @@ impl ClaudeTurnState {
     pub fn take_result_before_start(&mut self) -> Option<Opaque> {
         self.result_before_start.take()
     }
-    pub fn add_output_messages(&mut self, count: usize, assistant_content_seen: bool) {
+    pub fn add_output_messages(&mut self, count: usize, assistant_text: bool) {
         self.output_message_count += count;
-        self.assistant_content_seen |= assistant_content_seen;
-        if assistant_content_seen {
+        self.response_output_seen |= assistant_text;
+        if assistant_text {
             self.assistant_content_version += 1;
         }
+    }
+
+    pub fn note_progress_output(&mut self) {
+        self.response_output_seen = true;
+        self.progress_since_last_result = true;
     }
 
     pub fn record_api_retry(&mut self, message: &Value) -> ClaudeApiRetryDiagnostics {
@@ -342,9 +351,13 @@ impl ClaudeTurnState {
 
     pub fn record_accepted_result(&mut self, message: &Value) {
         let is_error = is_truthy(&message["is_error"]);
+        let progress_only =
+            self.progress_since_last_result && !self.assistant_content_since_last_result();
+        self.progress_since_last_result = false;
         self.final_response = (!is_error)
             .then(|| message["result"].as_str())
             .flatten()
+            .filter(|text| !text.is_empty() || !progress_only)
             .map(|text| AgentFinalResponse::Text {
                 text: text.to_owned(),
             });
@@ -375,7 +388,7 @@ impl ClaudeTurnState {
         if let Some(error) = self.result_failure.as_ref() {
             return Some(error.clone());
         }
-        if self.clean_abort_result_seen || self.assistant_content_seen {
+        if self.clean_abort_result_seen || self.response_output_seen {
             return None;
         }
         Some(self.empty_completion_failure_message())
@@ -454,13 +467,21 @@ pub fn convert_cli_message_to_chat_messages(
                 })
             }
             Some("thinking") if assistant => {
-                let Some(content) = text(&part["thinking"]) else {
+                let Some(content) = thinking_text(part) else {
                     continue;
                 };
-                ChatMessage::Thinking(ThinkingMessage {
-                    timestamp: timestamp.to_owned(),
-                    content: content.to_owned(),
-                })
+                let timestamp = timestamp.to_owned();
+                let content = content.to_owned();
+                if is_progress_update(
+                    &message["thinking_display"],
+                    &message["request_id"],
+                    &message["message"]["model"],
+                    part,
+                ) {
+                    ChatMessage::AssistantProgress(AssistantProgressMessage { timestamp, content })
+                } else {
+                    ChatMessage::Thinking(ThinkingMessage { timestamp, content })
+                }
             }
             Some("tool_use") if assistant => {
                 ChatMessage::ToolUse(convert_claude_tool_use(timestamp, part))

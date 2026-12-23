@@ -27,6 +27,12 @@ only with permission, `persist: dict[str, Value]`. Values can be strings,
 booleans, signed 64-bit integers, finite floats, lists or string-keyed
 dictionaries of these values.
 
+An assistant message carries one complete block on its own lines outside
+Markdown fences. The block must be the last thing in the assistant's response,
+with no tool call after it. Some providers condense text written before a tool
+call, and a block inside that text never reaches Garcon. Keep legacy commands
+out of that response. Condensed progress updates never run commands.
+
 Each function needs its rule to be Allow or Ask on the executor where the
 chat runs. Set the rules under **Settings > Server > Executors**. A rule that
 targets another chat or executor also needs that target inside the executor's
@@ -114,8 +120,9 @@ for hit in page["results"]:
 return page["index"]
 ```
 
-The default window shows conversation. Optional categories are `tool-calls`,
-`tool-results`, `reasoning`, `permissions`, `diagnostics` and `handoffs`.
+The default window shows conversation, including condensed progress updates.
+Optional categories are `tool-calls`, `tool-results`, `reasoning`,
+`permissions`, `diagnostics` and `handoffs`.
 For `include`, `tools` expands to both tool categories. Any nonempty list
 requires both `read_chat` and `read_chat_details`.
 
@@ -345,7 +352,7 @@ function name and status `accepted`, `rejected` or `unknown`.
 
 | Failure | Response |
 | --- | --- |
-| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB. |
+| `INVALID_SCRIPT_FRAME`, `MIXED_SCRIPT_COMMANDS`, `SCRIPT_TOO_LARGE` | Use one complete block within 64 KiB at the end of the response. |
 | `SYNTAX`, `INVALID_ARGUMENT`, `RUNTIME` | Check block placement, argument order, keyword names and types. |
 | `WORKSPACE_READ_REFUSED`, `HOST_REFUSED`, `SCHEDULE_REFUSED`, `FORK_REFUSED` | Check policy, executor, current target, view and revision. |
 | `INVALID_RESULT`, `RESULT_TOO_LARGE`, `INVALID_PERSIST` | Reduce the page or return fewer fields. Keep state representable. |
