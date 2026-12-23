@@ -9,7 +9,7 @@ use garcon_contract::{
 use garcon_execution::{
     agent_start_selection_service::{
         DelegatedAuthority, DelegatedScriptCeiling, delegated_script_provider_mode_allowed,
-        delegated_start_requires_change_target, resolve_script_start_selection,
+        resolve_script_start_selection,
     },
     control_state::ScriptControlCheck,
     interactive_read::read_before,
@@ -104,20 +104,6 @@ impl Operations {
             .as_deref()
             .unwrap_or(&origin.scope.executor_id);
         let target_agent = start.agent_id.as_deref().unwrap_or(&parent.agent_id);
-        if target_executor != source.executor_id
-            || target_agent != parent.agent_id
-            || (start.provider_id.is_some() && parent.api_provider_id.is_none())
-            || start
-                .permission_mode
-                .is_some_and(|mode| mode != parent.permission_mode)
-            || start
-                .reasoning_effort
-                .as_deref()
-                .is_some_and(|mode| mode != parent.thinking_mode.as_str())
-        {
-            keys.push(ScriptPermissionKey::ChangeTarget);
-            self.preflight(request, &keys)?;
-        }
         let notify = if start.notify {
             Some(self.children.reserve().ok_or_else(refuse)?)
         } else {
@@ -147,16 +133,6 @@ impl Operations {
                 refuse()
             })?;
         let selected = &approved.selection;
-        let change_target = delegated_start_requires_change_target(
-            &parent,
-            &approved.agent_id,
-            &approved.executor_id,
-            selected,
-        );
-        if change_target && !keys.contains(&ScriptPermissionKey::ChangeTarget) {
-            keys.push(ScriptPermissionKey::ChangeTarget);
-            self.preflight(request, &keys)?;
-        }
         let permits = |authority| {
             delegated_script_provider_mode_allowed(
                 &self.directory,
@@ -167,10 +143,10 @@ impl Operations {
                 authority,
             )
         };
-        let interactive_change = origin.profile == ScriptTurnProfile::Interactive && change_target;
+        let interactive = origin.profile == ScriptTurnProfile::Interactive;
         let authority = if permits(DelegatedAuthority::Policy) {
             DelegatedAuthority::Policy
-        } else if interactive_change
+        } else if interactive
             && origin.legacy
             && !start.copy_history
             && start.agent_id.as_ref() == Some(&approved.agent_id)
@@ -178,10 +154,9 @@ impl Operations {
             && permits(DelegatedAuthority::LegacyCommand)
         {
             DelegatedAuthority::LegacyCommand
-        } else if change_target && !origin.legacy && permits(DelegatedAuthority::UnrestrictedParent)
-        {
+        } else if !origin.legacy && permits(DelegatedAuthority::UnrestrictedParent) {
             DelegatedAuthority::UnrestrictedParent
-        } else if interactive_change && !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
+        } else if interactive && !origin.legacy && permits(DelegatedAuthority::ExactTarget) {
             DelegatedAuthority::ExactTarget
         } else {
             return Err(delegation_error(
@@ -300,7 +275,7 @@ impl Operations {
             project.clone(),
             format!("{} / {}", model.model, selected.permission_mode.as_str()),
         ];
-        if change_target && let Some((provider, endpoint, _)) = &provider_route {
+        if let Some((provider, endpoint, _)) = &provider_route {
             details.push(format!("Provider {provider}, endpoint {endpoint}"));
         }
         details.push(if start.copy_history {
@@ -749,7 +724,7 @@ mod tests {
 
     #[tokio::test]
     async fn cross_executor_delegation_rechecks_both_policies_before_dispatch() {
-        use ScriptPermissionKey::{ChangeTarget, ReadChat, ResumeChat, StartChat};
+        use ScriptPermissionKey::{ReadChat, ResumeChat, StartChat};
         use ScriptPermissionValue::{Allow, Deny};
         use ScriptTurnProfile::Interactive;
 
@@ -785,7 +760,7 @@ mod tests {
 
                 workspace.local_script.rules.insert(ReadChat, Deny);
                 workspace.policy_revision = "narrower".into();
-                for key in [StartChat, ResumeChat, ChangeTarget] {
+                for key in [StartChat, ResumeChat] {
                     assert_eq!(workspace.local_script.rules[&key], Allow);
                 }
                 assert!(!current(&pending, &workspace));

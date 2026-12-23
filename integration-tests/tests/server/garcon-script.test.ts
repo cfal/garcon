@@ -188,7 +188,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
       expect(pending.allowsSession).toBe(true);
       await client.post(`${policyRoute}/decision`, { chatId: parent, approvalId: pending.approvalId, decision });
     };
-    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'allow' }, change_target: { value: 'ask' } });
+    expect((await policy()).effective).toMatchObject({ resume_chat: { value: 'ask' } });
     const beforeResume = client.markEvents();
     const resumed = await run(`return resume_chat("${child}", "界" * 4500)`, approve('Resume a delegated child', 'allow-once'));
     const terminal = await client.waitForTurnTerminal(child, undefined, { afterIndex: beforeResume });
@@ -248,7 +248,7 @@ test('Python workspace reads feed a checked message and child controls keep sepa
     });
     expect((await client.listChats()).sessions.some(({ id }) => id === child)).toBe(true);
   }, { prepareControllerWorkspace: prepareScriptWorkspace({
-    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask',
+    read_chat: 'allow', list_chats: 'allow', search_transcripts: 'allow', stop_chat: 'ask', resume_chat: 'ask',
   }, 'all-executors') });
 }, 90_000);
 
@@ -804,7 +804,7 @@ test('legacy scheduling uses the script approval and still returns a legacy rece
   }
 }, 90_000);
 
-test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s route through ChangeTarget', async (change) => {
+test.each(['provider', 'agent'] as const)('a Standard workspace asks before a Python delegation changes the %s route', async (change) => {
   const alternate = change === 'provider' ? FakeOpenAiServer.start() : undefined;
   try {
     await withIntegrationFixture(`garcon-script-change-${change}`, async (fixture) => {
@@ -853,8 +853,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         if (decision !== 'widen') {
           const approval = await waitForApproval(read);
           const { effective } = await read();
-          expect(effective.start_chat.value).toBe('allow');
-          expect(effective.change_target.value).toBe('ask');
+          expect(effective.start_chat.value).toBe('ask');
           expect(approval.operation.summary).toBe('Start a delegated child');
           expect(approval.operation.details).toEqual(expect.arrayContaining([
             `${target.agentId} on ${client.executorId}`, `${target.provider.model} / default`, childPrompt,
@@ -899,7 +898,7 @@ test.each(['provider', 'agent'] as const)('Python delegation gates a cross-%s ro
         expect(parentModel.requests().some(({ lastUserText }) => lastUserText === childPrompt)).toBe(false);
       }
       alternate?.assertNoProtocolViolations();
-    }, { prepareControllerWorkspace: prepareScriptWorkspace() });
+    }, { prepareControllerWorkspace: scheduleWorkspace });
   } finally {
     alternate?.stop();
   }

@@ -216,7 +216,6 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     let mut fixture = PolicyFixture::new(&[
         (Key::StartChat, Allow),
         (Key::CopyHistory, Deny),
-        (Key::ChangeTarget, Deny),
         (Key::ResumeChat, Allow),
         (Key::StopChat, Ask),
         (Key::DeleteChat, Deny),
@@ -231,8 +230,6 @@ fn preflight_checks_all_known_rules_without_opening_an_approval() {
     assert!(check(&fixture, &[Key::StopChat]).is_ok());
     for rules in [
         &[Key::StartChat, Key::CopyHistory][..],
-        &[Key::StartChat, Key::ChangeTarget],
-        &[Key::ResumeChat, Key::ChangeTarget],
         &[Key::DeleteChat],
         &[Key::SendMessage],
         &[Key::ReadTickets],

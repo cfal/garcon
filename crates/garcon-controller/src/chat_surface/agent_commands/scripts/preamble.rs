@@ -80,7 +80,6 @@ fn render_interactive(
             | Key::RetireChild
             | Key::StopChat
             | Key::CopyHistory
-            | Key::ChangeTarget
             | Key::DeleteChat
             | Key::SendMessage
             | Key::Schedule
