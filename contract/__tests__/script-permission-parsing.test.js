@@ -19,7 +19,7 @@ test('presets are complete, Privileged allows every rule and Standard keeps all 
 	expect(scriptPreset('read-only')).toEqual(presets.readOnly);
 	expect(scriptPreset('standard')).toEqual(presets.standard);
 	expect(scriptPreset('privileged')).toEqual(presets.privileged);
-	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(29);
+	expect(Object.keys(scriptPreset('privileged'))).toHaveLength(28);
 	expect(Object.values(scriptPreset('privileged')).every((choice) => choice === 'allow')).toBe(true);
 	for (const preset of SCRIPT_PRESETS) {
 		expect(parseScriptRules(scriptPreset(preset))).toEqual(scriptPreset(preset));
@@ -58,6 +58,7 @@ test('launch restrictions reject retired modes and aliases', () => {
 	for (const mode of ['global', 'bypass']) expect(parseScriptPermissions({ mode })).toBeNull();
 	expect(parseScriptPermissions({ mode: 'executor' })).toEqual({ mode: 'executor' });
 	expect(parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'global' } })).toBeNull();
+	expect([parseScriptPermissions({ mode: 'custom', rules: { read_chat: 'deny', change_target: 'allow' } }), parseScriptPermissions({ mode: 'custom', rules: { change_target: null } })]).toEqual([{ mode: 'custom', rules: { read_chat: 'deny' } }, null]);
 });
 
 test('child chat rules separate stopping from deletion and reject retired keys', () => {

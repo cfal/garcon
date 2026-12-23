@@ -102,8 +102,8 @@ pub fn render_script_preamble(
     if available(Key::StartChat) && available(Key::CopyHistory) {
         result.push_str("Set copy_history=True in start_chat only to copy the parent's transcript through this request. Copying history is separately checked.\n");
     }
-    if (available(Key::StartChat) || available(Key::ResumeChat)) && available(Key::ChangeTarget) {
-        result.push_str("Changes of target or escalation when resuming a child are separately checked; do not guess a target or broaden the user's authority.\n");
+    if available(Key::StartChat) || available(Key::ResumeChat) {
+        result.push_str("Do not guess a target or broaden the user's authority.\n");
     }
     if available(Key::WriteTickets) {
         result.push_str(TICKET_WRITE);

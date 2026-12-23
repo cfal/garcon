@@ -29,7 +29,6 @@ class Rules(TypedDict):
     retire_child: NotRequired[Rule]
     stop_chat: NotRequired[Rule]
     copy_history: NotRequired[Rule]
-    change_target: NotRequired[Rule]
     delete_chat: NotRequired[Rule]
     send_message: NotRequired[Rule]
     schedule: NotRequired[Rule]

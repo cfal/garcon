@@ -19,7 +19,7 @@ export function prepareScriptWorkspace(overrides: ScriptDefaults = {}, scope: Ex
         ...scriptPreset('off'), chat_id: 'allow', persist: 'allow', list_children: 'allow',
         start_chat: 'allow', resume_chat: 'allow', stop_chat: 'allow', reply_parent: 'allow',
         watch_turns: 'allow', copy_history: 'allow', send_message: 'allow', read_tickets: 'allow',
-        write_tickets: 'allow', change_target: 'ask', retire_child: 'ask', delete_chat: 'ask',
+        write_tickets: 'allow', retire_child: 'ask', delete_chat: 'ask',
         schedule: 'ask', ...overrides,
       },
     };
