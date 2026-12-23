@@ -7,7 +7,7 @@ import { seedLocalSettings } from '../../support/local-settings-seed.js';
 
 const LONG_PUNCTUATION = `return "${'.'.repeat(80)}"`;
 
-test('execution blocks wrap long punctuation inside a phone viewport', async () => {
+test('execution blocks share one layout and wrap long punctuation inside a phone viewport', async () => {
   await withChromiumFixture('execution-block-wrapping', async ({ page, context, integration, assertNoBrowserErrors }, phase) => {
     const { client, directAgents, executionDirs } = integration;
     const chatId = integration.newChatId();
@@ -47,8 +47,22 @@ test('execution blocks wrap long punctuation inside a phone viewport', async () 
     await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
     const blocks = page.locator('[data-chat-feed-content] code.code-highlight');
     await blocks.nth(2).waitFor();
-    const overflow = await blocks.evaluateAll(nodes => nodes.map(node => node.scrollWidth - node.clientWidth));
-    expect(overflow).toEqual([0, 0, 0]);
+    const [bash, exec, script] = await blocks.evaluateAll(nodes => (nodes as HTMLElement[]).map(node => {
+      const header = node.previousElementSibling as HTMLElement | null;
+      return {
+        overflow: node.scrollWidth - node.clientWidth,
+        surface: {
+          lineHeight: getComputedStyle(node).lineHeight,
+          background: getComputedStyle(node.closest('article')!).backgroundColor,
+        },
+        headerGap: header && node.offsetTop - header.offsetTop - header.offsetHeight,
+      };
+    }));
+    expect([bash!.overflow, exec!.overflow, script!.overflow]).toEqual([0, 0, 0]);
+    expect(exec!.surface).toEqual(bash!.surface);
+    expect(script!.surface).toEqual(bash!.surface);
+    expect(script!.headerGap).toBeGreaterThan(0);
+    expect(exec!.headerGap).toBe(script!.headerGap);
     assertNoBrowserErrors();
   });
 }, 60_000);
