@@ -1216,7 +1216,7 @@ describe('assistant-progress announcements', () => {
 				mutationClock: pipeline.clock(),
 				...enabled,
 			}),
-		).toBe('Summarized\nInspecting repo layout');
+		).toBe('Inspecting repo layout');
 
 		pipeline.recordPresentationChange();
 		expect(
@@ -1267,7 +1267,7 @@ describe('assistant-progress announcements', () => {
 				mutationClock: pipeline.clock(),
 				...enabled,
 			}),
-		).toBe('Summarized\nSame words');
+		).toBe('Same words');
 
 		const afterBoth = pipeline.append([new AssistantMessage(TS, 'Same words')]);
 		expect(
@@ -1290,7 +1290,7 @@ describe('assistant-progress announcements', () => {
 				mutationClock: pipeline.clock(),
 				...enabled,
 			}),
-		).toBe('Summarized\nIdentical batch\nIdentical batch');
+		).toBe('Identical batch\nIdentical batch');
 
 		const publish = vi.fn();
 		const batcher = new ConversationFeedAnnouncementBatcher(publish);
@@ -1386,65 +1386,5 @@ describe('assistant-progress in-place extension announcements', () => {
 				...enabled,
 			}),
 		).toBe('repo files');
-	});
-});
-
-describe('assistant-progress live hint prefix per new row', () => {
-	it('announces Summarized once before each newly appended progress row and never on later rows or suffixes', () => {
-		const announcer = new ConversationFeedAnnouncerState();
-		const baseClock = {
-			dataRevision: 1,
-			lastResponseRevisionByMessageType: {},
-			lastRevisionByKind: { ...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS },
-		};
-		const initialRow = {
-			kind: 'message' as const,
-			id: 'generation-1:0',
-			message: new AssistantMessage('2026-01-01T00:00:00.000Z', 'Earlier reply'),
-		};
-		announcer.reconcile({
-			surfaceIdentity: 'chat:generation',
-			rows: [initialRow],
-			mutationClock: baseClock,
-			...enabled,
-		});
-
-		const appendedClock = {
-			dataRevision: 2,
-			lastResponseRevisionByMessageType: { 'assistant-progress': 2 },
-			lastRevisionByKind: { ...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS, 'live-append': 2 },
-		};
-		const rows = [
-			initialRow,
-			{ kind: 'message' as const, id: 'generation-1:1', message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'First update') },
-			{ kind: 'message' as const, id: 'generation-1:2', message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'Second update') },
-		];
-		expect(
-			announcer.reconcile({
-				surfaceIdentity: 'chat:generation',
-				rows,
-				mutationClock: appendedClock,
-				...enabled,
-			}),
-		).toBe('Summarized\nFirst update\nSummarized\nSecond update');
-
-		const laterClock = {
-			dataRevision: 3,
-			lastResponseRevisionByMessageType: { 'assistant-progress': 3 },
-			lastRevisionByKind: { ...EMPTY_CONVERSATION_FEED_MUTATION_REVISIONS, 'live-append': 3 },
-		};
-		const extended = [
-			initialRow,
-			{ kind: 'message' as const, id: 'generation-1:1', message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'First update extended') },
-			{ kind: 'message' as const, id: 'generation-1:2', message: new AssistantProgressMessage('2026-01-01T00:00:00.000Z', 'Second update') },
-		];
-		expect(
-			announcer.reconcile({
-				surfaceIdentity: 'chat:generation',
-				rows: extended,
-				mutationClock: laterClock,
-				...enabled,
-			}),
-		).toBe('extended');
 	});
 });

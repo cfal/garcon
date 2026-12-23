@@ -1034,7 +1034,7 @@ describe('ConversationFeed', () => {
 		});
 	});
 
-	it('renders assistant-progress with Markdown and hint when Show thinking is off and keeps both identical rows', async () => {
+	it('renders assistant-progress with Markdown when Show thinking is off and keeps both identical rows', async () => {
 		const transcript = new ActiveTranscriptState();
 		const ts = '2026-01-01T00:00:00.000Z';
 		seedTranscript(transcript, 'chat-1', 'generation-1', [
@@ -1064,21 +1064,9 @@ describe('ConversationFeed', () => {
 			});
 			expect(progressRow?.querySelector('[data-slot="chat-event-card"]')).toBeNull();
 			expect(progressRow?.querySelector('article')).toBeNull();
-			const hint = progressRow?.querySelector<HTMLElement>('[data-slot="assistant-progress-hint"]');
-			expect(hint?.tagName).toBe('P');
-			expect(hint?.textContent?.trim()).toBe('Summarized by the provider, wording may differ');
-			expect(hint?.querySelector('svg')).toBeNull();
-			expect(hint?.querySelector('button')).toBeNull();
-			expect(hint?.hasAttribute('title')).toBe(false);
-			expect(hint?.querySelector('.sr-only')).toBeNull();
-			expect(hint?.className).not.toMatch(/\bborder\b|\bbg-|\bshadow\b|\brounded\b/);
 			expect(progressRow?.querySelector('.typography-chat-prose')?.className).toBe(assistantRow?.querySelector('.typography-chat-prose')?.className);
 			expect(progressRow?.querySelector('.markdown-body')?.className).toBe(assistantRow?.querySelector('.markdown-body')?.className);
 			expect(container.querySelector('[data-chat-message-type="thinking"]')).toBeNull();
-
-			expect(screen.getByText('Summarized by the provider, wording may differ')).toBeTruthy();
-			expect(screen.getAllByText('Summarized by the provider, wording may differ')).toHaveLength(1);
-			expect(container.querySelectorAll('[data-slot="assistant-progress-hint"]')).toHaveLength(1);
 
 			settings.showThinking = true;
 			await tick();
@@ -1127,14 +1115,14 @@ describe('ConversationFeed', () => {
 			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS);
 			await tick();
 
-			expect(status.textContent?.split('\n')).toEqual(['Summarized', 'Progress update text']);
+			expect(status.textContent).toBe('Progress update text');
 			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 1);
 			const firstAnnouncedNode = status.firstElementChild;
 
 			await vi.advanceTimersByTimeAsync(CHAT_FEED_ANNOUNCEMENT_BATCH_MS * 4);
 			await tick();
 			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 1);
-			expect(status.textContent).toBe('Summarized\nProgress update text');
+			expect(status.textContent).toBe('Progress update text');
 
 			expect(transcript.applyMessages('chat-1', 'generation-1', [
 				{ ordinal: 3, message: new AssistantMessage(ts, '**Progress** update text') },
@@ -1145,7 +1133,6 @@ describe('ConversationFeed', () => {
 			await tick();
 
 			expect(status.textContent).toBe('Progress update text');
-			expect(status.textContent).not.toContain('Summarized');
 			expect(Number(status.dataset.chatFeedAnnouncementSequence)).toBe(baseSequence + 2);
 			expect(status.firstElementChild).not.toBe(firstAnnouncedNode);
 			expect(container.querySelectorAll('[data-chat-message-type="assistant-progress"]')).toHaveLength(1);

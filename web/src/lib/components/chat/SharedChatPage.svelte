@@ -19,7 +19,6 @@
 	import Markdown from '$lib/components/rich-text/Markdown.svelte';
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
 	import MessageRenderFallback from '$lib/components/chat/transcript/MessageRenderFallback.svelte';
-	import AssistantProgressHint from '$lib/components/chat/transcript/AssistantProgressHint.svelte';
 	import ChatToolEventRenderer from '$lib/components/chat/tools/ChatToolEventRenderer.svelte';
 	import { parseSharedMessages, projectSharedMessages, type SharedMessageEntry } from './shared-message-projection.js';
 	import ChatEventCard from '$lib/components/chat/transcript/rows/ChatEventCard.svelte';
@@ -354,17 +353,8 @@
 								{:else}
 									<CodeBlock text={message.content} />
 								{/if}
-							{:else if message instanceof AssistantMessage}
+							{:else if message instanceof AssistantMessage || message instanceof AssistantProgressMessage}
 								<div class="text-sm text-foreground">
-									<Markdown
-										source={String(message.content || '')}
-										variant="assistant"
-										chatReferencePolicy="explicit"
-									/>
-								</div>
-							{:else if message instanceof AssistantProgressMessage}
-								<div class="text-sm text-foreground" data-slot="shared-assistant-progress">
-									<AssistantProgressHint />
 									<Markdown
 										source={String(message.content || '')}
 										variant="assistant"
