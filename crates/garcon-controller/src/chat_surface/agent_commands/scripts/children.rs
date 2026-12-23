@@ -3,6 +3,7 @@ use std::{rc::Rc, sync::Arc, time::Duration};
 use garcon_base::keyed_lock::LockAborted;
 use garcon_chats::{
     agent_child_turn_replies::{ChildTurnTerminals, terminal_outcome},
+    script_activities::ScriptActivityStore,
     script_invocations::{ScriptDisclosureGuard, ScriptHostRequest, ScriptInvocationOrigin},
 };
 use garcon_contract::{
@@ -62,6 +63,7 @@ pub(super) struct ChildReplies {
     coordinator: Rc<ChatExecutionCoordinator>,
     pub(super) turns: Rc<CommandLedger>,
     terminals: Rc<dyn ChildTurnTerminals>,
+    activities: Rc<ScriptActivityStore>,
     admission: Arc<Semaphore>,
     stop: CancellationToken,
     tasks: TaskTracker,
@@ -75,6 +77,7 @@ impl ChildReplies {
         coordinator: Rc<ChatExecutionCoordinator>,
         turns: Rc<CommandLedger>,
         terminals: Rc<dyn ChildTurnTerminals>,
+        activities: Rc<ScriptActivityStore>,
         usage: Rc<ScriptUsage>,
     ) -> Self {
         Self {
@@ -83,6 +86,7 @@ impl ChildReplies {
             coordinator,
             turns,
             terminals,
+            activities,
             admission: Arc::new(Semaphore::new(128)),
             stop: CancellationToken::new(),
             tasks: TaskTracker::new(),
@@ -140,6 +144,7 @@ impl ChildReplies {
                         result.ok().and_then(Result::ok).flatten()
                     }
                 };
+                owner.wait_for_scripts(&child, &origin).await;
                 let result = ScriptChildResult {
                     request_view_id: origin.view_id.to_string(),
                     request_ordinal,
@@ -320,6 +325,21 @@ impl ChildReplies {
         };
         if delivered.is_err() {
             suppress(ScriptFollowUpSuppression::Unavailable);
+        }
+    }
+
+    async fn wait_for_scripts(&self, chat: &str, origin: &ScriptInvocationOrigin) {
+        let idle = async {
+            while self.activities.has_chat(chat) && self.scope.chats.has_chat(chat) {
+                tokio::time::sleep(Duration::from_millis(20)).await;
+            }
+        };
+        tokio::select! {
+            biased;
+            () = self.stop.cancelled() => {}
+            () = origin.reply_chain.lifetime().cancelled() => {}
+            () = origin.lifetime.cancelled() => {}
+            _ = tokio::time::timeout(Duration::from_secs(30), idle) => {}
         }
     }
 

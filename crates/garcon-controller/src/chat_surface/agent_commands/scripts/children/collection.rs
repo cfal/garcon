@@ -164,6 +164,8 @@ impl ChildReplies {
             .iter()
             .cloned()
             .map(|turn| {
+                let owner = self.clone();
+                let origin = origin.clone();
                 let pending = self.turns.wait_for_script_turn(
                     ScriptGetTurn {
                         chat_id: turn.chat_id.clone(),
@@ -178,7 +180,8 @@ impl ChildReplies {
                         .await
                         .ok()
                         .flatten()
-                        .unwrap_or_else(|| unknown(turn.chat_id, turn.turn_id));
+                        .unwrap_or_else(|| unknown(turn.chat_id.clone(), turn.turn_id));
+                    owner.wait_for_scripts(&result.chat_id, &origin).await;
                     Member {
                         result,
                         archive_status: None,

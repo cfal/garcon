@@ -231,4 +231,45 @@ impl ScriptActivityStore {
     pub fn is_empty(&self) -> bool {
         self.count.get() == 0
     }
+
+    pub fn has_chat(&self, chat_id: &str) -> bool {
+        self.entries.borrow().contains_key(chat_id)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn has_chat_tracks_entries_per_chat() {
+        let store = ScriptActivityStore::no_notify();
+        let first = "1783725900000123";
+        let second = "1783725900000456";
+        assert!(!store.has_chat(first));
+        assert!(!store.has_chat("invalid"));
+        let record = |chat_id: &str, tool_id: &str| {
+            assert!(store.record(ScriptActivityUpdate {
+                chat_id,
+                request_view_id: "view",
+                request_ordinal: 1,
+                tool_id,
+                phase: ScriptActivityPhase::Queued,
+                ownership_epoch: "epoch",
+                run_id: "run",
+            }));
+        };
+        record(first, "tool-a");
+        record(first, "tool-b");
+        record(second, "tool-c");
+        assert!(store.has_chat(first));
+        assert!(store.has_chat(second));
+        assert!(store.remove(first, "tool-a"));
+        assert!(store.has_chat(first));
+        assert!(store.remove(first, "tool-b"));
+        assert!(!store.has_chat(first));
+        assert!(store.has_chat(second));
+        assert!(store.clear_chat(second));
+        assert!(!store.has_chat(second));
+    }
 }
