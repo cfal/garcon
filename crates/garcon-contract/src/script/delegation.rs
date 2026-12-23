@@ -1,7 +1,7 @@
-use super::{ScriptChatTurn, present, rows::script_presentation};
+use super::{ScriptChatTurn, present, rows::ScriptRowStyle};
 use crate::{
-    chat_id::ChatId, chat_row_contracts::parse_chat_row_title,
-    garcon_agent_request::is_agent_reference, user_message_presentation::UserMessagePresentation,
+    chat_id::ChatId, garcon_agent_request::is_agent_reference,
+    user_message_presentation::UserMessagePresentation,
 };
 use serde::{Deserialize, Serialize};
 
@@ -39,23 +39,30 @@ pub struct ScriptReplyParent {
 }
 
 impl ScriptReplyParent {
+    fn style(&self) -> Option<ScriptRowStyle> {
+        ScriptRowStyle::parse(
+            self.r#type.as_deref(),
+            self.color.as_deref(),
+            self.title.as_deref(),
+            self.collapsible.unwrap_or_default(),
+        )
+    }
+
     pub fn is_valid(&self) -> bool {
-        script_presentation(self.r#type.as_deref(), self.color.as_deref()).is_some()
-            && parse_chat_row_title(&serde_json::json!(self.title)).is_ok()
+        self.style().is_some()
     }
 
     pub fn user_message_presentation(&self) -> Option<UserMessagePresentation> {
-        let collapsed = self.collapsible.unwrap_or_default();
+        let style = self.style()?;
         if self.r#type.is_none() && self.color.is_none() && self.title.is_none() {
-            return collapsed.then_some(UserMessagePresentation::Collapsed);
+            return style
+                .collapsed
+                .then_some(UserMessagePresentation::Collapsed);
         }
         Some(UserMessagePresentation::Styled {
-            presentation: script_presentation(self.r#type.as_deref(), self.color.as_deref())?,
-            title: parse_chat_row_title(&serde_json::json!(self.title))
-                .ok()
-                .flatten()
-                .map(str::to_owned),
-            collapsed,
+            presentation: style.presentation,
+            title: style.title,
+            collapsed: style.collapsed,
         })
     }
 }
@@ -75,6 +82,30 @@ pub struct ScriptWatchTurns {
     pub reference: Option<String>,
     #[serde(default)]
     pub archive: bool,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub r#type: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub color: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub title: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "present",
+        skip_serializing_if = "Option::is_none"
+    )]
+    pub collapsible: Option<bool>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -134,6 +165,26 @@ impl ScriptWatchTurnsResult {
 }
 
 impl ScriptWatchTurns {
+    fn style(&self, collapsed: bool) -> Option<ScriptRowStyle> {
+        ScriptRowStyle::parse(
+            self.r#type.as_deref(),
+            self.color.as_deref(),
+            self.title.as_deref(),
+            collapsed,
+        )
+    }
+
+    pub fn row_style(&self) -> Option<ScriptRowStyle> {
+        if self.r#type.is_none()
+            && self.color.is_none()
+            && self.title.is_none()
+            && self.collapsible.is_none()
+        {
+            return None;
+        }
+        self.style(self.collapsible.unwrap_or_default())
+    }
+
     pub(super) fn is_valid(&self) -> bool {
         (1..=MAX_TURNS).contains(&self.turns.len())
             && self.reference.as_deref().is_none_or(is_agent_reference)
@@ -143,6 +194,7 @@ impl ScriptWatchTurns {
                         .iter()
                         .any(|prev| prev.chat_id == turn.chat_id && prev.turn_id == turn.turn_id)
             })
+            && self.style(false).is_some()
     }
 }
 
@@ -279,6 +331,77 @@ mod tests {
         ] {
             assert!(
                 !parse(&fields).is_some_and(|reply| reply.is_valid()),
+                "{fields:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn watch_rows_follow_add_row_options_only_when_asked_for() {
+        let watch = |fields: &[(&str, serde_json::Value)]| {
+            let mut value =
+                serde_json::json!({"turns": [{"chat_id": "1700000000000001", "turn_id": "turn"}]});
+            for (key, field) in fields {
+                value[key] = field.clone();
+            }
+            serde_json::from_value::<ScriptWatchTurns>(value).ok()
+        };
+        let row = |presentation, title: Option<&str>, collapsed| {
+            Some(ScriptRowStyle {
+                presentation,
+                title: title.map(str::to_owned),
+                collapsed,
+            })
+        };
+        for (fields, expected) in [
+            (vec![], None),
+            (
+                vec![("collapsible", serde_json::json!(true))],
+                row(CliPresentation::Notice, None, true),
+            ),
+            (
+                vec![("title", serde_json::json!(" Results "))],
+                row(CliPresentation::Notice, Some("Results"), false),
+            ),
+            (
+                vec![("type", serde_json::json!("error"))],
+                row(CliPresentation::Error, None, false),
+            ),
+            (
+                vec![
+                    ("type", serde_json::json!("custom")),
+                    ("color", serde_json::json!("ABCDEF,#123456")),
+                ],
+                row(
+                    CliPresentation::Custom {
+                        custom_style: CliCustomStyle {
+                            light_accent: "#abcdef".into(),
+                            dark_accent: "#123456".into(),
+                        },
+                    },
+                    None,
+                    false,
+                ),
+            ),
+        ] {
+            let parsed = watch(&fields).unwrap();
+            assert!(parsed.is_valid(), "{fields:?}");
+            assert_eq!(parsed.row_style(), expected, "{fields:?}");
+        }
+        for fields in [
+            vec![("type", serde_json::json!("custom"))],
+            vec![
+                ("type", serde_json::json!("info")),
+                ("color", serde_json::json!("abcdef")),
+            ],
+            vec![("title", serde_json::json!(" "))],
+            vec![("title", serde_json::json!(5))],
+            vec![("color", serde_json::json!(5))],
+            vec![("collapsible", serde_json::json!("yes"))],
+            vec![("markdown", serde_json::json!(true))],
+        ] {
+            assert!(
+                !watch(&fields).is_some_and(|parsed| parsed.is_valid()),
                 "{fields:?}"
             );
         }

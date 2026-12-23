@@ -3,8 +3,8 @@ use super::*;
 use futures::future::join_all;
 use garcon_contract::{
     script::{
-        ScriptGetTurn, ScriptGetTurnResult, ScriptObject, ScriptReturn, ScriptValue,
-        ScriptWatchTurns,
+        SCRIPT_MAX_VALUE_BYTES, ScriptGetTurn, ScriptGetTurnResult, ScriptObject, ScriptReturn,
+        ScriptRowStyle, ScriptValue, ScriptWatchTurns, script_fits_encoded,
     },
     script_result::{
         ScriptPersistStatus, ScriptResultEnvelope, ScriptUpdateKind, script_watch_aggregate_status,
@@ -25,33 +25,81 @@ fn unknown(chat_id: ChatId, turn_id: String) -> ScriptGetTurnResult {
     }
 }
 
+fn complete_text(turns: &CommandLedger, result: &mut ScriptGetTurnResult) {
+    let mut text = result.text.take().unwrap_or_default();
+    while result
+        .next_offset
+        .is_some_and(|_| text.len() < SCRIPT_MAX_VALUE_BYTES)
+    {
+        let Some(page) = turns.script_turn_page(&ScriptGetTurn {
+            chat_id: result.chat_id.clone(),
+            turn_id: result.turn_id.clone(),
+            offset: result.next_offset,
+            limit_bytes: None,
+        }) else {
+            break;
+        };
+        text.push_str(page.text.as_deref().unwrap_or_default());
+        result.next_offset = page.next_offset;
+    }
+    result.text = (!text.is_empty()).then_some(text);
+}
+
+fn chat_title(operations: &Operations, chat: &ChatId) -> Option<String> {
+    let summary = operations.projector.build_summary(chat).ok()?;
+    Some(summary?.chat.0.title)
+}
+
 #[derive(Clone)]
 struct Member {
     result: ScriptGetTurnResult,
+    title: Option<String>,
     archive_status: Option<&'static str>,
 }
 
 impl Member {
-    fn into_value(self) -> ScriptValue {
-        let ScriptGetTurnResult {
-            chat_id,
-            turn_id,
-            status,
-            text,
-            next_offset,
-            best_effort,
-        } = self.result;
-        let mut fields = ScriptObject::from([
-            ("chat_id".into(), ScriptValue::String(chat_id.to_string())),
-            ("turn_id".into(), ScriptValue::String(turn_id)),
-            ("status".into(), ScriptValue::String(status)),
-            ("best_effort".into(), ScriptValue::Bool(best_effort)),
-        ]);
-        if let Some(text) = text {
-            fields.insert("text".into(), ScriptValue::String(text));
+    fn redacted(&self) -> Self {
+        Self {
+            result: unknown(self.result.chat_id.clone(), self.result.turn_id.clone()),
+            title: None,
+            archive_status: None,
         }
-        if let Some(offset) = next_offset {
-            fields.insert("next_offset".into(), ScriptValue::Number(offset.into()));
+    }
+
+    fn text(&self, share: usize) -> Option<String> {
+        self.result
+            .text
+            .as_deref()
+            .map(|text| text[..text.floor_char_boundary(share)].to_owned())
+    }
+
+    fn value(&self, text: Option<String>) -> ScriptValue {
+        let result = &self.result;
+        let mut fields = ScriptObject::from([
+            (
+                "chat_id".into(),
+                ScriptValue::String(result.chat_id.to_string()),
+            ),
+            (
+                "turn_id".into(),
+                ScriptValue::String(result.turn_id.clone()),
+            ),
+            ("status".into(), ScriptValue::String(result.status.clone())),
+            ("best_effort".into(), ScriptValue::Bool(result.best_effort)),
+        ]);
+        if let Some(title) = &self.title {
+            fields.insert("title".into(), ScriptValue::String(title.clone()));
+        }
+        if let Some(text) = text {
+            if result.next_offset.is_some()
+                || text.len() < result.text.as_deref().map_or(0, str::len)
+            {
+                fields.insert(
+                    "next_offset".into(),
+                    ScriptValue::Number((text.len() as u32).into()),
+                );
+            }
+            fields.insert("text".into(), ScriptValue::String(text));
         }
         if let Some(status) = self.archive_status {
             fields.insert("archive_status".into(), ScriptValue::String(status.into()));
@@ -60,32 +108,89 @@ impl Member {
     }
 }
 
-fn aggregate(
-    view: String,
-    ordinal: u64,
-    id: String,
-    reference: Option<String>,
-    members: Vec<Member>,
-) -> Option<String> {
-    let mut value = ScriptObject::from([
-        ("watch_id".into(), ScriptValue::String(id)),
+fn cut(members: &[Member], share: usize) -> Vec<Option<String>> {
+    members.iter().map(|member| member.text(share)).collect()
+}
+
+fn value(
+    id: &str,
+    reference: Option<&str>,
+    members: &[Member],
+    texts: &[Option<String>],
+) -> ScriptValue {
+    let mut object = ScriptObject::from([
+        ("watch_id".into(), ScriptValue::String(id.to_owned())),
         (
             "turns".into(),
-            ScriptValue::Array(members.into_iter().map(Member::into_value).collect()),
+            ScriptValue::Array(
+                members
+                    .iter()
+                    .zip(texts)
+                    .map(|(member, text)| member.value(text.clone()))
+                    .collect(),
+            ),
         ),
     ]);
     if let Some(reference) = reference {
-        value.insert("ref".into(), ScriptValue::String(reference));
+        object.insert("ref".into(), ScriptValue::String(reference.to_owned()));
     }
-    let result = ScriptResultEnvelope::success(
-        view,
-        ordinal,
-        ScriptReturn::Value(ScriptValue::Object(value)),
-        ScriptPersistStatus::Unchanged,
-    );
-    result.to_control_input()
+    ScriptValue::Object(object)
 }
 
+fn fitted_texts(id: &str, reference: Option<&str>, members: &[Member]) -> Vec<Option<String>> {
+    let count = members
+        .iter()
+        .filter(|member| member.result.text.is_some())
+        .count()
+        .max(1);
+    let mut share = usize::MAX;
+    loop {
+        let texts = cut(members, share);
+        let fits = || {
+            script_fits_encoded(
+                &value(id, reference, members, &texts),
+                SCRIPT_MAX_VALUE_BYTES,
+            )
+        };
+        if share == 0 || fits() {
+            return texts;
+        }
+        share = if share == usize::MAX {
+            SCRIPT_MAX_VALUE_BYTES / count
+        } else {
+            share / 2
+        };
+    }
+}
+
+fn row_content(members: &[Member], texts: &[Option<String>]) -> String {
+    members
+        .iter()
+        .zip(texts)
+        .map(|(member, text)| {
+            let body = match (member.result.status.as_str(), text) {
+                ("completed", Some(text)) => text.clone(),
+                ("completed", None) => "The turn completed without text.".into(),
+                (_, Some(text)) => format!("The turn did not complete: {text}"),
+                (_, None) => "The turn did not complete.".into(),
+            };
+            if members.len() < 2 {
+                return body;
+            }
+            let heading = member
+                .title
+                .as_deref()
+                .unwrap_or(member.result.chat_id.as_str());
+            format!("## {heading}\n\n{body}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}
+
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one watch reply binds its call, members, guards and row style"
+)]
 fn watch_reply(
     view: String,
     ordinal: u64,
@@ -94,6 +199,7 @@ fn watch_reply(
     reference: Option<String>,
     members: Vec<Member>,
     guards: Vec<ScriptDisclosureGuard>,
+    row: Option<ScriptRowStyle>,
 ) -> Reply {
     Reply::Watch(Rc::new(move || {
         let mut included = Vec::new();
@@ -105,13 +211,7 @@ fn watch_reply(
                     included.push(current.clone());
                     member.clone()
                 } else {
-                    Member {
-                        result: unknown(
-                            member.result.chat_id.clone(),
-                            member.result.turn_id.clone(),
-                        ),
-                        archive_status: None,
-                    }
+                    member.redacted()
                 }
             })
             .collect::<Vec<_>>();
@@ -121,13 +221,19 @@ fn watch_reply(
                 .map(|member| (member.result.status.as_str(), member.archive_status)),
         );
         let count = u32::try_from(visible.len()).ok()?;
-        let output = aggregate(
+        let (id, reference) = (id.as_str(), reference.as_deref());
+        let texts = fitted_texts(id, reference, &visible);
+        let row = row.as_ref().map(|style| WatchRow {
+            id: id.to_owned(),
+            style: style.clone(),
+            content: row_content(&visible, &texts),
+        });
+        let result = ScriptResultEnvelope::success(
             view.clone(),
             ordinal,
-            id.clone(),
-            reference.clone(),
-            visible,
-        )?;
+            ScriptReturn::Value(value(id, reference, &visible, &texts)),
+            ScriptPersistStatus::Unchanged,
+        );
         let update = UpdateFacts {
             kind: ScriptUpdateKind::Watch,
             update_id: format!("watch:{call_index}"),
@@ -136,7 +242,7 @@ fn watch_reply(
             code: code.map(str::to_owned),
         };
         let current: ScriptDisclosureGuard = Rc::new(move || included.iter().all(|guard| guard()));
-        Some((output, update, current))
+        Some((result.to_control_input()?, update, row, current))
     }))
 }
 
@@ -184,6 +290,7 @@ impl ChildReplies {
                     owner.wait_for_scripts(&result.chat_id, &origin).await;
                     Member {
                         result,
+                        title: None,
                         archive_status: None,
                     }
                 }
@@ -192,6 +299,7 @@ impl ChildReplies {
         let owner = self.clone();
         let archive = input.archive;
         let reference = input.reference.clone();
+        let row = input.row_style();
         let ordinal = request.invocation.ordinal;
         let invocation_id = request.invocation.invocation_id.clone();
         let at = request.invocation.at.clone();
@@ -208,6 +316,10 @@ impl ChildReplies {
                     () = origin.lifetime.cancelled() => return,
                     results = join_all(waits) => results,
                 };
+                for member in &mut members {
+                    complete_text(&owner.turns, &mut member.result);
+                    member.title = chat_title(&operations, &member.result.chat_id);
+                }
                 if archive {
                     for (member, current) in members.iter_mut().zip(&guards) {
                         let origin_current = disclosure.clone();
@@ -226,6 +338,7 @@ impl ChildReplies {
                     reference,
                     members,
                     guards,
+                    row,
                 );
                 if owner.stop.is_cancelled() {
                     return;
@@ -253,12 +366,68 @@ impl ChildReplies {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use garcon_contract::cli_presentation::CliPresentation;
     use garcon_contract::script_result::{
         ScriptResultStatus, ScriptUpdateKind, parse_script_result_control,
     };
 
     fn chat() -> ChatId {
         ChatId::parse_str("1783725900000123").unwrap()
+    }
+
+    fn member(turn: &str, status: &str, text: Option<&str>) -> Member {
+        Member {
+            result: ScriptGetTurnResult {
+                status: status.into(),
+                text: text.map(str::to_owned),
+                best_effort: false,
+                ..unknown(chat(), turn.into())
+            },
+            title: Some(turn.into()),
+            archive_status: None,
+        }
+    }
+
+    fn reply(
+        reference: Option<&str>,
+        members: Vec<Member>,
+        row: Option<ScriptRowStyle>,
+    ) -> WatchRenderer {
+        let guards: Vec<ScriptDisclosureGuard> = members
+            .iter()
+            .map(|_| Rc::new(|| true) as ScriptDisclosureGuard)
+            .collect();
+        let Reply::Watch(render) = watch_reply(
+            uuid::Uuid::new_v4().to_string(),
+            1,
+            0,
+            "watch".into(),
+            reference.map(str::to_owned),
+            members,
+            guards,
+            row,
+        ) else {
+            panic!()
+        };
+        render
+    }
+
+    fn notice(content: &str) -> serde_json::Value {
+        let frame = content
+            .trim()
+            .strip_prefix("<garcon-script-result>")
+            .unwrap()
+            .strip_suffix("</garcon-script-result>")
+            .unwrap();
+        garcon_js::json::from_str::<serde_json::Value>(frame).unwrap()["value"].clone()
+    }
+
+    fn row_style(presentation: CliPresentation) -> Option<ScriptRowStyle> {
+        Some(ScriptRowStyle {
+            presentation,
+            title: Some("Children".into()),
+            collapsed: true,
+        })
     }
 
     #[test]
@@ -274,6 +443,7 @@ mod tests {
                     best_effort: false,
                     ..unknown(chat(), turn.into())
                 },
+                title: None,
                 archive_status: Some("archived"),
             })
             .collect();
@@ -285,18 +455,27 @@ mod tests {
             None,
             members,
             vec![Rc::new(move || first.get()), Rc::new(|| true)],
+            row_style(CliPresentation::Notice),
         ) else {
             panic!()
         };
-        let (recorded, update, previous) = render().unwrap();
+        let (recorded, update, row, previous) = render().unwrap();
         assert_eq!(update.kind, ScriptUpdateKind::Watch);
         assert_eq!(update.status, ScriptResultStatus::Ok);
         assert_eq!(update.code, None);
         assert_eq!(update.count, 2);
         assert!(recorded.contains("answer-first"));
+        let chat = chat().to_string();
+        assert_eq!(
+            row.map(|row| (row.style, row.content)),
+            Some((
+                row_style(CliPresentation::Notice).unwrap(),
+                format!("## {chat}\n\nanswer-first\n\n## {chat}\n\nanswer-second")
+            ))
+        );
         allowed.set(false);
         assert!(!previous());
-        let (delivered, update, current) = render().unwrap();
+        let (delivered, update, row, current) = render().unwrap();
         assert!(current());
         assert_eq!(update.status, ScriptResultStatus::Unknown);
         assert_eq!(update.code.as_deref(), Some("WATCH_RESULT_UNKNOWN"));
@@ -305,6 +484,92 @@ mod tests {
         assert!(delivered.contains("unknown"));
         assert_eq!(delivered.matches("archived").count(), 1);
         assert!(delivered.find("first").unwrap() < delivered.find("second").unwrap());
+        let lost = "## 1783725900000123\n\nThe turn did not complete.";
+        assert_eq!(
+            row.map(|row| row.content),
+            Some(format!("{lost}\n\n## 1783725900000123\n\nanswer-second"))
+        );
+    }
+
+    #[test]
+    fn watch_row_names_each_child_and_says_when_a_turn_did_not_complete() {
+        let members = vec![
+            member("design", "completed", Some("Design answer")),
+            member("testing", "failed", Some("Synthetic failure")),
+            member("review", "interrupted", None),
+        ];
+        let styled = reply(None, members.clone(), row_style(CliPresentation::Info))().unwrap();
+        let row = styled.2;
+        assert_eq!(
+            row.map(|row| (row.style.presentation, row.style.collapsed, row.content)),
+            Some((
+                CliPresentation::Info,
+                true,
+                [
+                    "## design\n\nDesign answer",
+                    "## testing\n\nThe turn did not complete: Synthetic failure",
+                    "## review\n\nThe turn did not complete.",
+                ]
+                .join("\n\n")
+            ))
+        );
+        assert!(reply(None, members.clone(), None)().unwrap().2.is_none());
+        for (status, text, content) in [
+            ("completed", Some("Design answer"), "Design answer"),
+            ("completed", None, "The turn completed without text."),
+            (
+                "failed",
+                Some("Synthetic failure"),
+                "The turn did not complete: Synthetic failure",
+            ),
+            ("interrupted", None, "The turn did not complete."),
+        ] {
+            let single = reply(
+                None,
+                vec![member("design", status, text)],
+                row_style(CliPresentation::Notice),
+            );
+            assert_eq!(
+                single().unwrap().2.map(|row| row.content),
+                Some(content.into())
+            );
+        }
+    }
+
+    #[test]
+    fn long_results_take_an_equal_share_and_say_where_to_continue() {
+        for (text, complete) in [
+            ("x".repeat(600), true),
+            ("a\"界\n\u{1}".repeat(12_000), false),
+        ] {
+            let members: Vec<Member> = (0..2)
+                .map(|index| member(&format!("turn-{index}"), "completed", Some(&text)))
+                .collect();
+            let (content, _, row, _) =
+                reply(None, members, row_style(CliPresentation::Notice))().unwrap();
+            assert!(parse_script_result_control(&content).is_some());
+            let entries = notice(&content)["turns"].as_array().unwrap().clone();
+            let lengths: Vec<usize> = entries
+                .iter()
+                .map(|entry| entry["text"].as_str().unwrap().len())
+                .collect();
+            assert_eq!(lengths[0], lengths[1]);
+            assert_eq!(lengths[0] == text.len(), complete);
+            for entry in &entries {
+                assert_eq!(entry.get("next_offset").is_some(), !complete);
+                if !complete {
+                    assert_eq!(entry["next_offset"].as_u64(), Some(lengths[0] as u64));
+                }
+            }
+            let sections: Vec<String> = entries
+                .iter()
+                .enumerate()
+                .map(|(index, entry)| {
+                    format!("## turn-{index}\n\n{}", entry["text"].as_str().unwrap())
+                })
+                .collect();
+            assert_eq!(row.map(|row| row.content), Some(sections.join("\n\n")));
+        }
     }
 
     #[test]
@@ -313,28 +578,9 @@ mod tests {
             let members = statuses
                 .into_iter()
                 .enumerate()
-                .map(|(index, status)| Member {
-                    result: ScriptGetTurnResult {
-                        status: status.into(),
-                        text: None,
-                        best_effort: false,
-                        ..unknown(chat(), format!("turn-{index}"))
-                    },
-                    archive_status: None,
-                })
+                .map(|(index, status)| member(&format!("turn-{index}"), status, None))
                 .collect();
-            let Reply::Watch(render) = watch_reply(
-                uuid::Uuid::new_v4().to_string(),
-                1,
-                0,
-                "watch".into(),
-                None,
-                members,
-                vec![Rc::new(|| true), Rc::new(|| true)],
-            ) else {
-                panic!()
-            };
-            render().unwrap().1
+            reply(None, members, None)().unwrap().1
         };
         let ok = update_for(["completed", "completed"]);
         assert_eq!((ok.status, ok.code), (ScriptResultStatus::Ok, None));
@@ -365,29 +611,13 @@ mod tests {
                 .into_iter()
                 .enumerate()
                 .map(|(index, (status, archive_status))| Member {
-                    result: ScriptGetTurnResult {
-                        status: status.into(),
-                        text: None,
-                        best_effort: false,
-                        ..unknown(chat(), format!("turn-{index}"))
-                    },
                     archive_status,
+                    ..member(&format!("turn-{index}"), status, None)
                 })
                 .collect();
-            let Reply::Watch(render) = watch_reply(
-                uuid::Uuid::new_v4().to_string(),
-                1,
-                0,
-                "watch".into(),
-                None,
-                members,
-                vec![Rc::new(|| true), Rc::new(|| true)],
-            ) else {
-                panic!()
-            };
-            render().unwrap()
+            reply(None, members, None)().unwrap()
         };
-        let (content, update, _) = update_for([
+        let (content, update, ..) = update_for([
             ("completed", Some("unconfirmed")),
             ("completed", Some("archived")),
         ]);
@@ -398,7 +628,7 @@ mod tests {
         assert!(content.contains("unconfirmed"));
         assert!(content.contains("archived"));
         for failed in ["failed", "interrupted"] {
-            let (_, update, _) = update_for([
+            let (_, update, ..) = update_for([
                 (failed, Some("archived")),
                 ("completed", Some("unconfirmed")),
             ]);
@@ -408,7 +638,7 @@ mod tests {
                 "{failed}"
             );
         }
-        let (_, update, _) = update_for([
+        let (_, update, ..) = update_for([
             ("completed", Some("skipped")),
             ("completed", Some("archived")),
         ]);
@@ -417,35 +647,27 @@ mod tests {
 
     #[test]
     fn aggregate_omits_absent_fields_and_preserves_provided_reference() {
-        for reference in [None, Some(String::from("job"))] {
+        for reference in [None, Some("job")] {
             let result = unknown(chat(), "first".into());
             let expected = serde_json::to_value(&result).unwrap();
-            let content = aggregate(
-                uuid::Uuid::new_v4().to_string(),
-                1,
-                "watch".into(),
-                reference.clone(),
+            let (content, _, row, _) = reply(
+                reference,
                 vec![Member {
                     result,
+                    title: None,
                     archive_status: None,
                 }],
-            )
+                row_style(CliPresentation::Notice),
+            )()
             .unwrap();
             assert!(parse_script_result_control(&content).is_some());
-            let frame = content
-                .trim()
-                .strip_prefix("<garcon-script-result>")
-                .unwrap()
-                .strip_suffix("</garcon-script-result>")
-                .unwrap();
-            let envelope: serde_json::Value = garcon_js::json::from_str(frame).unwrap();
+            let value = notice(&content);
+            assert_eq!(value.get("ref").and_then(|item| item.as_str()), reference);
+            assert_eq!(value["turns"][0], expected);
             assert_eq!(
-                envelope["value"]
-                    .get("ref")
-                    .map(|item| item.as_str().unwrap()),
-                reference.as_deref()
+                row.map(|row| row.content),
+                Some("The turn did not complete.".into())
             );
-            assert_eq!(envelope["value"]["turns"][0], expected);
         }
     }
 
@@ -457,28 +679,32 @@ mod tests {
             next_offset: Some(PREVIEW_BYTES),
             ..unknown(chat(), "first".into())
         };
-        let second = unknown(chat(), "second".into());
-        let content = aggregate(
-            uuid::Uuid::new_v4().to_string(),
-            1,
-            "watch".into(),
-            None,
-            vec![
-                Member {
-                    result: first,
-                    archive_status: Some("unconfirmed"),
-                },
-                Member {
-                    result: second,
-                    archive_status: Some("skipped"),
-                },
-            ],
-        )
-        .unwrap();
+        let members = vec![
+            Member {
+                result: first,
+                title: Some("First child".into()),
+                archive_status: Some("unconfirmed"),
+            },
+            Member {
+                result: unknown(chat(), "second".into()),
+                title: None,
+                archive_status: Some("skipped"),
+            },
+        ];
+        let (content, _, row, _) =
+            reply(None, members, row_style(CliPresentation::Notice))().unwrap();
         assert!(parse_script_result_control(&content).is_some());
         assert!(content.find("first").unwrap() < content.find("second").unwrap());
         assert!(content.contains("unknown"));
         assert!(content.contains("unconfirmed"));
         assert!(content.contains("next_offset"));
+        assert!(content.contains("First child"));
+        assert_eq!(
+            row.map(|row| row.content),
+            Some(format!(
+                "## First child\n\n{}\n\n## 1783725900000123\n\nThe turn did not complete.",
+                "x".repeat(PREVIEW_BYTES as usize)
+            ))
+        );
     }
 }

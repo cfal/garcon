@@ -173,11 +173,12 @@ and call `consult("audit7", "Assess the migration plan")`. Use a fresh batch
 reference of at most 56 characters to leave room for `-testing`. Two fresh children
 use inherited execution settings and give ordinary answers. The function
 starts them in sequence so their work can overlap, then registers one
-ordered watch. It leaves both chats available. If the second start or watch
-fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
-Use the accepted child and turn IDs with `read_answer(child_id, accepted_turn)`.
-When the page includes `next_offset`, pass `offset=page["next_offset"]` on
-the next call. Treat missing evidence as uncertain.
+ordered watch. Its notice carries both complete answers, and one styled row
+shows them in the parent. It leaves both chats available. If the second
+start or watch fails, look for `audit7-design` and `audit7-testing` in `list_children()`.
+When an answer was cut, read the rest with the accepted child and turn IDs
+in `read_answer(child_id, accepted_turn, offset=next_offset)` and pass each
+new `next_offset` on. Treat missing evidence as uncertain.
 The example returns receipts and registers a watch. It does not merge the
 answers, retry failed starts, archive children or select different models.
 Both examples inherit the parent's execution target. Check artifact access

@@ -78,6 +78,30 @@ pub(crate) fn script_presentation(
     }
 }
 
+#[derive(Debug, Clone, PartialEq)]
+pub struct ScriptRowStyle {
+    pub presentation: CliPresentation,
+    pub title: Option<String>,
+    pub collapsed: bool,
+}
+
+impl ScriptRowStyle {
+    pub fn parse(
+        r#type: Option<&str>,
+        color: Option<&str>,
+        title: Option<&str>,
+        collapsed: bool,
+    ) -> Option<Self> {
+        Some(Self {
+            presentation: script_presentation(r#type, color)?,
+            title: crate::chat_row_contracts::parse_chat_row_title(&json!(title))
+                .ok()?
+                .map(str::to_owned),
+            collapsed,
+        })
+    }
+}
+
 impl ScriptAddRow {
     fn presentation(&self) -> Option<CliPresentation> {
         script_presentation(self.r#type.as_deref(), self.color.as_deref())

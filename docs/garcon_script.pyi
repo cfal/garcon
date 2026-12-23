@@ -484,7 +484,27 @@ def reply_parent(
     collapsible: bool = ...,
     type: Literal["custom"] = ...,
 ) -> ParentReply: ...
-def watch_turns(turns: list[ChatTurn], *, archive: bool = ..., ref: str = ...) -> WatchReceipt: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    archive: bool = ...,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["notice", "info", "error"] = ...,
+) -> WatchReceipt: ...
+@overload
+def watch_turns(
+    turns: list[ChatTurn],
+    *,
+    color: str,
+    archive: bool = ...,
+    ref: str = ...,
+    title: str = ...,
+    collapsible: bool = ...,
+    type: Literal["custom"] = ...,
+) -> WatchReceipt: ...
 def get_turn(
     chat_id: str,
     turn_id: str,

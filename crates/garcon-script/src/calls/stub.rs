@@ -165,17 +165,30 @@ fn check_typed_annotations(signatures: &BTreeMap<String, Vec<&StmtFunctionDef>>)
         Some(vec!["custom"])
     );
     assert_eq!(return_type(add_row[1]), Some("AddedRow"));
-    let reply_parent = &signatures["reply_parent"];
-    assert_eq!(reply_parent.len(), 2);
-    for (reply, row) in reply_parent.iter().zip(add_row) {
-        for option in ["title", "collapsible", "color"] {
-            let annotation = |def| param_annotation(def, option).and_then(name_of);
-            assert_eq!(annotation(reply), annotation(row), "{option}");
+    for name in ["reply_parent", "watch_turns"] {
+        let call = &signatures[name];
+        assert_eq!(call.len(), 2);
+        for (styled, row) in call.iter().zip(add_row) {
+            for option in ["title", "collapsible", "color"] {
+                let annotation = |def| param_annotation(def, option).and_then(name_of);
+                assert_eq!(annotation(styled), annotation(row), "{name} {option}");
+            }
+            let types = |def| param_annotation(def, "type").and_then(literal_strings);
+            assert_eq!(types(styled), types(row), "{name}");
         }
-        let types = |def| param_annotation(def, "type").and_then(literal_strings);
-        assert_eq!(types(reply), types(row));
     }
-    assert_eq!(return_type(reply_parent[1]), Some("ParentReply"));
+    assert_eq!(
+        return_type(signatures["reply_parent"][1]),
+        Some("ParentReply")
+    );
+    for def in &signatures["watch_turns"] {
+        assert_eq!(return_type(def), Some("WatchReceipt"));
+        assert_eq!(
+            param_annotation(def, "archive").and_then(name_of),
+            Some("bool")
+        );
+        assert_eq!(param_annotation(def, "ref").and_then(name_of), Some("str"));
+    }
     for def in &signatures["tickets.list"] {
         assert_eq!(return_type(def), Some("TicketPage"));
     }

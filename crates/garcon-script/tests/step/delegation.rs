@@ -50,6 +50,11 @@ fn delegation_receipts_replay_as_records() {
         json!({"kind":"watch_turns","watch_id":"w"}),
     );
     replay(
+        "return watch_turns([{'chat_id': '1700000000000001', 'turn_id': 'a'}], type='custom', color='abcdef,#123456', title=' Results ', collapsible=True)",
+        json!({"kind":"watch_turns","turns":[{"chat_id":id,"turn_id":"a"}],"type":"custom","color":"abcdef,#123456","title":" Results ","collapsible":true}),
+        json!({"kind":"watch_turns","watch_id":"w"}),
+    );
+    replay(
         "return get_turn('1700000000000001', 'a', offset=3, limit_bytes=2)",
         json!({"kind":"get_turn","chat_id":id,"turn_id":"a","offset":3,"limit_bytes":2}),
         json!({"kind":"get_turn","chat_id":id,"turn_id":"a","text":"é","next_offset":5,"status":"completed","best_effort":false}),
@@ -89,6 +94,11 @@ fn malformed_delegation_requests_fail_before_dispatch() {
         "watch_turns([{'chat_id':'1700000000000001','turn_id':'t','extra':True}])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'},{'chat_id':'1700000000000001','turn_id':'t','delivery':'started'}])",
         "watch_turns([{'chat_id':'1700000000000001','turn_id':str(i)} for i in range(17)])",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='custom')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], type='info', color='abcdef')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], color='abc')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], title=' ')",
+        "watch_turns([{'chat_id':'1700000000000001','turn_id':'t'}], collapsible=False, markdown=True)",
         "get_turn('1700000000000001',' ')",
         "get_turn('1700000000000001', 't', limit_bytes=10001)",
         "get_turn('1700000000000001', 't', limit_bytes=0)",

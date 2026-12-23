@@ -146,7 +146,7 @@ fn accepts_host_call(function: ScriptFunction, args: &ruff_python_ast::Arguments
         return false;
     }
     match function {
-        ScriptFunction::AddRow | ScriptFunction::ReplyParent => {
+        ScriptFunction::AddRow | ScriptFunction::ReplyParent | ScriptFunction::WatchTurns => {
             match supplied.get("type").copied().flatten() {
                 Some(Expr::StringLiteral(kind)) => match kind.value.to_str() {
                     "custom" => dynamic || supplied.contains_key("color"),

@@ -107,7 +107,10 @@ impl ScriptFunction {
             Self::EnableSchedule | Self::DisableSchedule | Self::DeleteSchedule => {
                 (&["schedule_id", "expected_revision"], &[])
             }
-            Self::WatchTurns => (&["turns"], &["archive", "ref"]),
+            Self::WatchTurns => (
+                &["turns"],
+                &["archive", "ref", "title", "collapsible", "type", "color"],
+            ),
             Self::GetTurn => (&["chat_id", "turn_id"], &["offset", "limit_bytes"]),
             Self::StartChat => (
                 &["prompt"],

@@ -47,7 +47,7 @@ return {"turns": turns, "watch_id": watch["watch_id"]}
 </garcon-script>
 ```
 
-Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with up to 480 bytes of text each.
+Each start returns a `chat_id` and `turn_id` when Garcon accepts the work. Keep both pairs and the `watch_id`. The watch waits up to an hour and delivers the two results later, in request order, with each child's title and its complete text. When both texts do not fit one result, each gets the same share and keeps a `next_offset`.
 
 For a truncated or missing report, have the assistant call `get_turn(chat_id, turn_id)` with the saved IDs. Read from byte zero and pass each `next_offset` back as `offset` until it disappears. Check `status` and `best_effort` before merging findings. Flag missing output explicitly. If a receipt is missing, check `list_children()` for the review titles and initial turn IDs before launching anything again.
 

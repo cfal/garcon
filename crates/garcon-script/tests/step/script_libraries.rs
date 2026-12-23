@@ -133,7 +133,7 @@ fn amp_uses_its_own_specialist_and_replays_ordered_turns() {
     }
     record(
         &mut script,
-        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","archive":false}),
+        json!({"kind":"watch_turns","turns":[{"chat_id":CHILD,"turn_id":"a"},{"chat_id":other,"turn_id":"b"}],"ref":"audit7","archive":false,"type":"info","title":"Amp results","collapsible":true}),
         json!({"kind":"watch_turns","watch_id":"w"}),
     );
     record(
