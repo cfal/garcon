@@ -94,7 +94,7 @@
 			type="button"
 			variant="link"
 			size="sm"
-			class="h-auto px-0 py-0 text-xs"
+			class="h-auto px-0 py-0 text-xs text-interactive-accent"
 			data-script-denial-action="executor-limit"
 			onclick={openExecutorPermissions}
 		>
@@ -105,7 +105,7 @@
 			type="button"
 			variant="link"
 			size="sm"
-			class="h-auto px-0 py-0 text-xs"
+			class="h-auto px-0 py-0 text-xs text-interactive-accent"
 			data-script-denial-action="rule"
 			onclick={openRulePermissions}
 		>
