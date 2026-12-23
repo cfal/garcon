@@ -281,10 +281,6 @@ impl ChildReplies {
                 return;
             }
         };
-        if !origin.reply_chain.reserve_follow_up() {
-            suppress(ScriptFollowUpSuppression::Limit);
-            return;
-        }
         let guard = ScriptControlCheck::for_reply(
             origin.profile,
             origin.managed,

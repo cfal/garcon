@@ -108,9 +108,11 @@ executor ID.
 The controller runs requests in committed order within each chat. A snippet
 can return a value, explicitly return `None`, or stay silent with a bare return, expression or fallthrough.
 Falling through can still leave a transcript outcome. It does not wake a new
-turn on its own. Real conversational input resets the follow-up limit. A
-synthetic script result or child notification does not. Stop invalidates
-pending work and approvals. Completed effects remain.
+turn on its own. An agent can run 25 commands before the chat receives new
+input. One script block is one command, however many functions it calls.
+Garcon does not run further ones and shows one notice in the chat. A script
+result or a child notification is not new input. Stop invalidates pending work
+and approvals. Completed effects remain.
 
 Garcon supplies `args: dict[str, Value]`, which is `{}` in ordinary blocks.
 The chat-private `persist` dictionary is available only with the `persist`

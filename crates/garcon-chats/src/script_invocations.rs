@@ -43,25 +43,37 @@ const MAX_CHAT_REQUESTS: usize = 8;
 const MAX_REQUESTS: usize = 128;
 const INVOCATION_TIMEOUT: Duration = Duration::from_secs(20);
 const STEP_TIMEOUT: Duration = Duration::from_secs(10);
-const MAX_FOLLOW_UPS: usize = 5;
+pub const MAX_COMMANDS_PER_INPUT: usize = 25;
+
+pub enum ScriptAdmission {
+    Run,
+    LimitReached,
+    Refused,
+}
 
 #[derive(Debug, Default)]
 pub struct ScriptReplyChain {
-    replies: Cell<usize>,
+    commands: Cell<usize>,
     lifetime: CancellationToken,
 }
 
 impl ScriptReplyChain {
-    pub fn reserve_follow_up(&self) -> bool {
-        if self.lifetime.is_cancelled() || self.replies.get() >= MAX_FOLLOW_UPS {
-            return false;
+    pub fn admit(&self) -> ScriptAdmission {
+        if self.lifetime.is_cancelled() {
+            return ScriptAdmission::Refused;
         }
-        self.replies.set(self.replies.get() + 1);
-        true
+        let commands = self.commands.replace(self.commands.get().saturating_add(1));
+        if commands < MAX_COMMANDS_PER_INPUT {
+            return ScriptAdmission::Run;
+        }
+        if commands == MAX_COMMANDS_PER_INPUT {
+            return ScriptAdmission::LimitReached;
+        }
+        ScriptAdmission::Refused
     }
 
     pub fn restart_budget(&self) {
-        self.replies.set(0);
+        self.commands.set(0);
     }
 
     pub fn lifetime(&self) -> &CancellationToken {

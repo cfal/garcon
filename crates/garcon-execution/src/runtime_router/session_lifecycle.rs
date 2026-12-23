@@ -1,7 +1,4 @@
-use std::{
-    cell::{Cell, RefCell},
-    rc::Rc,
-};
+use std::{cell::RefCell, rc::Rc};
 
 use garcon_base::log::Logger;
 use garcon_chats::script_invocations::ScriptReplyChain;
@@ -56,7 +53,6 @@ pub struct ScriptProducerOrigin {
     pub scope: AgentResourceScope,
     pub lifetime: CancellationToken,
     pub profile: garcon_contract::script_permissions::ScriptTurnProfile,
-    admitted: Rc<Cell<usize>>,
     reply_chain: Rc<RefCell<Option<Rc<ScriptReplyChain>>>>,
 }
 
@@ -70,15 +66,6 @@ impl ScriptProducerOrigin {
             *chain = acquire();
         }
         chain.clone()
-    }
-
-    pub fn admit(&self) -> bool {
-        const MAX_SCRIPTS_PER_TURN: usize = 8;
-        if self.lifetime.is_cancelled() || self.admitted.get() >= MAX_SCRIPTS_PER_TURN {
-            return false;
-        }
-        self.admitted.set(self.admitted.get() + 1);
-        true
     }
 }
 
@@ -232,7 +219,6 @@ impl RuntimeSessions {
             ownership_epoch: ownership_epoch.into(),
             lifetime: CancellationToken::new(),
             profile: options.script_profile,
-            admitted: Rc::default(),
             reply_chain: Rc::new(RefCell::new(
                 options
                     .script_control_guard
