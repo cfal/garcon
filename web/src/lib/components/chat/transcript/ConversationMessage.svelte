@@ -39,7 +39,6 @@
 	import CodeBlock from '$lib/components/rich-text/CodeBlock.svelte';
 	import { createChatMarkdownNavigation } from './chat-markdown-navigation.js';
 	import MessageContextMenuShell from './MessageContextMenuShell.svelte';
-	import AssistantProgressHint from './AssistantProgressHint.svelte';
 	import PermissionRequestRow from './PermissionRequestRow.svelte';
 	import AsyncQuestionMessage from './AsyncQuestionMessage.svelte';
 	import CompactionRow from './CompactionRow.svelte';
@@ -535,9 +534,6 @@
 						>
 							{#snippet children(menuButton)}
 								<div class="group/message relative [@media(hover:hover)_and_(pointer:fine)]:pr-8">
-									{#if asAssistantProgress}
-										<AssistantProgressHint />
-									{/if}
 									<div class="typography-chat-prose px-px text-sm text-foreground">
 										{#if plainResponse}
 											<CodeBlock text={formattedContent} />
