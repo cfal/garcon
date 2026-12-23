@@ -4,11 +4,13 @@ use garcon_chats::{registry_contracts::ChatRegistryEntry, store::NewChatRegistry
 use garcon_contract::{
     agent_settings::create_empty_agent_settings,
     agents::DIRECT_OPENAI_CHAT_COMPLETIONS_COMPATIBLE_AGENT_ID as CHAT_COMPLETIONS,
+    api_providers::ApiProtocol,
     chat_id::ChatId,
     chat_modes::{PERMISSION_MODE_VALUES, PermissionMode, ThinkingMode},
     executors::AgentExecutionTarget,
     preambles::ChatPreambleSelection,
     start_selection::{ResolvedModelSelection, ResolvedStartSelection},
+    trimmed_string::NonEmptyTrimmedString,
 };
 use garcon_execution::agent_start_selection_service::{
     DelegatedAuthority, delegated_script_provider_mode_allowed,
@@ -31,6 +33,7 @@ impl Directory {
         let mut integration = Rc::into_inner(fixture_integration(None, None)).unwrap();
         integration.descriptor.id = id.into();
         integration.descriptor.supported_permission_modes = PERMISSION_MODE_VALUES.to_vec();
+        integration.descriptor.supported_endpoint_protocols = vec![ApiProtocol::AnthropicMessages];
         if id == "literal" {
             integration.literal_execution = Some(AgentLiteralExecution {
                 selection_label: "Synthetic".into(),
@@ -209,6 +212,15 @@ fn unrestricted_parent_rechecks_executor_routes_modes_and_integration_capabiliti
         "local",
         &target("child", BypassPermissions)
     ));
+    let mut routed_parent = local.clone();
+    routed_parent.api_provider_id = NonEmptyTrimmedString::new("synthetic-provider");
+    routed_parent.model_endpoint_id = NonEmptyTrimmedString::new("synthetic-endpoint");
+    routed_parent.model_protocol = Some(ApiProtocol::AnthropicMessages);
+    let mut routed_child = target("child", BypassPermissions);
+    routed_child.model_selection.api_provider_id = Some("synthetic-provider".into());
+    routed_child.model_selection.model_endpoint_id = Some("synthetic-endpoint".into());
+    routed_child.model_selection.model_protocol = Some(ApiProtocol::AnthropicMessages);
+    assert!(allowed(&routed_parent, "child", "local", &routed_child));
     let mut empty_parent_model = local.clone();
     empty_parent_model.model = String::new();
     assert!(!allowed(
