@@ -272,7 +272,9 @@ jobs:
   darwin-install:
     name: Install and start macOS downloads
     needs: [assemble, canary-verify]
-    if: "!cancelled() && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')"
+    if: >-
+      !cancelled() && github.event_name != 'pull_request'
+      && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')
     runs-on: macos-15
     timeout-minutes: 15
     steps:

@@ -3,7 +3,7 @@ import { githubApi } from './release-github.js';
 const RUNNER_NOT_ACQUIRED = 'The job was not acquired by Runner';
 const ACCEPTED_CONCLUSIONS = new Set(['success', 'skipped', 'neutral']);
 export const SUMMARY_JOB = 'build-exe';
-export const MAX_ATTEMPTS = 10;
+export const MAX_ATTEMPTS = 20;
 
 interface WorkflowRun {
   event: string;
