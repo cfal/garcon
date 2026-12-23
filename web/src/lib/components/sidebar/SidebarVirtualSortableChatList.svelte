@@ -309,7 +309,8 @@
 		if (reorderEnabled) {
 			reorder.begin(row.list, row.chat.id, { ids: row.reorderScopeIds });
 		}
-		if (!('run' in row.chat)) workspaceChatDrag.begin(row.chat.id);
+		if ('run' in row.chat) workspaceChatDrag.beginRun(row.chat.run.runId);
+		else workspaceChatDrag.begin(row.chat.id);
 	}
 
 	function cancelUnmountedDragSource(chatId: string): void {
@@ -621,9 +622,7 @@
 						isMultiSelectMode={isMultiSelectMode && !sortable.contextOnly}
 						isMultiSelected={isMultiSelected?.(sortable.chat.id) ?? false}
 						{displayOptions}
-						dragEnabled={row.type === 'chat'
-							? dragEnabled
-							: reorderEnabled && sortable.reorderScopeIds.length > 1}
+						{dragEnabled}
 						reorderEnabled={reorderEnabled && sortable.reorderScopeIds.length > 1}
 						onToggleBranch={onToggleProjectCollapsed}
 						isDragging={draggingChatId === sortable.chat.id}

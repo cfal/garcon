@@ -93,7 +93,7 @@ test.each([
 		const swapping = new WorkspaceChatPlacementService(deps).swapIntoWindow(
 			'chat-a',
 			'window-files',
-			'chat-b',
+			{ kind: 'chat', chatId: 'chat-b' },
 		);
 		if (windowId === 'window-main') await expect(swapping).rejects.toThrow('Failed to open view');
 		else {
