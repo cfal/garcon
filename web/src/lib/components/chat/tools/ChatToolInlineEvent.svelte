@@ -76,7 +76,7 @@
 				</div>
 				<code
 					class="typography-chat-code code-highlight block text-xs leading-[1.25] text-foreground font-mono {wrapText
-						? 'whitespace-pre-wrap break-all'
+						? 'whitespace-pre-wrap break-all wrap-anywhere'
 						: 'truncate'}"
 				>
 					<HighlightedCodeText text={value} {language} />

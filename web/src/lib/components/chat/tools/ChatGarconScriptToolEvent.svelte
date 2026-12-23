@@ -73,7 +73,7 @@
 			</div>
 			{#if code !== null}
 				<code
-					class="typography-chat-code code-highlight block whitespace-pre-wrap break-all font-mono text-xs leading-[1.25] text-foreground"
+					class="typography-chat-code code-highlight block whitespace-pre-wrap break-all wrap-anywhere font-mono text-xs leading-[1.25] text-foreground"
 					><HighlightedCodeText text={code} language="python" /></code
 				>
 			{:else}
