@@ -7,14 +7,18 @@
 
 	const clipboard = new ChatClipboardFeedback();
 	onDestroy(() => clipboard.reset());
+
+	const label = $derived(
+		clipboard.copied ? m.chat_code_block_copied() : m.chat_tool_display_copy_to_clipboard(),
+	);
 </script>
 
 <button
 	type="button"
 	onclick={() => clipboard.copy(value)}
-	class="opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 text-muted-foreground hover:text-foreground flex-shrink-0"
-	title={m.chat_tool_display_copy_to_clipboard()}
-	aria-label={m.chat_tool_display_copy_to_clipboard()}
+	class="-my-1 -mr-1 -ml-0.5 inline-flex size-5 items-center justify-center rounded-sm focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring opacity-100 transition-opacity [@media(hover:hover)_and_(pointer:fine)]:opacity-0 [@media(hover:hover)_and_(pointer:fine)]:group-hover:opacity-100 [@media(hover:hover)_and_(pointer:fine)]:group-focus-within:opacity-100 text-muted-foreground hover:text-foreground flex-shrink-0"
+	title={label}
+	aria-label={label}
 >
 	{#if clipboard.copied}
 		<svg
