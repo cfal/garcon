@@ -432,33 +432,35 @@ describe('WorkspaceWindowDndController', () => {
 		});
 	});
 
-	it.each(['chat', 'run'] as const)(
-		'rechecks %s reuse before applying stale edge admission',
-		(kind) => {
+	it.each([
+		{
+			payload: { kind: 'chat', chatId: 'chat-a' },
+			mutation: { type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' },
+		},
+		{
+			payload: { kind: 'workflow-run', runId: 'run-a' },
+			mutation: {
+				type: 'register-surface',
+				surface: workflowRunSurface('run-a'),
+				windowId: 'window-main',
+			},
+		},
+	] as const)(
+		'rechecks $payload.kind reuse before applying stale edge admission',
+		({ payload, mutation }) => {
 			const layout = createWorkspaceLayoutStore();
 			const resolveSplitAdmission = () => ({ allowed: false, reason: 'resource-ceiling' }) as const;
 			const dnd = new WorkspaceWindowDndController(layout, resolveSplitAdmission);
 			const target = windowElement('window-files');
-			if (kind === 'chat') dnd.beginChatDrag('chat-a');
-			else dnd.beginWorkflowRunDrag('run-a');
+			if (payload.kind === 'chat') dnd.beginChatDrag(payload.chatId);
+			else dnd.beginWorkflowRunDrag(payload.runId);
 			dnd.handleWindowDragOver(
 				'window-files',
 				dragEvent('dragover', target, { clientX: 5, clientY: 50 }),
 			);
 			expect(dnd.activeTarget).toMatchObject({ zone: 'left', blockedReason: 'resource-ceiling' });
 
-			layout.publish(
-				layout.revision,
-				reduceWorkspaceLayout(layout.snapshot, [
-					kind === 'chat'
-						? { type: 'set-window-chat', windowId: 'window-main', chatId: 'chat-a' }
-						: ({
-								type: 'register-surface',
-								surface: workflowRunSurface('run-a'),
-								windowId: 'window-main',
-							} as const),
-				]),
-			);
+			layout.publish(layout.revision, reduceWorkspaceLayout(layout.snapshot, [mutation]));
 
 			expect(dnd.activeTarget).toMatchObject({ blockedReason: 'resource-ceiling' });
 			expect(
@@ -467,10 +469,7 @@ describe('WorkspaceWindowDndController', () => {
 					dragEvent('drop', target, { clientX: 5, clientY: 50 }),
 				),
 			).toMatchObject({
-				payload:
-					kind === 'chat'
-						? { kind: 'chat', chatId: 'chat-a' }
-						: { kind: 'workflow-run', runId: 'run-a' },
+				payload,
 				target: { zone: 'left', blockedReason: undefined },
 			});
 		},

@@ -1,8 +1,9 @@
 import { test } from 'bun:test';
 import { expect } from 'playwright/test';
-import type { BrowserContext, Locator, Page } from 'playwright';
+import type { Locator, Page } from 'playwright';
 import type { WorkflowRunDetail } from '../../../contract/workflow-types.js';
 import {
+  type ChromiumFixture,
   authenticateChromiumContext,
   withChromiumFixture,
 } from '../../support/chromium-fixture.js';
@@ -266,6 +267,92 @@ async function persistedPrimaries(page: Page): Promise<Record<string, string[]>>
 
 function owningRunTrigger(scope: Locator, runId: string): Locator {
   return scope.locator(`[data-owning-run-trigger][data-owning-run-id="${runId}"]`);
+}
+
+type DragZone = 'center' | 'bottom';
+
+async function dragSidebarRowToWindow(
+  sidebar: Locator,
+  rowKey: string,
+  target: Locator,
+  previewLabel: string,
+  { zone = 'center', previewZone = zone }: { zone?: DragZone; previewZone?: DragZone } = {},
+): Promise<void> {
+  const page = sidebar.page();
+  const source = sidebar.locator(`[data-sidebar-virtual-row="${rowKey}"]`);
+  await source.hover();
+  const from = await source.boundingBox();
+  const to = await target.boundingBox();
+  if (!from || !to) throw new Error('Missing sidebar drag geometry.');
+  const startX = from.x + Math.min(96, from.width * 0.35);
+  const startY = from.y + from.height / 2;
+  const x = to.x + to.width / 2;
+  const y = to.y + to.height * (zone === 'bottom' ? 0.8 : 0.5);
+  await page.mouse.move(startX, startY);
+  await page.mouse.down();
+  try {
+    await page.mouse.move(startX + 24, startY, { steps: 4 });
+    await page.mouse.move(x, y, { steps: 16 });
+    await page.mouse.move(x + 1, y);
+    await expect(
+      target.locator(`[data-workspace-window-drop-result="${previewZone}"]`),
+    ).toHaveText(previewLabel);
+  } finally {
+    await page.mouse.up();
+  }
+  await expect(page.locator('[data-workspace-window-drop-result]')).toHaveCount(0);
+}
+
+const sidebarEntryIds = (sidebar: Locator): Promise<string[]> =>
+  sidebar
+    .locator('[data-sidebar-virtual-row]')
+    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-sidebar-virtual-row') ?? ''));
+
+function expectPrimaries(page: Page, expected: Record<string, string[]>): Promise<void> {
+  return expect.poll(() => persistedPrimaries(page)).toEqual(expected);
+}
+
+async function withMobilePage(
+  { browser, integration, watchBrowserErrors, assertNoBrowserErrors }: ChromiumFixture,
+  layout: WorkspaceLayoutSnapshot,
+  chatId: string,
+  exercise: (page: Page) => Promise<void>,
+): Promise<void> {
+  const touchContext = await browser.newContext({
+    viewport: { width: 390, height: 844 },
+    isMobile: true,
+    hasTouch: true,
+    serviceWorkers: 'block',
+  });
+  watchBrowserErrors(touchContext);
+  try {
+    await authenticateChromiumContext(touchContext, integration);
+    await touchContext.addInitScript(seedLocalSettings, {
+      allowDirectChats: true,
+      swapDraggedOpenChats: true,
+      sidebarHideIdleDelegatedChats: false,
+      collapseDelegatedChatsByDefault: false,
+    });
+    await touchContext.addInitScript(
+      (serialized: string) => {
+        try {
+          if (location.origin !== 'null' && !localStorage.getItem('workspace_layout_v2')) {
+            localStorage.setItem('workspace_layout_v2', serialized);
+          }
+        } catch {}
+      },
+      JSON.stringify(serializeWorkspaceLayout(layout)),
+    );
+    const page = await touchContext.newPage();
+    page.setDefaultTimeout(30_000);
+    page.setDefaultNavigationTimeout(30_000);
+    await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
+    await dismissWorkflowSetup(page);
+    await exercise(page);
+  } finally {
+    await touchContext.close();
+  }
+  assertNoBrowserErrors();
 }
 
 async function sampleReadingPosition(feed: Locator, frames: number) {
@@ -608,49 +695,6 @@ test('ordinary sidebar child chat click focuses an open child without swapping w
   );
 }, 180_000);
 
-async function dragSidebarRowToWindow(
-  page: Page,
-  sidebar: Locator,
-  rowKey: string,
-  windowId: string,
-  zone: 'center' | 'bottom',
-  previewZone: 'center' | 'bottom',
-  previewLabel: string,
-): Promise<void> {
-  const source = sidebar.locator(`[data-sidebar-virtual-row="${rowKey}"]`);
-  const target = windowSection(page, windowId);
-  await source.hover();
-  const from = await source.boundingBox();
-  const to = await target.boundingBox();
-  if (!from || !to) throw new Error('Missing sidebar drag geometry.');
-  const startX = from.x + Math.min(96, from.width * 0.35);
-  const startY = from.y + from.height / 2;
-  const x = to.x + to.width / 2;
-  const y = to.y + to.height * (zone === 'bottom' ? 0.8 : 0.5);
-  await page.mouse.move(startX, startY);
-  await page.mouse.down();
-  try {
-    await page.mouse.move(startX + 24, startY, { steps: 4 });
-    await page.mouse.move(x, y, { steps: 16 });
-    await page.mouse.move(x + 1, y);
-    await expect(
-      target.locator(`[data-workspace-window-drop-result="${previewZone}"]`),
-    ).toHaveText(previewLabel);
-  } finally {
-    await page.mouse.up();
-  }
-  await expect(page.locator('[data-workspace-window-drop-result]')).toHaveCount(0);
-}
-
-const sidebarEntryIds = (sidebar: Locator): Promise<string[]> =>
-  sidebar
-    .locator('[data-sidebar-virtual-row]')
-    .evaluateAll((rows) => rows.map((row) => row.getAttribute('data-sidebar-virtual-row') ?? ''));
-
-function expectPrimaries(page: Page, expected: Record<string, string[]>): Promise<void> {
-  return expect.poll(() => persistedPrimaries(page)).toEqual(expected);
-}
-
 for (const sortMode of ['manual', 'recent'] as const) {
   test(`sidebar workflow run center drag under ${sortMode} sort replaces chat and run slots without reordering`, async () => {
     await withChromiumFixture(
@@ -696,13 +740,9 @@ for (const sortMode of ['manual', 'recent'] as const) {
           await expectPrimaries(page, { [MAIN]: [`run:${runId}`], [RIGHT]: [`chat:${otherChatId}`] });
         };
 
-        await dragSidebarRowToWindow(
-          page, sidebar, runA.runId, MAIN, 'center', 'center', 'Replace existing chat',
-        );
+        await dragSidebarRowToWindow(sidebar, runA.runId, main, 'Replace existing chat');
         await expectMainRun(runA.runId);
-        await dragSidebarRowToWindow(
-          page, sidebar, runB.runId, MAIN, 'center', 'center', 'Replace workflow run',
-        );
+        await dragSidebarRowToWindow(sidebar, runB.runId, main, 'Replace workflow run');
         await expectMainRun(runB.runId);
         await expect(runSurface(page, workflowRunSurface(runA.runId).id)).toHaveCount(0);
         expect((await windowTabIds(page, MAIN)).sort()).toEqual(
@@ -742,12 +782,9 @@ for (const swap of [false, true]) {
         }
 
         await dragSidebarRowToWindow(
-          page,
           sidebar,
           run.runId,
-          MAIN,
-          'center',
-          'center',
+          main,
           swap ? 'Swap chat and workflow run' : 'Show existing workflow run',
         );
         await expectRunRoute(page, run.runId);
@@ -760,9 +797,7 @@ for (const swap of [false, true]) {
           await expect(panelInWindow(page, RIGHT, chatId)).toBeVisible();
           await expectPrimaries(page, { [MAIN]: [`run:${run.runId}`], [RIGHT]: [`chat:${chatId}`] });
 
-          await dragSidebarRowToWindow(
-            page, sidebar, chatId, MAIN, 'center', 'center', 'Swap chat and workflow run',
-          );
+          await dragSidebarRowToWindow(sidebar, chatId, main, 'Swap chat and workflow run');
           await expectChatRoute(page, chatId);
           await expectWindowCurrent(page, MAIN);
           await expect(main).toHaveAttribute('data-workspace-window-active-surface', chatViewSurfaceId(MAIN));
@@ -809,9 +844,9 @@ test('sidebar workflow run edge drags split for an unopened run and focus an alr
       const mainBefore = await main.boundingBox();
       if (!mainBefore) throw new Error('Missing main window geometry.');
 
-      await dragSidebarRowToWindow(
-        page, sidebar, unopened.runId, MAIN, 'bottom', 'bottom', 'Open new window below',
-      );
+      await dragSidebarRowToWindow(sidebar, unopened.runId, main, 'Open new window below', {
+        zone: 'bottom',
+      });
       await expect.poll(async () => (await persistedWindows(page)).length).toBe(3);
       const windowIds = (await persistedWindows(page)).map((entry) => entry.id);
       const createdId = windowIds.find((id) => id !== MAIN && id !== RIGHT);
@@ -827,9 +862,10 @@ test('sidebar workflow run edge drags split for an unopened run and focus an alr
       expect(Math.abs(newBox.x - mainBefore.x)).toBeLessThanOrEqual(2);
       expect(newBox.y).toBeGreaterThanOrEqual(mainBefore.y + mainBefore.height / 2 - 4);
 
-      await dragSidebarRowToWindow(
-        page, sidebar, placed.runId, MAIN, 'bottom', 'center', 'Show existing workflow run',
-      );
+      await dragSidebarRowToWindow(sidebar, placed.runId, main, 'Show existing workflow run', {
+        zone: 'bottom',
+        previewZone: 'center',
+      });
       await expectRunRoute(page, placed.runId);
       await expectWindowCurrent(page, RIGHT);
       await expect(right).toHaveAttribute('data-workspace-window-active-surface', placedSurfaceId);
@@ -852,42 +888,11 @@ test('sidebar workflow run edge drags split for an unopened run and focus an alr
   );
 }, 180_000);
 
-
-async function openMobilePage(
-  touchContext: BrowserContext,
-  integration: IntegrationFixture,
-  layout: WorkspaceLayoutSnapshot,
-  chatId: string,
-): Promise<Page> {
-  await authenticateChromiumContext(touchContext, integration);
-  await touchContext.addInitScript(seedLocalSettings, {
-    allowDirectChats: true,
-    swapDraggedOpenChats: true,
-    sidebarHideIdleDelegatedChats: false,
-    collapseDelegatedChatsByDefault: false,
-  });
-  await touchContext.addInitScript(
-    (serialized: string) => {
-      try {
-        if (location.origin !== 'null' && !localStorage.getItem('workspace_layout_v2')) {
-          localStorage.setItem('workspace_layout_v2', serialized);
-        }
-      } catch {}
-    },
-    JSON.stringify(serializeWorkspaceLayout(layout)),
-  );
-  const page = await touchContext.newPage();
-  page.setDefaultTimeout(30_000);
-  page.setDefaultNavigationTimeout(30_000);
-  await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
-  await dismissWorkflowSetup(page);
-  return page;
-}
-
 test('mobile Workflow tray and sidebar selections replace on-screen without duplicates or desktop rearrangement', async () => {
   await withChromiumFixture(
     'workflow-mobile-primary-replacement',
-    async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }, phase) => {
+    async (fixture, phase) => {
+      const { integration } = fixture;
       const { run: ownedRun, chatId: childChatId } = await launchAgentRun(
         integration,
         'Synthetic Mobile Owned Run',
@@ -895,15 +900,7 @@ test('mobile Workflow tray and sidebar selections replace on-screen without dupl
       );
       const otherRun = await launchInstantRun(integration, 'Synthetic Mobile Other Run');
       const desktopLayout = chatAndRunLayout(childChatId, otherRun.runId);
-      const touchContext = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-        serviceWorkers: 'block',
-      });
-      watchBrowserErrors(touchContext);
-      try {
-        const page = await openMobilePage(touchContext, integration, desktopLayout, childChatId);
+      await withMobilePage(fixture, desktopLayout, childChatId, async (page) => {
         await expect(page.locator('.mobile-shell')).toHaveCount(1);
         await expect(chatPanel(childChatId, page)).toHaveCount(1);
         await expect(chatPanel(childChatId, page)).toBeVisible();
@@ -989,10 +986,7 @@ test('mobile Workflow tray and sidebar selections replace on-screen without dupl
         await expect(ownedRunSurface).toHaveCount(0);
         await expect(page.locator('[data-workflow-run-surface]')).toHaveCount(1);
         await expectDesktopPreserved();
-      } finally {
-        await touchContext.close();
-      }
-      assertNoBrowserErrors();
+      });
     },
   );
 }, 180_000);
@@ -1194,7 +1188,8 @@ test('rapid run selections and direct chat navigation settle on the latest targe
 test('mobile browser history and rapid UI reopen retain an unsent pending decision draft', async () => {
   await withChromiumFixture(
     'workflow-mobile-history-draft-reopen',
-    async ({ browser, integration, watchBrowserErrors, assertNoBrowserErrors }, phase) => {
+    async (fixture, phase) => {
+      const { integration } = fixture;
       const chatId = await seedChat(integration, 'Synthetic Mobile History Host');
       const otherChatId = await seedChat(integration, 'Synthetic Mobile History Side');
       const code = `async def run(wf, inputs):
@@ -1213,19 +1208,12 @@ workflow(name="Synthetic Mobile Decision", run=run)
         (detail) => detail.run.status === 'awaiting-decision' && detail.pending.length === 1,
       );
       const operationId = pending.pending[0]!.operationId;
-      const touchContext = await browser.newContext({
-        viewport: { width: 390, height: 844 },
-        isMobile: true,
-        hasTouch: true,
-        serviceWorkers: 'block',
-      });
-      watchBrowserErrors(touchContext);
-      try {
-        const layout = twoChatLayout(chatId, otherChatId, true);
-        const page = await openMobilePage(touchContext, integration, layout, chatId);
+      const layout = twoChatLayout(chatId, otherChatId, true);
+      await withMobilePage(fixture, layout, chatId, async (page) => {
         const drawer = page.getByRole('dialog', { name: 'Chats', exact: true });
         const runView = runSurface(page, workflowRunSurface(run.runId).id);
         const actions = liveActions(runView, operationId);
+        const continueOption = actions.getByRole('radio', { name: 'continue', exact: true });
         const feedbackInput = actions.locator('[data-workflow-launch-input="feedback"]');
         const draftText = 'Synthetic unsent decision draft retained on mobile';
         const openDrawerRun = async () => {
@@ -1238,17 +1226,16 @@ workflow(name="Synthetic Mobile Decision", run=run)
           active: win.tabs.activeId,
         }));
         const expectDesktopPreserved = async () => {
-          await expect(page.locator('[data-workspace-window-id]')).toHaveCount(2);
+          const windows = page.locator('[data-workspace-window-id]');
+          await expect(windows).toHaveCount(expectedWindows.length);
           await expect
             .poll(() =>
-              page
-                .locator('[data-workspace-window-id]')
-                .evaluateAll((sections) =>
-                  sections.map((section) => ({
-                    id: section.getAttribute('data-workspace-window-id') ?? '',
-                    active: section.getAttribute('data-workspace-window-active-surface') ?? '',
-                  })),
-                ),
+              windows.evaluateAll((sections) =>
+                sections.map((section) => ({
+                  id: section.getAttribute('data-workspace-window-id') ?? '',
+                  active: section.getAttribute('data-workspace-window-active-surface') ?? '',
+                })),
+              ),
             )
             .toEqual(expectedWindows);
         };
@@ -1265,7 +1252,7 @@ workflow(name="Synthetic Mobile Decision", run=run)
           await expect(runView).toBeVisible();
           await expect(page.locator('[data-workflow-run-surface]')).toHaveCount(1);
           await expect(page.locator('[data-conversation-panel]')).toHaveCount(0);
-          await expect(actions.getByRole('radio', { name: 'continue', exact: true })).toBeChecked();
+          await expect(continueOption).toBeChecked();
           await expect(feedbackInput).toHaveValue(draftText);
           await expectRunRoute(page, run.runId);
           await expectDesktopPreserved();
@@ -1275,7 +1262,7 @@ workflow(name="Synthetic Mobile Decision", run=run)
         await expectSoleChat();
         await openDrawerRun();
         await expect(actions.getByRole('heading', { name: 'Continue?', exact: true })).toBeVisible();
-        await actions.getByRole('radio', { name: 'continue', exact: true }).check();
+        await continueOption.check();
         await feedbackInput.fill(draftText);
         await expectDraftRetained();
         await page.goBack();
@@ -1306,10 +1293,7 @@ workflow(name="Synthetic Mobile Decision", run=run)
           return raw ? (JSON.parse(raw) as { root?: unknown }).root : null;
         });
         expect(persistedRoot).toEqual(serializeWorkspaceLayout(layout).root);
-      } finally {
-        await touchContext.close();
-      }
-      assertNoBrowserErrors();
+      });
     },
   );
 }, 180_000);

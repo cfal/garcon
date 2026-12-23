@@ -4085,6 +4085,11 @@ describe('manual reorder with workflow runs', () => {
 });
 
 describe('workflow run window drag', () => {
+	async function startRunDrag(row: HTMLElement, dataTransfer: DataTransfer, clientY: number) {
+		await fireEvent.dragStart(row, { clientX: 20, clientY, dataTransfer });
+		vi.advanceTimersByTime(17);
+	}
+
 	it.each(['manual', 'recent'] as const)(
 		'drags a lone run row under %s sort and clears workspace ownership when removed',
 		async (sortMode) => {
@@ -4104,8 +4109,7 @@ describe('workflow run window drag', () => {
 			const dataTransfer = new DataTransfer();
 			expect(rowEl.dataset.sidebarDragDisabled).toBeUndefined();
 
-			await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
-			vi.advanceTimersByTime(17);
+			await startRunDrag(rowEl, dataTransfer, 20);
 			await tick();
 			expect(dnd.payload).toEqual({ kind: 'workflow-run', runId: 'run-1', source: 'chat-list' });
 
@@ -4132,14 +4136,12 @@ describe('workflow run window drag', () => {
 		const dnd = registered.windowDnd!;
 		const rowEl = document.querySelector<HTMLElement>('[data-sidebar-virtual-row="run-1"]')!;
 		const dataTransfer = new DataTransfer();
-		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
-		vi.advanceTimersByTime(17);
+		await startRunDrag(rowEl, dataTransfer, 20);
 		expect(dnd.payload).toBeNull();
 
 		await view.rerender({ isMultiSelectMode: false });
 		await tick();
-		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
-		vi.advanceTimersByTime(17);
+		await startRunDrag(rowEl, dataTransfer, 20);
 		await tick();
 		expect(dnd.payload?.kind).toBe('workflow-run');
 		view.unmount();
@@ -4186,16 +4188,14 @@ describe('workflow run window drag', () => {
 
 		let hit: Element | null = jump;
 		vi.spyOn(document, 'elementFromPoint').mockImplementation(() => hit);
-		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 20, dataTransfer });
-		vi.advanceTimersByTime(17);
+		await startRunDrag(rowEl, dataTransfer, 20);
 		expect(registered.windowDnd?.payload).toBeNull();
 		expect(registered.reorder?.activeChatId).toBeNull();
 		await fireEvent.click(jump);
 		expect(openChat).toHaveBeenCalledWith('linked-0');
 
 		hit = chatRowEl;
-		await fireEvent.dragStart(rowEl, { clientX: 20, clientY: 40, dataTransfer });
-		vi.advanceTimersByTime(17);
+		await startRunDrag(rowEl, dataTransfer, 40);
 		await tick();
 		expect(registered.reorder?.activeChatId).toBe('run-1');
 		expect(registered.windowDnd?.payload?.kind).toBe('workflow-run');
