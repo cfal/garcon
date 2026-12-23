@@ -35,6 +35,11 @@ import type { ProjectTarget } from '$shared/project-resolution';
 import * as m from '$lib/paraglide/messages.js';
 import { resolveUnmeasuredWorkspaceSplit } from '$lib/workspace/__tests__/workspace-geometry-test-fixtures.js';
 import { findWorkspaceChatPlacement } from '$lib/workspace/workspace-chat-placement.js';
+import {
+	dispatchSidebarDrop,
+	type SidebarDropRequest,
+} from '$lib/workspace/workspace-sidebar-drop.js';
+import type { ConversationContent } from '$lib/workspace/workspace-conversation-slot.js';
 import { terminalDisplayName } from '$lib/terminal/sessions/terminal-display-name.js';
 import { ExecutorsStore } from '$lib/executors/executors-store.svelte.js';
 import type { GhCapabilityStore } from '$lib/git/pull-requests/gh-capability.svelte.js';
@@ -216,7 +221,25 @@ function installContext({
 		commit([{ type: 'activate-window-tab', windowId, surfaceId }]);
 	});
 	let chatSurfaceTransferPort: ChatSurfaceTransferPort | null = null;
+	function unexpectedRunDrop(): never {
+		throw new Error('Unexpected workflow run drop');
+	}
 	const workspace = {
+		dropSidebarConversation(request: SidebarDropRequest): Promise<unknown> {
+			return dispatchSidebarDrop(
+				request,
+				{
+					showInWindow: this.showChatInWindow,
+					swapIntoWindow: this.swapChatIntoWindow,
+					openInNewWindow: this.openChatInNewWindow,
+				},
+				{
+					showInWindow: unexpectedRunDrop,
+					swapIntoWindow: unexpectedRunDrop,
+					openInNewWindow: unexpectedRunDrop,
+				},
+			);
+		},
 		layout,
 		attachmentErrors: {} as Record<string, string>,
 		get currentWindowId() {
@@ -396,32 +419,45 @@ function installContext({
 			return surfaceId;
 		}),
 		swapChatIntoWindow: vi.fn(
-			async (chatId: string, windowId: WorkspaceWindowId, expectedChatId: string) => {
+			async (
+				chatId: string,
+				windowId: WorkspaceWindowId,
+				expectedDisplaced: ConversationContent,
+			) => {
 				const source = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (!source) throw new Error('Expected placed Chat');
 				const destinationSurfaceId = chatViewSurfaceId(windowId);
-				const publications = [
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+				if (expectedDisplaced.kind === 'chat' && chatSurfaceTransferPort) {
+					const moved = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
 						sourceSurfaceId: source.surfaceId,
 						destinationSurfaceId,
 						chatId,
-					}),
-					chatSurfaceTransferPort?.prepareChatSurfaceTransfer({
+					});
+					const displaced = chatSurfaceTransferPort.prepareChatSurfaceTransfer({
 						sourceSurfaceId: destinationSurfaceId,
 						destinationSurfaceId: source.surfaceId,
-						chatId: expectedChatId,
-					}),
-				];
-				for (const publication of publications) publication?.publish();
+						chatId: expectedDisplaced.chatId,
+					});
+					moved?.publish();
+					displaced?.publish();
+				}
 				commit([
-					{ type: 'swap-window-conversations', firstWindowId: source.windowId, secondWindowId: windowId },
+					{
+						type: 'swap-window-conversations',
+						firstWindowId: source.windowId,
+						secondWindowId: windowId,
+					},
 				]);
 				await focusSurface(destinationSurfaceId);
 				return destinationSurfaceId;
 			},
 		),
 		openChatInNewWindow: vi.fn(
-			async (chatId: string, targetWindowId: WorkspaceWindowId, edge: WorkspaceWindowEdge) => {
+			async (
+				chatId: string,
+				targetWindowId: WorkspaceWindowId,
+				edge: WorkspaceWindowEdge,
+			) => {
 				const existing = findWorkspaceChatPlacement(layout.snapshot, chatId);
 				if (existing) {
 					await focusSurface(existing.surfaceId);
@@ -1207,7 +1243,10 @@ describe('WorkspaceRoot', () => {
 
 			await waitFor(() => {
 				if (enabled) {
-					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', 'chat-b');
+					expect(workspace.swapChatIntoWindow).toHaveBeenCalledWith('chat-a', 'window-2', {
+						kind: 'chat',
+						chatId: 'chat-b',
+					});
 					expect(workspace.showChatInWindow).not.toHaveBeenCalled();
 				} else {
 					expect(workspace.showChatInWindow).toHaveBeenCalledWith('chat-a', 'window-2');

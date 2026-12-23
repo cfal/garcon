@@ -112,7 +112,7 @@ test('Apple Silicon builds and installed archives gate both channels on native r
   expect(uploads.map(step => step.with.name.replace('${{ needs.version.outputs.version }}', version)))
     .toEqual(releaseInputs(version).filter(entry => entry.linkage === 'dynamic').map(entry => entry.artifact));
   expect(install.needs).toEqual(['assemble', 'canary-verify']);
-  expect(install.if).toBe("!cancelled() && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')");
+  expect(install.if).toBe("!cancelled() && github.event_name != 'pull_request' && (needs.assemble.result == 'success' || needs.canary-verify.result == 'success')");
   expect(install['runs-on']).toBe('macos-15');
   expect(install.steps.at(-2).with.name).toBe("${{ needs.assemble.result == 'success' && 'release-candidate' || 'canary-verified-assets' }}");
   expect(install.steps.at(-1).run).toBe('bun scripts/smoke-darwin.ts downloads "$CHANNEL"');

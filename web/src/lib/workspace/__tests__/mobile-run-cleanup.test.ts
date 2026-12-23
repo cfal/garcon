@@ -23,6 +23,7 @@ import { WorkspacePresentationController } from '../workspace-presentation-contr
 import { WorkspaceRunPlacementService } from '../workspace-run-placement.js';
 import { collectWindowNodes, windowNodeById } from '../window-tree.js';
 import type { WorkspaceContext } from '../workspace-context.svelte.js';
+import { resolveUnmeasuredWorkspaceSplit } from './workspace-geometry-test-fixtures.js';
 
 const RUN_A = workflowRunSurface('run-a');
 const RUN_B = workflowRunSurface('run-b');
@@ -115,6 +116,7 @@ function createMobileHarness(initial?: WorkspaceLayoutSnapshot) {
 		commitWithPresentationTarget: (mutations, resolveTarget, options) =>
 			presentation.commitWithPresentationTarget(mutations, resolveTarget, options),
 		prepareChatSurfaceTransfer: () => null,
+		resolveSplitAdmission: resolveUnmeasuredWorkspaceSplit,
 		returnStackForTransient: (surfaceId) => presentation.returnStackForTransient(surfaceId),
 		present: (surfaceId) => presentation.presentSurface(surfaceId),
 	});

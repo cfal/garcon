@@ -11,6 +11,7 @@ import {
 } from './surface-types.js';
 import { windowIdOfSurface, windowNodeById } from './window-tree.js';
 import { findWorkspaceChatPlacement } from './workspace-chat-placement.js';
+import { findWorkspaceRunPlacement } from './workspace-run-placement.js';
 import { findWindowConversation } from './workspace-conversation-slot.js';
 import type {
 	WorkspaceSplitAdmissionResolver,
@@ -26,7 +27,8 @@ export type WorkspaceDragPayload =
 			sourceWindowId: WorkspaceWindowId;
 			sourceIndex: number;
 	  }
-	| { kind: 'chat'; chatId: string; source: 'chat-list' };
+	| { kind: 'chat'; chatId: string; source: 'chat-list' }
+	| { kind: 'workflow-run'; runId: string; source: 'chat-list' };
 
 export type WorkspaceWindowDropTarget =
 	| {
@@ -57,6 +59,7 @@ export function resolveWorkspaceWindowCenterDropResult(
 ): WorkspaceWindowCenterDropResult {
 	const incomingConversation =
 		payload?.kind === 'chat' ||
+		payload?.kind === 'workflow-run' ||
 		(payload?.kind === 'surface-tab' &&
 			payload.sourceWindowId !== destinationWindowId &&
 			isConversationSurface(snapshot.surfaces[payload.surfaceId]));
@@ -88,6 +91,10 @@ export class WorkspaceWindowDndController {
 
 	hasChatPlacement(chatId: string): boolean {
 		return findWorkspaceChatPlacement(this.layout.snapshot, chatId) !== null;
+	}
+
+	hasRunPlacement(runId: string): boolean {
+		return findWorkspaceRunPlacement(this.layout.snapshot, runId)?.windowId != null;
 	}
 
 	registerChatDropTarget(
@@ -137,6 +144,11 @@ export class WorkspaceWindowDndController {
 
 	beginChatDrag(chatId: string): void {
 		this.payload = { kind: 'chat', chatId, source: 'chat-list' };
+		this.activeTarget = null;
+	}
+
+	beginWorkflowRunDrag(runId: string): void {
+		this.payload = { kind: 'workflow-run', runId, source: 'chat-list' };
 		this.activeTarget = null;
 	}
 
@@ -300,6 +312,7 @@ export class WorkspaceWindowDndController {
 		const payload = this.payload;
 		if (!payload) return undefined;
 		if (payload.kind === 'chat' && this.hasChatPlacement(payload.chatId)) return undefined;
+		if (payload.kind === 'workflow-run' && this.hasRunPlacement(payload.runId)) return undefined;
 		if (zone === 'center') return undefined;
 		if (payload.kind === 'surface-tab') {
 			const sourceWindow = windowNodeById(this.layout.snapshot.desktopRoot, payload.sourceWindowId);
