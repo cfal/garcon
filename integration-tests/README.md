@@ -193,6 +193,8 @@ bun test --max-concurrency=1 --timeout=120000 tests/chromium/transcript-virtuali
 
 Keep the configured single-test concurrency. The suites exercise process lifecycle and ordered race scenarios deliberately.
 
+When a proxy is set in your environment, Bun tests still reach `127.0.0.1`, `localhost` and `::1` directly. Cargo tests do too, through a default `NO_PROXY`; if you set your own, include those addresses in it.
+
 CI splits Chromium files across three runners, retaining a separate Bun process per file and serial tests within each runner. Run one shard locally with `bun run test:integration:chromium --shard=1/3`; omit `--shard` to run the full suite.
 
 The separate WebKit CI lane installs Playwright WebKit with its system dependencies and runs a focused desktop/touch-viewport smoke. Install it locally with `bunx playwright install --with-deps webkit` from `integration-tests/`. This checks another browser engine on Linux, not native Safari, iOS, or macOS. Chromium remains the full rendered-geometry lane.

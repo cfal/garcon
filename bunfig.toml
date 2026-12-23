@@ -1,2 +1,5 @@
 [install]
 linker = "isolated"
+
+[test]
+preload = ["./integration-tests/support/loopback-proxy.ts"]
