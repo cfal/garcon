@@ -6,7 +6,7 @@ import { withChromiumFixture } from "../../support/chromium-fixture.js";
 import { initializeFixtureRepository } from "../../support/git-fixture.js";
 
 for (const executionBackend of [
-  "in-process",
+  "local",
   "remote-controller-dials",
   "remote-executor-dials",
 ] as const) {
@@ -43,15 +43,6 @@ for (const executionBackend of [
           agent: directAgents.openAi,
         });
         await client.waitForTurnTerminal(otherChatId, other.turnId);
-        await page.addInitScript(() => {
-			if (location.hostname !== '127.0.0.1') return;
-			const stored = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
-			localStorage.setItem('pref_local_settings', JSON.stringify({
-				composerStatusBarGitProjects: false,
-				composerStatusBarNonGitProjects: false,
-				...stored,
-			}));
-		});
         await page.goto(`${integration.garcon.baseUrl}/chat/${chatId}`);
         const composer = page.locator("[data-composer]");
         const editor = composer.locator("textarea");
@@ -89,9 +80,9 @@ for (const executionBackend of [
           })).toEqual({ above: true, contained: true, noOverflow: true });
           await browserExpect.poll(() => page.evaluate(() => {
             const panelBox = document.querySelector('[data-question-choices-panel]')?.getBoundingClientRect();
-            const inputBox = document.querySelector('[data-composer]')?.getBoundingClientRect();
-            if (!panelBox?.height || !inputBox?.height) return false;
-            const gap = inputBox.top - panelBox.bottom;
+            const statusBox = document.querySelector('[data-composer-status-bar]')?.getBoundingClientRect();
+            if (!panelBox?.height || !statusBox?.height) return false;
+            const gap = statusBox.top - panelBox.bottom;
             return gap >= 0 && gap <= 20;
           })).toBe(true);
           await browserExpect.poll(() => dock.getByRole('button', { name: 'Inspect a detailed diagram', exact: true }).evaluate(element => {
@@ -131,12 +122,6 @@ for (const executionBackend of [
         await browserExpect(page.locator('[data-chat-feed-content]')).toContainText('echo:/compact');
         await browserExpect(editor).toHaveValue(draft);
         await browserExpect(dock).toHaveCount(0);
-        await page.evaluate(() => {
-          const stored = JSON.parse(localStorage.getItem('pref_local_settings') ?? '{}');
-          localStorage.setItem('pref_local_settings', JSON.stringify({
-            ...stored, composerStatusBarGitProjects: true, composerStatusBarNonGitProjects: true,
-          }));
-        });
         phase('multiple questions and multiple selections submit together');
         const multiSeed = 'Synthetic multiple choice questions';
         const multiHeld = fakeProviders.openAi.holdNext({ lastUserText: multiSeed });
