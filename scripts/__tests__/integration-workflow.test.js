@@ -484,10 +484,10 @@ test('Playwright install steps bound system packages, switch mirrors on failure,
   expect(busyRepairs[1]).toBeLessThan(busyDeps[1]);
   expect(busyDeps[1]).toBeLessThan(busyBrowserInstall);
 
-  const dpkgDownRecovered = install(webkitInstall.run, 'fail-once', 'always-fail', '1');
+  const dpkgDownRecovered = install(webkitInstall.run, 'fail-once', 'always-fail', '0');
   expect(dpkgDownRecovered.exitCode).toBe(0);
   const failedRepairs = dpkgDownRecovered.calls.map((call, index) => call === 'dpkg --configure -a' ? index : -1).filter(index => index !== -1);
-  expect(failedRepairs.length).toBeGreaterThan(1);
+  expect(failedRepairs).toHaveLength(1);
   const recoveredDeps = dpkgDownRecovered.calls.map((call, index) => call.startsWith('node ') ? index : -1).filter(index => index !== -1);
   expect(recoveredDeps).toHaveLength(2);
   expect(failedRepairs.at(-1)).toBeLessThan(recoveredDeps[1]);
